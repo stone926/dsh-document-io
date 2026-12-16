@@ -337,7 +337,8 @@ export function selectNotes(
 ): { notes: ReadingNote[]; omitted: Omit<ReadingOmissions, 'related'> } {
   const cap = Math.min(characters, NOTES_CHARACTERS);
   const notes: ReadingNote[] = [];
-  const listed = explore?.some(item => item.route === diagnosticsRoute);
+  const listed = explore?.some(item => item.route === diagnosticsRoute ||
+    (diagnosticsRoute?.endsWith('issues.txt') && item.route === diagnosticsRoute.replace(/issues\.txt$/u, 'index.txt')));
   const omitted = { notes: eligible.length, diagnostics: diagnosticsCount,
     ...(diagnosticsRoute && !listed ? { diagnosticsRoute } : {}) };
   for (const note of eligible) {

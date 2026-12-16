@@ -36,8 +36,8 @@ test('root, chapter and metadata reads use selected payloads while exports retai
     assert.deepEqual(await service.readResource(args), root);
     assert.equal((await service.readNavigation(args)).lines.length, root.totalLines);
     const chapter = await service.readResource({ ...args, resourceUri: uri('sections/2/reading.txt') }); assert.equal(chapter.lines[0].text, 'Second chapter');
-    const evidence = await service.readResource({ ...args, resourceUri: uri('sections/2/meta.json') }); assert.ok(evidence.lines.some(line => line.text.includes('b.xhtml')));
-    for (const route of ['reading.txt', 'sections/2/reading.txt', 'sections/2/meta.json']) assert.equal((await service.resolveResource({ uri: uri(route) })).format, 'epub');
+    const evidence = await service.readResource({ ...args, resourceUri: uri('meta/sections/2/report.json') }); assert.ok(evidence.lines.some(line => line.text.includes('b.xhtml')));
+    for (const route of ['reading.txt', 'sections/2/reading.txt', 'meta/sections/2/report.json']) assert.equal((await service.resolveResource({ uri: uri(route) })).format, 'epub');
     change(); assert.deepEqual((await service.readResource({ ...args, resourceUri: root.resourceUri })).lines, root.lines);
   } finally { registry.load = async (...args) => { fullLoads++; return load(...args); }; registry.locked = locked; ResourcePayloads.prototype.load = loadPayload; }
   const updated = await service.readResource(args); fullLoads = 0;

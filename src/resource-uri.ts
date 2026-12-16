@@ -2,12 +2,7 @@ import { suggestCall } from './diagnostic-text.js';
 import { mediaIndexRoute, mediaOriginalRoute } from './office/ooxml-media.js';
 import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError } from './errors.js';
-import {
-  workbookAuditRoute,
-  workbookDetailRoute,
-  workbookReadingRoute,
-  workbookSelectionSidecarRoute,
-} from './xlsx/workbook-routes.js';
+import { parseWorksheetRoute } from './xlsx/workbook-routes.js';
 
 export type ResourceNodeLevel = 'A' | 'B' | 'C';
 export type ResourceBasis = 'recalculated' | 'review' | 'binary';
@@ -52,8 +47,6 @@ export function storedImageRoute(resources: Readonly<Record<string, unknown>>, r
 }
 
 const INDEX = String.raw`[1-9]\d*`;
-const CELL = String.raw`[A-Z]+[1-9]\d*`;
-const RANGE = `${CELL}:${CELL}`;
 
 function alternatives(...names: string[]): string {
   return names.map(name => name.replaceAll('.', String.raw`\.`)).join('|');
@@ -63,57 +56,37 @@ function routePattern(body: string): RegExp {
   return new RegExp(`^${body}$`);
 }
 
-const BINARY_LEAVES = [
-  String.raw`objects\/index\.txt`,
-  String.raw`(?:data|source-map|diagnostics)\.json`,
-  String.raw`(?:reading|index|issues)\.txt`,
-  String.raw`review\/(?:reading\.txt|changes\.json)`,
-  String.raw`fields\/(?:index\.txt|reading\.txt|data\.json|${INDEX}\/(?:reading\.txt|latex\.txt|data\.json))`,
-  String.raw`storages\/${INDEX}\/(?:data\.json|latex\.txt|recovery\.txt)`,
-].join('|');
-
 const WORD_STORIES = alternatives('headers', 'footers', 'footnotes', 'endnotes', 'comments', 'textboxes');
 const WORD_OBJECTS = alternatives(
   'paragraphs', 'tables', 'equations', 'figures', 'drawings', 'objects', 'symbols', 'fields', 'field-fragments', 'links', 'texts', 'unresolved',
   'revisions', 'controls', 'bookmarks', 'notes', 'textboxes',
 );
-const WORD_OBJECT_LEAVES = alternatives(
-  'reading.txt', 'data.json', 'source.xml', 'grid.txt', 'table.html', 'latex.txt', 'candidate.txt',
-  'recovery.txt', 'payload.bin', IMAGE_RESOURCE_LEAF,
-);
-const WORD_STORY = String.raw`(?:binary\/)?(?:body|(?:${WORD_STORIES})\/-?\d+)`;
-const WORD_NESTED = String.raw`(?:\/(?:symbols\/${INDEX}|cells\/(?:r${INDEX}c${INDEX}|${INDEX})))?`;
-const WORD_OBJECT = String.raw`(?:${WORD_OBJECTS})\/${INDEX}${WORD_NESTED}\/(?:${WORD_OBJECT_LEAVES})`;
+const STORY = `stories/(?:${WORD_STORIES})/-?\\d+`;
+const WORD_OWNER = `(?:binary/)?(?:${STORY}/)?`;
+const WORD_OBJECT = `(?:body|(?:${WORD_STORIES})/-?\\d+)/(?:${WORD_OBJECTS})/${INDEX}(?:/(?:symbols/${INDEX}|cells/(?:r${INDEX}c${INDEX}|${INDEX})))?`;
+const PAGED = `(?:(?:layout/)?pages|slides)/${INDEX}`;
+const FIGURE = `(?:(?:pages|slides)/${INDEX}/|(?:${STORY}/)?)figures/${INDEX}`;
+const TABLE = `(?:slides/${INDEX}/|${WORD_OWNER})tables/${INDEX}`;
+const AUDIT = String.raw`(?:ir|source-map|report)\.json`;
 
-const IMAGE_OWNER = String.raw`(?:pages\/${INDEX}|slides\/${INDEX}|(?:recalculated\/)?sheets\/${INDEX}(?:\/ranges\/${RANGE})?)`;
-
-const RESOURCE_ROUTES: readonly RegExp[] = [
-  routePattern(VERSION_HISTORY_ROUTE),
+const READING_ROUTES = [
   mediaIndexRoute, mediaOriginalRoute,
-  /^(reading|index|issues|bookmarks|forms|comments|links)\.txt$/,
-  /^structure\.json$/,
-  /^(data|source-map|diagnostics|provenance)\.json$/,
-  /^original\.(doc|docx|ppt|pptx|xls|xlsx|pdf|epub|azw3|mobi)$/,
-  /^objects\/index\.txt$/,
-  /^review\/(reading\.txt|changes\.json)$/,
-  routePattern(String.raw`layout\/(?:index\.txt|recovery\.txt|meta\.json|pages\/${INDEX}\/(?:${IMAGE_RESOURCE_LEAF_PATTERN}|reading\.txt|native\.txt|diagnostics\.json))`),
-  routePattern(String.raw`binary\/(?:${BINARY_LEAVES})`),
-  routePattern(String.raw`${WORD_STORY}\/(?:reading\.txt|${WORD_OBJECT})`),
-  /^sections\/[1-9]\d*\/(reading\.txt|meta\.json)$/,
-  /^recalculated\/(?:reading\.txt|index\.txt|issues\.txt|diagnostics\.json|source-map\.json|data\.json)$/,
-  /^pages\/[1-9]\d*\/figures\/index\.txt$/,
-  /^pages\/[1-9]\d*\/((?:reading|comments|links|forms)\.txt|source-map\.json|data\.json|diagnostics\.json)$/,
-  /^slides\/[1-9]\d*\/((?:reading|comments|links)\.txt|notes\.txt|source-map\.json|data\.json|diagnostics\.json)$/,
-  /^(?:slides\/[1-9]\d*|body)\/tables\/[1-9]\d*\/(grid\.txt|data\.json|table\.html)$/,
-  routePattern(String.raw`(?:pages\/${INDEX}|slides\/${INDEX}|body|(?:recalculated\/)?sheets\/${INDEX})\/figures\/${INDEX}\/(?:meta\.json|${IMAGE_RESOURCE_LEAF_PATTERN})`),
-  /^embedded-documents\/[1-9]\d*\/reading\.txt$/,
-  /^(?:slides\/[1-9]\d*\/)?embedded-documents\/(?:index\.txt|data\.json)$/,
-  workbookAuditRoute,
-  workbookReadingRoute,
-  workbookDetailRoute,
-  workbookSelectionSidecarRoute,
-  routePattern(String.raw`${IMAGE_OWNER}\/${IMAGE_RESOURCE_LEAF_PATTERN}`),
+  /^(?:versions|original\.(?:docx?|pptx?|xlsx?|pdf|epub|azw3|mobi)|(?:binary\/|recalculated\/)?(?:reading|index|issues)\.txt|(?:bookmarks|forms|comments|links)\.txt|(?:binary\/)?review\/(?:reading|changes)\.txt)$/,
+  routePattern(String.raw`(?:${PAGED}/(?:reading\.txt|image\.png)|pages/${INDEX}/(?:forms\.txt|figures/index\.txt)|(?:slides|pages)/${INDEX}/(?:comments|links)\.txt|slides/${INDEX}/notes\.txt)`),
+  routePattern(String.raw`(?:${TABLE}/grid\.txt|(?:${FIGURE}|binary(?:/${STORY})?/figures/${INDEX})/image\.png|${WORD_OWNER}equations/${INDEX}/latex\.txt|${WORD_OWNER}drawings/${INDEX}/grid\.txt|(?:(?:binary/)?${STORY}|sections/${INDEX})/reading\.txt)`),
+  routePattern(String.raw`(?:(?:slides/${INDEX}/)?embedded/index\.txt|embedded/${INDEX}/reading\.txt|layout/(?:index|recovery)\.txt|binary/fields/(?:index\.txt|reading\.txt|${INDEX}/(?:reading|latex)\.txt))`),
 ];
+
+// Match relative to the basis, keeping the same evidence shape for each projection.
+const META_ROUTES = [
+  routePattern(String.raw`meta/(?:(?:(?:pages|slides)/${INDEX}/)?${AUDIT}|sections/${INDEX}/report\.json|layout/pages/${INDEX}/(?:native\.txt|report\.json))`),
+  routePattern(String.raw`meta/(?:${TABLE}/(?:record\.json|table\.html)|${FIGURE}/record\.json)`),
+  routePattern(String.raw`meta/objects/(?:index\.txt|${WORD_OBJECT}/(?:record\.json|source\.xml|payload\.bin)|binary/(?:fields(?:/${INDEX})?/record\.json|storages/${INDEX}/(?:record\.json|latex\.txt)))`),
+];
+
+export function isMetaRoute(route: string) {
+  return /^(?:(?:binary|review|recalculated)\/)?meta\//u.test(route);
+}
 
 const FORBIDDEN_CONTROL = /[\\\x00-\x1f\x7f]/;
 const FORBIDDEN_MOUNT_CHARACTERS = /[/\\\x00-\x1f\x7f\p{Cs}]/u;
@@ -123,23 +96,6 @@ const VERSION = /^[1-9]\d*$/u;
 const MAX_URI_LENGTH = 2048;
 const DEFAULT_ROUTE = 'reading.txt';
 const BASIS_SET = new Set<ResourceBasis>(['recalculated', 'review', 'binary']);
-
-const RENDERABLE_CONTAINERS: readonly RegExp[] = [
-  routePattern(String.raw`pages\/${INDEX}`),
-  routePattern(String.raw`slides\/${INDEX}`),
-  routePattern(String.raw`(?:recalculated\/)?sheets\/${INDEX}(?:\/ranges\/${RANGE})?`),
-  routePattern(String.raw`layout\/pages\/${INDEX}`),
-];
-
-const FIGURE_CONTAINER = routePattern(String.raw`(?:pages\/${INDEX}|slides\/${INDEX}|(?:recalculated\/)?sheets\/${INDEX}|${WORD_STORY})\/figures\/${INDEX}`);
-const TABLE_CONTAINER = routePattern(String.raw`(?:slides\/${INDEX}|${WORD_STORY})\/tables\/${INDEX}`);
-const EQUATION_CONTAINER = routePattern(String.raw`${WORD_STORY}\/equations\/${INDEX}`);
-const WORD_OBJECT_CONTAINER = routePattern(String.raw`${WORD_STORY}\/(?:${WORD_OBJECTS})\/${INDEX}${WORD_NESTED}`);
-const WORD_STORY_CONTAINER = routePattern(WORD_STORY);
-const SECTION_CONTAINER = routePattern(String.raw`sections\/${INDEX}`);
-const BINARY_FIELD_CONTAINER = routePattern(String.raw`binary\/fields\/${INDEX}`);
-const BINARY_STORAGE_CONTAINER = routePattern(String.raw`binary\/storages\/${INDEX}`);
-const INDEX_CONTAINER = routePattern(String.raw`(?:embedded-documents|slides\/${INDEX}\/embedded-documents|layout|binary\/fields|(?:binary\/)?objects)`);
 
 function invalidUri(message: string): DocumentError {
   return new DocumentError('DOCUMENT_INVALID_URI', message);
@@ -177,18 +133,24 @@ export function embeddedResourceMount(parentMount: string, filename: string, max
   return parts.join('/');
 }
 
-export const worksheetSegment = /^((?:recalculated\/)?(?:meta\/)?sheets\/)([^/]+)(?=\/|$)/u;
-
-function routeShape(route: string) {
-  return route.replace(worksheetSegment, (_, prefix) => prefix + '1');
+function validWorksheetName(name: string): boolean {
+  return validSegment(name) && !/[:*?\[\]]/u.test(name);
 }
 
 export function isResourceRoute(route: string): boolean {
-  if (route.split('/').some(part => !part || part === '.' || part === '..')) {
-    return false;
+  if (route.split('/').some(part => !part || part === '.' || part === '..')) return false;
+  const sheet = parseWorksheetRoute(route);
+  if (sheet) {
+    try {
+      return validWorksheetName(decodeURIComponent(sheet.selector));
+    } catch {
+      return false;
+    }
   }
-  const shape = routeShape(route);
-  return RESOURCE_ROUTES.some(pattern => pattern.test(shape));
+  if (!isMetaRoute(route)) return READING_ROUTES.some(pattern => pattern.test(route));
+  if (route.startsWith('recalculated/')) return /^recalculated\/meta\/(?:report|ir|source-map)\.json$/u.test(route);
+  const relative = route.replace(/^binary\//u, '');
+  return META_ROUTES.some(pattern => pattern.test(relative));
 }
 
 const UNENCODED_SUB_DELIMITERS = /[!'()*]/g;
@@ -232,43 +194,27 @@ function encodeSuggestedUri(raw: string): string {
 }
 
 function resolveContainerRoute(candidate: string): { defaultRoute: string; imageRoute?: string } | undefined {
-  if (RENDERABLE_CONTAINERS.some(pattern => pattern.test(candidate))) {
-    return { defaultRoute: `${candidate}/reading.txt`, imageRoute: `${candidate}/${IMAGE_RESOURCE_LEAF}` };
+  if (isMetaRoute(candidate)) return;
+  const image = candidate + '/' + IMAGE_RESOURCE_LEAF;
+  const imageRoute = isResourceRoute(image) ? image : undefined;
+  for (const leaf of ['index.txt', 'reading.txt', 'grid.txt', 'latex.txt', IMAGE_RESOURCE_LEAF]) {
+    const defaultRoute = candidate + '/' + leaf;
+    if (isResourceRoute(defaultRoute)) return { defaultRoute, imageRoute };
   }
-  if (FIGURE_CONTAINER.test(candidate)) {
-    return { defaultRoute: `${candidate}/${IMAGE_RESOURCE_LEAF}`, imageRoute: `${candidate}/${IMAGE_RESOURCE_LEAF}` };
-  }
-  if (/^(?:recalculated\/)?sheets\/[1-9]\d*\/charts\/[1-9]\d*$/u.test(candidate) || TABLE_CONTAINER.test(candidate)) {
-    return { defaultRoute: `${candidate}/grid.txt` };
-  }
-  if (EQUATION_CONTAINER.test(candidate)) {
-    return { defaultRoute: `${candidate}/latex.txt` };
-  }
-  if (BINARY_STORAGE_CONTAINER.test(candidate)) {
-    return { defaultRoute: `${candidate}/data.json` };
-  }
-  if (BINARY_FIELD_CONTAINER.test(candidate) || SECTION_CONTAINER.test(candidate)
-    || WORD_STORY_CONTAINER.test(candidate) || WORD_OBJECT_CONTAINER.test(candidate)) {
-    return { defaultRoute: `${candidate}/reading.txt` };
-  }
-  if (/^(?:(?:slides\/[1-9]\d*\/)?media|pages\/[1-9]\d*\/figures)$/u.test(candidate) || INDEX_CONTAINER.test(candidate)) {
-    return { defaultRoute: `${candidate}/index.txt` };
-  }
-  return undefined;
 }
 
 export function figureImageRoute(route: string): string | undefined {
-  const owner = route.slice(0, route.lastIndexOf('/'));
-  return FIGURE_CONTAINER.test(owner) ? owner + '/' + IMAGE_RESOURCE_LEAF : undefined;
+  const owner = route.slice(0, route.lastIndexOf('/')).replace(/^(recalculated\/)?meta\//u, '$1');
+  const path = owner + '/' + IMAGE_RESOURCE_LEAF;
+  if (/\/?figures\/[1-9]\d*$/u.test(owner) && isResourceRoute(path)) return path;
 }
 
 function classifyInvalidRoute(
-  routeParts: string[],
   mountParts: string[],
   version: number | undefined,
   basis: ResourceBasis | undefined,
 ): never {
-  const baseRoot = mountRootUri(mountParts, version, basis);
+  const baseRoot = mountRootUri(mountParts, version, basis === 'review' ? undefined : basis);
   throw invalidUri(suggestCall('read', 'Unsupported docio resource route',
     { file_path: `${baseRoot}/index.txt` }, 'See index.txt'));
 }
@@ -294,7 +240,7 @@ export function parseResourceUri(uri: unknown, options: ParseResourceUriOptions 
     const next = rawParts[index] === VERSION_HISTORY_ROUTE ? index + 2 : index;
     if (rawParts[next] !== EMBEDDED_DIRECTORY) break;
     const child = rawParts[next + 1];
-    if (!child || child === 'index.txt') break;
+    if (!child || child === 'index.txt' || (VERSION.test(child) && rawParts[next + 2] === 'reading.txt')) break;
     if (next !== index && (!VERSION.test(rawParts[index + 1]!) || !Number.isSafeInteger(Number(rawParts[index + 1])))) {
       throw invalidUri('Invalid document version.');
     }
@@ -370,19 +316,14 @@ export function parseResourceUri(uri: unknown, options: ParseResourceUriOptions 
   const sheet = start + Number(routeParts[start] === 'meta');
   if (routeParts[sheet] === 'sheets' && routeParts[sheet + 1]) {
     const name = decodeSegment(routeParts[sheet + 1]!);
-    if (!validSegment(name) || /[:*?\[\]]/u.test(name)) throw invalidUri('Invalid worksheet name.');
+    if (!validWorksheetName(name)) throw invalidUri('Invalid worksheet name.');
     routeParts[sheet + 1] = encodeURIComponent(name).replace(UNENCODED_SUB_DELIMITERS, percentEncoded);
     if (routeParts[sheet + 2] === 'ranges' && routeParts[sheet + 3]) {
       routeParts[sheet + 3] = routeParts[sheet + 3]!.replace('-', ':');
     }
   }
   const joined = routeParts.join('/');
-  const shape = routeShape(joined);
-  const container = resolveContainerRoute(shape);
-  if (container && shape !== joined) {
-    container.defaultRoute = joined + container.defaultRoute.slice(shape.length);
-    if (container.imageRoute) container.imageRoute = joined + container.imageRoute.slice(shape.length);
-  }
+  const container = resolveContainerRoute(joined);
   if (container) {
     const selectedRoute = options.preferImage && container.imageRoute ? container.imageRoute : container.defaultRoute;
     const mountKey = mount.join('/');
@@ -401,7 +342,7 @@ export function parseResourceUri(uri: unknown, options: ParseResourceUriOptions 
   }
   const route = canonicalImageRoute(joined);
   if (!isResourceRoute(route)) {
-    classifyInvalidRoute(routeParts, mount, version, basis);
+    classifyInvalidRoute(mount, version, basis);
   }
   const mountKey = mount.join('/');
   const rootUri = mountRootUri(mount, version, basis);

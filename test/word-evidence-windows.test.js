@@ -12,7 +12,7 @@ import { publishWordEvidence, writeWordEvidence } from '../dist/word/word-eviden
 import { docx } from './word-docx-fixture.js';
 import { fixtureWordReader } from './word-fixture-reader.js';
 
-const routes = ['data.json', 'source-map.json'];
+const routes = ['meta/ir.json', 'meta/source-map.json'];
 const payload = Buffer.from('Word source fixture');
 const source = {
   path: 'word-evidence.docx', identity: 'word-evidence.docx', world: 'test', version: '1',
@@ -53,7 +53,7 @@ async function fixture(t, graph, config = {}) {
 
 test('Word inventory continuations authenticate the graph and load only stored display lines', async t => {
   const { service, word, call } = await fixture(t, graphOf(700));
-  for (const route of ['index.txt', 'issues.txt', 'diagnostics.json']) {
+  for (const route of ['index.txt', 'issues.txt', 'meta/report.json']) {
     const request = call(route);
     const all = await service.resources.readNavigation(request);
     const first = await service.resources.read({ ...request, limit: 2 });
@@ -127,13 +127,13 @@ test('Word evidence shares its versioned URI with the complete reading and verif
     assert.equal(first.resourceUri, navigation.resourceUri);
     assert.equal(first.totalLines, navigation.totalLines);
     assert.deepEqual(first.lines.map(line => line.text), navigation.lines.slice(0, 6));
-    if (route === 'data.json') {
+    if (route === 'meta/ir.json') {
       const offset = navigation.lines.findIndex(line => line.includes('"large"')) + 1;
       const acrossChunks = await service.readResource({ ...pinned, offset, limit: 2 });
       assert.deepEqual(acrossChunks.lines.map(line => line.text), navigation.lines.slice(offset - 1, offset + 1));
     }
   }
-  const route = 'source-map.json', request = call(route), state = await registry.load(bound.state.mount);
+  const route = 'meta/source-map.json', request = call(route), state = await registry.load(bound.state.mount);
   const index = JSON.parse(String(await registry.bytes(state, state.word.evidence[route].artifact)));
   const directory = await registry.directory(state.mount);
   const chunk = join(directory, index.lines.chunks[0][2].file);
@@ -190,16 +190,16 @@ test('the native Word reader indexes only the requested evidence while its graph
   const calls = [];
   service.wordReader.build = async (request, signal) => { calls.push(['build', request.evidence, request.skipReading]); return build(request, signal); };
   service.wordReader.evidence = async (request, signal) => { calls.push(['evidence', request.route]); return evidence(request, signal); };
-  const data = await service.readResource(call('data.json'));
+  const data = await service.readResource(call('meta/ir.json'));
   assert.ok(data.totalLines > data.lines.length);
   const afterData = await registry.load(state.mount);
   assert.ok(afterData.word.graphArtifact);
-  assert.deepEqual(Object.keys(afterData.word.evidence), ['data.json']);
+  assert.deepEqual(Object.keys(afterData.word.evidence), ['meta/ir.json']);
   assert.deepEqual(afterData.word.projections, {});
-  assert.deepEqual(calls, [['build', 'data.json', true]]);
-  const map = await service.readResource(call('source-map.json'));
+  assert.deepEqual(calls, [['build', 'meta/ir.json', true]]);
+  const map = await service.readResource(call('meta/source-map.json'));
   assert.ok(map.lines.some(line => line.text.includes('"spans"')));
-  assert.deepEqual(calls, [['build', 'data.json', true], ['evidence', 'source-map.json']]);
+  assert.deepEqual(calls, [['build', 'meta/ir.json', true], ['evidence', 'meta/source-map.json']]);
   word.graph = graph;
   const body = await service.readResource({ ...args, limit: 1 });
   assert.equal(body.lines[0].text, 'Native evidence first 🧭');
@@ -223,10 +223,10 @@ for (const mode of ['worker', 'publication']) test(`a failed ${mode} sidecar lea
     return putFile.apply(this, args);
   };
 
-  const evidence = word.ensureGraph(bound, 'data.json');
+  const evidence = word.ensureGraph(bound, 'meta/ir.json');
   await entered.promise;
-  const results = Promise.allSettled([evidence, word.ensureGraph(bound), word.ensureGraph(bound, 'source-map.json'),
-    word.ensureGraph(bound, 'data.json')]);
+  const results = Promise.allSettled([evidence, word.ensureGraph(bound), word.ensureGraph(bound, 'meta/source-map.json'),
+    word.ensureGraph(bound, 'meta/ir.json')]);
   release.resolve();
   const [failed, metadata, otherRoute, sameRoute] = await results;
   const expectedCode = mode === 'worker' ? 'DOCUMENT_OPERATION_FAILED' : 'DOCUMENT_STORAGE_UNAVAILABLE';
@@ -245,7 +245,7 @@ for (const mode of ['worker', 'publication']) test(`a failed ${mode} sidecar lea
   await registry.verifyBytes(persisted, persisted.word.graphArtifact);
 
   registry.putFile = putFile;
-  const retried = await service.readResource(call('data.json'));
+  const retried = await service.readResource(call('meta/ir.json'));
   assert.ok(retried.lines.length);
   assert.equal(builds, 1, 'the evidence retry uses the already-published graph');
 });

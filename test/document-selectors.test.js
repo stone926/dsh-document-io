@@ -148,6 +148,9 @@ test('worksheet references resolve against the bound revision before any area is
   const column = await h.call('read', { file_path: bound, range: 'B:B', find: { text: 'a1', field: 'formula' } });
   assert.equal(column.isError, false, JSON.stringify(column.error));
   assert.equal(column.value.groups[0].lines[0].cell, 'B1');
+  const named = await h.call('read', { file_path: 'docio://areas.xlsx/versions/1/sheets/Sheet2', range: 'A:A' });
+  assert.equal(named.isError, false, JSON.stringify(named.error));
+  assert.equal(named.value.groups[0].lines[0].text, 'A1=99');
   const conflict = await h.call('read', { file_path: bound, range: 'Sheet2!A1' });
   assert.equal(conflict.isError, true);
   assert.match(conflict.error.message, /different worksheet/u);
@@ -298,7 +301,7 @@ test('multi-slide PPTX, multi-page DOCX, and worksheet areas batch-render with m
           ],
         };
       }
-      if (request.sheet === 'Hidden') {
+      if (request.sheet === 'Hidden' && !request.range) {
         return {
           dpi: request.dpi,
           pageCount: 2,
@@ -350,7 +353,7 @@ test('multi-slide PPTX, multi-page DOCX, and worksheet areas batch-render with m
   const markers = await h.call('read', { file_path: 'memo.docx', pages: '1-', lines: '1' });
   assert.deepEqual(markers.value.groups.map(g => g.lines[0].text), ['[page 1]', '[page 2]', '[page 3]']);
   assert.equal(markers.content[0].text.match(/source-object mapping unknown/giu).length, 1);
-  assert.equal(markers.content[0].text.match(/layout\/meta\.json/gu).length, 1);
+  assert.doesNotMatch(markers.content[0].text, /\.json/u);
   assert.doesNotMatch(markers.content[0].text, /diagnostics?: issues\.txt/u);
   const memoText = await h.call('read', { file_path: 'memo.docx', pages: '3,1', find: { regex: '^Word page' } });
   assert.equal(memoText.isError, false, JSON.stringify(memoText.error));
@@ -387,6 +390,9 @@ test('multi-slide PPTX, multi-page DOCX, and worksheet areas batch-render with m
   const scoped = await h.call('read', { file_path: 'docio://book.xlsx/sheets/1', view: 'image@122', range: 'A:A' });
   assert.equal(scoped.isError, false, JSON.stringify(scoped.error));
   assert.equal(scoped.value.images[0].resourceUri, regions.value.images[1].resourceUri);
+  const named = await h.call('read', { file_path: 'docio://book.xlsx/sheets/Hidden', view: 'image@122', range: 'A:A' });
+  assert.equal(named.isError, false, JSON.stringify(named.error));
+  assert.equal(named.value.images[0].label.sheet, 'Hidden');
 
   const allSheets = await h.call('read_image', { file_path: 'book.xlsx' });
   assert.equal(allSheets.isError, false, JSON.stringify(allSheets.error));
@@ -565,7 +571,7 @@ test('PDF outline and structured leaf searches bind to physical pages and ignore
   const outline = await h.call('read', { file_path, view: 'outline' });
   assert.match(outline.content[0].text, /3: \[page 2\].*讨论/);
   assert.match(outline.content[0].text, /5: \[page 3\].*Conclusion/);
-  const records = await h.call('read', { file_path: root + 'structure.json' });
+  const records = await h.call('read', { file_path: root + 'meta/ir.json' });
   assert.doesNotMatch(records.content[0].text, /no-script|secret-value/);
   assert.match(records.content[0].text, /"destination": 2/);
 });
@@ -670,9 +676,9 @@ test('PDF attachment navigation mounts supported payloads and reads inert XML on
   const file_path = 'packet.pdf', base = 'docio://packet.pdf/versions/1/';
   await writeFile(join(h.directory, file_path), await pdfWithAssets());
   const page = await h.call('read', { file_path, pages: '1' });
-  assert.match(page.content[0].text, /embedded-documents\/index\.txt/);
+  assert.match(page.content[0].text, /embedded\/index\.txt/);
   assert.doesNotMatch(page.content[0].text, /invoice|议程|Document inside/);
-  const index = await h.call('read', { file_path: base + 'embedded-documents/index.txt' });
+  const index = await h.call('read', { file_path: base + 'embedded/index.txt' });
   assert.equal(index.isError, false, JSON.stringify(index.error));
   const listing = index.content[0].text;
   assert.doesNotMatch(listing, /english\.pdf/);
@@ -688,10 +694,10 @@ test('PDF attachment navigation mounts supported payloads and reads inert XML on
     assert.equal(response.isError, false, JSON.stringify(response.error));
     assert.match(response.content[0].text, expected);
   }
-  const records = await h.call('read', { file_path: base + 'embedded-documents/data.json' });
+  const records = await h.call('read', { file_path: base + 'meta/report.json' });
   assert.match(records.content[0].text, /"format": "xml"/);
   assert.match(records.content[0].text, /"sha256": "[a-f0-9]{64}"/);
-  assert.equal((await h.call('read', { file_path: base + 'embedded-documents/99/reading.txt' })).isError, true);
+  assert.equal((await h.call('read', { file_path: base + 'embedded/99/reading.txt' })).isError, true);
 });
 
 test('PDF figure resources preserve source pixel dimensions, content and extraction limits', async t => {
@@ -703,7 +709,7 @@ test('PDF figure resources preserve source pixel dimensions, content and extract
   assert.match(page.content[0].text, /pages\/1\/figures\/index\.txt/);
   const index = await h.call('read', { file_path: figures + 'index.txt' });
   assert.match(index.content[0].text, /31×23 px/);
-  const meta = await h.call('read', { file_path: figures + '1/meta.json' });
+  const meta = await h.call('read', { file_path: base + 'meta/pages/1/figures/1/record.json' });
   assert.match(meta.content[0].text, /"clippedBounds"/);
   const asset = await h.call('read_image', { file_path: figures + '1/image.png' });
   assert.equal(asset.isError, false, JSON.stringify(asset.error));
@@ -720,7 +726,7 @@ test('PDF figure resources preserve source pixel dimensions, content and extract
   const limited = await small.call('read_image', { file_path: figures + '1/image.png' });
   assert.equal(limited.isError, true);
   assert.equal(limited.error.info.code, 'DOCUMENT_TOO_LARGE');
-  const inventory = await small.call('read', { file_path: base + 'embedded-documents/index.txt' });
+  const inventory = await small.call('read', { file_path: base + 'embedded/index.txt' });
   assert.match(inventory.content[0].text, /memo\.docx.*depth limit/);
   assert.doesNotMatch(inventory.content[0].text, /\/embedded\//);
 });

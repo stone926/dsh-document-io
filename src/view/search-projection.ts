@@ -281,7 +281,7 @@ const STANDALONE_INLINE_MARKER = new RegExp(
   'iu',
 );
 
-function stripInlineMarkup(line: string, furniture?: unknown): { text: string; map?: number[]; stripped: boolean } {
+export function stripInlineMarkup(line: string, furniture?: unknown): { text: string; map?: number[]; stripped: boolean } {
   if (!/[<[\\]/u.test(line)) {
     return { text: line, stripped: false };
   }

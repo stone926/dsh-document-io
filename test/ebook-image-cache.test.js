@@ -11,7 +11,7 @@ import { DocumentService } from '../dist/document-service.js';
 import { EBOOK_TEXT_BINDING_VERSION } from '../dist/ebook/ebook-image-cache.js';
 import { DEFAULT_RECOVERY_MODE, RECOVERY_POLICY_VERSION } from '../dist/recovery-policy.js';
 
-const route = 'body/figures/1/image.png';
+const route = 'figures/1/image.png';
 async function png(color = '#123456') { return sharp({ create: { width: 3, height: 2, channels: 3, background: color } }).png().toBuffer(); }
 async function registryFixture(t) {
   const workspace = await mkdtemp(join(tmpdir(), 'ebook-image-cache-')); t.after(() => rm(workspace, { recursive: true, force: true }));
@@ -239,10 +239,10 @@ test('repeated ebook images bundle figure metadata into one evidence store and r
   const root = await service.readResource(args);
   assert.equal(root.facts.visualOnlyObjectCount, 10);
   assert.equal(root.facts.uniqueVisualObjectCount, 2);
-  const meta1 = await service.readResource({ ...args, resourceUri: `${root.root}/body/figures/1/meta.json` });
-  const meta10 = await service.readResource({ ...args, resourceUri: `${root.root}/body/figures/10/meta.json` });
+  const meta1 = await service.readResource({ ...args, resourceUri: `${root.root}/meta/figures/1/record.json` });
+  const meta10 = await service.readResource({ ...args, resourceUri: `${root.root}/meta/figures/10/record.json` });
   assert.equal(JSON.parse(meta1.lines.map(line => line.text).join('\n')).index, 1);
   assert.equal(JSON.parse(meta10.lines.map(line => line.text).join('\n')).index, 10);
-  const exported = await service.exportResource({ ...args, resourceUri: `${root.root}/body/figures/10/meta.json`, exportFormat: 'json' });
+  const exported = await service.exportResource({ ...args, resourceUri: `${root.root}/meta/figures/10/record.json`, exportFormat: 'json' });
   assert.equal(JSON.parse(Buffer.from(exported.mainFiles[0].data).toString('utf8')).index, 10);
 });

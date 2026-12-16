@@ -213,7 +213,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
 
   WORD_BINARY_FALLBACK: reader('document', () =>
     'Original DOC text and selected fields. Superscripts and subscripts may be flattened. Layout and unbound objects unresolved. '
-    + 'See provenance.json'),
+    + 'See index.txt'),
   WORD_ORIGINAL_BINARY_SOURCE: reader('document', () =>
     'Original DOC main story with selected fields and previews. Superscripts and subscripts may be flattened. Revision visibility unverified'),
   WORD_IMAGE_ONLY_TEXT: reader('document', () =>
@@ -305,7 +305,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
   EBOOK_CONTROL_CHARACTERS_REMOVED: reader('located', () =>
     'invisible or direction-changing source controls were removed'),
   EBOOK_NO_READABLE_CONTENT: reader('document', () => 'The selected book content produced no readable text'),
-  EBOOK_IMAGE_UNAVAILABLE: reader('located', () => 'Some embedded images are unavailable; see data.json'),
+  EBOOK_IMAGE_UNAVAILABLE: reader('located', () => 'Some embedded images are unavailable; see issues.txt'),
   EBOOK_MEDIA_STATIC_PLACEHOLDER: reader('located', () => 'Embedded media appear as text placeholders'),
   EBOOK_MULTIPLE_RENDITIONS: reader('document', () =>
     'Only the selected package rendition is included in this reading'),

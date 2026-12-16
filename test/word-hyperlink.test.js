@@ -33,8 +33,8 @@ test('Word link reading preserves source order and excludes cached captions, hid
     + start + code('HYPERLINK "unfinished"') + '</w:p>',
   { rels: [['web', R + 'hyperlink', 'https://relation.test/', true]] });
   const leaf = projectWordResource(graph, 'links.txt', options);
-  assert.deepEqual(leaf.lines, ['[body/links/1/data.json] https://relation.test/',
-    '[body/fields/1/data.json] https://field.test/', '[body/fields/2/data.json] #Intro']);
+  assert.deepEqual(leaf.lines.map(line => line.slice(line.indexOf('] ') + 2)), [
+    'https://relation.test/', 'https://field.test/', '#Intro']);
   assert.ok(leaf.alerts.some(item => item.code === 'WORD_LINK_TARGET_UNRESOLVED'));
   for (const field of objectsOf(graph, 'field')) assert.equal(field.attributes.executed, false);
 });

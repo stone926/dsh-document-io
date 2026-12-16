@@ -5,7 +5,7 @@ import type { TextResource } from '../resource-types.js';
 import { alert } from '../resource-projection-utils.js';
 
 export function pdfStructureRoute(route: string) {
-  return /^(?:bookmarks\.txt|structure\.json|(?:pages\/([1-9]\d*)\/)?(comments|links|forms)\.txt)$/u.exec(route);
+  return /^(?:bookmarks\.txt|(?:pages\/([1-9]\d*)\/)?(comments|links|forms)\.txt)$/u.exec(route);
 }
 
 export function bookmarkLine(bookmark: PdfBookmark) {
@@ -77,7 +77,7 @@ export function structureRoutes(structure: PdfStructure | undefined) {
     const group = scopes.get(page);
     const references: { route: string; label: string; itemCount?: number }[] = [];
     if (attachmentPages.size && (!page || page === 1 || attachmentPages.has(page))) {
-      references.push({ route: 'embedded-documents/index.txt', label: 'PDF attachments', itemCount: structure?.attachments?.length });
+      references.push({ route: 'embedded/index.txt', label: 'PDF attachments', itemCount: structure?.attachments?.length });
     }
     for (const [key, itemCount] of group ?? []) {
       references.push({ route: prefix + key + '.txt', label: labels[key]!, itemCount });

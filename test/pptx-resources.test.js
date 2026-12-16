@@ -140,7 +140,7 @@ test('PPTX cover evidence follows layer order and validated opacity', async t =>
   assert.doesNotMatch(lines, /Covered author text/u);
   assert.match(lines, /Through transparent image/u);
   assert.match(lines, /In front of image/u);
-  const records = await app.readResource({ ...args, resourceUri: read.root + '/slides/1/data.json', limit: 250 });
+  const records = await app.readResource({ ...args, resourceUri: read.root + '/meta/slides/1/ir.json', limit: 250 });
   assert.ok(JSON.parse(records.lines.map(line => line.text).join('\n')).records.some(({ item }) =>
     item.text === 'Covered author text' && item.occluded === true));
 });
@@ -163,7 +163,7 @@ test('PPTX exposes visual layers beside a table and keeps numeric overlay rows a
   const lines = read.lines.map(line => line.text).join('\n');
   assert.match(lines, /positioned drawing overlays; overlaps another table; inspect slides\/1\/image\.png/u);
   assert.match(lines, /r1c1="9\.14" r1c2="9\.15"/u);
-  const data = await app.readResource({ ...args, resourceUri: read.root + '/slides/1/tables/2/data.json', limit: 250 });
+  const data = await app.readResource({ ...args, resourceUri: read.root + '/meta/slides/1/tables/2/record.json', limit: 250 });
   const evidence = JSON.parse(data.lines.map(line => line.text).join('\n'));
   assert.equal(evidence.firstRowStyle, true);
   assert.equal(evidence.projection.sourceHeader, false);
@@ -188,7 +188,7 @@ test('PPTX binds independent equations to literal gaps in a single line and loca
   const lines = read.lines.map(line => line.text).join('\n');
   assert.match(lines, /^For \$x\$ and \$y\$ define\.$/mu);
   assert.match(lines, /^\[positioned equation; verify text association — inspect slides\/1\/image\.png\] \$z\$$/mu);
-  const detail = await app.readResource({ ...args, resourceUri: read.root + '/slides/1/data.json', limit: 250 });
+  const detail = await app.readResource({ ...args, resourceUri: read.root + '/meta/slides/1/ir.json', limit: 250 });
   const records = JSON.parse(detail.lines.map(line => line.text).join('\n')).records.map(({ item }) => item);
   const prose = records.find(item => item.text === 'For    and    define.');
   assert.deepEqual(prose.prov[0].readingPosition.formulas.map(({ sourceObject, start, end }) => [sourceObject, start, end]), [
@@ -228,7 +228,7 @@ test('positioned decoded equation previews remain available as table cell eviden
   assert.ok(grid.references.some(reference => reference.label === 'Saved formula previews by cell'));
   assert.ok(grid.references.some(reference => reference.label === 'Slide text with positioned formulas'));
   const path = 'slides/1/figures/2/image.png';
-  const evidence = await app.readResource({ ...args, resourceUri: reading.root + '/slides/1/tables/1/data.json', limit: 150 });
+  const evidence = await app.readResource({ ...args, resourceUri: reading.root + '/meta/slides/1/tables/1/record.json', limit: 150 });
   const data = JSON.parse(view(evidence));
   assert.deepEqual(data.formulaPreviews, [{ row: 1, column: 0, picture: 'slide:1:pictures:2', resource: path }]);
   assert.equal(data.formulaOverlaySources.length, 1);
@@ -244,9 +244,9 @@ test('positioned decoded equation previews remain available as table cell eviden
   const exported = await app.exportResource({ ...args, pages: '1', exportFormat: 'html' });
   assert.ok(exported.assetRecords.some(entry => entry.sourceRoute === path && entry.status === 'available'));
   assert.ok(!exported.mainFiles[0].data.toString().includes(path));
-  const html = await app.exportResource({ ...args, resourceUri: reading.root + '/slides/1/tables/1/table.html', exportFormat: 'html', includeEvidence: true });
+  const html = await app.exportResource({ ...args, resourceUri: reading.root + '/meta/slides/1/tables/1/table.html', exportFormat: 'html', includeEvidence: true });
   const evidenceFiles = new Map(html.evidenceFiles.map(entry => [entry.name, entry.data]));
-  assert.equal(JSON.parse(evidenceFiles.get('tables/slides/1/tables/1/data.json')).formulaPreviews[0].resource, path);
+  assert.equal(JSON.parse(evidenceFiles.get('tables/slides/1/tables/1/record.json')).formulaPreviews[0].resource, path);
   assert.deepEqual(html.assetFiles[0].data, png);
 
   const narrow = await service(t, Buffer.from(zipSync(parts)), { readMaxLineLength: 18 });
@@ -284,10 +284,10 @@ test('embedded Office routes expose native reading and are bound to the verified
   assert.ok(!reading.includes('[figure slides/1/figures/2/image.png]'), reading);
   assert.ok(reading.includes('[figure slides/1/figures/1/image.png]'), reading);
   assert.ok(parent.references.some(reference => reference.uri === uri && reference.inline));
-  const index = await app.readResource({ ...args, resourceUri: parent.root + '/slides/1/embedded-documents/index.txt' });
+  const index = await app.readResource({ ...args, resourceUri: parent.root + '/slides/1/embedded/index.txt' });
   assert.match(index.lines[0].text, /PPTX.*preview slides\/1\/figures\/2\/image\.png/);
-  const evidence = await app.readResource({ ...args, resourceUri: parent.root + '/slides/1/embedded-documents/data.json', limit: 200 });
-  const [placement, duplicate] = JSON.parse(evidence.lines.map(line => line.text).join('\n'));
+  const evidence = await app.readResource({ ...args, resourceUri: parent.root + '/meta/slides/1/report.json', limit: 200 });
+  const [placement, duplicate] = JSON.parse(evidence.lines.map(line => line.text).join('\n')).embedded;
   assert.equal(placement.relationshipId, 'object');
   assert.equal(placement.relatedPart, 'ppt/embeddings/object.bin');
   assert.equal(placement.uri, uri);
@@ -423,7 +423,7 @@ test('multiple embedded workbooks on one slide group each preview and sheet inve
   const previewImg = await app.renderResource({ ...args, resourceUri: `${parent.root}/slides/1/figures/2/image.png` });
   assert.equal(previewImg.width, 1);
 
-  const index = await app.readResource({ ...args, resourceUri: `${parent.root}/slides/1/embedded-documents/index.txt` });
+  const index = await app.readResource({ ...args, resourceUri: `${parent.root}/slides/1/embedded/index.txt` });
   const indexText = index.lines.map(line => line.text).join('\n');
   assert.match(indexText, /sheets: "Revenue", "Costs"; preview slides\/1\/figures\/2\/image\.png/u);
   assert.match(indexText, /sheets: "Headcount"; preview slides\/1\/figures\/3\/image\.png/u);
@@ -441,9 +441,9 @@ test('public PPTX single-slide reads skip corrupt unselected slides and publish 
   const { resources, journal, failures } = await app.resources.registry.load(selected.source.mount);
   assert.equal(journal.sealed, false);
   assert.deepEqual(failures, {});
-  assert.ok(Object.keys(resources).every(route => route.startsWith('slides/2/')));
-  assert.ok(resources['slides/2/diagnostics.json'].raw.compatibilityAudit.unmapped.every(source => source.slide === 2));
-  const tableSource = resources['slides/2/tables/1/data.json'].raw;
+  assert.ok(Object.keys(resources).every(route => /^(meta\/)?slides\/2\//.test(route)));
+  assert.ok(resources['meta/slides/2/report.json'].raw.compatibility.unmapped.every(source => source.slide === 2));
+  const tableSource = resources['meta/slides/2/tables/1/record.json'].raw;
   assert.match(tableSource.data.table_cells.find(cell => cell.formulaSource).formulaSource, /^slide:2:texts:/);
   const image = await app.renderResource({ ...args, resourceUri: selected.root + '/slides/2/figures/1/image.png' });
   assert.equal(image.width, 1);
@@ -471,8 +471,8 @@ test('selected and full PPTX publication agree on slide-local routes, evidence a
   const earlyState = await early.app.resources.registry.load(first.source.mount), lateState = await late.app.resources.registry.load(last.source.mount);
   const scoped = state => Object.fromEntries(Object.entries(state.resources).filter(([route]) => route.startsWith('slides/2/')));
   assert.deepEqual(scoped(earlyState), scoped(lateState));
-  assert.equal(earlyState.resources['slides/2/reading.txt'].sourceAccounting.issuesUri, `docio://${first.source.mount}/slides/2/diagnostics.json`);
-  assert.equal(earlyState.resources['slides/2/reading.txt'].sourceAccounting.coverageUri, `docio://${first.source.mount}/slides/2/source-map.json`);
+  assert.equal(earlyState.resources['slides/2/reading.txt'].sourceAccounting.issuesUri, `docio://${first.source.mount}/issues.txt`);
+  assert.equal(earlyState.resources['slides/2/reading.txt'].sourceAccounting.coverageUri, `docio://${first.source.mount}/meta/slides/2/source-map.json`);
   const concurrent = await service(t, bytes);
   const [wholeParallel, selectedParallel] = await Promise.all([
     concurrent.app.readResource({ ...concurrent.args, limit: 200 }),
@@ -627,16 +627,16 @@ for (const readMaxLineLength of [18, 26]) test(`narrow PPTX readings keep tables
   assert.ok(exported.assetRecords.some(record => record.sourceRoute === figure && record.status === 'available'));
   const evidenceMap = new Map(exported.evidenceFiles.map(file => [file.name, file.data]));
   assert.ok(evidenceMap.has(`tables/${table}`));
-  assert.match(evidenceMap.get(`tables/${table.replace('grid.txt', 'data.json')}`).toString(), /Merged heading/);
+  assert.match(evidenceMap.get(`tables/${table.replace('grid.txt', 'record.json')}`).toString(), /Merged heading/);
 });
 
 test('whole-deck table formula pointers resolve against published structure and map IDs', async t => {
   const { app, args } = await service(t, file());
   const read = await app.readResource(args);
   const json = async route => JSON.parse((await app.exportResource({ ...args, exportFormat: 'json', resourceUri: `${read.root}/${route}` })).mainFiles[0].data);
-  const whole = await json('data.json');
-  const map = await json('source-map.json');
-  const table = await json('slides/2/tables/1/data.json');
+  const whole = await json('meta/ir.json');
+  const map = await json('meta/source-map.json');
+  const table = await json('meta/slides/2/tables/1/record.json');
   const rawTable = whole.tables.find(item => item.self_ref === table.self_ref);
   const formula = table.data.table_cells.find(cell => cell.formulaSource);
   assert.equal(rawTable.data.table_cells.find(cell => cell.formulaSource).formulaSource, formula.formulaSource);
@@ -654,11 +654,11 @@ test('published presentation evidence keeps formatting and cursors across a rest
   const registry = app.resources.registry;
   const state = await registry.load(root.source.mount);
   const directory = await registry.directory(state.mount);
-  const inlineEvidence = ['slides/2/figures/1/meta.json', 'slides/2/tables/1/data.json', 'slides/2/diagnostics.json'];
-  const routes = ['data.json', 'source-map.json', 'slides/2/data.json', 'slides/2/source-map.json', ...inlineEvidence];
+  const inlineEvidence = ['meta/slides/2/figures/1/record.json', 'meta/slides/2/tables/1/record.json', 'meta/slides/2/report.json'];
+  const routes = ['meta/ir.json', 'meta/source-map.json', 'meta/slides/2/ir.json', 'meta/slides/2/source-map.json', ...inlineEvidence];
   const windows = await Promise.all(routes.map(route => app.readResource({ ...args, resourceUri: `${root.root}/${route}`, limit: 5 })));
   for (const base of ['', 'slides/2/']) {
-    const data = state.resources[base + 'data.json'];
+    const data = state.resources['meta/' + base + 'ir.json'];
     const reading = state.resources[base + 'reading.txt'];
     assert.deepEqual(data.lines, []);
     assert.equal(reading.raw, undefined);
@@ -687,7 +687,7 @@ test('published presentation evidence keeps formatting and cursors across a rest
     assert.equal(next.totalLines, lines.length);
     assert.deepEqual([...first.lines, ...next.lines].map(line => line.text), lines.slice(0, 10));
   }
-  const capped = await restarted.resources.materializeEbookText(state, state.resources['data.json'], false,
+  const capped = await restarted.resources.materializeEbookText(state, state.resources['meta/ir.json'], false,
     { offset: 2, limit: 20, maxBytes: 1 });
   assert.deepEqual(capped.lines, [windows[0].lines[1].text]);
   assert.deepEqual(capped.lineWindow, { start: 2, total: windows[0].totalLines });
@@ -695,9 +695,9 @@ test('published presentation evidence keeps formatting and cursors across a rest
   const formats = ['text', 'markdown', 'html'];
   const outputs = [];
   for (const exportFormat of formats) outputs.push((await restarted.exportResource({ ...body, exportFormat })).mainFiles[0].data);
-  const dataPath = join(directory, state.resources['data.json'].presentationEvidence.artifact);
+  const dataPath = join(directory, state.resources['meta/ir.json'].presentationEvidence.artifact);
   await writeFile(dataPath, '{}');
-  const data = { ...args, resourceUri: root.root + '/data.json' };
+  const data = { ...args, resourceUri: root.root + '/meta/ir.json' };
   await assert.rejects(restarted.readResource(data), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
   await assert.rejects(restarted.exportResource({ ...data, exportFormat: 'json' }), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
   await assert.rejects(restarted.exportResource({ ...body, exportFormat: 'json' }), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
@@ -717,9 +717,9 @@ test('oversized presentation evidence uses bounded payload files and keeps its c
     await publishPresentationEvidence(registry, current, view, 'test', undefined);
     return current;
   });
-  assert.match(published.resources['data.json'].presentationEvidence.artifact, /\.payload$/u);
+  assert.match(published.resources['meta/ir.json'].presentationEvidence.artifact, /\.payload$/u);
   const json = JSON.stringify(raw, null, 2).split('\n');
-  const selected = { ...args, resourceUri: registry.uri(published.mount, 'data.json') };
+  const selected = { ...args, resourceUri: registry.uri(published.mount, 'meta/ir.json') };
   const offset = json.length - 3;
   const read = await app.readResource({ ...selected, offset, limit: 4 });
   assert.equal(read.totalLines, json.length);
@@ -750,7 +750,7 @@ test('packed presentation evidence remains readable after restarting with a smal
     return current;
   });
   const directory = await registry.directory(state.mount);
-  const evidenceRoutes = ['data.json', 'source-map.json', 'slides/1/data.json', 'slides/1/source-map.json'];
+  const evidenceRoutes = ['meta/ir.json', 'meta/source-map.json', 'meta/slides/1/ir.json', 'meta/slides/1/source-map.json'];
   for (const route of evidenceRoutes) {
     const chunks = published.resources[route].presentationEvidence.chunks;
     assert.ok(chunks.length > 2);
@@ -770,11 +770,11 @@ test('packed presentation evidence remains readable after restarting with a smal
   for (const route of evidenceRoutes) {
     await assert.rejects(restarted.exportResource({ ...selected(route), exportFormat: 'json' }), { code: 'DOCUMENT_TOO_LARGE' });
   }
-  const chunk = published.resources['data.json'].presentationEvidence.chunks[1];
+  const chunk = published.resources['meta/ir.json'].presentationEvidence.chunks[1];
   const path = join(directory, chunk.file), bytes = await readFile(path);
   bytes[chunk.offset] ^= 1;
   await writeFile(path, bytes);
-  await assert.rejects(restarted.readResource(selected('data.json')), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
+  await assert.rejects(restarted.readResource(selected('meta/ir.json')), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
 });
 
 test('unavailable figure references retain their own reasons and lines on each slide', async t => {
@@ -820,9 +820,9 @@ for (const tablePreview of [false, true]) test(`whole-presentation ${tablePrevie
   assert.ok(!group.assetRecords.some(record => record.sourceRoute === 'slides/2/figures/1/image.png' && record.status === 'available'));
   if (tablePreview) {
     const evidence = new Map(group.evidenceFiles.map(file => [file.name, file.data]));
-    const preview = JSON.parse(evidence.get('tables/slides/2/tables/1/data.json')).formulaPreviews[0];
-    assert.equal(preview.resource, 'slides/2/figures/1/meta.json');
-    assert.equal(JSON.parse(evidence.get(`tables/${preview.resource}`)).limitation, 'embedded-image-total-byte-budget');
+    const preview = JSON.parse(evidence.get('tables/slides/2/tables/1/record.json')).formulaPreviews[0];
+    assert.equal(preview.resource, 'meta/slides/2/figures/1/record.json');
+    assert.equal(JSON.parse(evidence.get(`tables/${preview.resource.slice('meta/'.length)}`)).limitation, 'embedded-image-total-byte-budget');
   }
   const selectedExport = await first.app.exportResource({ ...first.args, exportFormat: 'text', pages: '2', include_assets: true });
   assert.deepEqual(selectedExport.assetFiles[0]?.data, jpeg[1]);
@@ -836,10 +836,10 @@ for (const tablePreview of [false, true]) test(`whole-presentation ${tablePrevie
   assert.deepEqual(early, page);
   const state = await first.app.resources.registry.load(page.source.mount);
   const base = 'slides/2/figures/1';
-  assert.equal(state.resources[`${base}/meta.json`].raw.evidence, 'embedded-asset');
+  assert.equal(state.resources[`meta/${base}/record.json`].raw.evidence, 'embedded-asset');
   if (tablePreview) {
     const table = await first.app.exportResource({ ...first.args, exportFormat: 'json', include_assets: true,
-      resourceUri: `${page.root}/slides/2/tables/1/data.json` });
+      resourceUri: `${page.root}/meta/slides/2/tables/1/record.json` });
     const preview = JSON.parse(table.mainFiles[0].data).formulaPreviews[0];
     assert.equal(preview.resource, `${base}/image.png`);
     assert.deepEqual(table.assetFiles[0]?.data, jpeg[1]);

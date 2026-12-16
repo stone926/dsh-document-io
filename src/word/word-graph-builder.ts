@@ -334,8 +334,15 @@ export class WordGraphBuilder {
     const path = nodePath(element);
     const sourceId = `src-${hash('sha256', `${this.idPrefix}${path.join('/')}\u0000${kind}${identity ? `\u0000${identity}` : ''}`, 'hex').slice(0, 24)}`;
     if (this.byId.has(sourceId)) wordFailures.corrupt('Word walker duplicated a source occurrence.');
-    const count = (story.counters.get(kind) ?? 0) + 1;
-    story.counters.set(kind, count);
+    // Pictures, saved previews and renderable drawings share one public figure sequence per story.
+    const key = kind === 'picture' ? 'figure' : kind;
+    const count = (story.counters.get(key) ?? 0) + 1;
+    story.counters.set(key, count);
+    if (kind === 'drawing' || kind === 'object') {
+      const index = (story.counters.get('figure') ?? 0) + 1;
+      story.counters.set('figure', index);
+      attributes.figureIndex = index;
+    }
     let route = `${story.value.route}/${PLURALS[kind] ?? `${kind}s`}/${count}`;
     if (kind === 'cell' && parent) {
       const tableId = attributes.tableId as string, cell = (this.cellCounts.get(tableId) ?? 0) + 1;

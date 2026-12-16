@@ -1,3 +1,5 @@
+import { stripInlineMarkup } from './search-projection.js';
+import { isWord } from '../document-formats.js';
 import type { ReadingLine } from '../read-window-types.js';
 import { SCAN_CHUNK_LINES, type FrozenReading } from '../reading-navigation.js';
 import { quote } from '../presentation/escape.js';
@@ -7,14 +9,25 @@ const HEADING_NOTATION = /^#{1,6}[ \t]+/u;
 const UNIT_MARKER = /^\[(?:page|slide|section|sheet)(?=\s|\]|:)/iu;
 const ENTRY_CHARACTERS = 160;
 
-export function unitTitle(lines: readonly string[], start: number, end: number, heading: (line: number) => boolean = () => false) {
+export function unitTitle(lines: readonly string[], start: number, end: number, heading?: (line: number) => boolean) {
   let first = { text: '', line: 0 };
+  let fragment = first;
   for (let n = start; n <= Math.min(lines.length, end); n++) {
-    const text = lines[n - 1]!.replace(HEADING_NOTATION, '').trim();
-    if (!text || UNIT_MARKER.test(text) || /^\[(?:figure|image|table|notes|embedded|graphics|no native text)\b/iu.test(text)) continue;
-    if (heading(n)) return { text, line: n };
-    if (!first.line) first = { text, line: n };
+    const raw = lines[n - 1]!.replace(HEADING_NOTATION, '').trim();
+    if (!raw || UNIT_MARKER.test(raw) || /^\[.*\b(?:pages|slides)\/\d+\/image\.png.*\]$/u.test(raw)
+      || /^\[(?:figure|image|table|notes|embedded|graphics|visual-only page|no native text|masked graphics|\d+ (?:large )?(?:graphic|image)s?)\b/iu.test(raw)) continue;
+    const titled = heading?.(n);
+    if (first.line && !titled) continue;
+    const text = stripInlineMarkup(raw).text.trim();
+    if (!text) continue;
+    if (titled) return { text, line: n };
+    // Some diagrams place each letter or a single axis label on a separate line.
+    if (!fragment.line) fragment = { text, line: n };
+    if (!/[\p{L}\p{N}].*[\p{L}\p{N}]/u.test(text)) continue;
+    first = { text, line: n };
+    if (!heading) break;
   }
+  if (!first.line) return fragment;
   return first;
 }
 
@@ -31,6 +44,18 @@ export function createOutline(frozen: FrozenReading) {
 
   let scanned = 0;
   return function* scan(offset: number, last = frozen.totalLines, allowedStart = 1): Generator<ReadingLine | undefined> {
+    if (!unitStarts.size && !landmarks.size && !frozen.headingStarts.size && isWord(frozen.source.format)
+      && /^(?:(?:binary|review)\/)?reading\.txt$/u.test(frozen.route)) {
+      for (let start = 1; start <= last; start += SCAN_CHUNK_LINES) {
+        const end = Math.min(last, start + SCAN_CHUNK_LINES - 1);
+        const first = unitTitle(frozen.lines, start, end);
+        if (end < last) yield undefined;
+        if (!first.line) continue;
+        if (first.line >= offset) yield { number: first.line, text: '[Body] ' + leadingExcerpt(first.text, ENTRY_CHARACTERS) };
+        break;
+      }
+      return;
+    }
     let titleLine = 0;
     for (let number = offset; number <= last; number += 1) {
       if (++scanned % SCAN_CHUNK_LINES === 0) yield undefined;
@@ -48,7 +73,8 @@ export function createOutline(frozen: FrozenReading) {
         const marker = UNIT_MARKER.test(text) ? text : '[' + frozen.units!.kind + ' ' + span.unit + ']';
         const title = unitTitle(frozen.lines, number, Math.min(last, span.endLine), heading);
         titleLine = title.line;
-        yield { number, text: marker + (title.text ? ' ' + leadingExcerpt(title.text, ENTRY_CHARACTERS) : '') + description };
+        const label = title.text ? leadingExcerpt(title.text, ENTRY_CHARACTERS) : `view="image" pages="${span.unit}"`;
+        yield { number, text: marker + ' ' + label + description };
         continue;
       }
       if (span && UNIT_MARKER.test(text)) {

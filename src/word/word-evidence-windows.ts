@@ -20,7 +20,7 @@ interface PublishedEvidence {
 interface OpenEvidence extends PublishedEvidence { index: WordEvidenceIndex }
 
 export function isWordEvidenceRoute(route: string): route is WordEvidenceRoute {
-  return route === 'data.json' || route === 'source-map.json';
+  return route === 'meta/ir.json' || route === 'meta/source-map.json';
 }
 
 export class WordEvidenceWindows {

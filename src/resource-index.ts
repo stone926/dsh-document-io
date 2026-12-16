@@ -4,13 +4,10 @@ import { sheetReference } from './view/worksheet-reference.js';
 import type { PdfStructure } from './pdf/pdf-structure.js';
 import { bookmarkLine, structureRoutes } from './pdf/pdf-structure-reading.js';
 
-import { diagnosticWriter } from './diagnostic-text.js';
 import type { LineBlock, WorkbookIR, WorksheetReading } from './grid-types.js';
 import type {
-  AlertImpact,
   ExtractedStructure,
   PdfPageIndexEntry,
-  ResourceAlert,
   ResourceReference,
   ResourceState,
   TextResource,
@@ -124,56 +121,6 @@ export function buildCompactSourceMap(
   return { raw, lines };
 }
 
-export function impactBucket(alert: ResourceAlert): AlertImpact {
-  if (alert.impact) return alert.impact;
-  if (alert.severity === 'error') return 'blocking';
-  if (alert.severity === 'warning') return 'degraded';
-  return 'none';
-}
-
-export function issueCounts(alerts: readonly ResourceAlert[]) {
-  const counts: Record<AlertImpact, number> = { blocking: 0, degraded: 0, 'deferred-visual': 0, none: 0 };
-  for (const item of alerts) counts[impactBucket(item)] += item.count ?? 1;
-  return counts;
-}
-
-export function actionableLabel(counts: ReturnType<typeof issueCounts>) {
-  const n = counts.blocking + counts.degraded;
-  return n ? `${n} actionable issue${n === 1 ? '' : 's'}${counts.none ? ', ' + counts.none + ' info' : ''}` : '';
-}
-
-export function buildIssuesLedger(alerts: readonly ResourceAlert[], prefix = '') {
-  const counts = issueCounts(alerts);
-  const lines = ['[Actionable Gaps]'];
-  const add = diagnosticWriter(lines);
-  const groups = new Map<string, ResourceAlert[]>();
-  for (const alert of alerts) {
-    const impact = impactBucket(alert);
-    if (impact === 'none') continue;
-    const key = JSON.stringify([impact, alert.code, alert.message.replace(/^Physical page \d+: /u, '')]);
-    const list = groups.get(key) ?? [];
-    list.push(alert);
-    groups.set(key, list);
-  }
-  for (const group of groups.values()) {
-    const first = group[0]!;
-    const pages = [...new Set(group.flatMap(a => a.unit && ['page', 'slide'].includes(a.unit.kind) ? [a.unit.index] : []))];
-    const line = first.lines?.[0];
-    const where = pages.length ? 'pages="' + pages.join(',') + '" view="image"'
-      : first.unit?.kind === 'sheet' ? prefix + 'sheets/' + first.unit.index + '/reading.txt'
-      : line ? 'lines="' + line.start + '-' + line.end + '"'
-      : prefix + 'index.txt';
-    const count = group.reduce((sum, a) => sum + (a.count ?? 1), 0);
-    add('- ' + impactBucket(first) + ' ' + first.code + (count > 1 ? ' ×' + count : '') + ' (' + where + ')', first.code, first.message.replace(/^Physical page \d+: /u, ''));
-  }
-  if (!groups.size) lines.push('No actionable gaps recorded');
-  lines.push(
-    '[Summary] ' + (actionableLabel(counts) || '0 actionable issues, ' + counts.none + ' info') + ', ' + counts['deferred-visual'] + ' deferred visual',
-    '[Machine Evidence] ' + prefix + 'meta/report.json, ' + prefix + 'meta/source-map.json',
-  );
-  return { lines, counts };
-}
-
 export function buildProvenancePayload(
   state: ResourceState,
   metadata?: ParseMetadata,
@@ -221,7 +168,7 @@ export function buildWorkbookIndex(
   const hiddenCount = sheets.length - visibleCount;
   const byIndex = new Map((rootSheets ?? []).map(sheet => [sheet.index, sheet]));
   const coveredCount = byIndex.size;
-  const deferredCount = Math.max(0, sheets.length - coveredCount);
+  const deferredCount = sheets.filter((sheet, i) => !byIndex.has(i + 1) || sheet.state && sheet.state !== 'visible').length;
   const hasFormulas = sheets.some(s => s.cells?.some(c => c.kind === 'formula'));
   const lines: string[] = [];
   const references: ResourceReference[] = [];
@@ -239,7 +186,7 @@ export function buildWorkbookIndex(
   lines.push(
     `[Summary] ${format.toUpperCase()} workbook | ${sheets.length} sheet${sheets.length === 1 ? '' : 's'} (${visibleCount} visible, ${hiddenCount} hidden) | ${prefix ? 'recalculated' : 'root'} reading: lines 1-${rootLines} (covers ${coveredCount}; ${deferredCount} unread/hidden)`,
   );
-  if (hasProvenance) lines[0] += ' | converted or embedded';
+  if (hasProvenance) lines[0] += ['xls', 'ppt'].includes(format) ? ' | converted' : ' | embedded';
   lines.push('[Units]');
   for (let i = 0; i < sheets.length; i++) {
     const sheet = sheets[i]!;
@@ -328,7 +275,7 @@ export function buildPresentationIndex(
   lines.push(
     `[Summary] ${format.toUpperCase()} presentation | ${totalSlides} slide${totalSlides === 1 ? '' : 's'}${hiddenSlides.length ? ` (${hiddenSlides.length} hidden)` : ''} | ${view.lines.length} reading lines${embedded.length ? ` | ${embedded.length} embedded document${embedded.length === 1 ? '' : 's'}` : ''}`,
   );
-  if (hasProvenance) lines[0] += ' | converted or embedded';
+  if (hasProvenance) lines[0] += ['xls', 'ppt'].includes(format) ? ' | converted' : ' | embedded';
   lines.push('[Units]');
   const blocksBySlide = new Map<number, LineBlock[]>();
   for (const block of view.blocks ?? []) {
@@ -344,6 +291,12 @@ export function buildPresentationIndex(
     list.push(item);
     embeddedBySlide.set(item.page, list);
   }
+  const figureCounts = new Map<number, number>();
+  for (const picture of raw.pictures ?? []) {
+    for (const page of new Set(picture.prov?.map(p => p.page_no))) {
+      if (page) figureCounts.set(page, (figureCounts.get(page) ?? 0) + 1);
+    }
+  }
   const headings = headingStarts(view);
   const emitSlideEntry = (slide: number) => {
     const span = spansBySlide.get(slide);
@@ -354,9 +307,9 @@ export function buildPresentationIndex(
     const hidden = pageRecord?.hidden ? ' [HIDDEN]' : '';
     const lineSpan = span ? `lines ${span.startLine}-${span.endLine}` : 'unread';
     const extras: string[] = [];
-    const tableBlocks = blocks.filter(b => b.mapping?.startsWith('source-table-'));
+    const tableBlocks = [...new Set(blocks.filter(b => b.mapping?.startsWith('source-table-')).map(b => b.blockId ?? b.startLine))];
     if (tableBlocks.length) extras.push(`${tableBlocks.length} table${tableBlocks.length === 1 ? '' : 's'} (slides/${slide}/tables/1/grid.txt)`);
-    const figCount = (raw.pictures ?? []).filter(p => p.prov?.some(pr => pr.page_no === slide)).length;
+    const figCount = figureCounts.get(slide) ?? 0;
     if (figCount) extras.push(`${figCount} figure${figCount === 1 ? '' : 's'}`);
     const hasNotes = blocks.some(b => b.contentLayer === 'notes');
     if (hasNotes) extras.push(`notes -> slides/${slide}/notes.txt`);
@@ -396,8 +349,8 @@ export function buildPresentationIndex(
   lines.push('[Sub-resources]', '- Issues: issues.txt');
   addRef('issues.txt', 'Presentation issues', 'text', lines.length);
   if (embedded.length) {
-    lines.push('- Embedded documents (' + embedded.length + '): embedded-documents/index.txt');
-    addRef('embedded-documents/index.txt', 'Embedded Office documents', 'text', lines.length);
+    lines.push('- Embedded documents (' + embedded.length + '): embedded/index.txt');
+    addRef('embedded/index.txt', 'Embedded Office documents', 'text', lines.length);
   }
   return {
     type: 'text',
@@ -481,4 +434,17 @@ export function buildPdfIndex(
     processedUnits: pageIndex.pageCount,
     totalUnits: pageIndex.pageCount,
   };
+}
+
+export function withBusinessResources(index: TextResource, resources: readonly [string, import('./resource-types.js').PublishedResource][],
+  uri: (route: string) => string) {
+  for (const [route, resource] of resources) {
+    if (resource.type !== 'text' || !resource.itemCount ||
+      !['comments.txt', 'links.txt', 'media/index.txt', 'embedded/index.txt'].includes(route)) continue;
+    if (index.references.some(item => item.uri === uri(route))) continue;
+    const line = index.lines.push(`- ${resource.selection} (${resource.itemCount}): ${route}`);
+    index.references.push({ uri: uri(route), label: resource.selection ?? route, status: 'available', kind: 'text',
+      inline: true, lines: [lineRange(line)], reason: null });
+  }
+  return index;
 }

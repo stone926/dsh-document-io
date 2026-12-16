@@ -1,7 +1,10 @@
+import { reviewObject } from './word-projection-core.js';
+import { wordSourceOwner, wordEvidencePath, wordObjectPath, wordStoryPath } from '../word/word-routes.js';
 import { wordMediaResource } from '../office/office-media-resources.js';
 import { chartGrid } from '../office/office-chart-grid.js';
 import { documentField } from '../document-fields.js';
-import { commentHeader, wordFields } from '../office/office-field-readings.js';
+import { commentHeader, wordBookmarks, wordFields } from '../office/office-field-readings.js';
+import { issueLedgerFooter } from '../resource-issues.js';
 import { diagnosticText, diagnosticWriter } from '../diagnostic-text.js';
 import { escapeHtml } from '../resource-projection-utils.js';
 import { DocumentError } from '../errors.js';
@@ -15,9 +18,10 @@ import { emptyReadingImpact } from '../reading-semantics.js';
 import { lineRange, mergeRanges } from '../reading-facts.js';
 import { IMAGE_RESOURCE_LEAF } from '../resource-uri.js';
 import type { AlertImpact, AlertParams, LineRange, PublishedResource, ResourceAlert, ResourceReference, TextResource } from '../resource-types.js';
-import { wordObjectImageRoute } from './word-image-routes.js';
+import { singleWordPayload } from './word-payload.js';
+import { wordObjectForKey, wordObjectImageRoute } from './word-image-routes.js';
 import { hasSourceXml } from './word-source-xml.js';
-import type { WordEvidenceRoute, WordGraph, WordIssue, WordMetadataHead, WordObject, WordRepresentation, WordProjectionOptions, WordProjection, WordSourceMap, WordSourceSpan, WordPortableProjection } from './word-types.js';
+import type { WordEvidenceRoute, WordGraph, WordIssue, WordMetadataHead, WordObject, WordProjectionOptions, WordProjection, WordSourceMap, WordSourceSpan, WordPortableProjection } from './word-types.js';
 import {
   alert, buildContext, content, conversionReasons, DEFAULT_MAX_BYTES, escapeWordText, excluded, fail,
   fieldContainsSource, isAdmittedWordRepresentation, isFormulaIssue, newFlow, nontext, paragraphSemantics, previewAsset,
@@ -123,7 +127,7 @@ function referenceRanges(ctx: Context, spans: WordSourceSpan[]) {
   }
   const references = new Map<string, Set<string>>();
   for (const [uri, route] of ctx.refRoutes) {
-    const base = route.slice(0, route.lastIndexOf('/')), owner = ctx.routes.get(base), story = stories.get(base);
+    const base = wordSourceOwner(route), owner = ctx.routes.get(base), story = stories.get(base);
     const owners = ctx.markerOwners.get(uri) ?? (owner ? [owner.sourceId] : story ? anchors.get(story.id) ?? story.rootIds : []);
     for (const id of owners) {
       const values = references.get(id);
@@ -239,10 +243,10 @@ function* escapedJsonLines(raw: unknown, recordArrays = false): Generator<string
 }
 
 export function projectWordEvidence(graph: WordGraph, route: WordEvidenceRoute, options: WordProjectionOptions) {
-  const ctx = buildContext(graph, route === 'source-map.json'
+  const ctx = buildContext(graph, route === 'meta/source-map.json'
     ? { ...options, maxLines: Number.MAX_SAFE_INTEGER, maxOutputBytes: Number.MAX_SAFE_INTEGER } : options);
   const flow = newFlow(true);
-  const raw = route === 'data.json' ? graph : sourceMapValue('body/reading.txt',
+  const raw = route === 'meta/ir.json' ? graph : sourceMapValue('reading.txt',
     new JsonArray(sourceMapSpans(ctx, flow), true), new JsonArray(sourceMapSources(graph), true), new JsonArray(flow.generated, true));
   return { value: raw, summary: () => textResource([], ctx) };
 }
@@ -322,7 +326,7 @@ function textReadingBoundary(ctx: Context) {
     const outside = new Set([...ids].filter(id => !bodyIds.has(id)));
     for (const id of outside) externalIds.add(id);
     return {
-      id: story.id, kind: story.kind, route: `${story.route}/reading.txt`,
+      id: story.id, kind: story.kind, route: `${wordStoryPath(story.route)}reading.txt`,
       admittedReadingCharacterCount: characters(ids), outsideBodyReadingCharacterCount: characters(outside),
       includedInBody: outside.size === 0,
       outsideBodyResponsibilityCount: [...outside].filter(id => {
@@ -392,23 +396,23 @@ function readingImpact(object: WordObject, ctx: Context): 'blocking' | 'degraded
 function recoveryRoutes(object: WordObject, ctx: Context) {
   const routes: { route: string; kind: string; containsPayload: 'verified' | 'unverified'; mapping: string }[] = [];
   const rep = reading(object, ctx), instruction = object.attributes.instruction;
-  if (rep && content(rep)?.trim()) routes.push({ route: `${object.route}/${rep.kind === 'latex' || typeof rep.latex === 'string' ? 'latex.txt' : 'reading.txt'}`, kind: 'representation', containsPayload: 'verified', mapping: 'source-object' });
-  if (object.kind === 'paragraph' && paragraphSemantics(object).numbering?.status === 'unresolved') routes.push({ route: `${object.route}/data.json`, kind: 'numbering-context', containsPayload: 'verified', mapping: 'source-object' });
-  if (typeof instruction === 'string' && instruction.trim()) routes.push({ route: `${object.route}/data.json`, kind: 'field-instruction', containsPayload: 'verified', mapping: 'source-object' });
+  if (rep && content(rep)?.trim()) routes.push({ route: /\/equations\/\d+$/u.test(object.route) ? wordObjectPath(object.route) + '/latex.txt' : wordEvidencePath(object.route), kind: 'representation', containsPayload: 'verified', mapping: 'source-object' });
+  if (object.kind === 'paragraph' && paragraphSemantics(object).numbering?.status === 'unresolved') routes.push({ route: wordEvidencePath(object.route), kind: 'numbering-context', containsPayload: 'verified', mapping: 'source-object' });
+  if (typeof instruction === 'string' && instruction.trim()) routes.push({ route: wordEvidencePath(object.route), kind: 'field-instruction', containsPayload: 'verified', mapping: 'source-object' });
   if (Array.isArray(object.attributes.embeddedSources) && object.attributes.embeddedSources.length) {
     const available = object.attributes.embeddedSources.some(item => record(item) && (item.encoding === 'base64' && typeof item.data === 'string' && item.data.length > 0
       || item.encoding === 'package-part' && typeof item.part === 'string'));
-    routes.push({ route: `${object.route}/data.json`, kind: 'embedded-source', containsPayload: available ? 'verified' : 'unverified', mapping: 'source-object' });
+    routes.push({ route: wordEvidencePath(object.route), kind: 'embedded-source', containsPayload: available ? 'verified' : 'unverified', mapping: 'source-object' });
   }
   const preview = previewAsset(object, ctx);
   if (preview?.type === 'image') {
     const originalField = preview.wordPreview?.field !== undefined;
-    routes.push({ route: wordObjectImageRoute(object.route), kind: 'saved-preview',
+    routes.push({ route: wordObjectImageRoute(object), kind: 'saved-preview',
       containsPayload: originalField ? 'verified' : 'unverified', mapping: originalField ? 'original-doc-field' : 'saved-source-preview' });
   } else if (object.kind === 'drawing' && Boolean(object.attributes.drawingLocator) && hasSourceXml(object)
     && (object.attributes.drawingKind === 'chart' || object.attributes.drawingKind === 'diagram'
       || (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED'))) {
-    routes.push({ route: wordObjectImageRoute(object.route), kind: 'isolated-drawing-render',
+    routes.push({ route: wordObjectImageRoute(object), kind: 'isolated-drawing-render',
       containsPayload: 'verified', mapping: 'source-object' });
   }
   routes.push({ route: 'layout/index.txt', kind: 'document-layout', containsPayload: 'unverified', mapping: 'unknown' });
@@ -420,11 +424,12 @@ function dataFor(object: WordObject, ctx: Context) {
     renderWordTableFlow(projectWordTable(object, ctx, new Set()), ctx, newFlow());
   }
   return {
+    ...(singleWordPayload(object.attributes.embeddedSources) && { payload: { route: wordEvidencePath(object.route, 'payload.bin'), format: 'original' } }),
     schemaVersion: 'word-object-v1', object, representations: reps(object, ctx), issues: ctx.graph.issues.filter(issue => (issue.sourceId ?? issue.ownerId) === object.sourceId || object.issueIds.includes(issue.id)),
     ...(object.kind === 'table' ? { table: wordTableEvidence(object, ctx) } : {}),
     readingImpact: readingImpact(object, ctx), ...(visualOnly(object, ctx) ? { textReadingBoundary: { kind: 'visual-only', visualPixelsIncluded: false, savedPreviewAvailable: !!previewAsset(object, ctx), contentSemantics: 'not-inferred' } } : {}), recovery: recoveryRoutes(object, ctx),
     children: object.childIds.map(id => ({ sourceId: id, route: ctx.objects.get(id)!.route })),
-    sourceEvidence: !hasSourceXml(object) ? { state: 'unavailable' } : { state: 'ready', kind: object.attributes.sourceXmlKind, completeness: object.attributes.sourceXmlCompleteness ?? 'full-subtree', byteIdenticalToSource: false, route: `${object.route}/source.xml` },
+    sourceEvidence: !hasSourceXml(object) ? { state: 'unavailable' } : { state: 'ready', kind: object.attributes.sourceXmlKind, completeness: object.attributes.sourceXmlCompleteness ?? 'full-subtree', byteIdenticalToSource: false, route: wordEvidencePath(object.route, 'source.xml') },
   };
 }
 
@@ -437,17 +442,17 @@ function recovery(object: WordObject, ctx: Context) {
     labels.push(`${kind} (payload=${containsPayload}, mapping=${mapping})`);
     byUri.set(uri, labels);
   }
-  const source = hasSourceXml(object) ? ref(ctx, `${object.route}/source.xml`, 'Reserialized source fragment', 'source') : undefined;
+  const source = hasSourceXml(object) ? ref(ctx, wordEvidencePath(object.route, 'source.xml'), 'Reserialized source fragment', 'source') : undefined;
   const reasons = conversionReasons(object, ctx);
   const sourceData = Array.isArray(object.attributes.embeddedSources) ? object.attributes.embeddedSources.filter(record) : [];
-  const data = ref(ctx, `${object.route}/data.json`, 'Object details', 'data');
-  const evidence = sourceData.map(item => `Embedded source: ${String(item.part)}; ${String(item.bytes)} bytes; SHA-256 ${String(item.sha256)}; ${item.encoding === 'base64' ? 'exact bytes in embeddedSources[].data (base64) in object data.json' : item.encoding === 'package-part' ? 'exact bytes are this part of the source package and are copied into object/document export bundles' : String(item.reason ?? 'retained in original package')}`);
+  const data = ref(ctx, wordEvidencePath(object.route), 'Object details', 'data');
+  const evidence = sourceData.map(item => `Embedded source: ${String(item.part)}; ${String(item.bytes)} bytes; SHA-256 ${String(item.sha256)}; ${item.encoding === 'base64' ? 'exact bytes in embeddedSources[].data (base64) in object record.json' : item.encoding === 'package-part' ? 'exact bytes are this part of the source package and are copied into object/document export bundles' : String(item.reason ?? 'retained in original package')}`);
   const plain = (text: string): PrintedEntry => ({ text });
   const body = printedLines([
     plain(`Source object: ${object.route}`), ...reasons.map(reason => plain(`Conversion: ${diagnosticText(reason)}`)), ...evidence.map(plain),
     ...(typeof object.attributes.savedPage === 'number' ? [plain(`Saved pagination evidence: saved-page ${object.attributes.savedPage} (from explicit Word pagination marks; rendered layout pagination may differ)`)] : []),
     plain('Document layout is an unverified fallback; object-to-page mapping is unknown and rendering may omit this object'),
-    ...(typeof object.attributes.instruction === 'string' && object.attributes.instruction.trim() ? [plain('Field instruction is retained in object.attributes.instruction in data.json; it is not executed')] : []),
+    ...(typeof object.attributes.instruction === 'string' && object.attributes.instruction.trim() ? [plain('Field instruction is retained in object.attributes.instruction in record.json; it is not executed')] : []),
     ...Array.from(byUri, ([uri, labels], i) => ({
       text: labels.join(', ') + ': ' + (i === 0 ? 'read ' + jsonLine({ file_path: uri }) : uri), uris: [uri],
     })),
@@ -471,7 +476,11 @@ function symbolConflictDetails(issue: WordIssue) {
   return { count: issue.details.mappings.length, params: describeFontPuaConflict(mapping.conflict), point };
 }
 
-function issueSummary(ctx: Context) {
+function issueGroupKey(impact: AlertImpact, issue: { code: string; severity?: string }) {
+  return `${impact}:${issue.severity ?? 'warning'}:${issue.code}`;
+}
+
+function issueSummary(ctx: Context, examples?: Map<string, WordIssue>) {
   const loss = knownLossEvidence(ctx);
   const groups = new Map<string, { code: string; count: number; sourceIds: Set<string>; lossEvidence: Set<string>; reportedKnownLossIssueCount: number; impact: AlertImpact; message: string; severity: string; params?: AlertParams }>();
   for (const issue of ctx.graph.issues) {
@@ -480,7 +489,8 @@ function issueSummary(ctx: Context) {
     const conflict = symbolConflictDetails(issue), visibleConflict = conflict && object && !excluded(object);
     const impact: AlertImpact = issue.knownLoss ? 'blocking' : visibleConflict ? 'degraded'
       : metadata ? 'none' : object ? readingImpact(object, ctx) : 'none';
-    const key = `${impact}:${issue.severity ?? 'warning'}:${issue.code}`;
+    const key = issueGroupKey(impact, issue);
+    if (!groups.has(key)) examples?.set(key, issue);
     const group = groups.get(key) ?? { code: issue.code, count: 0, sourceIds: new Set<string>(), lossEvidence: new Set<string>(), reportedKnownLossIssueCount: 0, impact, message: issue.message, severity: issue.severity ?? 'warning' };
     group.count += conflict?.count ?? 1;
     if (conflict) group.params ??= conflict.params;
@@ -505,20 +515,18 @@ function sourceAlerts(ctx: Context) {
 }
 
 function objectsIndexResource(ctx: Context) {
-  const prefix = ctx.graph.source?.origin === 'original-binary' ? 'binary/' : '';
+  const binary = ctx.graph.source?.origin === 'original-binary';
   const lines = [
     `[Summary] Word source objects ledger | ${ctx.graph.objects.length} total objects | ${ctx.graph.stories.length} ${ctx.graph.stories.length === 1 ? 'story' : 'stories'}`,
     'URI numbering identifies source occurrences; it is not a source display label',
     '[Stories]',
   ];
   for (const story of ctx.graph.stories) {
-    lines.push(`- ${story.kind}: ${prefix}${story.route}/reading.txt (${story.rootIds.length} source root${story.rootIds.length === 1 ? '' : 's'})`);
+    lines.push(`- ${story.kind}: ${binary && story.route === 'body' ? 'binary/' : ''}${wordStoryPath(story.route)}reading.txt (${story.rootIds.length} source root${story.rootIds.length === 1 ? '' : 's'})`);
   }
   lines.push('[Objects]');
   for (const object of ctx.graph.objects) {
-    if (!['text', 'run', 'row'].includes(object.kind)) {
-      lines.push(`- ${object.kind}: ${object.route}/data.json`);
-    }
+    lines.push(`- ${object.kind} ${object.sourceId}: ${wordEvidencePath(object.route)}`);
   }
   return textResource(boundedText(lines.join('\n'), ctx), ctx);
 }
@@ -624,7 +632,7 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
   const degraded = summary.filter(g => g.impact === 'degraded').reduce((s, g) => s + g.count, 0);
   const knownLoss = textKnownLoss(ctx);
   const quality = knownLoss ? `known-loss (${blocking} blocking, ${degraded} degraded)` : 'not-verified';
-  const revisions = ctx.graph.objects.filter(object => excluded(object) || object.attributes.revision).length;
+  const revisions = ctx.graph.objects.filter(reviewObject).length;
   const lines: string[] = [
     `[Summary] ${format} document${normalizedNote} | body reading: ${totalLines} lines | quality: ${quality}`,
     '[Units]',
@@ -673,16 +681,19 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
   if (!headings.length) lines.push(`- Body | ${totalLines ? 'lines 1-' + totalLines : 'empty'} | ${prefix}reading.txt`);
   lines.push('[Sub-resources]');
   if (revisions > 0) {
-    lines.push(`- Tracked changes & hidden text (${revisions} item${revisions === 1 ? '' : 's'}): ${prefix}review/reading.txt`);
+    lines.push(`- Tracked changes & hidden text (${revisions} item${revisions === 1 ? '' : 's'}): ${prefix}review/reading.txt | ${prefix}review/changes.txt`);
   }
   lines.push('- Rendered pages: layout/index.txt');
   if (isDoc) {
     lines.push('- Original unconverted DOC binary & raw fields: binary/reading.txt | binary/fields/index.txt');
   }
   lines.push(`- Issue ledger: ${prefix}issues.txt (${blocking} blocking, ${degraded} degraded)`);
+  if (ctx.graph.objects.some(o => o.kind === 'content-control' && !excluded(o))) lines.push('- Form values: forms.txt');
+  if (ctx.graph.objects.some(o => (o.kind === 'link' || o.attributes.fieldType === 'HYPERLINK') && !excluded(o))) lines.push('- Hyperlinks: links.txt');
+  if (!wordBookmarks(ctx).next().done) lines.push('- Bookmarks: bookmarks.txt');
   if (ctx.graph.media?.length) lines.push('- Audio and video: media/index.txt');
   if (ctx.options.embeddedDocuments?.size) {
-    lines.push(`- Embedded documents (${ctx.options.embeddedDocuments.size}): embedded-documents/index.txt`);
+    lines.push(`- Embedded documents (${ctx.options.embeddedDocuments.size}): embedded/index.txt`);
   }
 
   const commentStories = ctx.graph.stories.filter(story => story.kind === 'comment');
@@ -708,7 +719,7 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
       const author = typeof story.attributes?.author === 'string' && story.attributes.author ? ` by ${story.attributes.author}` : '';
       const resolvedTag = story.attributes?.resolved === true ? ' [resolved]' : '';
       const indent = '  '.repeat(Math.min(depth, 4));
-      lines.push(`${indent}- comment ${id}${author}${resolvedTag}: ${story.route}/reading.txt`);
+      lines.push(`${indent}- comment ${id}${author}${resolvedTag}: ${wordStoryPath(story.route)}reading.txt`);
       for (const reply of childrenByParent.get(story.route) ?? []) {
         emitComment(reply, depth + 1);
       }
@@ -731,7 +742,7 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
     lines.push('[Linked Textbox Chains]');
     for (const [chainId, chain] of textboxChains) {
       chain.sort((a, b) => Number(a.attributes?.chainIndex ?? 0) - Number(b.attributes?.chainIndex ?? 0));
-      const routeSeq = chain.map(s => `${s.route}/reading.txt`).join(' -> ');
+      const routeSeq = chain.map(s => `${wordStoryPath(s.route)}reading.txt`).join(' -> ');
       lines.push(`- chain ${chainId} (${chain.length} boxes): ${routeSeq}`);
     }
   }
@@ -769,28 +780,28 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
   if (ctx.assets.has(route)) return ctx.assets.get(route)!;
   if (route.startsWith('media/')) return wordMediaResource(ctx.graph.media ?? [], route, ctx.options.uri,
     { lineWidth: ctx.width, maxViewBytes: ctx.maxBytes }) ?? null;
-  if (route === '' || route === 'reading.txt' || route === 'body/reading.txt') {
+  if (route === '' || route === 'reading.txt') {
     const flow = body ?? flowFor(rootIds(ctx), ctx).flow;
     return textResource(flow.lines, ctx, ctx.graph, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts);
   }
   if (route === 'index.txt') return indexResource(ctx, body);
-  const field = documentField(route);
+  const field = route === 'forms.txt' ? 'form' : route === 'bookmarks.txt' ? 'bookmark' : documentField(route);
   if (field && !route.includes('/')) return wordFields(ctx, field, roots => flowFor(roots, ctx).flow.lines);
-  if (route === 'objects/index.txt') return objectsIndexResource(ctx);
-  if (route === 'data.json') return jsonResource(ctx.graph, ctx);
-  if (route === 'provenance.json') return projectWordMetadata(ctx.graph, ctx.options, textKnownLoss(ctx));
-  if (route === 'diagnostics.json') {
+  if (route === 'meta/objects/index.txt') return objectsIndexResource(ctx);
+  if (route === 'meta/ir.json') return jsonResource(ctx.graph, ctx);
+  if (route === 'meta/report.json') {
     const summary = issueSummary(ctx);
     return jsonResource({
       schemaVersion: WORD_PROJECTION_VERSION,
+      provenance: projectWordMetadata(ctx.graph, ctx.options, textKnownLoss(ctx)).raw,
       summary,
       issues: ctx.graph.issues,
       diagnostics: ctx.graph.diagnostics ?? [],
       coverage: coverage(ctx),
     }, ctx);
   }
-  if (route === 'source-map.json') {
-    const map = sourceMap(ctx, body ?? flowFor(rootIds(ctx), ctx).flow, 'body/reading.txt');
+  if (route === 'meta/source-map.json') {
+    const map = sourceMap(ctx, body ?? flowFor(rootIds(ctx), ctx).flow, 'reading.txt');
     const orderedSpans = [...map.spans].sort((a, b) => a.startLine - b.startLine || a.endLine - b.endLine).map(formatWordSourceMapSpan);
     const compactRaw = { ...map, spans: orderedSpans };
     const lines: string[] = [];
@@ -803,20 +814,16 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
     return textResource(lines, ctx, compactRaw);
   }
   if (route === 'issues.txt') {
-    const summary = issueSummary(ctx);
+    const examples = new Map<string, WordIssue>();
+    const summary = issueSummary(ctx, examples);
+    const counts = { blocking: 0, degraded: 0, 'deferred-visual': 0, none: 0 };
     const lines = ['[Actionable Gaps]'];
-    const visible = new Set<string>();
-    for (const group of summary) {
-      if (group.impact === 'none') continue;
-      lines.push(`- ${group.impact} ${group.code}: ${group.count} occurrence${group.count === 1 ? '' : 's'}; ${group.sourceIds.length} source object${group.sourceIds.length === 1 ? '' : 's'} | layout/index.txt for visual inspection`);
-      for (const id of group.sourceIds) visible.add(group.code + ':' + id);
-      if (!group.sourceIds.length) visible.add(group.code + ':document');
-    }
-    if (lines.length === 1) lines.push('No actionable gaps recorded');
     const add = diagnosticWriter(lines);
-    for (const issue of ctx.graph.issues) {
+    for (const group of summary) {
+      counts[group.impact] += group.impact === 'none' ? group.count : 1;
+      if (group.impact === 'none') continue;
+      const issue = examples.get(issueGroupKey(group.impact, group))!;
       const id = issue.sourceId ?? issue.ownerId ?? 'document', object = ctx.objects.get(id);
-      if (!visible.has(issue.code + ':' + id)) continue;
       const conflict = symbolConflictDetails(issue);
       const selection = conflict && conflict.count > 1 ? 'For one occurrence, reading uses' : 'Reading uses';
       const message = conflict
@@ -824,20 +831,33 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
         : issue.message;
       const location = object?.locator.nodePath ? '; nodePath=' + JSON.stringify(object.locator.nodePath) : '';
       const address = object ? ` [${object.route}${location}]` : '';
-      add(`${issue.severity ?? 'warning'} ${issue.code} ${id}${address}`, issue.code, message);
+      const objects = group.sourceIds.length;
+      const label = `- ${group.impact} ${group.code}: ${group.count} occurrence${group.count === 1 ? '' : 's'}; ${objects} source object${objects === 1 ? '' : 's'}`;
+      add(`${label} | layout/index.txt | ${id}${address}`, issue.code, message);
     }
+    if (lines.length === 1) lines.push('No actionable gaps recorded');
     const prefix = ctx.graph.source?.origin === 'original-binary' ? 'binary/' : '';
-    lines.push('[Summary] ' + ctx.graph.issues.length + ' source issues, ' + summary.filter(g => g.impact === 'none').reduce((n, g) => n + g.count, 0) + ' info',
-      `[Machine Evidence] ${prefix}meta/report.json, ${prefix}meta/source-map.json`);
+    const total = ctx.graph.issues.length;
+    lines.push(...issueLedgerFooter(counts, prefix, `, ${total} source issue${total === 1 ? '' : 's'}`));
     return textResource(boundedText(lines.join('\n'), ctx), ctx, { summary, issues: ctx.graph.issues });
   }
-  if (route === 'review/changes.json') return jsonResource(ctx.graph.objects.filter(object => excluded(object) || object.attributes.revision).map(object => ({ sourceId: object.sourceId, route: object.route, attributes: object.attributes })), ctx);
+  if (route === 'review/changes.txt') {
+    const changes = ctx.graph.objects.filter(reviewObject);
+    const lines = changes.map(object => {
+      const { revision, text } = object.attributes;
+      const details = record(revision) ? revision : {};
+      const label = details.kind ?? (typeof revision === 'string' ? revision : 'hidden');
+      const value = text ?? reps(object, ctx).map(content).filter(Boolean).join(' ');
+      return [object.sourceId, label, details.author, details.date, value].filter(Boolean).join(' | ');
+    });
+    return textResource(boundedText(lines.join('\n') || 'No changes recorded', ctx), ctx, changes);
+  }
   if (route === 'review/reading.txt') {
     const reviewCtx = { ...ctx, options: { ...ctx.options, review: true } }, { flow } = flowFor(rootIds(ctx), reviewCtx);
     return textResource(flow.lines, reviewCtx, { graph: ctx.graph, projection: 'review' }, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts);
   }
   if (route === 'layout/index.txt') return textResource(boundedText('Document layout has not been materialized. Request this resource through the Office layout provider; object-to-page correspondence remains unknown', ctx), ctx, { state: 'not-requested', materialize: 'document-layout', mapping: 'unknown' });
-  const story = ctx.graph.stories.find(item => route === `${item.route}/reading.txt`);
+  const story = ctx.graph.stories.find(item => route === `${wordStoryPath(item.route)}reading.txt`);
   if (story) {
     const { flow } = flowFor(story.rootIds, ctx);
     const headerLines: string[] = [];
@@ -846,45 +866,52 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
       if (header) headerLines.push(header);
     } else if (story.kind === 'textbox' && typeof story.attributes?.chainLength === 'number' && story.attributes.chainLength >= 2) {
       const parts = [`linked textbox chain ${story.attributes.textboxChainId} part ${story.attributes.chainIndex}/${story.attributes.chainLength}`];
-      if (typeof story.attributes.prevTextboxRoute === 'string') parts.push(`prev: ${story.attributes.prevTextboxRoute}/reading.txt`);
-      if (typeof story.attributes.nextTextboxRoute === 'string') parts.push(`next: ${story.attributes.nextTextboxRoute}/reading.txt`);
+      if (typeof story.attributes.prevTextboxRoute === 'string') parts.push(`prev: ${wordStoryPath(story.attributes.prevTextboxRoute)}reading.txt`);
+      if (typeof story.attributes.nextTextboxRoute === 'string') parts.push(`next: ${wordStoryPath(story.attributes.nextTextboxRoute)}reading.txt`);
       if (story.attributes.linkedContinuation === true && typeof story.attributes.chainHeadRoute === 'string') {
-        parts.push(`head: ${story.attributes.chainHeadRoute}/reading.txt`);
+        parts.push(`head: ${wordStoryPath(story.attributes.chainHeadRoute)}reading.txt`);
       }
       headerLines.push(`[${parts.join(' | ')}]`);
     }
     const finalLines = headerLines.length ? [...headerLines, ...flow.lines] : flow.lines;
     return textResource(finalLines, ctx, { story, sourceIds: story.rootIds }, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts);
   }
-  const slash = route.lastIndexOf('/'), base = route.slice(0, slash), leaf = route.slice(slash + 1), object = ctx.routes.get(base);
+  const slash = route.lastIndexOf('/'), base = wordSourceOwner(route), leaf = route.slice(slash + 1), object = ctx.routes.get(base);
   if (!object) return null;
   if (leaf === IMAGE_RESOURCE_LEAF) return previewAsset(object, ctx) ?? null;
-  if (leaf === 'data.json') return jsonResource(dataFor(object, ctx), ctx);
+  if (leaf === 'record.json') {
+    const candidates = reps(object, ctx).filter(rep => content(rep) !== undefined && (!isAdmittedWordRepresentation(rep) || rep.role === 'candidate'));
+    const detail = recovery(object, ctx);
+    if (object.kind === 'field') ctx.fieldScope = object.sourceId;
+    const reading = ['cell', 'paragraph', 'field'].includes(object.kind) ? flowFor([object.sourceId], ctx).flow.lines : undefined;
+    return jsonResource({ ...dataFor(object, ctx), reading, candidates, recoveryDetails: detail.raw, recoveryText: detail.lines }, ctx);
+  }
+  if (leaf === 'payload.bin') {
+    const payload = singleWordPayload(object.attributes.embeddedSources);
+    if (!payload) return null;
+    return textResource([`Embedded source bytes (${payload.bytes} bytes). Use export with format="original" for this URI.`], ctx,
+      { bytes: payload.bytes, sha256: payload.sha256 });
+  }
   if (leaf === 'source.xml') {
     const xml = ctx.options.sourceXml?.get(object.sourceId);
     if (xml === undefined) return null;
     const boundaries = object.attributes.sourceXmlKind === 'reserialized-bookmark-range';
-    const label = boundaries ? 'Reserialized bookmark boundaries in a generated range wrapper; original EQ instruction is in data.json' : 'Reserialized source subtree; not byte-identical to original part';
+    const label = boundaries ? 'Reserialized bookmark boundaries in a generated range wrapper; original EQ instruction is in record.json' : 'Reserialized source subtree; not byte-identical to original part';
     return textResource(boundedText(`[${label}]\n${xml}`, ctx), ctx, {
       text: xml, sourceId: object.sourceId, locator: object.locator,
       kind: boundaries ? 'reserialized-bookmark-range' : 'reserialized-subtree', byteIdenticalToSource: false,
     });
   }
-  if (leaf === 'recovery.txt') return recovery(object, ctx);
   if (leaf === 'latex.txt') {
     const rep = reading(object, ctx);
     if (!rep || !(rep.kind === 'latex' || typeof rep.latex === 'string')) throw new DocumentError('DOCUMENT_RESOURCE_UNAVAILABLE', 'No LaTeX representation exists for this source object; inspect its source and recovery resources.', { stage: 'project-word', reason: 'word-latex-unavailable' });
     if (excluded(object)) alert(ctx, 'MATH_EXCLUDED_SOURCE', 'This LaTeX describes stored math excluded from the current reading view; enclosing field instructions were not evaluated.');
     return textResource(boundedText(content(rep)!, ctx), ctx, { sourceId: object.sourceId, representation: rep });
   }
-  if (leaf === 'candidate.txt') {
-    const candidates = reps(object, ctx).filter(rep => content(rep) !== undefined && (!isAdmittedWordRepresentation(rep) || rep.role === 'candidate'));
-    return textResource(boundedText(candidates.length ? candidates.map(rep => `[Diagnostic candidate ${rep.id}; admission=${rep.admission}; correctness=${rep.correctness ?? 'not-independently-verified'}; excluded from normal reading]\n${content(rep)}`).join('\n\n') : 'No diagnostic candidate was generated', ctx), ctx, { sourceId: object.sourceId, candidates });
-  }
   if (leaf === 'reading.txt' || leaf === 'grid.txt') {
     if (leaf === 'grid.txt' && object.kind === 'drawing' && object.attributes.drawingKind === 'chart') {
       return chartGrid(object.attributes.chart, route, { ...ctx.options.grid, maxLineChars: ctx.width,
-        maxViewBytes: ctx.maxBytes, cellPath: () => base + '/data.json' }) ?? null;
+        maxViewBytes: ctx.maxBytes, cellPath: () => wordEvidencePath(base) }) ?? null;
     }
     if (leaf === 'grid.txt' && object.kind !== 'table') return null;
     if (object.kind === 'field') ctx.fieldScope = object.sourceId;
@@ -926,10 +953,9 @@ function readingContext(graph: WordGraph, options: WordProjectionOptions, plain?
   const documentReferenceUris = [
     ref(ctx, 'index.txt', 'Word content index', 'index'),
     ref(ctx, 'issues.txt', 'Complete issue ledger', 'issues'),
-    ref(ctx, 'diagnostics.json', 'Diagnostics and coverage', 'data'),
   ];
   if (graph.media?.length) documentReferenceUris.push(ref(ctx, 'media/index.txt', 'Embedded audio and video', 'text'));
-  if (graph.objects.some(object => object.attributes.revision || excluded(object))) {
+  if (graph.objects.some(reviewObject)) {
     documentReferenceUris.push(ref(ctx, 'review/reading.txt', 'Source revisions and hidden content', 'review'));
     alert(ctx, 'WORD_CURRENT_CONTENT_VIEW', graph.source?.origin === 'original-binary'
       ? 'Field instructions are withheld. Outside admitted formula fields, original DOC text has not been filtered for hidden or deleted revisions.'
@@ -938,7 +964,7 @@ function readingContext(graph: WordGraph, options: WordProjectionOptions, plain?
   const readingReferenceCount = ctx.refs.size;
   for (const story of graph.stories) if (!['body', 'textbox'].includes(story.kind)
     && story.attributes?.excluded !== true && story.attributes?.excludedFromDefault !== true) {
-    const route = `${story.route}/reading.txt`;
+    const route = `${wordStoryPath(story.route)}reading.txt`;
     if (!ctx.refs.has(ctx.options.uri(route))) ref(ctx, route, `${story.kind} story`, 'story');
   }
   return { ctx, body, sourceAlertCount, readingAlertCount, bodyReferenceCount, readingReferenceCount, documentReferenceUris };
@@ -971,7 +997,7 @@ export function projectWordReading(graph: WordGraph, options: WordProjectionOpti
 
 export function projectWord(graph: WordGraph, options: WordProjectionOptions): WordProjection {
   const { ctx, body } = readingContext(graph, options);
-  const map = sourceMap(ctx, body, options.review ? 'review/reading.txt' : 'body/reading.txt'), covered = coverage(ctx);
+  const map = sourceMap(ctx, body, options.review ? 'review/reading.txt' : 'reading.txt'), covered = coverage(ctx);
   const resources: [string, PublishedResource][] = [...ctx.assets.entries()];
   const readingRes = textResource(body.lines, ctx, graph, body.blocks, body.spans, undefined, undefined, body.tableContexts);
   const portableCtx: Context = {
@@ -994,9 +1020,9 @@ export function exportWordGraph(graph: WordGraph, scope?: string): WordGraph {
   const paragraphShells = new Set<string>(), fieldScopeParents = new Map<string, string>();
   const prunedXml = new Set<string>();
   const sourceOrder = new Map<string, number>();
-  if (scope && !['', 'reading.txt', 'body/reading.txt', 'data.json', 'review/reading.txt'].includes(scope)) {
-    const route = scope.replace(/\/[^/]+$/, '');
-    const owner = graph.objects.find(object => object.route === route);
+  if (scope && !['', 'reading.txt', 'meta/ir.json', 'review/reading.txt'].includes(scope)) {
+    const route = wordSourceOwner(scope);
+    const owner = wordObjectForKey(graph, route);
     const story = graph.stories.find(item => item.route === route);
     if (!owner && !story) throw new DocumentError('DOCUMENT_RESOURCE_UNAVAILABLE', 'Word JSON export scope does not exist.', { reason: 'word-export-scope' });
     const ids = new Set<string>(), byId = new Map(graph.objects.map(object => [object.sourceId, object]));
@@ -1043,7 +1069,7 @@ export function exportWordGraph(graph: WordGraph, scope?: string): WordGraph {
   const ids = new Set(selected.map(object => object.sourceId));
   const representations = graph.representations.filter(rep => ids.has(rep.ownerId ?? rep.sourceId ?? '') && isAdmittedWordRepresentation(rep) && rep.role !== 'candidate');
   const admitted = new Set(representations.map(rep => rep.id));
-  const scoped = !!scope && !['', 'reading.txt', 'body/reading.txt', 'data.json', 'review/reading.txt'].includes(scope);
+  const scoped = !!scope && !['', 'reading.txt', 'meta/ir.json', 'review/reading.txt'].includes(scope);
   const issues = graph.issues.filter(issue => scoped ? ids.has(issue.sourceId ?? issue.ownerId ?? '') : true);
   const issueIds = new Set(issues.map(issue => issue.id));
   if (!scoped) {

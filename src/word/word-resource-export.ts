@@ -1,3 +1,5 @@
+import { wordObjectForKey } from './word-image-routes.js';
+import { wordSourceOwner, wordObjectPath } from './word-routes.js';
 import type { BoundResource, ExportFile, ImageResource, PreparedExport, ResourceAlert, ResourceReference, ResourceRenderResult, ResourceState, SourceDto, TextResource } from '../resource-types.js';
 import type { ExtractExportFormat } from '../export/types.js';
 import { ExportAssetCollector, joinAssetLink } from '../export/assets.js';
@@ -7,7 +9,8 @@ import { exportDelimited } from '../grid.js';
 import type { WordGraph, WordObject, WordProjectionOptions } from './word-types.js';
 import { exportWordGraph, prepareWordPortableExport, projectWordCoverage, projectWordResource, wordResourceProjector } from './word-projector.js';
 import { hasSourceXml } from './word-source-xml.js';
-import { hash, jsonBytes, parseResourceUri } from '../resource-registry.js';
+import { verifiedWordPayload } from './word-payload.js';
+import { jsonBytes, parseResourceUri } from '../resource-registry.js';
 import { DocumentError } from '../errors.js';
 import { checkedExportBytes } from '../export-options.js';
 import { compactWordEvidence, compactWordSourceMap, wordOriginalFieldBindings, wordReadingJson } from './word-export.js';
@@ -76,17 +79,17 @@ async function exportWordDelimited(
   if (fromResource?.data?.table_cells) {
     table = fromResource;
   } else if (graph) {
-    const ownerRoute = projectionRoute.replace(/\/(?:grid\.txt|reading\.txt|data\.json|table\.html)$/, '');
+    const ownerRoute = wordSourceOwner(projectionRoute);
     const tableObj = graph.objects.find(object => object.route === ownerRoute && (object.kind === 'table'
       || object.kind === 'drawing' && object.attributes.drawingKind === 'chart'));
     if (tableObj) {
-      const projected = projectWordResource(graph, `${tableObj.route}/grid.txt`, projectionOptions) as TextResource | null;
+      const projected = projectWordResource(graph, `${wordObjectPath(tableObj.route)}/grid.txt`, projectionOptions) as TextResource | null;
       const candidate = tableData(projected);
       if (candidate?.data?.table_cells) table = candidate;
     }
   }
   if (!table?.data?.table_cells?.length) {
-    fail('INVALID_ARGUMENT', 'CSV/TSV export for Word documents requires a single table or chart resource URI (such as body/tables/1/grid.txt or body/drawings/1/grid.txt).');
+    fail('INVALID_ARGUMENT', 'CSV/TSV export for Word documents requires a single table or chart resource URI (such as tables/1/grid.txt or drawings/1/grid.txt).');
   }
   const cells = table.data.table_cells;
   const numRows = table.data.num_rows ?? cells.reduce((max, cell) => Math.max(max, (cell.start_row_offset_idx ?? 0) + (cell.row_span ?? 1)), 0);
@@ -222,8 +225,6 @@ async function collectWordEvidenceFiles(
   evidenceRefs: readonly { ref: ResourceReference; path: string }[],
   evidenceLinkPrefix: string,
   localEvidence: ((route: string) => TextResource | ImageResource | null) | undefined,
-  xmlObjects: ReadonlyMap<string, WordObject>,
-  localXml: (owner: string) => string | undefined,
   withSourceFile: (owner: string, data: unknown) => unknown,
   evidenceFiles: ExportFile[],
   links: Map<string, string>,
@@ -231,7 +232,7 @@ async function collectWordEvidenceFiles(
 ): Promise<void> {
   const fieldBindings = bindingScope && wordOriginalFieldBindings(bindingScope, route);
   if (fieldBindings) evidenceFiles.push({ name: 'original-field-bindings.json', data: jsonBytes(fieldBindings), encoding: 'utf8' });
-  if (graphArtifact || route.startsWith('binary/storages/') || route.startsWith('binary/fields/')) {
+  if (graphArtifact || route.startsWith('meta/objects/binary/') || route.startsWith('binary/fields/')) {
     const accounting = evidenceScope
       ? evidenceScope.coverage?.accountingBasis === 'projected-source-responsibility'
         ? evidenceScope.coverage : projectWordCoverage(evidenceScope, host.options(state))
@@ -257,7 +258,7 @@ async function collectWordEvidenceFiles(
           bodyMapping: 'unknown',
           objects: legacy.objects.map(object => ({
             ...object,
-            embeddedSources: object.embeddedSources?.map(source => { const { data, ...metadata } = source as Record<string, unknown>; return metadata; }),
+            embeddedSources: object.embeddedSources?.map(source => { const { data: _data, ...metadata } = source as Record<string, unknown>; return metadata; }),
           })),
         }),
         encoding: 'utf8',
@@ -266,13 +267,13 @@ async function collectWordEvidenceFiles(
         sourceObjects.push({ sourceId: object.sourceId, route: object.route, locator: object.locator ?? {}, attributes: { embeddedSources: object.embeddedSources ?? [] } });
       }
     }
-    if (route.startsWith('binary/storages/') && resource.raw && typeof resource.raw === 'object') {
+    if (route.startsWith('meta/objects/binary/storages/') && resource.raw && typeof resource.raw === 'object') {
       const raw = resource.raw as WordLegacyObjectEvidence;
       if (raw.sourceId && raw.route && Array.isArray(raw.embeddedSources)) {
         sourceObjects.push({ sourceId: raw.sourceId, route: raw.route, locator: raw.locator ?? {}, attributes: { embeddedSources: raw.embeddedSources } });
       }
     }
-    if (route.startsWith('binary/fields/') && resource.raw && typeof resource.raw === 'object') {
+    if ((route.startsWith('binary/fields/') || route.startsWith('meta/objects/binary/fields/')) && resource.raw && typeof resource.raw === 'object') {
       const raw = resource.raw as LegacyFieldEvidence & Partial<LegacyFieldInventory>;
       for (const field of Array.isArray(raw.entries) ? raw.entries : [raw]) {
         if (field.sourceId && field.route && Array.isArray(field.embeddedSources)) {
@@ -289,24 +290,11 @@ async function collectWordEvidenceFiles(
       if (!Array.isArray(sources)) continue;
       for (const [index, source] of sources.entries()) {
         if (!source || typeof source !== 'object') continue;
-        const { data, ...metadata } = source as Record<string, unknown>;
+        const { data: _data, ...metadata } = source as Record<string, unknown>;
         const item: Record<string, unknown> = { sourceId: object.sourceId, route: object.route, locator: object.locator, ...metadata };
         embeddedSources.push(item);
         try {
-          let payload: Buffer;
-          if (metadata.encoding === 'base64' && typeof data === 'string') {
-            payload = Buffer.from(data, 'base64');
-            if (payload.toString('base64') !== data) throw new Error('Embedded source base64 is invalid.');
-          } else if (metadata.encoding === 'package-part' && typeof metadata.part === 'string') {
-            const part = metadata.packageSha256 === packageParts?.sha256 ? packageParts?.bytes.get(metadata.part) : undefined;
-            if (!part) throw new Error('The embedded part cannot be read from the stored source package.');
-            payload = part;
-          } else {
-            throw new Error(String(metadata.reason ?? 'Exact embedded bytes are available only in the identified source package.'));
-          }
-          if (payload.length !== metadata.bytes || hash(payload) !== metadata.sha256) {
-            throw new Error('Embedded source bytes do not match their declared size or SHA-256.');
-          }
+          const payload = verifiedWordPayload(source, packageParts);
           let name = embeddedPayloads.get(String(metadata.sha256));
           if (!name) {
             name = `embedded/${object.route}/embedded-${index + 1}.bin`;
@@ -329,17 +317,18 @@ async function collectWordEvidenceFiles(
     if (embeddedSources.length) evidenceFiles.push({ name: 'embedded-sources.json', data: jsonBytes(embeddedSources), encoding: 'utf8' });
   }
   for (const { ref, path } of evidenceRefs) {
-    const name = `objects/${path}`;
+    const name = path.endsWith('/record.json') || path.endsWith('/source.xml')
+      ? `objects/${wordSourceOwner(path)}/${path.slice(path.lastIndexOf('/') + 1)}` : `objects/${path}`;
     try {
-      const item = path.startsWith('binary/fields/') || path.startsWith('binary/storages/')
+      const item = path.startsWith('binary/fields/') || path.startsWith('meta/objects/binary/')
         ? (await host.resource(bound, path)).resource
         : localEvidence?.(originalBinary ? host.binaryRoute(path) : path) ?? null;
       if (!item || item.type === 'image') throw new Error('No local text evidence exists for this reference.');
       let data: Buffer;
       const selectedRoute = originalBinary ? host.binaryRoute(path) : path;
       if (path.endsWith('.json')) {
-        data = jsonBytes(selectedRoute.endsWith('/data.json')
-          ? withSourceFile(selectedRoute.slice(0, -'/data.json'.length), item.raw ?? { lines: item.lines })
+        data = jsonBytes(selectedRoute.endsWith('/record.json')
+          ? withSourceFile(wordSourceOwner(selectedRoute), item.raw ?? { lines: item.lines })
           : item.raw ?? { lines: item.lines });
       } else if (path.endsWith('.xml')) {
         const raw = item.raw as { text?: unknown } | undefined;
@@ -347,15 +336,6 @@ async function collectWordEvidenceFiles(
         data = Buffer.from(raw.text);
       } else {
         data = Buffer.from(item.lines.join('\n') + '\n');
-      }
-      if (path.endsWith('/recovery.txt')) {
-        const object = xmlObjects.get(selectedRoute.slice(0, -'/recovery.txt'.length));
-        const xml = object && localXml(object.route);
-        if (object && xml !== undefined) {
-          const sourceName = `objects/${object.route}/source.xml`;
-          if (!evidenceFiles.some(file => file.name === sourceName)) evidenceFiles.push({ name: sourceName, data: Buffer.from(xml), encoding: 'utf8' });
-          data = Buffer.concat([Buffer.from(`Local source fragment: source.xml (reserialized XML; original location: ${JSON.stringify(object.locator)})\n`), data]);
-        }
       }
       if (!evidenceFiles.some(file => file.name === name)) evidenceFiles.push({ name, data, encoding: 'utf8' });
       links.set(ref.uri!, joinAssetLink(evidenceLinkPrefix, name));
@@ -399,25 +379,26 @@ export async function exportWordContent(
   }
 
   const targetFormat = format === 'html' || format === 'markdown' ? format : 'text';
-  const portableSession = graph ? prepareWordPortableExport(graph, projectionRoute, projectionOptions) : null;
-  const whole = graph && ['reading.txt', 'body/reading.txt', 'data.json'].includes(projectionRoute)
+  const rawGraph = projectionRoute === 'meta/ir.json';
+  const portableSession = graph && !rawGraph ? prepareWordPortableExport(graph, projectionRoute, projectionOptions) : null;
+  const whole = rawGraph ? graph : graph && projectionRoute === 'reading.txt'
     ? portableSession
       ? { ...portableSession.raw, exportProjection: { ...portableSession.raw.exportProjection as Record<string, unknown>, scope: 'document' } }
       : exportWordGraph(graph)
     : undefined;
-  const local = graph && !whole && !portableSession ? projectWordResource(graph, projectionRoute, projectionOptions) as TextResource | null : undefined;
-  const ownerRoute = route.slice(0, route.lastIndexOf('/'));
+  const objectKey = wordSourceOwner(route);
+  const object = graph && objectKey ? wordObjectForKey(graph, objectKey) : undefined;
   const scoped = portableSession?.raw
-    ?? (graph && (graph.objects.some(o => o.route === ownerRoute) || graph.stories.some(s => s.route === ownerRoute))
+    ?? (graph && (object || graph.stories.some(s => s.route === objectKey))
       ? exportWordGraph(graph, route) : undefined);
   const evidenceScope = portableSession?.raw ?? scoped ?? whole
-    ?? (graph && ['issues.txt', 'diagnostics.json', 'source-map.json', 'review/changes.json'].includes(projectionRoute)
+    ?? (graph && ['issues.txt', 'meta/report.json', 'meta/source-map.json', 'review/changes.txt'].includes(projectionRoute)
       ? graph : undefined);
   const plainText = resource.lines.join('\n');
   let mainData: Buffer = format === 'json'
     ? (portableSession && !route.endsWith('.json')
       ? Buffer.alloc(0)
-      : jsonBytes(whole ?? (portableSession ? projectWordResource(graph!, projectionRoute, projectionOptions) as TextResource | null : local)?.raw ?? resource.raw ?? { text: resource.lines }))
+      : jsonBytes(whole ?? (portableSession ? projectWordResource(graph!, projectionRoute, projectionOptions) as TextResource | null : resource)?.raw ?? resource.raw ?? { text: resource.lines }))
     : portableSession
       ? Buffer.alloc(0)
       : Buffer.from(format === 'html'
@@ -437,15 +418,11 @@ export async function exportWordContent(
     : [];
   const xmlOwners = new Set<string>();
   for (const { path } of evidenceRefs) {
-    const owner = /^(.*)\/(?:data\.json|source\.xml|recovery\.txt)$/.exec(originalBinary ? host.binaryRoute(path) : path)?.[1];
-    if (owner) xmlOwners.add(owner);
+    if (path.endsWith('/record.json') || path.endsWith('/source.xml')) xmlOwners.add(wordSourceOwner(path));
   }
-  const dataOwner = includeEvidence && format === 'json' && projectionRoute.endsWith('/data.json')
-    ? projectionRoute.slice(0, -'/data.json'.length) : undefined;
+  const dataOwner = includeEvidence && format === 'json' && projectionRoute.endsWith('/record.json')
+    ? object?.route ?? objectKey : undefined;
   if (dataOwner) xmlOwners.add(dataOwner);
-  const recoveryOwner = includeEvidence && projectionRoute.endsWith('/recovery.txt')
-    ? projectionRoute.slice(0, -'/recovery.txt'.length) : undefined;
-  if (recoveryOwner) xmlOwners.add(recoveryOwner);
   const xmlObjects = new Map((graph && xmlOwners.size
     ? graph.objects.filter(object => xmlOwners.has(object.route) && hasSourceXml(object)) : []).map(object => [object.route, object]));
   const evidenceOptions = graph && xmlObjects.size
@@ -463,16 +440,6 @@ export async function exportWordContent(
   if (dataOwner !== undefined && localXml(dataOwner) !== undefined) {
     mainData = jsonBytes(withSourceFile(dataOwner, JSON.parse(mainData.toString())));
   }
-  if (recoveryOwner !== undefined) {
-    const xml = localXml(recoveryOwner);
-    if (xml !== undefined) {
-      const relativePath = `objects/${recoveryOwner}/source.xml`;
-      if (!evidenceFiles.some(file => file.name === relativePath)) {
-        evidenceFiles.push({ name: relativePath, data: Buffer.from(xml), encoding: 'utf8' });
-      }
-    }
-  }
-
   const assetsCoverage = await collectWordImageAssets(
     host, bound, state, graph, originalBinary, localEvidence, refs, evidenceScope, includeAssets, collector, links, alerts,
   );
@@ -481,7 +448,7 @@ export async function exportWordContent(
     const bindingScope = portableSession?.raw ?? scoped ?? whole;
     await collectWordEvidenceFiles(
       host, bound, state, route, originalBinary, graph, graphArtifact, resource, whole, bindingScope, evidenceScope,
-      evidenceRefs, evidenceLinkPrefix, localEvidence, xmlObjects, localXml, withSourceFile, evidenceFiles, links, alerts,
+      evidenceRefs, evidenceLinkPrefix, localEvidence, withSourceFile, evidenceFiles, links, alerts,
     );
   }
 

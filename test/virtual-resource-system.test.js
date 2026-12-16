@@ -12,7 +12,7 @@ import { planSearch } from '../dist/presentation/search.js';
 import { renderText } from '../dist/presentation/text.js';
 import { buildPresentationIndex } from '../dist/resource-index.js';
 import { planWindow } from '../dist/presentation/window.js';
-import { parseResourceUri, resourceUri } from '../dist/resource-uri.js';
+import { isMetaRoute, isResourceRoute, parseResourceUri, resourceUri } from '../dist/resource-uri.js';
 import { validateExportOptions } from '../dist/export/plan.js';
 import { strToU8, zipSync } from 'fflate';
 import { memorySource } from './core-facts-fixtures.js';
@@ -112,9 +112,9 @@ test('touchpoint 5: LLM input normalization handles double slashes, unencoded sp
   assert.equal(parseResourceUri('docio://book.xlsx/sheets/2').route, 'sheets/2/reading.txt');
   assert.equal(parseResourceUri('docio://book.xlsx/sheets/2', { preferImage: true }).route, 'sheets/2/image.png');
   assert.equal(parseResourceUri('docio://book.xlsx/sheets/2/ranges/A1:D10').route, 'sheets/2/ranges/A1:D10/reading.txt');
-  assert.equal(parseResourceUri('docio://spec.docx/body/tables/1').route, 'body/tables/1/grid.txt');
-  assert.equal(parseResourceUri('docio://spec.docx/body/equations/2').route, 'body/equations/2/latex.txt');
-  assert.equal(parseResourceUri('docio://spec.docx/body/figures/1').route, 'body/figures/1/image.png');
+  assert.equal(parseResourceUri('docio://spec.docx/tables/1').route, 'tables/1/grid.txt');
+  assert.equal(parseResourceUri('docio://spec.docx/equations/2').route, 'equations/2/latex.txt');
+  assert.equal(parseResourceUri('docio://spec.docx/figures/1').route, 'figures/1/image.png');
 
   assert.throws(
     () => parseResourceUri('docio://a/embedded/b/embedded/c/embedded/d/embedded/e/embedded/f/reading.txt', { maxEmbeddedDepth: 4 }),
@@ -232,11 +232,11 @@ test('PDF index.txt, issues.txt, diagnostics.json, single-line source-map.json, 
   const issues = await service.readResource({ source, format: 'pdf', resourceUri: `${candidate.root}/issues.txt` });
   assert.equal(issues.lines[0].text, '[Actionable Gaps]');
 
-  const diagnostics = await service.readResource({ source, format: 'pdf', resourceUri: `${candidate.root}/diagnostics.json` });
+  const diagnostics = await service.readResource({ source, format: 'pdf', resourceUri: `${candidate.root}/meta/report.json` });
   const parsedDiag = JSON.parse(diagnostics.lines.map(l => l.text).join('\n'));
-  assert.equal(parsedDiag.pages.length, 2);
+  assert.equal(parsedDiag.diagnostics.pages.length, 2);
 
-  const sourceMap = await service.readResource({ source, format: 'pdf', resourceUri: `${candidate.root}/source-map.json` });
+  const sourceMap = await service.readResource({ source, format: 'pdf', resourceUri: `${candidate.root}/meta/source-map.json` });
   const parsedMap = JSON.parse(sourceMap.lines.map(l => l.text).join('\n'));
   assert.ok(Array.isArray(parsedMap.entries));
   assert.ok(parsedMap.entries.length >= 4);
@@ -245,7 +245,7 @@ test('PDF index.txt, issues.txt, diagnostics.json, single-line source-map.json, 
   }
 });
 
-test('workbook 4-section index.txt, sheets/<N> routes, audit.json/data.json naming, and cross-edit sheet reorder warning', async t => {
+test('workbook 4-section index.txt, sheets/<N> routes, audit.json/meta/ir.json naming, and cross-edit sheet reorder warning', async t => {
   const service = await createService(t);
   const v1 = makeXlsx([
     { name: 'Summary', cells: [{ address: 'A1', value: 'Total' }, { address: 'B1', value: 100 }] },
@@ -268,9 +268,9 @@ test('workbook 4-section index.txt, sheets/<N> routes, audit.json/data.json nami
   assert.equal(sheet2.part.index, 2);
   assert.equal(sheet2.part.label, 'Q3 Revenue');
 
-  const audit = await service.readResource({ source, format: 'xlsx', resourceUri: 'docio://financials.xlsx/sheets/2/audit.json' });
+  const audit = await service.readResource({ source, format: 'xlsx', resourceUri: 'docio://financials.xlsx/meta/sheets/2/report.json' });
   const auditJson = JSON.parse(audit.lines.map(l => l.text).join('\n'));
-  assert.equal(auditJson.sheets[0].name, 'Q3 Revenue');
+  assert.equal(auditJson.workbook.sheets[0].name, 'Q3 Revenue');
 
   const v2 = makeXlsx([
     { name: 'Cover', cells: [{ address: 'A1', value: 'Intro' }] },
@@ -331,11 +331,11 @@ test('Word 4-section index.txt bridges headings to paragraph ranges and moves fu
   assert.match(indexText, /2\. Pricing — lines \d+-\d+/u);
   assert.doesNotMatch(indexText, /objects\/index\.txt/u);
 
-  const objectsIndex = await service.readResource({ source, format: 'docx', resourceUri: 'docio://contract.docx/objects/index.txt' });
+  const objectsIndex = await service.readResource({ source, format: 'docx', resourceUri: 'docio://contract.docx/meta/objects/index.txt' });
   const objectsText = objectsIndex.lines.map(l => l.text).join('\n');
-  assert.match(objectsText, /body\/paragraphs\/1\/data\.json/u);
+  assert.match(objectsText, /body\/paragraphs\/1\/record\.json/u);
 
-  const diag = await service.readResource({ source, format: 'docx', resourceUri: 'docio://contract.docx/diagnostics.json' });
+  const diag = await service.readResource({ source, format: 'docx', resourceUri: 'docio://contract.docx/meta/report.json' });
   const diagJson = JSON.parse(diag.lines.map(l => l.text).join('\n'));
   assert.ok(diagJson.coverage);
 });
@@ -362,4 +362,106 @@ test('Word root Explore surfaces external stories and layout/index.txt when visu
   const candidate = await service.readResource({ source, format: 'docx', modelRead: true });
   const rendered = renderText(planWindow(candidate, { targetBytes: 16384, maxBytes: 51200 }));
   assert.match(rendered, /\(Explore: index\.txt \[outline, 1 external story\]; layout\/index\.txt \[page images\]\)/u);
+});
+
+test('reading containers expand to canonical leaves and reject unscoped evidence', () => {
+  const mount = 'docio://sample.docx/versions/3/';
+  for (const [path, leaf] of [
+    ['figures/1', 'image.png'], ['tables/1', 'grid.txt'], ['equations/3', 'latex.txt'],
+    ['stories/footnotes/4', 'reading.txt'], ['stories/headers/2/tables/3', 'grid.txt'],
+    ['embedded', 'index.txt'], ['media', 'index.txt'], ['slides/1/media', 'index.txt'],
+    ['slides/1/embedded', 'index.txt'], ['pages/2/figures', 'index.txt'], ['layout', 'index.txt'],
+    ['sections/5', 'reading.txt'], ['binary/fields', 'index.txt'], ['binary/fields/2', 'reading.txt'],
+    ['sheets/Q3/charts/1', 'grid.txt'], ['recalculated/sheets/Q3/ranges/A1:B2', 'reading.txt'],
+  ]) {
+    for (const root of [mount, 'docio://sample.docx/']) {
+      const parsed = parseResourceUri(root + path + '/');
+      assert.equal(parsed.canonicalUri, root + path + '/' + leaf);
+      assert.equal(parsed.nodeLevel, 'B');
+      assert.equal(isMetaRoute(parsed.route), false);
+    }
+  }
+  for (const route of ['meta/ir.json', 'meta/source-map.json', 'meta/report.json',
+    'binary/meta/objects/body/paragraphs/1/record.json', 'meta/objects/binary/fields/1/record.json',
+    'meta/objects/headers/2/tables/1/cells/r1c2/source.xml', 'meta/layout/pages/1/native.txt',
+    'recalculated/meta/sheets/1/ranges/A1:B2/report.json', 'meta/sheets/Sales/cells/C3.json']) {
+    const parsed = parseResourceUri(mount + route);
+    assert.equal(parsed.route, route);
+    assert.ok(isMetaRoute(route));
+  }
+  for (const path of ['data.json', 'source-map.json', 'provenance.json', 'structure.json', 'audit.json',
+    'diagnostics.json', 'meta/diagnostics.json', 'body/reading.txt', 'body/tables/1/grid.txt',
+    'objects/index.txt', 'headers/2/reading.txt', 'review/changes.json', 'tables/1/table.html',
+    'tables/1/data.json', 'sheets/1/cells/A1.json', 'slides/2/diagnostics.json', 'embedded-documents/index.txt']) {
+    assert.throws(() => parseResourceUri(mount + path), { code: 'DOCUMENT_INVALID_URI' }, path);
+  }
+});
+
+test('worksheet routes accept only canonical audit and reading leaves and safe names', () => {
+  for (const route of [
+    'meta/sheets/Quarter%20%231/ranges/A1:B2/source-map.json', 'sheets/Plan/figures/1/image.png',
+    'sheets/Q1/ranges/A1:B2/charts/3/grid.txt', 'recalculated/meta/sheets/1/figures/2/record.json',
+  ]) assert.equal(isResourceRoute(route), true, route);
+  for (const route of [
+    'sheets/%2F/reading.txt', 'sheets/%5c/reading.txt', 'sheets/%/reading.txt', 'sheets/%2e%2e/reading.txt',
+    'sheets/Plan/report.json', 'meta/sheets/Q1/charts/1/grid.txt', 'sheets/Plan/figures/1/record.json',
+    'meta/sheets/Plan/figures/1/image.png', 'sheets/Plan/ranges/A1:B2/cells/A1.json',
+  ]) assert.equal(isResourceRoute(route), false, route);
+});
+
+test('child versions remain independent and nesting limits include children after versions', () => {
+  const path = 'docio://a.pptx/versions/7/embedded/a.docx/versions/5/embedded/child.xlsx';
+  const child = parseResourceUri(path);
+  assert.equal(child.mount, 'a.pptx/embedded/a.docx/embedded/child.xlsx');
+  assert.equal(child.version, undefined);
+  assert.equal(parseResourceUri(path + '/versions/9/sheets/A').version, 9);
+  assert.throws(() => parseResourceUri(path, { maxEmbeddedDepth: 1 }), /nesting depth/);
+  assert.throws(() => parseResourceUri(path.replace('/7/', '/0/')), /version/);
+});
+
+test('sheet name resolution pins a canonical ordinal on reads, audit and export', async t => {
+  const service = await createService(t);
+  const name = 'Q1 #财务';
+  const source = memorySource('sheets.xlsx', makeXlsx([name, '1', '2025'].map((name, index) => ({
+    name, cells: [{ address: 'A1', value: 30 + index }, { address: 'B1', value: 40 + index }],
+  }))));
+  const args = { source, format: 'xlsx' };
+  const root = (await service.readResource(args)).root + '/';
+  const read = path => service.readResource({ ...args, resourceUri: root + path });
+  const encoded = encodeURIComponent(name);
+  const range = await read(`sheets/${encoded}/ranges/A1-B1`);
+  assert.equal(range.route, 'sheets/1/ranges/A1:B1/reading.txt');
+  assert.match(range.resourceUri, /\/sheets\/1\/ranges\/A1:B1\/reading\.txt$/);
+  assert.match((await read('sheets/1')).sheetReorderedNote, /named "1".*sheets\/2/);
+  assert.equal((await read('sheets/2025')).route, 'sheets/3/reading.txt');
+  const cell = await read(`meta/sheets/${encoded}/cells/A1.json`);
+  assert.equal(cell.route, 'meta/sheets/1/cells/A1.json');
+  const report = await read(`meta/sheets/${encoded}/ranges/A1:B1/report.json`);
+  assert.equal(JSON.parse(report.lines.map(line => line.text).join('\n')).workbook.selection.sheet, name);
+  const exported = await service.exportResource({ ...args, resourceUri: root + `meta/sheets/${encoded}/ranges/A1-B1/ir.json`, exportFormat: 'json' });
+  assert.equal(JSON.parse(exported.mainFiles[0].data).selection.sheet, name);
+  await assert.rejects(read('sheets/unknown'), /index\.txt/);
+});
+
+test('Word reading, review and form navigation retain business values and isolate evidence', async t => {
+  const service = await createService(t);
+  const body = '<w:p><w:bookmarkStart w:id="1" w:name="Intro"/><w:r><w:t>Heading</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>'
+    + '<w:sdt><w:sdtPr><w:alias w:val="Status"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Pending</w:t></w:r></w:p></w:sdtContent></w:sdt>'
+    + '<w:p><w:del w:id="2" w:author="Ada"><w:r><w:delText>Old price</w:delText></w:r></w:del>'
+    + '<w:ins w:id="3" w:author="Ben"><w:r><w:t>New price</w:t></w:r></w:ins></w:p>';
+  const args = { source: memorySource('review.docx', docx(body)), format: 'docx' };
+  const reading = await service.readResource(args);
+  const read = async path => (await service.readResource({ ...args, resourceUri: reading.root + '/' + path })).lines.map(l => l.text).join('\n');
+  assert.equal(reading.explore[0].route, 'index.txt');
+  assert.ok(reading.explore.some(item => item.route === 'review/reading.txt'));
+  assert.ok(reading.explore.some(item => item.route === 'forms.txt'));
+  const index = await read('index.txt');
+  assert.match(index, /\[Summary\][\s\S]*\[Units\][\s\S]*\[Sub-resources\]/);
+  assert.doesNotMatch(index, /\.json/);
+  assert.match(await read('forms.txt'), /Pending/);
+  assert.match(await read('bookmarks.txt'), /Intro/);
+  const changes = await read('review/changes.txt');
+  assert.match(changes, /del.*Ada.*Old price/);
+  assert.match(changes, /ins.*Ben.*New price/);
+  assert.equal(JSON.parse(await read('meta/report.json')).schema, 'docio-report-v1');
 });

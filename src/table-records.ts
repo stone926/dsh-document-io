@@ -58,7 +58,7 @@ export function renderTableRecords(options: TableRecordOptions) {
   const recordCell = (ref: string, row: number, col: number, cell?: TableRecordCell) => {
     const scope = cell?.headerScope;
     const label = scope ? `${ref}[th${scope === 'auto' ? '' : ':' + scope}]` : ref;
-    const path = options.cellPath?.(row, col) ?? 'data.json';
+    const path = options.cellPath?.(row, col) ?? 'meta/ir.json';
     const limit = Math.min(maxLineChars, Math.max(maxCell, label.length + path.length + 24));
     return tableCellRecord(label, cell?.text ?? '', limit, path, cell?.atomic);
   };

@@ -120,8 +120,7 @@ export async function materializeEmbeddedObjects(builder: WordGraphBuilder, embe
       formulas.push(item.formula);
       all.push(result);
       (item.isEquation ? math : other).push(result);
-      const axmath = String(evidence.record.progId ?? '').toLowerCase() === 'equation.axmath';
-      if (cached.sha256 && (axmath || docInfo || (result.diagnostics as unknown[] | undefined)?.length || result.status === 'unavailable')) {
+      if (cached.sha256) {
         sources.push({ part: evidence.part, origin: builder.origin, packageSha256: packageSha256, bytes: cached.bytes,
           sha256: cached.sha256, mediaType: 'application/octet-stream', encoding: 'package-part' });
       }

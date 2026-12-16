@@ -1,3 +1,4 @@
+import { resourceReport } from '../resource-report.js';
 import { chartGrid } from '../office/office-chart-grid.js';
 import type { Selection } from '../grid-types.js';
 import { parseRange, workbookAudit, worksheetDetailExtent } from '../grid.js';
@@ -7,7 +8,7 @@ import type { DocumentResources } from '../document-resources.js';
 import { jsonLines, resourceDigest } from '../resource-payloads.js';
 import { asText, fail, label, linesByteLength, safeLines } from '../resource-projection-utils.js';
 import { readWorkbookEvidence } from './workbook-evidence.js';
-import { RECALCULATED_WORKBOOK, workbookAuditRoute, workbookDetailRoute, workbookReadingRoute, worksheetReadingRoute } from './workbook-routes.js';
+import { RECALCULATED_WORKBOOK, workbookAuditRoute, parseWorksheetRoute, worksheetDataRoute, worksheetReadingRoute } from './workbook-routes.js';
 
 export type WorkbookReadingResources = Pick<DocumentResources, 'config' | 'registry'>;
 
@@ -35,14 +36,14 @@ export function detailSelection(owner: WorkbookReadingResources, state: Resource
   if (auditMatch) {
     return { prefix: auditMatch[1] ?? '', index: 0, selection: {} as Selection, address: undefined, workbookAuditOnly: true as const };
   }
-  const match = workbookDetailRoute.exec(route);
-  if (!match) fail('RESOURCE_NOT_FOUND', 'The worksheet detail route does not exist.');
-  const [, prefix = '', rawIndex, address, start, end, chart] = match;
-  const index = Number(rawIndex);
+  const match = parseWorksheetRoute(route);
+  if (match?.kind !== 'detail') fail('RESOURCE_NOT_FOUND', 'The worksheet detail route does not exist.');
+  const { prefix, selector, address, range, chart } = match;
+  const index = Number(selector);
   const sheet = state.workbook?.sheetNames[index - 1];
   if (!sheet) fail('RESOURCE_NOT_FOUND', 'The worksheet route is outside the frozen workbook inventory.');
-  const selection = normalizeWorkbookSelection(owner, state, { sheet, range: start && end ? start + ':' + end : address });
-  return { prefix, index, selection, address, chart: chart ? Number(chart) : undefined, workbookAuditOnly: false as const };
+  const selection = normalizeWorkbookSelection(owner, state, { sheet, range: range ?? address });
+  return { prefix, index, selection, address, chart, workbookAuditOnly: false as const };
 }
 
 function encloses(have: ReturnType<typeof parseRange>, want: ReturnType<typeof parseRange>): boolean {
@@ -85,8 +86,8 @@ export async function frozenDetail(owner: WorkbookReadingResources, state: Resou
     const folder = `${prefix}sheets/${index}/ranges/`;
     for (const route of Object.keys(state.resources).sort()) {
       if (!route.startsWith(folder) || candidates.includes(route)) continue;
-      const match = workbookReadingRoute.exec(route);
-      if (match?.[5] === 'reading' && encloses(parseRange(match[3] + ':' + match[4]), want)) candidates.push(route);
+      const match = parseWorksheetRoute(route);
+      if (match?.leaf === 'reading.txt' && match.range && encloses(parseRange(match.range), want)) candidates.push(route);
     }
   }
   for (const route of candidates) {
@@ -112,7 +113,7 @@ export async function workbookDetail(owner: WorkbookReadingResources, state: Res
     const chart = sheet?.objects?.flatMap(item => item.drawing?.charts ?? [])[request.chart - 1];
     const value = chartGrid(chart, route, { maxCellCharacters: state.recipe.lineWidth, maxLineChars: state.recipe.lineWidth,
       maxRangeCells: owner.config.maxRangeCells,
-      maxViewBytes: owner.config.maxArtifactBytes, cellPath: () => frozen.route.replace(/reading\.txt$/, 'data.json') });
+      maxViewBytes: owner.config.maxArtifactBytes, cellPath: () => worksheetDataRoute(index, selection.range, prefix) });
     if (!value) fail('RESOURCE_NOT_FOUND', 'No chart series data is available at this location.');
     return { ...value, digest: resourceDigest(value) };
   }
@@ -143,6 +144,7 @@ export async function workbookDetail(owner: WorkbookReadingResources, state: Res
   } else {
     raw = workbookAudit(book, { selection, maxRangeCells: owner.config.maxRangeCells });
   }
+  if (!address) raw = resourceReport(state, frozen.leaf, { ...frozen.leaf.reportSections, workbook: raw });
   const lines = safeLines(Array.from(jsonLines(raw)), state.recipe.lineWidth).lines;
   if (linesByteLength(lines) > owner.config.maxArtifactBytes) fail('TOO_LARGE', 'Worksheet JSON exceeds its view budget.');
   const value: TextResource = {

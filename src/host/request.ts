@@ -7,6 +7,7 @@ import {
   VERSION_HISTORY_ROUTE,
   type ParsedResourceUri,
 } from '../resource-uri.js';
+import { parseWorksheetRoute, worksheetDirectory } from '../xlsx/workbook-routes.js';
 import { fixedSelection, parseReferences, type WorksheetReference } from '../view/worksheet-reference.js';
 import type { Selection } from '../service-types.js';
 import { MAX_TOOL_RENDER_DPI, MIN_RENDER_DPI, validToolDpi, type AdapterCaps } from '../config.js';
@@ -98,9 +99,13 @@ type DocumentRead = {
 
 export type ReadRequest = OrdinaryRead | DocumentRead;
 
-const RENDERABLE_UNIT_TEXT_ROUTE = /^(pages\/[1-9]\d*|slides\/[1-9]\d*|(?:recalculated\/)?sheets\/[^/]+(?:\/ranges\/[A-Z]+[1-9]\d*:[A-Z]+[1-9]\d*)?|layout\/pages\/[1-9]\d*)\/reading\.txt$/;
+const RENDERABLE_UNIT_TEXT_ROUTE = /^((?:(?:layout\/)?pages|slides)\/[1-9]\d*)\/reading\.txt$/;
 const PAGED_UNIT_PREFIX = /^(?:(?:pages|slides)|layout\/pages)\/([1-9]\d*)\//;
-const SHEET_UNIT_PREFIX = /^((?:recalculated\/)?sheets\/[^/]+(?:\/ranges\/[A-Z]+[1-9]\d*:[A-Z]+[1-9]\d*)?)\//;
+
+function worksheetContainer(route: string): string | undefined {
+  const sheet = parseWorksheetRoute(route);
+  if (sheet) return worksheetDirectory(sheet.selector, sheet.range, sheet.prefix).slice(0, -1);
+}
 
 function baseVersionRoot(parsed: ParsedResourceUri): string {
   const suffix = `/${parsed.route}`;
@@ -112,7 +117,7 @@ function baseVersionRoot(parsed: ParsedResourceUri): string {
 function imageResourceErrorHint(parsed: ParsedResourceUri, dpi?: number): string {
   const view = imageView(dpi);
   const reason = 'This is a text resource';
-  const path = figureImageRoute(parsed.route) ?? SHEET_UNIT_PREFIX.exec(parsed.route)?.[1]?.concat('/image.png');
+  const path = figureImageRoute(parsed.route) ?? worksheetContainer(parsed.route)?.concat('/image.png');
   if (path) {
     return suggestCall('read', reason, { file_path: `${baseVersionRoot(parsed)}/${path}`, view }, 'Read the sibling image.png');
   }
@@ -187,14 +192,17 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps): ReadRequest
     if (selectors || dpi !== undefined) throw new HostDocumentError('INVALID_ARGS', 'pages and image@DPI apply only to documents');
     return plan ? { kind: 'ordinary-text', args, plan } : { kind: 'ordinary-image', args };
   }
-  const sheetScope = args.range !== undefined && route && /^(?:recalculated\/)?sheets\/[^/]+\/(?:reading\.txt|image\.png)$/u.test(route);
+  const sheet = route ? parseWorksheetRoute(route) : undefined;
+  const sheetScope = args.range !== undefined && sheet && !sheet.range
+    && (sheet.leaf === 'reading.txt' || sheet.kind === 'image');
   if (parsedResource && parsedResource.nodeLevel !== 'A' && selectors && !sheetScope) {
     throw new HostDocumentError('INVALID_ARGS', selectorConflictHint(parsedResource, args));
   }
   if (parsedResource && view === 'image' && parsedResource.nodeLevel !== 'A' && !imageRoute) {
-    const unitMatch = RENDERABLE_UNIT_TEXT_ROUTE.exec(parsedResource.route);
-    if (unitMatch) {
-      const siblingImageUri = `${baseVersionRoot(parsedResource)}/${unitMatch[1]!}/image.png`;
+    const unit = sheet?.leaf === 'reading.txt' ? worksheetContainer(parsedResource.route)
+      : RENDERABLE_UNIT_TEXT_ROUTE.exec(parsedResource.route)?.[1];
+    if (unit) {
+      const siblingImageUri = `${baseVersionRoot(parsedResource)}/${unit}/image.png`;
       parsedResource = parseResourceUri(siblingImageUri, {
         maxEmbeddedDepth: caps.maxEmbeddedDepth,
         preferImage: true,

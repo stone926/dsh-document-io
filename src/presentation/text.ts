@@ -118,7 +118,7 @@ export function readingPreamble(value: Pick<DocioTextValue, 'root' | 'source' | 
   return { changes, changeLength, limit };
 }
 
-const RELATIVE_RESOURCE_HINT = /(?:\[(?:figure|table|equation|embedded|object|chart|drawing)\b|(?:^|[\s([,;])(?:body|slides|pages|sheets|sections|layout|binary|recalculated|review|embedded-documents|objects)\/|\b(?:index|issues)\.txt\b|\b(?:diagnostics|provenance|source-map|data)\.json\b)/iu;
+const RELATIVE_RESOURCE_HINT = /(?:\[(?:figure|table|equation|embedded|object|chart|drawing)\b|(?:^|[\s([,;])(?:tables|figures|equations|stories|meta|slides|pages|sheets|sections|layout|binary|recalculated|review|embedded|objects)\/|\b(?:index|issues)\.txt\b|\b(?:diagnostics|provenance|source-map|data)\.json\b)/iu;
 
 function lineNeedsResourceRoot(text: string): boolean {
   return RELATIVE_RESOURCE_HINT.test(text);

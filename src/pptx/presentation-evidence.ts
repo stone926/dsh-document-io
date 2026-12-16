@@ -54,7 +54,7 @@ async function storeTextBytes(registry: ResourceRegistry, state: ResourceState, 
 
 export async function publishPresentationEvidence(registry: ResourceRegistry, state: ResourceState, view: TextResource,
   serializerVersion: string, slide: number | undefined, signal?: AbortSignal): Promise<void> {
-  const base = slide === undefined ? '' : `slides/${slide}/`;
+  const base = slide === undefined ? 'meta/' : `meta/slides/${slide}/`;
   const publish = async (route: string, raw: unknown, selection: string | undefined, representation: string) => {
     aborted(signal);
     const evidence = await storeEvidence(registry, state, raw, signal);
@@ -64,7 +64,7 @@ export async function publishPresentationEvidence(registry: ResourceRegistry, st
     return evidence;
   };
   const compactMap = buildCompactSourceMap(serializerVersion, view.lines.length, view.blocks);
-  const data = await publish('data.json', view.raw, view.selection, slide === undefined ? 'extracted-ir-v4' : 'source-slide-records-v4');
+  const data = await publish('ir.json', view.raw, view.selection, slide === undefined ? 'extracted-ir-v4' : 'source-slide-records-v4');
   const mapBytes = Buffer.from(compactMap.lines.join('\n') + '\n');
   const mapEvidence = await storeTextBytes(registry, state, mapBytes, signal);
   registry.publish(state, base + 'source-map.json', {

@@ -246,7 +246,7 @@ function evidenceAlert(code: string, evidence: WorkerEvidence): ResourceAlert {
   const count = positiveCount(evidence.characterCount) ?? positiveCount(evidence.objectCount);
   return {
     code,
-    message: `${slide}${evidence.message}${characters}${codePoints}; details in diagnostics.json`,
+    message: `${slide}${evidence.message}${characters}${codePoints}`,
     severity: evidence.severity ?? defaultSeverity(code),
     ...(unit ? { unit } : {}),
     ...(count !== undefined ? { count } : {}),

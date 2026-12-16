@@ -74,9 +74,9 @@ test('table previews retain complete reference tokens and can be followed',async
   const {service}=await setup(t,()=>g),f=sourceFactory('long-filename-contract.docx'),input=f.source();
   const read=await service.readResource({source:input,format:'docx'});
   const reference=read.references.find(r=>r.label==='Full rich cell');assert.ok(reference);
-  assert.ok(read.lines.some(line=>line.text.includes('body/tables/1/cells/1/reading.txt]')), 'a relative recovery path remains complete on one line');
+  assert.ok(read.lines.some(line=>line.text.includes('meta/objects/body/tables/1/cells/1/record.json]')), 'a relative recovery path remains complete on one line');
   const full=await service.readResource({source:input,format:'docx',resourceUri:reference.uri});
-  assert.equal(full.lines.map(l=>l.text).join(''),'x'.repeat(2100));
+  assert.equal(JSON.parse(full.lines.map(l=>l.text).join('\n')).reading.join(''),'x'.repeat(2100));
   const out=await service.exportResource({source:input,format:'docx',exportFormat:'text'});
   assert.deepEqual(out.mainFiles.find(f=>f.name===out.main).data.toString().match(/x{2,}/g),['x'.repeat(2100)]);
 });
@@ -88,12 +88,12 @@ test('selected export omits outside source text from inventory and sidecars',asy
   g.inventory={branches:[{locator:{part:'word/document.xml',nodePath:[0,1]},alternatives:[{text:'SECRET_BRANCH'}]}]};
   const {service,calls,wordReader}=await setup(t,()=>g),input=sourceFactory().source();const bound=await service.resources.bind({source:input,format:'docx'});
   wordReader.sourceXml=async(_stored,targets)=>{calls.push('word_source_xml');return targets.map(()=>'<w:t>SECRET_SOURCE</w:t>');};
-  const resourceUri=service.resources.registry.uri(bound.state.mount,'body/paragraphs/1/reading.txt');
+  const resourceUri=service.resources.registry.uri(bound.state.mount,'meta/objects/body/paragraphs/1/record.json');
   const exported=await service.exportResource({source:input,format:'docx',resourceUri,exportFormat:'json',includeEvidence:true});
   const allFiles=[...exported.mainFiles,...exported.evidenceFiles];
   assert.equal(allFiles.map(f=>f.data.toString()).join('\n').includes('SECRET_'),false);
   assert.ok(!calls.includes('word_source_xml'),'XML of objects outside the selection is not read');
-  const raw=JSON.parse(exported.mainFiles.find(f=>f.name===exported.main).data.toString());assert.equal(raw.schemaVersion,'word-reading-v1');assert.deepEqual(raw.blocks.map(o=>o.sourceId),['public']);
+  const raw=JSON.parse(exported.mainFiles.find(f=>f.name===exported.main).data.toString());assert.equal(raw.schemaVersion,'word-object-v1');assert.deepEqual(raw.reading,['PUBLIC']);
 });
 
 test('one admitted latex resource export cannot copy other objects issue source text',async t=>{
@@ -103,17 +103,17 @@ test('one admitted latex resource export cannot copy other objects issue source 
   const hidden=object(g,'privateEquation','equation','p',{},'body/equations/2');hidden.issueIds=['i'];
   g.issues=[{id:'i',sourceId:hidden.sourceId,code:'MATH_SOURCE_UNSUPPORTED',message:'unsupported',details:{profile:{sourceText:'SECRET_FORMULA'}}}];
   const {service}=await setup(t,()=>g),input=sourceFactory().source();const bound=await service.resources.bind({source:input,format:'docx'});
-  const resourceUri=service.resources.registry.uri(bound.state.mount,'body/equations/1/latex.txt');
+  const resourceUri=service.resources.registry.uri(bound.state.mount,'equations/1/latex.txt');
   const exported=await service.exportResource({source:input,format:'docx',resourceUri,exportFormat:'text',includeEvidence:true});
   assert.equal([...exported.mainFiles,...exported.evidenceFiles].map(f=>f.data.toString()).join('\n').includes('SECRET_FORMULA'),false);
 });
 
 test('first source graph publication preserves pre-existing layout text projection pointers',async t=>{
   const {service}=await setup(t),input=sourceFactory().source();const bound=await service.resources.bind({source:input,format:'docx'});
-  await service.resources.registry.locked(bound.state.mount,current=>{current.word={generation:'review',projections:{'layout/pages/1/native.txt':'existing-published-layout-text'}};});
+  await service.resources.registry.locked(bound.state.mount,current=>{current.word={generation:'review',projections:{'meta/layout/pages/1/native.txt':'existing-published-layout-text'}};});
   await service.readResource({source:input,format:'docx'});
   const state=await service.resources.registry.load(bound.state.mount);
-  assert.equal(state.word.projections['layout/pages/1/native.txt'],'existing-published-layout-text');
+  assert.equal(state.word.projections['meta/layout/pages/1/native.txt'],'existing-published-layout-text');
 });
 
 test('byte planning preserves Word links in retained text and binds continuation to the source revision',async t=>{
@@ -128,14 +128,14 @@ test('byte planning preserves Word links in retained text and binds continuation
   const candidate = await service.readResource(args);
   assert.equal(candidate.lines.length, candidate.totalLines);
   const richCell = candidate.references.find(reference => reference.label === 'Full rich cell');
-  const throughMarker = candidate.lines.findIndex(line => line.text.includes('body/tables/1/cells/1/reading.txt]')) + 1;
+  const throughMarker = candidate.lines.findIndex(line => line.text.includes('meta/objects/body/tables/1/cells/1/record.json]')) + 1;
   assert.ok(richCell); assert.ok(throughMarker > 0);
   const options = { targetBytes: 16384, maxBytes: 51200 };
   const opening = planWindow(candidate, { ...options, explicitLimit: throughMarker });
   const maxBytes = Buffer.byteLength(renderText(opening)) + 100;
   const value = planWindow(candidate, { ...options, explicitLimit: candidate.totalLines, maxBytes });
   assert.equal(value.window.stop, 'cap');
-  assert.ok(value.lines.some(line => line.text.includes('body/tables/1/cells/1/reading.txt]')));
+  assert.ok(value.lines.some(line => line.text.includes('meta/objects/body/tables/1/cells/1/record.json]')));
   assert.ok(Buffer.byteLength(renderText(value)) <= maxBytes);
   assert.equal(value.window.next.file_path, candidate.resourceUri);
 
@@ -193,11 +193,11 @@ test('Word candidates keep every marker and its reference even under a long Unic
   const result = await service.readResource({ source, format: 'docx' });
   const body = result.lines.map(line => line.text).join('\n');
   assert.ok(body.includes('BODY LINE SURVIVES'));
-  for (let i = 1; i <= 40; i++) assert.ok(body.includes(`[image body/figures/${i}/image.png]`));
+  for (let i = 1; i <= 40; i++) assert.ok(body.includes(`[image figures/${i}/image.png]`));
   const previews = result.references.filter(reference => reference.kind === 'image');
   assert.equal(previews.length, 40);
   assert.equal(result.references.filter(reference => !reference.scope).length, 80);
-  assert.ok(previews.every((reference, i) => reference.uri.endsWith(`/body/figures/${i + 1}/image.png`)));
+  assert.ok(previews.every((reference, i) => reference.uri.endsWith(`/figures/${i + 1}/image.png`)));
 });
 
 test('Word candidate returns an oversized first line for the planner to truncate', async t => {

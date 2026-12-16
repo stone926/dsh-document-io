@@ -1,0 +1,68 @@
+import { formatIntervals, intervalsOf } from './view/intervals.js';
+import { sheetReference } from './view/worksheet-reference.js';
+import { diagnosticWriter } from './diagnostic-text.js';
+import type { AlertImpact, ResourceAlert } from './resource-types.js';
+
+export function impactBucket(alert: ResourceAlert): AlertImpact {
+  if (alert.impact) return alert.impact;
+  if (['PPTX_COMPAT_NORMALIZED', 'NORMALIZED_STYLE_BLANKS', 'COVERAGE_LAYERS'].includes(alert.code)) return 'none';
+  if (alert.severity === 'error') return 'blocking';
+  if (alert.severity === 'warning') return 'degraded';
+  return 'none';
+}
+
+export function issueCounts(alerts: readonly ResourceAlert[]) {
+  const counts: Record<AlertImpact, number> = { blocking: 0, degraded: 0, 'deferred-visual': 0, none: 0 };
+  for (const item of alerts) counts[impactBucket(item)]++;
+  return counts;
+}
+
+export function actionableLabel(counts: ReturnType<typeof issueCounts>) {
+  const n = counts.blocking + counts.degraded;
+  return n ? `${n} actionable issue${n === 1 ? '' : 's'}${counts.none ? ', ' + counts.none + ' info' : ''}` : '';
+}
+
+export function issueLedgerFooter(counts: ReturnType<typeof issueCounts>, prefix: string, extra = '') {
+  const actionable = actionableLabel(counts) || `0 actionable issues, ${counts.none} info`;
+  return [
+    `[Summary] ${actionable}, ${counts['deferred-visual']} deferred visual${extra}`,
+    `[Machine Evidence] ${prefix}meta/report.json, ${prefix}meta/source-map.json`,
+  ];
+}
+
+export function buildIssuesLedger(alerts: readonly ResourceAlert[], prefix = '', unreadSheets: readonly string[] = []) {
+  const counts = issueCounts(alerts);
+  const lines = ['[Actionable Gaps]'];
+  for (const name of unreadSheets) {
+    lines.push(`- Worksheet outside the root reading | range=${JSON.stringify(sheetReference(name))}`);
+  }
+  const add = diagnosticWriter(lines);
+  const groups = new Map<string, ResourceAlert[]>();
+  for (const alert of alerts) {
+    const impact = impactBucket(alert);
+    if (impact === 'none') continue;
+    const key = JSON.stringify([impact, alert.code, alert.unit?.kind, alert.unit?.kind === 'sheet' || alert.unit?.kind === 'section'
+      ? alert.unit.index : undefined]);
+    const list = groups.get(key) ?? [];
+    list.push(alert);
+    groups.set(key, list);
+  }
+  for (const group of groups.values()) {
+    const first = group[0]!;
+    const pages = [...new Set(group.flatMap(a => a.unit && ['page', 'slide'].includes(a.unit.kind) ? [a.unit.index] : []))];
+    const line = first.lines?.[0];
+    const where = pages.length ? 'pages="' + formatIntervals(intervalsOf(pages.sort((a, b) => a - b))) + '" view="image"'
+      : first.unit?.kind === 'sheet' ? prefix + 'sheets/' + first.unit.index + '/reading.txt'
+      : first.unit?.kind === 'section' ? 'sections/' + first.unit.index + '/reading.txt'
+      : line ? 'lines="' + line.start + '-' + line.end + '"'
+      : prefix + 'index.txt';
+    const occurrences = group.reduce((sum, a) => sum + (a.count ?? 1), 0);
+    const count = group.length > 1 ? ` ×${group.length}` : '';
+    const details = occurrences > group.length ? `, ${occurrences} occurrences` : '';
+    const explanation = first.message.replace(/^(?:Physical page|Slide) \d+: /u, '');
+    add(`- ${impactBucket(first)} ${first.code}${count} (${where}${details})`, first.code, explanation);
+  }
+  if (!groups.size && !unreadSheets.length) lines.push('No actionable gaps recorded');
+  lines.push(...issueLedgerFooter(counts, prefix));
+  return { lines, counts };
+}

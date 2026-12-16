@@ -78,9 +78,9 @@ test('late diagnostics determine whole selection quality even outside first wind
   assert.equal(result.facts.quality, 'known-loss');
   assert.equal(result.facts.pagesWithoutText, 8);
   assert.equal(result.alerts.filter(alert => alert.code === 'PDF_NO_NATIVE_TEXT').length, 8);
-  const diagnostics = await service.readResource({ ...args, resourceUri: `${result.root}/diagnostics.json`, limit: 2000 });
+  const diagnostics = await service.readResource({ ...args, resourceUri: `${result.root}/meta/report.json`, limit: 2000 });
   const raw = JSON.parse(diagnostics.lines.map(line => line.text).join('\n'));
-  assert.equal(raw.pages.length, 9);
+  assert.equal(raw.diagnostics.pages.length, 9);
   const selected = await service.exportResource({ ...args, pages: [1], exportFormat: 'text' });
   assert.equal(selected.coverage.semanticQuality, 'not-verified');
   const complete = await service.exportResource({ ...args, exportFormat: 'text' });
@@ -120,7 +120,7 @@ test('PDF reading uses verified artifact ranges across a chunk boundary', async 
   assert.equal(continued.totalLines, text.length + 1);
   assert.equal(continued.source.version, root.source.version);
 
-  const sidecar = await service.readResource({ ...args, resourceUri: root.root + '/source-map.json', offset: 1500, limit: 2 });
+  const sidecar = await service.readResource({ ...args, resourceUri: root.root + '/meta/source-map.json', offset: 1500, limit: 2 });
   assert.equal(sidecar.lines.length, 2);
   assert.equal(sidecar.totalLines, text.length + 7);
   assert.match(sidecar.lines[0].text, /^\s*\{"line":/);
@@ -178,7 +178,7 @@ test('public page navigation matches its manifest digest and long diagnostics re
   const lastPage = JSON.parse(indexBytes).pages[119];
   assert.equal(lastPage.imageUri, archivedImage);
   assert.deepEqual(lastPage.imageRead, { file_path: archivedImage, view: 'image' });
-  const diagnostics = await service.readResource({ ...args, resourceUri: root.resourceUri.replace('reading.txt', 'diagnostics.json'), limit: 20 });
+  const diagnostics = await service.readResource({ ...args, resourceUri: root.resourceUri.replace('reading.txt', 'meta/report.json'), limit: 20 });
   assert.equal(diagnostics.lines.length, 20); assert.ok(diagnostics.totalLines > diagnostics.lines.length);
 
   const updated = Buffer.from('%PDF-updated');
@@ -189,7 +189,7 @@ test('public page navigation matches its manifest digest and long diagnostics re
   assert.ok(oldIndex.lines.some(l => l.text.includes('pages/120/reading.txt')));
   const reverted = await service.readResource({ ...args, limit: 1 });
   assert.equal(reverted.source.version, root.source.version + 2);
-  const revertedDiag = await service.readResource({ ...args, resourceUri: `${reverted.root}/diagnostics.json`, limit: 20 });
+  const revertedDiag = await service.readResource({ ...args, resourceUri: `${reverted.root}/meta/report.json`, limit: 20 });
   assert.equal(revertedDiag.lines.length, 20);
 });
 

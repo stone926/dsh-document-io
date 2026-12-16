@@ -50,7 +50,7 @@ test('numbered DOC report lines stay fixed after lazy body materialization', asy
   const source = memorySource('simple.doc', await readFile(new URL('./fixtures/office/simple.doc', import.meta.url)));
   const args = { source, format: 'doc' };
   await service.exportResource({ ...args, exportFormat: 'original' });
-  const routes = ['index.txt', 'provenance.json'];
+  const routes = ['index.txt', 'meta/report.json'];
   const opening = await Promise.all(routes.map(route =>
     service.readResource({ ...args, resourceUri: `docio://simple.doc/versions/1/${route}`, limit: 20 })));
   await service.readResource(args);
@@ -82,8 +82,8 @@ test('a numbered presentation URL keeps the old slide and line offsets after the
     offset: 2, limit: 1 });
   assert.deepEqual(continued.lines, first.lines.slice(1, 2));
   assert.equal(continued.source.versionRoot, first.source.versionRoot);
-  const sidecar = 'docio://brief.pptx/slides/2/data.json';
-  const frozen = first.source.versionRoot + '/slides/2/data.json';
+  const sidecar = 'docio://brief.pptx/meta/slides/2/ir.json';
+  const frozen = first.source.versionRoot + '/meta/slides/2/ir.json';
   assert.equal((await service.readResource({ ...args, resourceUri: frozen })).resourceUri, frozen);
   for (const foreign of [{ ...source, identity: 'another-target' }, { ...source, world: 'another-provider' }]) {
     await assert.rejects(service.readResource({ ...args, source: foreign, resourceUri: frozen }), denied);
@@ -94,7 +94,7 @@ test('a numbered presentation URL keeps the old slide and line offsets after the
   assert.deepEqual((await resume()).lines, first.lines.slice(1));
   assert.equal((await service.readResource({ ...args, resourceUri: frozen })).source.version, 1);
   const updated = await service.readResource({ ...args, resourceUri: sidecar });
-  assert.equal(updated.resourceUri, 'docio://brief.pptx/versions/2/slides/2/data.json');
+  assert.equal(updated.resourceUri, 'docio://brief.pptx/versions/2/meta/slides/2/ir.json');
   assert.equal(updated.source.version, 2);
   const records = JSON.parse(updated.lines.map(line => line.text).join('\n')).records;
   assert.ok(records.some(record => record.item.text === 'Revised slide body'));

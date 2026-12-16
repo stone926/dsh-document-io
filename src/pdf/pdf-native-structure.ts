@@ -204,7 +204,7 @@ class CatalogReader {
     if (type === 'Link') {
       const action = resolveObject(item, 'A');
       const uri = action instanceof PDFDict && pdfName(resolveObject(action, 'S')) === 'URI'
-        ? text(resolveObject(action, 'URI')) : undefined;
+        ? clean(readPdfActualText(resolveObject(action, 'URI'), 'uri')) : undefined;
       const destination = this.destination(item);
       if (uri || destination) this.add(this.result.annotations, {
         type, id, page, uri, destination, rect: rect(item), contents: text(resolveObject(item, 'Contents')),

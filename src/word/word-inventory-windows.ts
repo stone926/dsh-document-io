@@ -4,9 +4,9 @@ import { loadLines, storeLines } from '../stored-lines.js';
 import type { WordResources } from './word-resources.js';
 import type { JsonLineWindow } from '../virtual-json-lines.js';
 
-export type WordInventoryRoute = 'index.txt' | 'objects/index.txt' | 'issues.txt' | 'diagnostics.json';
+export type WordInventoryRoute = 'index.txt' | 'meta/objects/index.txt' | 'issues.txt' | 'meta/report.json';
 export function wordInventoryRoute(route: string): route is WordInventoryRoute {
-  return route === 'index.txt' || route === 'objects/index.txt' || route === 'issues.txt' || route === 'diagnostics.json';
+  return route === 'index.txt' || route === 'meta/objects/index.txt' || route === 'issues.txt' || route === 'meta/report.json';
 }
 
 export class WordInventoryWindows {

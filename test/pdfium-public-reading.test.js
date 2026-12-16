@@ -71,7 +71,7 @@ test('PDFium locates vector diagrams through nested Form transforms and keeps cl
   const portable = await service.exportResource({ ...args, exportFormat: 'markdown', pages: '1', include_assets: true });
   assert.ok(artifact(portable, 'document.md').includes('[1 vector diagram region, See assets/page-0001.png]'));
   assert.ok(reading.references.some(ref => ref.kind === 'image' && ref.uri.endsWith('/pages/1/image.png')));
-  const data = await readJson(service, args, `${reading.root}/pages/1/data.json`);
+  const data = await readJson(service, args, `${reading.root}/meta/pages/1/ir.json`);
   assert.ok(data.pages[0].diagnostics.alerts.every(item => !/[.。]$/u.test(item.message)));
   assert.deepEqual(data.pages[0].vectorDiagramClusters, [[224.25, 474.75, 258, 522]]);
   const control = await service.readResource({ ...args, page: 2 });
@@ -153,8 +153,8 @@ test('PDFium maps filled rules, blank cells, and wrapped text into the same phys
   assert.deepEqual(reading.lines.map(line => line.text), ['[page 1]', 'Course list', '| No. | Course | Teacher | Code |',
     '| 1 | Long \\| course<br>continued |  | A1 |', '| 2 | Geometry | Wide | B1 |', '| 3 | History | T. Lee |  |']);
 
-  const map = await readJson(service, args, `${reading.root}/pages/1/source-map.json`);
-  const data = await readJson(service, args, `${reading.root}/pages/1/data.json`);
+  const map = await readJson(service, args, `${reading.root}/meta/pages/1/source-map.json`);
+  const data = await readJson(service, args, `${reading.root}/meta/pages/1/ir.json`);
   const source = data.pages[0].text.split(/\r\n?|\n/);
   const wrapped = map.entries[3];
   assert.equal(wrapped.bboxScope, 'source-table-row');
@@ -166,7 +166,7 @@ test('PDFium maps filled rules, blank cells, and wrapped text into the same phys
   assert.deepEqual(merged.lines.map(line => line.text), ['[page 2]', 'Course list', '| No. | Course | Teacher | Code |',
     '| 1 | [colspan=2] Long \\| course<br>continued | A1 |', '| 2 | [colspan=2] Geometry Wide | B1 |',
     '| 3 | [colspan=2] History T. Lee |  |']);
-  const mergedMap = await readJson(service, args, `${merged.root}/pages/2/source-map.json`);
+  const mergedMap = await readJson(service, args, `${merged.root}/meta/pages/2/source-map.json`);
   assert.deepEqual(mergedMap.entries[3].cellSpans, [[1, 1], [1, 2], null, [1, 1]]);
   for (const physicalPage of [3, 4]) {
     const fallback = await service.readResource({ ...args, page: physicalPage });
@@ -185,8 +185,8 @@ test('ruled table cell spans retain UTF-16 source offsets when mapped or unresol
   const { service, args } = await setup(t, bytes);
   const reading = await service.readResource({ ...args, page: 1 });
   assert.deepEqual(reading.lines.map(line => line.text), ['[page 1]', '| A | α |', '| B | [U+E100] |', '| C | END |']);
-  const map = await readJson(service, args, `${reading.root}/pages/1/source-map.json`);
-  const data = await readJson(service, args, `${reading.root}/pages/1/data.json`);
+  const map = await readJson(service, args, `${reading.root}/meta/pages/1/source-map.json`);
+  const data = await readJson(service, args, `${reading.root}/meta/pages/1/ir.json`);
   const source = data.pages[0].text.split(/\r\n?|\n/);
   const mapped = map.entries[1], unknown = map.entries[2];
   for (const [entry, raw] of [[mapped, '\u{F0000}'], [unknown, '\ue100']]) {
@@ -265,7 +265,7 @@ test('PDFium reads independently framed panels in row order with source fragment
 
   const exported = await service.exportResource({ ...args, exportFormat: 'text', pages: '1' });
   const { lines: sourceMap } = JSON.parse(artifact(exported, 'source-map.json'));
-  const raw = await readJson(service, args, `${complete.root}/pages/1/data.json`);
+  const raw = await readJson(service, args, `${complete.root}/meta/pages/1/ir.json`);
   const rawLines = raw.pages[0].text.split(/\r\n?|\n/);
   assert.deepEqual(sourceMap.filter(line => line.reason === 'panel-marker').map(line => [line.panel, line.bbox]), [
     [1, [45, 112, 275, 287]], [2, [335, 112, 565, 287]], [3, [45, 357, 275, 532]], [4, [335, 357, 565, 532]],
@@ -400,7 +400,7 @@ test('declared ActualText replaces text objects in a nested marked span once', a
   const page = await service.readResource({ ...args, page: 1, offset: 2 });
   assert.deepEqual(page.lines, [{ number: 2, text: '[Logical' }, { number: 3, text: 'Replacement]' }]);
   assert.deepEqual(page.part, { kind: 'page', index: 1, total: 3 });
-  const entry = (await readJson(service, args, `${page.root}/pages/1/data.json`)).pages[0];
+  const entry = (await readJson(service, args, `${page.root}/meta/pages/1/ir.json`)).pages[0];
   assert.equal(entry.text, `[${replacement}]`);
   assert.equal(entry.nativeText, `[${nativeReplacement}]`);
   assert.deepEqual(declarationSpans(entry), [{
@@ -411,7 +411,7 @@ test('declared ActualText replaces text objects in a nested marked span once', a
   assert.equal(evidence.type, 'marked-content');
   assert.equal(evidence.objectPaths.length, 2);
   assert.equal(evidence.showRange[1] - evidence.showRange[0], 2);
-  const pageMap = await readJson(service, args, `${page.root}/pages/1/source-map.json`);
+  const pageMap = await readJson(service, args, `${page.root}/meta/pages/1/source-map.json`);
   assert.deepEqual(pageMap.entries.map(line => line.declarationRange), [undefined, [0, 1], [0, 1]]);
 
   const reading = await service.readResource(args);
@@ -504,7 +504,7 @@ test('an empty ActualText declaration explicitly omits painted text', async t =>
     { number: 2, text: '[no reading text; page contains a blank text alternative]' },
   ]);
   assert.ok(!reading.alerts.some(alert => alert.code === 'PDF_NO_NATIVE_TEXT'));
-  const entry = (await readJson(service, args, `${reading.root}/data.json`)).pages[0];
+  const entry = (await readJson(service, args, `${reading.root}/meta/ir.json`)).pages[0];
   assert.equal(entry.text, '');
   assert.equal(entry.nativeText, 'XY');
   assert.deepEqual(declarationSpans(entry), [{
@@ -775,7 +775,7 @@ test('interleaved CJK font runs preserve geometry and mixed font weight after re
 
   const panel = await service.readResource({ ...args, page: 2 });
   assert.deepEqual(panel.lines.slice(0, 3).map(line => line.text), ['[page 2]', '[panel 1]', styledReading]);
-  const panelMap = await readJson(service, args, `${panel.root}/pages/2/source-map.json`);
+  const panelMap = await readJson(service, args, `${panel.root}/meta/pages/2/source-map.json`);
   assert.equal(panelMap.entries[2].bboxScope, 'source-native-line-fragment');
   assert.deepEqual(panelMap.entries[2].inlineSourceRangesUtf16, line.inlineSourceRangesUtf16);
   assert.deepEqual(panelMap.entries[2].inlineStyles, line.inlineStyles);

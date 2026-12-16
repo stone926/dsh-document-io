@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { inflateSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { decodePDFRawStream, PDFArray, PDFDict, PDFHexString, PDFName, PDFNull, PDFNumber, PDFRawStream, PDFRef,
@@ -88,7 +89,7 @@ function boundedFilteredBytes(source: PDFRawStream, contents: Uint8Array, filter
 const utf16 = new TextDecoder('utf-16be', { fatal: true, ignoreBOM: true });
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-export function decodePdfActualText(bytes: Uint8Array): string | undefined {
+export function decodePdfActualText(bytes: Uint8Array, kind?: 'uri'): string | undefined {
   if (bytes.length > maxTextBytes || bytes[0] === 0xff && bytes[1] === 0xfe) return;
   try {
     let output = '';
@@ -96,6 +97,8 @@ export function decodePdfActualText(bytes: Uint8Array): string | undefined {
       output = utf16.decode(bytes.subarray(2));
     } else if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
       output = utf8.decode(bytes.subarray(3));
+    } else if (kind === 'uri' && isUtf8(bytes)) {
+      output = utf8.decode(bytes);
     } else {
       for (let offset = 0; offset < bytes.length; offset += 4096) {
         output += pdfDocEncodingDecode(bytes.subarray(offset, offset + 4096));
@@ -111,12 +114,12 @@ export function cleanPdfLabel(text?: string) {
   return text?.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]+/gu, ' ').trim();
 }
 
-export function readPdfActualText(value: PDFObject | undefined): string | undefined {
+export function readPdfActualText(value: PDFObject | undefined, kind?: 'uri'): string | undefined {
   if (!(value instanceof PDFString || value instanceof PDFHexString)) return;
   const raw = value.asString();
   if (raw.length > maxTextBytes * 4) return;
   const enclosing = value instanceof PDFString ? `(${raw})` : `<${raw}>`;
-  return decodePdfActualText(readPdfByteString(Buffer.from(enclosing, 'latin1'), 0)!.bytes);
+  return decodePdfActualText(readPdfByteString(Buffer.from(enclosing, 'latin1'), 0)!.bytes, kind);
 }
 
 export type PdfFontTrustReason = PdfToUnicodeInvalidReason | 'symbolic-custom-differences' | 'symbolic-opaque-glyph-names'

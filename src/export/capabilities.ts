@@ -77,6 +77,7 @@ export function validFileExtensions(
   if (format !== 'original') {
     return FIXED_FORMAT_EXTENSIONS[format];
   }
+  if (route?.endsWith('/payload.bin')) return ['.bin'];
   const media = route && mediaOriginalRoute.exec(route);
   if (media) return ['.' + media[3]];
   const exts = new Set<string>();

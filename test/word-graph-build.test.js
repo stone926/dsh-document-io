@@ -28,9 +28,9 @@ test('table reading retains direct cell backgrounds and keeps paragraph outline 
   const cells = objectsOf(graph, 'cell');
   assert.deepEqual(cells.map(item => item.attributes.backgroundColor), [undefined, undefined, ...Array(4).fill('#00B050')]);
   assert.equal(objectsOf(graph, 'paragraph')[3].attributes.style.outlineLvl, '4');
-  assert.deepEqual(projectWordResource(graph, `${cells[2].route}/reading.txt`, options).lines, ['1']);
+  assert.deepEqual(projectWordResource(graph, 'meta/objects/' + cells[2].route + '/reading.txt', options).lines, ['1']);
   const [table] = objectsOf(graph, 'table');
-  assert.equal(projectWordResource(graph, `${table.route}/data.json`, options).raw.table.data.table_cells[2].backgroundColor, '#00B050');
+  assert.equal(projectWordResource(graph, 'meta/tables/1/record.json', options).raw.table.data.table_cells[2].backgroundColor, '#00B050');
 });
 
 test('正文、隐藏和附属 story 的原生公式保留各自的阅读位置', async () => {
@@ -144,13 +144,13 @@ test('unlabelled title decoration stays in Word evidence outside the heading', a
 
   const options = { uri: route => `docio://fixture/${route}`, lineWidth: 160 };
   const result = projectWord(graph, options);
-  const marker = index => `[drawing ${drawings[index].route}/image.png]`;
+  const marker = index => `[drawing figures/${drawings[index].attributes.figureIndex}/image.png]`;
   assert.deepEqual(result.lines, [
     '# Readable title', '# Diagram', marker(2), 'Body', marker(3), '# Explicit decoration', '# VML fallback',
     `# ${marker(6)}Linked rule`, `# ${marker(7)}Scale`,
   ]);
   assert.deepEqual(result.blocks.filter(block => block.heading).map(block => block.startLine), [1, 2, 6, 7, 8, 9]);
-  assert.ok(result.references.some(ref => ref.uri === options.uri(`${drawings[0].route}/recovery.txt`) && !ref.inline));
+  assert.ok(result.references.some(ref => ref.uri === options.uri(`meta/objects/${drawings[0].route}/record.json`) && !ref.inline));
   assert.ok(result.sourceMap.sources.some(source => source.sourceId === drawings[0].sourceId));
   assert.match((await sourceXmlOf(bytes, [drawings[0]])).get(drawings[0]), /prst="rect"/u);
 
@@ -180,12 +180,12 @@ test('verified nonwrapping opaque drawings follow the paragraph without splittin
   assert.deepEqual(drawings.slice(0, 2).map(drawing => drawing.attributes.layout?.anchorParagraphId), [anchorParagraphId, anchorParagraphId]);
   const options = { uri: route => `docio://fixture/${route}`, lineWidth: 160 };
   const result = projectWord(graph, options);
-  const marker = drawing => `[drawing ${drawing.route}/image.png]`;
+  const marker = drawing => `[drawing figures/${drawing.attributes.figureIndex}/image.png]`;
   assert.deepEqual(result.lines, ['<u>12345678</u>', ...drawings.slice(0, 2).map(marker),
     ...drawings.slice(2).map(drawing => `<u>1234</u>${marker(drawing)}<u>5678</u>`)]);
   assert.equal(graph.objects.filter(object => object.kind === 'text' && object.attributes.text === '1234').length, 5);
   for (const [index, drawing] of drawings.slice(0, 2).entries()) {
-    assert.ok(result.references.some(ref => ref.uri === options.uri(`${drawing.route}/recovery.txt`)));
+    assert.ok(result.references.some(ref => ref.uri === options.uri(`meta/objects/${drawing.route}/record.json`)));
     assert.ok(result.sourceMap.spans.some(span => span.sourceId === drawing.sourceId && span.startLine === index + 2 && span.generated));
   }
   const sources = await sourceXmlOf(bytes, drawings.slice(0, 2));
@@ -212,12 +212,12 @@ test('Word groups single-paragraph textbox labels under their parent drawingLoca
   assert.equal(item.attributes.savedPage, 2);
   const options = { uri: route => `docio://fixture/${route}`, lineWidth: 160 };
   const result = projectWord(graph, options);
-  assert.ok(result.lines.some(line => line.includes('[drawing body/drawings/1/image.png; saved-page 2; labels: "A", "B"]')));
+  assert.ok(result.lines.some(line => line.includes('[drawing figures/1/image.png; saved-page 2; labels: "A", "B"]')));
   assert.ok(!result.lines.some(line => line === '[textbox: A]' || line === '[textbox: B]'));
   const { projectWordResource } = await import('../dist/word/word-projector.js');
-  const rec = projectWordResource(graph, 'body/drawings/1/recovery.txt', options);
+  const rec = projectWordResource(graph, 'meta/objects/body/drawings/1/record.json', options);
   assert.ok(rec.lines.some(line => line.includes('Saved pagination evidence: saved-page 2')));
-  assert.ok(rec.lines.some(line => line.includes('body/drawings/1/image.png')));
+  assert.ok(rec.lines.some(line => line.includes('figures/1/image.png')));
   const { buildIsolatedDrawingDocx, normalizeDrawingForIsolatedCanvas } = await import('../dist/word/word-drawing-render.js');
   const { unzipSync, zipSync, strFromU8, strToU8 } = await import('fflate');
   const entries = unzipSync(new Uint8Array(bytes));
@@ -266,10 +266,10 @@ test('Word projects embedded OOXML charts and SmartArt diagrams using shared par
   const options = { uri: route => `docio://fixture/${route}`, lineWidth: 160 };
   const result = projectWord(graph, options);
   const joined = result.lines.join('\n');
-  assert.ok(joined.includes('[chart: Word Sales; bar; body/drawings/1/grid.txt — inspect body/drawings/1/image.png]'));
+  assert.ok(joined.includes('[chart: Word Sales; bar; drawings/1/grid.txt — inspect figures/1/image.png]'));
   assert.ok(joined.includes('| Jan | 10 |'));
   assert.ok(joined.includes('| Feb | 25 |'));
-  assert.ok(joined.includes('[diagram: text only — inspect body/drawings/2/image.png]'));
+  assert.ok(joined.includes('[diagram: text only — inspect figures/2/image.png]'));
   assert.ok(joined.includes('- Plan'));
   assert.ok(joined.includes('  - Build'));
 });

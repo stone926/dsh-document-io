@@ -1,3 +1,4 @@
+import { wordEvidencePath, wordStoryPath } from '../word/word-routes.js';
 import type { TableIR } from '../grid-types.js';
 import {
   alert, containers, content, conversionReasons, drawingLocatorKey, escapeWordText, excluded, fail, fieldContainsSource, fieldPieces,
@@ -171,8 +172,8 @@ function textboxChainSuffix(story: WordStory): string {
   const parts = [`chain ${chainId} part ${chainIndex}/${chainLength}`];
   const prev = story.attributes?.prevTextboxRoute;
   const next = story.attributes?.nextTextboxRoute;
-  if (typeof prev === 'string') parts.push(`prev ${prev}/reading.txt`);
-  if (typeof next === 'string') parts.push(`next ${next}/reading.txt`);
+  if (typeof prev === 'string') parts.push(`prev ${wordStoryPath(prev)}reading.txt`);
+  if (typeof next === 'string') parts.push(`next ${wordStoryPath(next)}reading.txt`);
   return parts.join('; ');
 }
 
@@ -189,7 +190,7 @@ function textboxSegments(owner: WordObject, story: WordStory, ctx: Context, stac
   const newline: Segment = { text: '\n', ids: [owner.sourceId], generated: true };
   if (!visible.length) {
     if (story.attributes?.linkedContinuation === true && chainNote) {
-      const headRoute = typeof story.attributes?.chainHeadRoute === 'string' ? `${story.attributes.chainHeadRoute}/reading.txt` : undefined;
+      const headRoute = typeof story.attributes?.chainHeadRoute === 'string' ? `${wordStoryPath(story.attributes.chainHeadRoute)}reading.txt` : undefined;
       const headSuffix = headRoute ? `; head ${headRoute}` : '';
       return [newline, { text: `[textbox continuation: ${chainNote}${headSuffix}]`, ids: [owner.sourceId], generated: true }, newline];
     }
@@ -198,7 +199,7 @@ function textboxSegments(owner: WordObject, story: WordStory, ctx: Context, stac
   const first = visible[0]!;
   const short = !ctx.portable && !chainNote && blocks.length === 1 && first.root.kind === 'paragraph'
     ? shortStoryContent(first.parts, 80) : null;
-  const route = `${story.route}/reading.txt`;
+  const route = `${wordStoryPath(story.route)}reading.txt`;
   const link: ResourceLink | undefined = ctx.portable ? {
     kind: 'story', route, uri: ref(ctx, route, 'Textbox source story', 'story'),
     title: 'Textbox source story',
@@ -242,7 +243,7 @@ function noteSegments(owner: WordObject, story: WordStory, ctx: Context): Segmen
   }
   const label = statusTags.length ? `${baseLabel} (${statusTags.join(', ')})` : baseLabel;
   const short = ctx.portable ? null : shortNoteContent(story, ctx);
-  const route = `${story.route}/reading.txt`;
+  const route = `${wordStoryPath(story.route)}reading.txt`;
   const uri = markerRef(ctx, owner, route, `${kind} story`, 'story');
   if (short) return inlineStoryMarker(label, short, owner);
   const segment: Segment = {
@@ -283,9 +284,9 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     if (field && record(field.attributes.sourceSpan)) return object.childIds.flatMap(id => segments(ctx.objects.get(id)!, ctx, next))
       .filter(part => !fieldContainsSource(field, ctx.objects.get(part.ids.at(-1)!)!));
     if (attr.hidden === true || record(attr.style) && attr.style.hidden === true) {
-      const route = `${object.route}/data.json`;
+      const route = wordEvidencePath(object.route);
       const uri = markerRef(ctx, object, route, 'Hidden source content', 'data');
-      const text = ctx.portable ? `[Hidden content: ${escapeWordText(uri)}]` : `[hidden ${route}]`;
+      const text = ctx.portable ? `[Hidden content: ${escapeWordText(uri)}]` : '[hidden text; review/reading.txt]';
       return [{ text, ids: [object.sourceId], generated: true, evidenceUris: [uri], evidenceRoutes: [route], hiddenRoute: route }];
     }
     return [];
@@ -331,7 +332,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     if (math && admitted.sourceCoverage === 'partial') {
       const diagnostic = `partial mathematical conversion; ${conversionReasons(object, ctx).join(' | ') || 'inspect source diagnostics'}`;
       const asset = previewAsset(object, ctx);
-      const label = ` [equation source incomplete ${object.route}/recovery.txt]`;
+      const label = ` [equation source incomplete ${object.sourceId}; see issues.txt]`;
       result.push(...(asset?.type === 'image' ? [previewMarker(object, ctx, { message: diagnostic, formula: true })] : marker(object, ctx, diagnostic, label)));
     }
     if (!math && admitted.sourceCoverage === 'partial' && attr.binaryTextOnly === true && attr.generatedDiagnostic !== true) {
@@ -384,7 +385,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
         kind: 'text',
       });
       if (asset) {
-        const previewRoute = wordObjectImageRoute(object.route);
+        const previewRoute = wordObjectImageRoute(object);
         const previewUri = ref(ctx, previewRoute, `Embedded ${type} preview`, 'image');
         details.push(`preview ${previewRoute}`);
         evidenceUris.push(previewUri);
@@ -437,17 +438,17 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
         details.push(`labels: ${grouped.map(text => JSON.stringify(text)).join(', ')}`);
       }
       if (renderableDrawing) {
-        const imageRoute = wordObjectImageRoute(object.route);
+        const imageRoute = wordObjectImageRoute(object);
         customLabel = details.length
           ? `[drawing ${imageRoute}; ${details.join('; ')}]`
           : `[drawing ${imageRoute}]`;
       } else if (details.length) {
-        customLabel = `[drawing not rendered ${object.route}/recovery.txt; ${details.join('; ')}]`;
+        customLabel = `[drawing not rendered ${object.sourceId}; see issues.txt; ${details.join('; ')}]`;
       }
     }
     const parts = marker(object, ctx, 'source content is unresolved or unsupported', customLabel);
     if (renderableDrawing) {
-      const imageRoute = wordObjectImageRoute(object.route);
+      const imageRoute = wordObjectImageRoute(object);
       const imageUri = markerRef(ctx, object, imageRoute, 'Drawing preview', 'image');
       if (parts[0]) {
         parts[0].evidenceRoutes = [...(parts[0].evidenceRoutes ?? []), imageRoute];
@@ -466,12 +467,12 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
   if (!object.childIds.length && !['paragraph', 'table', 'row', 'cell', 'body', 'story'].includes(object.kind) && !containers.has(object.kind)) return marker(object, ctx, 'source kind is unsupported');
   const result: Segment[] = [];
   if (object.kind === 'paragraph' && ctx.structuralRevisionSourceIds.has(object.sourceId)) {
-    const detailsRoute = `${object.route}/data.json`;
+    const detailsRoute = wordEvidencePath(object.route);
     const reviewRoute = 'review/reading.txt';
     const details = markerRef(ctx, object, detailsRoute, 'Structural revision source', 'data');
     const review = ref(ctx, reviewRoute, 'Review source revisions', 'text');
     const text = ctx.portable ? `[结构修订未完整解释; Details: ${details}; Review: ${review}] `
-      : `[revision ${detailsRoute}; 结构修订未完整解释] `;
+      : `[revision ${reviewRoute}; 结构修订未完整解释] `;
     result.push({
       text, ids: [object.sourceId], generated: true,
       evidenceUris: [details, review], evidenceRoutes: [detailsRoute, reviewRoute],

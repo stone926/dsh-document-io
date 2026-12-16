@@ -1,3 +1,4 @@
+import { wordEvidencePath } from '../dist/word/word-routes.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { projectWord, projectWordResource, projectWordCoverage, exportWordGraph } from '../dist/word/word-projector.js';
@@ -78,7 +79,7 @@ test('saved visual-only objects declare deferred pixels without inferring text o
   assert.equal(covered.textReadingBoundary.visualPixelsIncluded,false);
   assert.equal(covered.textReadingBoundary.imageContentSemantics,'not-inferred');
   assert.deepEqual(covered.textReadingBoundary.visualOnlyByKind,{picture:1,object:0,ole:0});
-  const data = projectWordResource(g,`${image.route}/data.json`,options).raw;
+  const data = projectWordResource(g,wordEvidencePath(image.route),options).raw;
   assert.equal(data.readingImpact,'deferred-visual');
   assert.equal(data.textReadingBoundary.kind,'visual-only');
   assert.equal(data.textReadingBoundary.visualPixelsIncluded,false);
@@ -160,7 +161,7 @@ test('scoped nested anchors become valid story roots before accounting, with unr
   g.stories.push({id:'box',kind:'textbox',route:'box',rootIds:[]}, {id:'private',kind:'header',route:'private',rootIds:[]});
   reading(g,object(g,'box-text','text',{disposition:'represented'},'box'),'𝑥O');
   reading(g,object(g,'private-text','text',{disposition:'represented'},'private'),'PRIVATE');
-  const exported = exportWordGraph(g,`${anchor.route}/data.json`);
+  const exported = exportWordGraph(g,wordEvidencePath(anchor.route));
   assert.deepEqual(exported.stories.find(story=>story.id==='body').rootIds,['anchor']);
   assert.equal(exported.objects.find(item=>item.sourceId==='anchor').parentId,null);
   assert.deepEqual(exported.objects.map(item=>item.sourceId),['anchor','box-text']);

@@ -249,6 +249,17 @@ test('outline uses physical pages in PDF, projected sheets in workbooks and styl
   }
 });
 
+test('PDF outlines distinguish readable headings from graphics prompts and isolated glyphs', async () => {
+  const reading = leaf(['[page 1]', '[1 vector diagram region, pages/1/image.png]', 'I', 'n',
+    '<span style="color:red">Pipeline stages</span>', '[page 2]', '[visual-only page]'], {
+    format: 'pdf', units: { kind: 'page', total: 2, spans: [
+      { unit: 1, startLine: 1, endLine: 5 }, { unit: 2, startLine: 6, endLine: 7 },
+    ] },
+  });
+  const result = await planOutline(reading, settings);
+  assert.deepEqual(result.lines.map(line => line.text), ['[page 1] Pipeline stages', '[page 2] view="image" pages="2"']);
+});
+
 test('empty ranges have no fabricated text and sparse render validates increasing line numbers', async () => {
   const empty = await search(leaf(['text']), 'missing', { offset: 2 });
   assert.deepEqual(empty.scanned, { from: 2, to: 1 });

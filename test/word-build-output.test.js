@@ -49,13 +49,13 @@ async function directory(t) {
   return path;
 }
 
-test('the body reading has two routes and the leaves whose projection is stored are text leaves of objects', () => {
-  for (const route of ['reading.txt', 'body/reading.txt']) assert.equal(isBodyReading(route), true, route);
-  for (const route of ['binary/body/reading.txt', 'headers/1/reading.txt', 'review/reading.txt', 'reading.txt/x', 'index.txt']) assert.equal(isBodyReading(route), false, route);
-  for (const route of ['reading.txt', 'body/paragraphs/1/reading.txt', 'body/equations/2/latex.txt', 'body/equations/2/candidate.txt', 'body/tables/1/grid.txt', 'review/reading.txt']) {
+test('the body reading uses the document root and the leaves whose projection is stored are text leaves of objects', () => {
+  for (const route of ['reading.txt']) assert.equal(isBodyReading(route), true, route);
+  for (const route of ['binary/reading.txt', 'stories/headers/1/reading.txt', 'review/reading.txt', 'reading.txt/x', 'index.txt']) assert.equal(isBodyReading(route), false, route);
+  for (const route of ['reading.txt', 'meta/objects/body/paragraphs/1/reading.txt', 'equations/2/latex.txt', 'tables/1/grid.txt', 'review/reading.txt']) {
     assert.equal(isStoredWordLeaf(route), true, route);
   }
-  for (const route of ['index.txt', 'issues.txt', 'data.json', 'body/paragraphs/1/data.json', 'body/paragraphs/1/recovery.txt', 'body/paragraphs/1/source.xml', 'diagnostics.json']) {
+  for (const route of ['index.txt', 'issues.txt', 'meta/ir.json', 'meta/objects/body/paragraphs/1/record.json', 'meta/objects/body/paragraphs/1/source.xml', 'meta/report.json']) {
     assert.equal(isStoredWordLeaf(route), false, route);
   }
 });
@@ -131,7 +131,7 @@ test('a leaf states where its source came from: image-only text, a converted bin
   const [blocking, existing] = codes(imageOnly, 'docx');
   assert.deepEqual([blocking.code, blocking.impact, existing.code], ['WORD_IMAGE_ONLY_TEXT', 'blocking', 'EXISTING']);
   assert.ok(blocking.message.includes(uri('layout/index.txt')));
-  assert.deepEqual(codes(imageOnly, 'docx', 'body/reading.txt')[0].code, 'WORD_IMAGE_ONLY_TEXT');
+  assert.deepEqual(codes(imageOnly, 'docx', 'reading.txt')[0].code, 'WORD_IMAGE_ONLY_TEXT');
   assert.deepEqual(codes(imageOnly, 'docx', 'index.txt').map(alert => alert.code), ['EXISTING']);
   const candidate = picture(graph([]));
   candidate.representations.push({ id: 'c', sourceId: 'picture-1', role: 'candidate', admission: 'accepted', text: 'candidate text' }, { id: 'r', sourceId: 'picture-1', admission: 'rejected', text: 'rejected text' });

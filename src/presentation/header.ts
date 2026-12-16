@@ -6,7 +6,7 @@ import { isResourceRoute, resourceUri, VERSION_HISTORY_ROUTE } from '../resource
 import { codePointLength, escapeLine, quote, truncate } from './escape.js';
 import { isDocumentFormat, isEbook, isPresentation, isWord, isWorkbook } from '../document-formats.js';
 
-export const WORD_LAYOUT_FIELD = 'derived Office layout, source-object mapping unknown (layout/meta.json)';
+export const WORD_LAYOUT_FIELD = 'derived Office layout, source-object mapping unknown';
 export const SOURCE_CHANGE_NOTE = '(Note: The document content has changed)';
 
 export function sourceChangeNotes(value: SourceChangeNotice & { source: SourceDto }): string[] {
@@ -37,14 +37,12 @@ export function displayResourceRoot(value: Pick<HeaderValue, 'source' | 'root'>)
 
 const ROOT_READING = 'reading.txt';
 const RECALCULATED_READING = 'recalculated/reading.txt';
-const WORD_BODY = 'body/reading.txt';
-const WORD_DOCUMENT_READINGS = new Set(['review/reading.txt', 'binary/reading.txt', 'binary/body/reading.txt']);
+const WORD_DOCUMENT_READINGS = new Set(['review/reading.txt', 'binary/reading.txt']);
 
 type ReadingRoute = Pick<HeaderValue, 'source' | 'route' | 'part'>;
 
 export function isRootReading(value: ReadingRoute): boolean {
-  const word = isWord(value.source.format);
-  return !value.part && (value.route === ROOT_READING || (word && value.route === WORD_BODY));
+  return !value.part && value.route === ROOT_READING;
 }
 
 export function isDocumentReading(value: ReadingRoute): boolean {

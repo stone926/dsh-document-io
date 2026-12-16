@@ -98,7 +98,7 @@ test('the Word reader releases an idle PDF process before starting work', async 
 test('an evidence deadline retains a completed build result, but cancellation and early deadlines propagate', async t => {
   const { reader, request } = await setup(t);
   const bytes = docx('<x:p><x:r><x:t>evidence build</x:t></x:r></x:p>');
-  const job = await request(bytes, { evidence: 'data.json', skipReading: true });
+  const job = await request(bytes, { evidence: 'meta/ir.json', skipReading: true });
   const completed = await reader.build({ ...job, evidence: undefined });
   const deadline = new DocumentError('DOCUMENT_TIMEOUT', 'test timeout', { stage: 'build', retryable: true });
   reader.run = async (_task, _signal, _transfer, graphReady) => { graphReady(completed); throw deadline; };

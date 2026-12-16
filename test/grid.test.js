@@ -162,21 +162,21 @@ test('escaped long records cut at grapheme boundaries and split rows only betwee
     graphemes.add(index + segment.length);
   }
   assert.deepEqual(tokens.map((token, i) => {
-    const match = /^([A-Z]+1)=(".*")…\[\+(\d+) chars (sheets\/1\/cells\/[A-Z]+1\.json)\]$/u.exec(token);
+    const match = /^([A-Z]+1)=(".*")…\[\+(\d+) chars (meta\/sheets\/1\/cells\/[A-Z]+1\.json)\]$/u.exec(token);
     assert.ok(match, token);
     const prefix = JSON.parse(match[2]);
     assert.ok(graphemes.has(prefix.length));
     assert.equal(prefix.length + Number(match[3]), cells[i].value.length);
-    assert.equal(match[4], `sheets/1/cells/${match[1]}.json`);
+    assert.equal(match[4], `meta/sheets/1/cells/${match[1]}.json`);
     return match[1];
   }), ['A1', 'B1', 'C1', 'D1']);
   assert.deepEqual(workbookAudit(raw), raw);
 });
 
 test('a bounded merged Word cell never publishes a partial generated resource marker', () => {
-  const marker = '[image body/figures/123/image.png]';
+  const marker = '[image figures/123/image.png]';
   const lead = 'x'.repeat(30);
-  const path = 'body/tables/1/cells/r1c1/reading.txt';
+  const path = 'tables/1/cells/r1c1/reading.txt';
   const value = lead + marker + 'z'.repeat(120);
   const { text, cut } = tableCellRecord('r1c1:r1c2', value, 100, path,
     [{ start: lead.length, end: lead.length + marker.length }]);
@@ -187,12 +187,12 @@ test('a bounded merged Word cell never publishes a partial generated resource ma
 });
 
 test('a cut worksheet record keeps each evidence field whole or elides it, and marks the cut value in place', () => {
-  const path = 'sheets/1/cells/A1.json', link = 'https://example.test/a/real/target', value = 'y'.repeat(200);
+  const path = 'meta/sheets/1/cells/A1.json', link = 'https://example.test/a/real/target', value = 'y'.repeat(200);
   const source = cell('A1', 'formula', undefined, { formula: 'SUM(B1:B2)', hyperlink: { target: link },
     cached: { status: 'present', kind: 'string', value } });
   const shape = /^A1=("y*")(…?)(\{=SUM\(B1:B2\)\}|\{=…\})(\[link "[^"]+"\]|\[link …\])\[\+(\d+) chars ([^\]]+)\]$/u;
   const shapes = new Set();
-  for (let max = 54; max <= 320; max++) {
+  for (let max = 59; max <= 320; max++) {
     const record = worksheetCellRecord('A1', source, max, path);
     assert.ok(record.text.length <= max, record.text);
     if (!record.cut) {
@@ -211,12 +211,12 @@ test('a cut worksheet record keeps each evidence field whole or elides it, and m
     shapes.add(`${match[3] === '{=…}' ? 'no formula' : 'formula'}, ${match[4] === '[link …]' ? 'no link' : 'link'}`);
   }
   assert.deepEqual([...shapes].sort(), ['formula, link', 'formula, no link', 'no formula, no link']);
-  assert.equal(worksheetCellRecord('A1', source, 53, path).text, `A1=""…{=…}[link …][+244 chars ${path}]`);
-  assert.throws(() => worksheetCellRecord('A1', source, 52, path), errorCode('DOCUMENT_TOO_LARGE'));
+  assert.equal(worksheetCellRecord('A1', source, 58, path).text, `A1=""…{=…}[link …][+244 chars ${path}]`);
+  assert.throws(() => worksheetCellRecord('A1', source, 57, path), errorCode('DOCUMENT_TOO_LARGE'));
 
   const linked = cell('A1', 'string', 'x'.repeat(200), { hyperlink: { target: link } });
   assert.equal(worksheetCellRecord('A1', linked, 100, path).text,
-    `A1="${'x'.repeat(16)}"…[link "${link}"][+184 chars ${path}]`);
+    `A1="${'x'.repeat(11)}"…[link "${link}"][+189 chars ${path}]`);
   const longFormula = `${'B1+'.repeat(700)}B1`;
   const computed = cell('A1', 'formula', undefined, { formula: longFormula, formulaKind: 'array', formulaRange: 'A1:A2',
     cached: { status: 'present', kind: 'number', value: '5' } });

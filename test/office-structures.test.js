@@ -528,14 +528,14 @@ test('Word supports comment reply threads with [resolved], safe static HTML altC
   const idx = await service.readResource({ source: wordSource, format: 'docx', resourceUri: `${rootUri}/index.txt`, limit: 200 });
   const idxText = linesText(idx);
   assert.match(idxText, /\[Comments\] \(2 total: 1 open, 1 resolved\)/);
-  assert.match(idxText, /comment 1 by Alice: comments\/1\/reading\.txt/);
-  assert.match(idxText, /  - comment 2 by Bob \[resolved\]: comments\/2\/reading\.txt/);
+  assert.match(idxText, /comment 1 by Alice: stories\/comments\/1\/reading\.txt/);
+  assert.match(idxText, /  - comment 2 by Bob \[resolved\]: stories\/comments\/2\/reading\.txt/);
   assert.match(idxText, /\[Linked Textbox Chains\]/);
-  assert.match(idxText, /chain 7 \(2 boxes\): textboxes\/1\/reading\.txt -> textboxes\/2\/reading\.txt/);
+  assert.match(idxText, /chain 7 \(2 boxes\): stories\/textboxes\/1\/reading\.txt -> stories\/textboxes\/2\/reading\.txt/);
 
-  const c2 = await service.readResource({ source: wordSource, format: 'docx', resourceUri: `${rootUri}/comments/2/reading.txt`, limit: 200 });
+  const c2 = await service.readResource({ source: wordSource, format: 'docx', resourceUri: `${rootUri}/stories/comments/2/reading.txt`, limit: 200 });
   const c2Text = linesText(c2);
-  assert.match(c2Text, /reply to comments\/1\/reading\.txt/);
+  assert.match(c2Text, /reply to stories\/comments\/1\/reading\.txt/);
   assert.match(c2Text, /\[resolved\]/);
 });
 
@@ -657,12 +657,12 @@ test('Excel supports PivotTable metadata, ListObject tables, active autoFilter c
   assert.match(idxText, /SalesSource = RawData!\$A\$1:\$C\$4/);
   assert.doesNotMatch(idxText, /_xlnm\.Print_Area/);
 
-  const c2 = await service.readResource({ source: xlSource, format: 'xlsx', resourceUri: `${rootUri}/sheets/1/cells/C2.json`, limit: 200 });
+  const c2 = await service.readResource({ source: xlSource, format: 'xlsx', resourceUri: `${rootUri}/meta/sheets/1/cells/C2.json`, limit: 200 });
   const c2Text = linesText(c2);
   assert.match(c2Text, /"dataValidations"/);
   assert.match(c2Text, /Open,Closed/);
 
-  const b2 = await service.readResource({ source: xlSource, format: 'xlsx', resourceUri: `${rootUri}/sheets/1/cells/B2.json`, limit: 200 });
+  const b2 = await service.readResource({ source: xlSource, format: 'xlsx', resourceUri: `${rootUri}/meta/sheets/1/cells/B2.json`, limit: 200 });
   const b2Text = linesText(b2);
   assert.match(b2Text, /"conditionalFormattings"/);
   assert.match(b2Text, /"greaterThan"/);

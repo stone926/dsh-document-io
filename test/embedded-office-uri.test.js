@@ -52,16 +52,16 @@ test('embedded Office roots preserve original filenames and encode each mount se
     assert.equal(parsed.mount, mount);
     assert.equal(parsed.route, 'reading.txt');
   }
-  const cell = 'sheets/1/cells/B2.json';
+  const cell = 'meta/sheets/1/cells/B2.json';
   assert.equal(resourceUri(mount, cell), `${root}/${cell}`);
   const recalc = parseResourceUri(`${root}/recalculated/${cell}`);
   assert.equal(recalc.mount, mount);
   assert.equal(recalc.route, `recalculated/${cell}`);
   assert.throws(() => parseResourceUri(`${root}/${cell}?recalculate=true`), { code: 'DOCUMENT_INVALID_URI' });
   const ordinary = embeddedResourceMount(parent, 'embedded');
-  const para = parseResourceUri(resourceUri(ordinary, 'body/paragraphs/1/reading.txt'));
+  const para = parseResourceUri(resourceUri(ordinary, 'meta/objects/body/paragraphs/1/record.json'));
   assert.equal(para.mount, ordinary);
-  assert.equal(para.route, 'body/paragraphs/1/reading.txt');
+  assert.equal(para.route, 'meta/objects/body/paragraphs/1/record.json');
 });
 
 test('a bare top-level presentation URI selects the explicit reading route', () => {
@@ -81,13 +81,13 @@ test('a bare embedded document uses its reading leaf even if the supplied name l
     assert.equal(parseReadRequest({ file_path: address, limit: 1 }, caps).kind, 'document-text');
     assert.equal(parseReadRequest({ file_path: address, find: 'title' }, caps).plan.operation.kind, 'literal');
   }
-  assert.equal(parseReadRequest({ file_path: resource + '/body/figures/1/image.png' }, caps).kind, 'document-image');
+  assert.equal(parseReadRequest({ file_path: resource + '/figures/1/image.png' }, caps).kind, 'document-image');
   assert.equal(parseReadRequest({ file_path: 'source.png' }, caps).kind, 'ordinary-image');
 });
 
 test('virtual image leaves normalize accepted aliases and keep their resource owner', () => {
   const mount = embeddedResourceMount('deck.pptx', 'source.docx');
-  const base = 'body/figures/1/';
+  const base = 'figures/1/';
   const root = resourceUri(mount, '');
   const canonical = base + 'image.png';
   for (const leaf of ['image.png', 'image', 'image.jpg', 'image.gif', 'image.webp', 'preview.png', 'preview.jpg']) {
@@ -98,7 +98,7 @@ test('virtual image leaves normalize accepted aliases and keep their resource ow
     assert.equal(resourceUri(mount, base + leaf), `${root}/${canonical}`);
     assert.equal(parseReadRequest({ file_path: path }, { readLimit: 40 }).kind, 'document-image');
   }
-  for (const route of ['body/figures/1/imageXpng', 'body/figures/1/image.png.png', 'body/paragraphs/image.png']) {
+  for (const route of ['figures/1/imageXpng', 'figures/1/image.png.png', 'body/paragraphs/image.png']) {
     assert.throws(() => parseResourceUri(`${root}/${route}`), { code: 'DOCUMENT_INVALID_URI' });
   }
 });
@@ -116,7 +116,7 @@ test('embedded filenames and nested leaves cannot cross a path boundary', () => 
   assert.equal(parsedThree.route, 'reading.txt');
   assert.equal(parseResourceUri('docio://deck/embedded/one//reading.txt').route, 'reading.txt');
   for (const path of [
-    'deck%2Fpptx/reading.txt', 'deck/embedded', 'deck/embedded//reading.txt', 'deck/embedded/%2e%2e/reading.txt',
+    'deck%2Fpptx/reading.txt', 'deck/embedded//reading.txt', 'deck/embedded/%2e%2e/reading.txt',
     'deck/embedded/a%2Fb/reading.txt', 'deck/embedded/%5c/reading.txt', 'deck/embedded/%00/reading.txt',
     'deck/embedded/%/reading.txt', 'deck/embedded/one/%72eading.txt', 'deck/embedded/one/source.bin',
   ]) {

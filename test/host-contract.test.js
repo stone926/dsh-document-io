@@ -410,13 +410,13 @@ test('only available non-inline resources whose ranges intersect the window reac
   const make = (label, uri, line, inline) => ({
     label, uri, lines: [{ start: line, end: line }], inline, kind: 'image', status: 'available', reason: null,
   });
-  candidate.lines[0].text = 'Literal docio://other.docx/body/figures/2/image.png';
+  candidate.lines[0].text = 'Literal docio://other.docx/figures/2/image.png';
   candidate.references = [
-    make('other document', 'docio://other.docx/body/figures/1/image.png', 1, false),
-    make('off-window', 'docio://other.docx/body/figures/2/image.png', 2, false),
-    make('already shown', candidate.root + '/body/figures/3/image.png', 1, true),
+    make('other document', 'docio://other.docx/figures/1/image.png', 1, false),
+    make('off-window', 'docio://other.docx/figures/2/image.png', 2, false),
+    make('already shown', candidate.root + '/figures/3/image.png', 1, true),
     { ...make('unavailable', null, 1, false), status: 'unavailable', reason: 'missing' },
-    { ...make('blocked', candidate.root + '/body/figures/4/image.png', 1, false), status: 'blocked' },
+    { ...make('blocked', candidate.root + '/figures/4/image.png', 1, false), status: 'blocked' },
   ];
   const value = planWindow(candidate, { explicitLimit: 1, targetBytes: 512, maxBytes: 4096 });
   assert.deepEqual(value.related.map(r => r.label), ['other document']);

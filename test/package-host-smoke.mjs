@@ -84,7 +84,7 @@ async function runHostChecks() {
       assert.match(body, expected, name);
       if (name === 'installed.pptx') {
         assert.match(body, /slides\/1\/figures\/1\/image\.png\]/);
-        const provenance = await call('read', { file_path: `${read.value.root}/slides/1/figures/1/meta.json` });
+        const provenance = await call('read', { file_path: `${read.value.root}/meta/slides/1/figures/1/record.json` });
         assert.equal(provenance.isError, false, JSON.stringify(provenance));
         assert.match(provenance.value.lines.map(line => line.text).join('\n'), /embedded-asset/);
       }
@@ -200,7 +200,7 @@ async function runHostChecks() {
     [['png', 'image', 'media/image.png'], ['bmp', 'image', 'media/image.bmp']], { 'word/media/image.png': png, 'word/media/image.bmp': bitmap });
   const pictureReading = await call('read', { file_path: 'word-images.docx' });
   assert.equal(pictureReading.isError, false, JSON.stringify(pictureReading));
-  const pictureUri = index => `docio://word-images.docx/body/figures/${index}/image.png`;
+  const pictureUri = index => `docio://word-images.docx/figures/${index}/image.png`;
   for (let round = 0; round < 2; round++) {
     const nativeImage = await call('read_image', { file_path: pictureUri(1) });
     assert.equal(nativeImage.isError, false, JSON.stringify(nativeImage));
@@ -231,7 +231,7 @@ async function runHostChecks() {
     await writeDocx('word-vector.docx', picture('wmf'), [['wmf', 'image', 'media/image.wmf']], { 'word/media/image.wmf': redWmf() });
     const vectorReading = await call('read', { file_path: 'word-vector.docx' });
     assert.equal(vectorReading.isError, false, JSON.stringify(vectorReading));
-    assert.deepEqual(await metafileCenter('docio://word-vector.docx/body/figures/1/image.png'), [255, 0, 0, 255]);
+    assert.deepEqual(await metafileCenter('docio://word-vector.docx/figures/1/image.png'), [255, 0, 0, 255]);
   }
 
   const presentation = 'http://schemas.openxmlformats.org/presentationml/2006/main';

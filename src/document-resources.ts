@@ -1,4 +1,5 @@
-import { worksheetSegment } from './resource-uri.js';
+import { buildIssuesLedger } from './resource-issues.js';
+import { resourceReport } from './resource-report.js';
 import { DEFAULT_HOST_MAX_READ_IMAGES } from './config.js';
 import { jsonLines, resourceDigest } from './resource-payloads.js';
 import type { DocumentService } from './document-service.js';
@@ -38,10 +39,10 @@ import {
 import {
   ensureWorkbookDetail, ensureWorkbookInventory, ensureWorkbookSelection, freezeWorkbook, publishWorkbookMediaImages, recalculateResourceWorkbook, workbookDetail,
 } from './xlsx/workbook-resources.js';
-import { RECALCULATED_WORKBOOK, workbookAuditRoute, workbookDetailRoute, workbookReadingRoute, workbookRoute, workbookSelectionSidecarRoute } from './xlsx/workbook-routes.js';
+import { RECALCULATED_WORKBOOK, parseWorksheetRoute, workbookAuditRoute, workbookRoute } from './xlsx/workbook-routes.js';
 import {
   buildCompactSourceMap,
-  buildIssuesLedger,
+  withBusinessResources,
   buildPresentationIndex,
   buildProvenancePayload,
   buildWorkbookIndex,
@@ -136,16 +137,16 @@ export class DocumentResources {
     const bound = await bindResource(this, args, selectedText);
     if (!isWorkbook(bound.state.format) || !args.resourceUri) return bound;
     const parsed = parseResourceUri(args.resourceUri, { preferImage: args.intent === 'image' });
-    const match = worksheetSegment.exec(parsed.route);
-    if (!match || (!bound.state.workbook && /^[1-9]\d*$/u.test(match[2]!) && bound.state.resources[parsed.route])) return bound;
+    const match = parseWorksheetRoute(parsed.route);
+    if (!match || (!bound.state.workbook && /^[1-9]\d*$/u.test(match.selector) && bound.state.resources[parsed.route])) return bound;
     const state = await ensureWorkbookInventory(this, bound, args.signal);
     const names = state.workbook!.sheetNames;
-    const name = decodeURIComponent(match[2]!);
+    const name = decodeURIComponent(match.selector);
     const ordinal = /^[1-9]\d*$/u.test(name) ? Number(name) : 0;
     const named = names.indexOf(name) + 1;
     const index = ordinal && ordinal <= names.length ? ordinal : named;
     if (!index) fail('INVALID_ARGUMENT', 'Unknown worksheet. See index.txt for sheet names and 1-based indices.');
-    const route = parsed.route.replace(worksheetSegment, () => match[1] + String(index));
+    const route = parsed.route.replace(`sheets/${match.selector}/`, `sheets/${index}/`);
     const uri = resourceUri(parsed.mount, route, parsed.version);
     return { ...bound, state, args: { ...bound.args, resourceUri: uri },
       ...(named && named !== index && { sheetNameConflict: `Sheet ${index} selected by index. For the worksheet named "${name}" use sheets/${named}.` }) };
@@ -188,7 +189,7 @@ export class DocumentResources {
         await storePresentationPictures(this.registry, current, images, sharedSignal);
         await publishPresentationEvidence(this.registry, current, projection.view, 'source-slide-reading-v4', page, sharedSignal);
         for (const [path, resource] of projection.resources) {
-          const upgradable = path.endsWith('/meta.json') || path.includes('/tables/');
+          const upgradable = path.endsWith('/record.json') || path.includes('/tables/');
           this.registry.publish(current, path, resource, upgradable);
         }
         return current;
@@ -261,25 +262,20 @@ export class DocumentResources {
         const workbook = isWorkbook(current.format);
         const uri = (r: string) => this.registry.uri(current.mount, r);
         const provenance = buildProvenancePayload(current, projection.metadata);
-        if (provenance && !current.resources['provenance.json']) {
-          const provArtifact = await this.registry.putBytes(current, jsonBytes(provenance), 'json');
-          this.registry.publish(current, 'provenance.json', {
-            type: 'text',
-            lines: [],
-            rawArtifact: provArtifact,
-            artifactText: provArtifact,
-            selection: 'document provenance',
-            representation: 'provenance-v5',
-            references: [],
-            alerts: [],
-            processedUnits: 1,
-            totalUnits: 1,
-          });
-        }
+        const diagnostics = {
+          format: current.format,
+          warnings: [...new Set([...(projection.metadata.warnings ?? []),
+            ...(workbook ? projection.view.alerts.map(item => item.message) : [])])],
+          coverage: projection.metadata.coverage ?? projection.view.coverage ?? {},
+          ...(projection.compatibilityAudit !== undefined ? { compatibilityAudit: projection.compatibilityAudit } : {}),
+        };
+        const sections = { diagnostics, coverage: diagnostics.coverage, provenance,
+          compatibility: projection.compatibilityAudit, embedded: projection.embeddedRecords };
+        if (workbook) projection.view.reportSections = sections;
         const compactMap = ebook || presentation ? undefined
           : buildCompactSourceMap(READING_VERSION, projection.view.lines.length, projection.view.blocks);
         if (workbook) {
-          this.registry.publish(current, 'index.txt', buildWorkbookIndex(
+          this.registry.publish(current, 'index.txt', withBusinessResources(buildWorkbookIndex(
             current.format,
             projectedRaw as import('./grid-types.js').WorkbookIR,
             projection.view.workbookSheets,
@@ -288,16 +284,16 @@ export class DocumentResources {
             '',
             Boolean(provenance),
             Number.MAX_SAFE_INTEGER,
-          ));
+          ), projection.resources, uri));
         } else if (presentation) {
-          this.registry.publish(current, 'index.txt', buildPresentationIndex(
+          this.registry.publish(current, 'index.txt', withBusinessResources(buildPresentationIndex(
             current.format,
             projectedRaw as import('./resource-types.js').ExtractedStructure,
             projection.view,
             embedded,
             uri,
             Boolean(provenance),
-          ));
+          ), projection.resources, uri));
         }
         if (ebook) {
           await freezeEbookEvidence(this.registry, current, projection.view, projection.resources, this.config, sharedSignal);
@@ -306,7 +302,7 @@ export class DocumentResources {
         if (workbook) await freezeWorkbook(this, current, projection.view, sharedSignal);
         if (presentation) await publishPresentationEvidence(this.registry, current, projection.view, READING_VERSION, undefined, sharedSignal);
         for (const [path, resource] of projection.resources) {
-          if (presentation && current.resources[path] && path.startsWith('slides/')) continue;
+          if (presentation && current.resources[path] && /^(?:meta\/)?slides\//.test(path)) continue;
           this.registry.publish(current, path, resource);
         }
         this.registry.publish(current, route, projection.view);
@@ -316,7 +312,7 @@ export class DocumentResources {
         delete current.failures.all;
         if (compactMap) {
           const mapArtifact = await this.registry.putBytes(current, Buffer.from(compactMap.lines.join('\n') + '\n'), 'json');
-          this.registry.publish(current, 'source-map.json', {
+          this.registry.publish(current, 'meta/source-map.json', {
             type: 'text',
             lines: [],
             rawArtifact: mapArtifact,
@@ -329,7 +325,7 @@ export class DocumentResources {
             totalUnits: 1,
           });
           const workbookEvidence = projection.view.workbookEvidence;
-          this.registry.publish(current, 'data.json', {
+          this.registry.publish(current, 'meta/ir.json', {
             type: 'text',
             lines: workbookEvidence ? [] : Array.from(jsonLines(projectedRaw)),
             selection: projection.view.selection,
@@ -342,7 +338,7 @@ export class DocumentResources {
           });
         }
         if (!current.resources['issues.txt']) {
-          const issues = buildIssuesLedger(projection.view.alerts);
+          const issues = buildIssuesLedger(projection.view.alerts, '', projection.view.unreadSheets);
           this.registry.publish(current, 'issues.txt', {
             type: 'text',
             lines: issues.lines,
@@ -354,18 +350,9 @@ export class DocumentResources {
             totalUnits: 1,
           });
         }
-        if (!current.resources['diagnostics.json']) {
-          const diagObj = {
-            format: current.format,
-            warnings: [...new Set([
-              ...(projection.metadata.warnings ?? []),
-              ...(workbook ? projection.view.alerts.map(item => item.message) : []),
-            ])],
-            coverage: projection.metadata.coverage ?? projection.view.coverage ?? {},
-            ...(projection.compatibilityAudit !== undefined ? { compatibilityAudit: projection.compatibilityAudit } : {}),
-          };
-          const diagArtifact = await this.registry.putBytes(current, jsonBytes(diagObj), 'json');
-          this.registry.publish(current, 'diagnostics.json', {
+        if (!workbook) {
+          const diagArtifact = await this.registry.putBytes(current, jsonBytes(resourceReport(current, projection.view, sections)), 'json');
+          this.registry.publish(current, 'meta/report.json', {
             type: 'text',
             lines: [],
             rawArtifact: diagArtifact,
@@ -532,8 +519,9 @@ export class DocumentResources {
       });
     }
     const slidePage = slideReadingIndex(state.format, route);
-    const detail = workbook && (workbookDetailRoute.test(route) || workbookAuditRoute.test(route));
-    const worksheet = workbook && (workbookReadingRoute.test(route) || workbookSelectionSidecarRoute.test(route));
+    const sheetKind = workbook && parseWorksheetRoute(route)?.kind;
+    const detail = sheetKind === 'detail' || (workbook && workbookAuditRoute.test(route));
+    const worksheet = sheetKind === 'reading' || sheetKind === 'sidecar';
     const recalculate = workbook && (args.recalculate === true || route.startsWith(RECALCULATED_WORKBOOK)) && workbookRoute(route);
     if (workbook && args.selection?.sheet) {
       const selected = await ensureWorkbookSelection(this, { ...bound, state }, args.selection, args.signal);
@@ -638,7 +626,7 @@ export class DocumentResources {
         alerts: distinctLeafAlerts(single.alerts ?? []),
       };
     }
-    const bound = await this.bind({ ...args, ...(parsedUri ? { resourceUri: parsedUri.rootUri } : {}), intent: 'image' });
+    const bound = await this.bind({ ...args, intent: 'image' });
     return withRecoveryMode(bound.args.recoveryMode ?? 'strict', () => this.renderBoundBatch(bound, args));
   }
   private async renderBoundBatch(bound: BoundResource, args: ServiceArgs): Promise<ResourceRenderBatchResult> {

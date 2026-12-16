@@ -1,3 +1,4 @@
+import { buildIssuesLedger } from '../resource-issues.js';
 import type { WorkbookFormat } from '../document-formats.js';
 import type { DocumentConfig, DerivedArtifact, ParseMetadata } from '../service-types.js';
 import type { ResourceState, TextResource, BoundResource, ResourceAlert } from '../resource-types.js';
@@ -16,9 +17,9 @@ import { gridCoverageAlert } from '../reading-semantics.js';
 import { takeDecodedStructure } from '../decoded-structure.js';
 import { lineRange, type LineExtent } from '../reading-facts.js';
 import { followsDocumentAlias, READING_VERSION } from '../resource-binding.js';
-import { RECALCULATED_WORKBOOK, workbookAuditRoute, workbookDetailRoute, workbookReadingRoute, workbookSelectionSidecarRoute,
+import { RECALCULATED_WORKBOOK, workbookAuditRoute, parseWorksheetRoute,
   worksheetDirectory, worksheetReadingRoute } from './workbook-routes.js';
-import { buildCompactSourceMap, buildIssuesLedger, buildWorkbookIndex } from '../resource-index.js';
+import { buildCompactSourceMap, buildWorkbookIndex } from '../resource-index.js';
 
 import { detailSelection, frozenDetail, normalizeWorkbookSelection, readFrozenSheet,
   type WorkbookReadingResources } from './workbook-resource-detail.js';
@@ -62,7 +63,7 @@ export async function publishWorkbookMediaImages(
       },
     };
     owner.registry.publish(state, item.route, imageResource, true);
-    const metaRoute = item.route.replace(/\/image\.png$/, '/meta.json');
+    const metaRoute = 'meta/' + item.route.replace(/\/image\.png$/, '/record.json');
     const meta = {
       sheetIndex: item.sheetIndex,
       figureId: item.figureId,
@@ -212,15 +213,14 @@ function worksheetIndex(state: ResourceState, selection: Selection): number {
 }
 
 function selectionFromRoute(owner: WorkbookReadingResources, state: ResourceState, route: string) {
-  const reading = workbookReadingRoute.exec(route);
-  const match = reading ?? workbookSelectionSidecarRoute.exec(route);
-  if (!match) fail('RESOURCE_NOT_FOUND', 'The worksheet reading route does not exist.');
-  const [, prefix = '', rawIndex, start, end, variant] = match;
-  const index = Number(rawIndex);
+  const match = parseWorksheetRoute(route);
+  if (match?.kind !== 'reading' && match?.kind !== 'sidecar') fail('RESOURCE_NOT_FOUND', 'The worksheet reading route does not exist.');
+  const { prefix, selector, range, leaf } = match;
+  const index = Number(selector);
   const name = state.workbook?.sheetNames[index - 1];
   if (!name) fail('RESOURCE_NOT_FOUND', 'The worksheet route is outside the frozen workbook inventory.');
-  const selection = normalizeWorkbookSelection(owner, state, { sheet: name, range: start && end ? start + ':' + end : undefined });
-  return { prefix, selection, index, leaf: reading ? variant + '.txt' : variant! };
+  const selection = normalizeWorkbookSelection(owner, state, { sheet: name, range });
+  return { prefix, selection, index, leaf };
 }
 
 function worksheetProjection(
@@ -278,26 +278,23 @@ async function freezeWorksheet(owner: WorkbookReadingResources, state: ResourceS
   reading.workbookEvidence = evidence;
   grid.workbookEvidence = { metadata: evidence.metadata, sheets: [evidence.sheets[index - 1]!], selection };
   state.workbook ??= { sheetNames };
-  owner.registry.publish(state, route, reading);
-  owner.registry.publish(state, directory + 'grid.txt', grid);
-  owner.registry.publish(state, directory + 'data.json', worksheetSidecar(reading, 'extracted-ir-v4', [], {
-    workbookEvidence: { ...evidence, text: true },
-  }));
-  const compactMap = buildCompactSourceMap(READING_VERSION, reading.lines.length, reading.blocks);
-  const mapArtifact = await owner.registry.putBytes(state, Buffer.from(compactMap.lines.join('\n') + '\n'), 'json');
-  owner.registry.publish(state, directory + 'source-map.json', worksheetSidecar(reading, 'source-map-v5', [], {
-    selection: 'reading source map snapshot', rawArtifact: mapArtifact, artifactText: mapArtifact,
-  }));
-  const diagObj = {
+  const diagnostics = {
     sheet: selection.sheet,
     ...(selection.range ? { range: selection.range } : {}),
     warnings: [...new Set([...(metadata?.warnings ?? []), ...reading.alerts.map(item => item.message)])],
     coverage: metadata?.coverage ?? reading.coverage ?? {},
   };
-  const diagBytes = jsonBytes(diagObj);
-  const diagArtifact = await owner.registry.putBytes(state, diagBytes, 'json');
-  owner.registry.publish(state, directory + 'diagnostics.json', worksheetSidecar(reading, 'diagnostics-v5', [], {
-    selection: 'worksheet diagnostics', rawArtifact: diagArtifact, artifactText: diagArtifact,
+  reading.reportSections = { diagnostics, coverage: diagnostics.coverage };
+  const meta = worksheetDirectory(index, selection.range, prefix + 'meta/');
+  owner.registry.publish(state, route, reading);
+  owner.registry.publish(state, directory + 'grid.txt', grid);
+  owner.registry.publish(state, meta + 'ir.json', worksheetSidecar(reading, 'extracted-ir-v4', [], {
+    workbookEvidence: { ...evidence, text: true },
+  }));
+  const compactMap = buildCompactSourceMap(READING_VERSION, reading.lines.length, reading.blocks);
+  const mapArtifact = await owner.registry.putBytes(state, Buffer.from(compactMap.lines.join('\n') + '\n'), 'json');
+  owner.registry.publish(state, meta + 'source-map.json', worksheetSidecar(reading, 'source-map-v5', [], {
+    selection: 'reading source map snapshot', rawArtifact: mapArtifact, artifactText: mapArtifact,
   }));
 }
 
@@ -393,7 +390,7 @@ export async function ensureWorkbookSelection(owner: WorkbookSelectionResources,
     : { prefix: '', selection: normalizeWorkbookSelection(owner, state, selectionOrRoute), index: 0, leaf: 'reading.txt' };
   const { selection, prefix, leaf } = requested;
   const index = requested.index || worksheetIndex(state, selection);
-  const routeFor = (index: number, leaf: string) => worksheetDirectory(index, selection.range, prefix) + leaf;
+  const routeFor = (index: number, leaf: string) => worksheetDirectory(index, selection.range, leaf.endsWith('.json') ? prefix + 'meta/' : prefix) + leaf;
   const knownRoute = index ? routeFor(index, leaf) : undefined;
   if (knownRoute && state.resources[knownRoute]) return { state, route: knownRoute };
   const key = JSON.stringify([selection.sheet, selection.range, prefix]);
@@ -433,12 +430,12 @@ export async function ensureWorkbookDetail(owner: WorkbookSelectionResources, bo
 async function recalculationBase(owner: WorkbookRecalculationResources, bound: BoundResource, route: string,
   signal?: AbortSignal): Promise<{ state: ResourceState; route?: string }> {
   if (route === 'reading.txt' || route === 'index.txt' || route === 'issues.txt'
-    || route === 'diagnostics.json' || route === 'source-map.json' || route === 'data.json'
+    || route === 'meta/source-map.json' || route === 'meta/ir.json'
     || workbookAuditRoute.test(route)) {
     if (bound.state.resources[RECALCULATED_WORKBOOK + 'reading.txt']) return { state: bound.state };
     return { state: await owner.ensureUnit(bound, signal), route: 'reading.txt' };
   }
-  if (workbookDetailRoute.test(route)) {
+  if (parseWorksheetRoute(route)?.kind === 'detail') {
     const request = detailSelection(owner, bound.state, route);
     const ready = await frozenDetail(owner, bound.state, { ...request, prefix: RECALCULATED_WORKBOOK }, signal);
     if (ready) return { state: bound.state };
@@ -470,6 +467,7 @@ async function publishRecalculation(owner: WorkbookRecalculationResources, bound
     const raw = mergeRecalculatedWorkbook(original, calculated.raw, calculated.metadata);
     const parsed: DerivedArtifact = { metadata: { format: current.format, warnings: [], coverage: {} }, artifacts: { 'document.json': jsonBytes(raw) } };
     const { view, resources } = owner.project(current, parsed, [], RECALCULATED_WORKBOOK);
+    view.reportSections = { diagnostics: { recalculated: true, warnings: view.alerts.map(a => a.message), coverage: view.coverage ?? {} } };
     await freezeWorkbook(owner, current, view, signal);
     for (const [route, resource] of resources) owner.registry.publish(current, route, resource);
     owner.registry.publish(current, target, view);
@@ -477,28 +475,20 @@ async function publishRecalculation(owner: WorkbookRecalculationResources, bound
     owner.registry.publish(current, `${RECALCULATED_WORKBOOK}index.txt`, buildWorkbookIndex(
       current.format, raw, view.workbookSheets, view.lines.length, uri, RECALCULATED_WORKBOOK, false, Number.MAX_SAFE_INTEGER,
     ));
-    const issues = buildIssuesLedger(view.alerts, RECALCULATED_WORKBOOK);
+    const issues = buildIssuesLedger(view.alerts, RECALCULATED_WORKBOOK, view.unreadSheets);
     owner.registry.publish(current, `${RECALCULATED_WORKBOOK}issues.txt`, worksheetSidecar(view, 'issues-v5', issues.lines, {
       selection: 'recalculated workbook issues',
     }));
     const compactMap = buildCompactSourceMap(READING_VERSION, view.lines.length, view.blocks);
     const mapArtifact = await owner.registry.putBytes(current, Buffer.from(compactMap.lines.join('\n') + '\n'), 'json');
-    owner.registry.publish(current, `${RECALCULATED_WORKBOOK}source-map.json`, worksheetSidecar(view, 'source-map-v5', [], {
+    owner.registry.publish(current, `${RECALCULATED_WORKBOOK}meta/source-map.json`, worksheetSidecar(view, 'source-map-v5', [], {
       selection: 'recalculated source map', rawArtifact: mapArtifact, artifactText: mapArtifact,
     }));
     if (view.workbookEvidence) {
-      owner.registry.publish(current, `${RECALCULATED_WORKBOOK}data.json`, worksheetSidecar(view, 'extracted-ir-v4', [], {
+      owner.registry.publish(current, `${RECALCULATED_WORKBOOK}meta/ir.json`, worksheetSidecar(view, 'extracted-ir-v4', [], {
         workbookEvidence: { ...view.workbookEvidence, text: true },
       }));
     }
-    const diagArtifact = await owner.registry.putBytes(current, jsonBytes({
-      recalculated: true,
-      warnings: view.alerts.map(a => a.message),
-      coverage: view.coverage ?? {},
-    }), 'json');
-    owner.registry.publish(current, `${RECALCULATED_WORKBOOK}diagnostics.json`, worksheetSidecar(view, 'diagnostics-v5', [], {
-      selection: 'recalculated workbook diagnostics', rawArtifact: diagArtifact, artifactText: diagArtifact,
-    }));
     return;
   }
   const { index, selection } = selectionFromRoute(owner, current, baseRoute);

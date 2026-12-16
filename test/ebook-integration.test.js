@@ -69,7 +69,7 @@ test('missing stylesheet images stay in diagnostics without marking a reading lo
     '<style>.cover { background-image: url(missing.png) }</style><p>First chapter.</p>',
     '<p>Second chapter.</p>',
   ]);
-  const diagnostics = await read(route('diagnostics.json'));
+  const diagnostics = await read(route('meta/report.json'));
   const chapter = await read(route('sections/1/reading.txt'));
   assert.equal(root.facts.quality, 'not-verified');
   assert.equal(root.facts.visualOnlyObjectCount, undefined);
@@ -124,14 +124,14 @@ test('a deep book window reads only its intersecting body chunks and chapters re
 test('internal links sharing a section retain their individual positions in section evidence', async t => {
   const { root, route, read } = await setup(t, ['<p><a href="#note-one">First link</a></p><p><a href="#note-two">Second link</a></p><p id="note-one">First note</p><p id="note-two">Second note</p>']);
   const section = await read(route('sections/1/reading.txt'));
-  const evidence = await read(route('sections/1/meta.json'));
+  const evidence = await read(route('meta/sections/1/report.json'));
   const metadata = JSON.parse(evidence.lines.map(line => line.text).join('\n'));
   for (const [label, destination] of [['First link', 'First note'], ['Second link', 'Second note']]) {
     const sourceLine = root.lines.find(line => line.text === label).number;
     const targetLine = section.lines.find(line => line.text === destination).number;
     const window = await read(root.resourceUri, { offset: sourceLine, limit: 1 });
     assert.equal(window.references.some(reference => reference.uri === route('sections/1/reading.txt')), false);
-    const link = metadata.links.find(item => item.text === label);
+    const link = metadata.diagnostics.links.find(item => item.text === label);
     assert.deepEqual(link.reading, { resourceUri: `docio://${root.source.mount}/sections/1/reading.txt`, offset: targetLine });
     const destinationWindow = await read(link.reading.resourceUri, { offset: link.reading.offset, limit: 1 });
     assert.equal(destinationWindow.lines[0].text, destination);
@@ -162,7 +162,7 @@ test('an offset inside a projected ebook table retains its local marker and sour
   const html = '<p>Preface</p><table><tr><th>Name</th><th>Count</th></tr>'
     + '<tr><td>Item</td><td>2</td></tr></table><p>After table</p>';
   const { root, route, read } = await setup(t, [html]);
-  for (const uri of [root.resourceUri, route('sections/1/reading.txt'), route('body/tables/1/grid.txt')]) {
+  for (const uri of [root.resourceUri, route('sections/1/reading.txt'), route('tables/1/grid.txt')]) {
     const all = await read(uri);
     const item = all.lines.find(line => line.text.includes('| Item |'));
     const header = all.lines.find(line => line.text.includes('| Name |'));
@@ -234,8 +234,8 @@ test('nested ebook tables retain parent-cell order, independent grids, child ima
   const png = await sharp({ create: { width: 3, height: 2, channels: 3, background: '#123456' } }).png().toBuffer();
   const { service, args, root, route, read } = await setup(t, ['<table id="outer"><tr><td>before [Nested table 2]<table id="inner"><tr><td>child A</td><td>child B<img src="pixel.png" alt="pixel"/></td></tr></table>after</td></tr></table>'], { 'OPS/pixel.png': png });
   assert.ok(!root.alerts.some(alert => /NESTED_TABLE_FLATTENED|TABLE_IMAGES_OMITTED/.test(alert.code)));
-  const parent = await read(route('body/tables/1/grid.txt'));
-  const childRef = parent.references.find(reference => reference.uri === route('body/tables/2/grid.txt'));
+  const parent = await read(route('tables/1/grid.txt'));
+  const childRef = parent.references.find(reference => reference.uri === route('tables/2/grid.txt'));
   assert.ok(childRef);
   const child = await read(childRef.uri);
   assert.match(child.lines.map(line => line.text).join('\n'), /child A/);
@@ -243,7 +243,7 @@ test('nested ebook tables retain parent-cell order, independent grids, child ima
   const image = child.references.find(reference => reference.kind === 'image' && reference.status === 'available');
   assert.ok(image); const rendered = await service.renderResource({ ...args, resourceUri: image.uri });
   assert.equal(rendered.width, 3); assert.equal(rendered.height, 2);
-  const exported = await service.exportResource({ ...args, resourceUri: route('body/tables/1/grid.txt'), exportFormat: 'html' });
+  const exported = await service.exportResource({ ...args, resourceUri: route('tables/1/grid.txt'), exportFormat: 'html' });
   const html = exported.mainFiles.find(file => file.name === exported.main).data.toString('utf8');
   assert.equal((html.match(/<table>/g) ?? []).length, 2);
   assert.ok(html.indexOf('before [Nested table 2]') < html.indexOf('child A'));
@@ -270,7 +270,7 @@ test('unavailable images remain associated with their own source windows and sec
     const section = await read(route(`sections/${index}/reading.txt`));
     assert.deepEqual(section.references.filter(reference => reference.kind === 'image').map(reference => reference.label), [`Image ${index}`]);
   }
-  const evidence = await read(route('data.json'));
+  const evidence = await read(route('meta/ir.json'));
   assert.match(evidence.lines.map(line => line.text).join('\n'), /EBOOK_IMAGE_MISSING/);
 });
 
@@ -281,18 +281,18 @@ test('empty sections advertised by the index retain source evidence without inhe
   const empty = await read(route('sections/2/reading.txt'));
   assert.match(empty.lines.map(line => line.text).join('\n'), /No static reading blocks/);
   assert.equal(empty.references.filter(reference => reference.kind === 'image').length, 0);
-  const metadata = await read(route('sections/2/meta.json'));
+  const metadata = await read(route('meta/sections/2/report.json'));
   assert.match(metadata.lines.map(line => line.text).join('\n'), /source-only\(\)/);
 });
 
 test('table grid references remain discoverable in root and section readings after ebook projection', async t => {
   const chapter = '<p>Table follows</p><table><tr><th>Key</th><th>Value</th></tr><tr><td colspan="2">A</td></tr></table>';
   const { root, route, read } = await setup(t, [chapter]);
-  const table = root.lines.find(line => line.text.startsWith('[table body/tables/1/grid.txt;'));
+  const table = root.lines.find(line => line.text.startsWith('[table tables/1/grid.txt;'));
   const window = await read(root.resourceUri, { offset: table.number, limit: 1 });
-  assert.ok(window.references.some(reference => reference.uri === route('body/tables/1/grid.txt')));
+  assert.ok(window.references.some(reference => reference.uri === route('tables/1/grid.txt')));
   const section = await read(route('sections/1/reading.txt'));
-  assert.ok(section.references.some(reference => reference.uri === route('body/tables/1/grid.txt')));
+  assert.ok(section.references.some(reference => reference.uri === route('tables/1/grid.txt')));
 });
 
 test('ebook tables use coordinate records for data rows and preserve declared header roles', async t => {
@@ -300,7 +300,7 @@ test('ebook tables use coordinate records for data rows and preserve declared he
   const columns = '<table><thead><tr><th scope="col">Key</th><th>Value</th></tr></thead><tbody><tr><td>A</td><td>B</td></tr></tbody></table>';
   const mixed = '<table><tr><td>Row</td><th scope="col">Amount</th></tr><tr><th scope="row">Second</th><td>22</td></tr></table>';
   const { args, root, route, read, service } = await setup(t, [contents + columns + mixed]);
-  const grid = number => route(`body/tables/${number}/grid.txt`);
+  const grid = number => route(`tables/${number}/grid.txt`);
   const dataLines = ['r1c1="One" r1c2="September"', 'r2c1="Two" r2c2="Blue"'];
   assert.deepEqual((await read(grid(1))).lines.map(line => line.text), dataLines);
   assert.deepEqual((await read(grid(2))).lines.map(line => line.text), ['| Key | Value |', '| --- | --- |', '| A | B |']);
@@ -315,9 +315,9 @@ test('ebook tables use coordinate records for data rows and preserve declared he
   const body = markdown.mainFiles.find(file => file.name === markdown.main).data.toString('utf8');
   assert.match(body, /<td[^>]+>One<\/td>/u);
   assert.doesNotMatch(body, /<th|\| --- \|/u);
-  const html = await read(route('body/tables/3/table.html'));
+  const html = await read(route('meta/tables/3/table.html'));
   assert.match(html.lines.map(line => line.text).join('\n'), /<th scope="row"[^>]+>Second<\/th>/u);
-  const evidence = await service.exportResource({ ...args, resourceUri: route('body/tables/3/data.json'), exportFormat: 'json' });
+  const evidence = await service.exportResource({ ...args, resourceUri: route('meta/tables/3/record.json'), exportFormat: 'json' });
   const table = JSON.parse(evidence.mainFiles.find(file => file.name === evidence.main).data);
   assert.equal(table.projection.sourceHeader, true);
   assert.deepEqual(table.data.table_cells.map(cell => cell.headerScope), [undefined, 'col', 'row', undefined]);
@@ -327,31 +327,31 @@ test('semantic annotation tables expose their cell text and table resource in pu
   const { root, route, read } = await setup(t, ['<p>Body</p><table epub:type="footnote"><tr><td>Footnote table content</td></tr></table>']);
   assert.ok(root.lines.some(line => line.text.includes('Footnote table content')));
   assert.ok(root.lines.some(line => line.text.includes('[note')));
-  assert.ok(root.references.some(reference => reference.uri === route('body/tables/1/grid.txt')));
-  const table = await read(route('body/tables/1/grid.txt'));
+  assert.ok(root.references.some(reference => reference.uri === route('tables/1/grid.txt')));
+  const table = await read(route('tables/1/grid.txt'));
   assert.ok(table.lines.some(line => line.text.includes('Footnote table content')));
 });
 
 test('ebook table rows preserve explicit breaks and cut whole picture and annotation markers', async t => {
   const prefix = 'x'.repeat(1940);
-  const picture = '[figure body/figures/1/image.png; alt="Description of a butterfly wing"]';
+  const picture = '[figure figures/1/image.png; alt="Description of a butterfly wing"]';
   const note = '[note: seasonal pattern in the wings]';
   const chapter = '<table><tr><td>North<br/>South<br/></td><td>A &lt;br&gt; B</td></tr></table>'
     + '<table><tr><td>' + prefix + '<img src="wing.png" alt="Description of a butterfly wing"/> trailing text</td>'
     + '<td>Image</td></tr><tr><td>' + prefix
     + '<span role="doc-footnote">seasonal pattern in the wings</span> trailing text</td><td>Note</td></tr></table>';
   const { root, route, read, args, service } = await setup(t, [chapter]);
-  const grid = await read(route('body/tables/2/grid.txt'));
+  const grid = await read(route('tables/2/grid.txt'));
   const simple = 'r1c1="North\\nSouth\\n" r1c2="A <br> B"';
   assert.ok(root.lines.some(line => line.text === simple));
-  assert.equal((await read(route('body/tables/1/grid.txt'))).lines[0].text, simple);
+  assert.equal((await read(route('tables/1/grid.txt'))).lines[0].text, simple);
   for (const line of grid.lines) {
-    assert.match(line.text, /…\[\+\d+ chars body\/tables\/2\/data\.json\]/u);
+    assert.match(line.text, /…\[\+\d+ chars meta\/tables\/2\/record\.json\]/u);
     assert.ok(!line.text.includes('[figure') && !line.text.includes('[note'));
     assert.ok(root.lines.some(item => item.text === line.text));
   }
   const full = await service.exportResource({
-    ...args, resourceUri: route('body/tables/2/data.json'), exportFormat: 'json',
+    ...args, resourceUri: route('meta/tables/2/record.json'), exportFormat: 'json',
   });
   const table = JSON.parse(full.mainFiles.find(file => file.name === full.main).data);
   const [first, second] = table.data.table_cells.filter(cell => cell.start_col_offset_idx === 0);
@@ -372,11 +372,11 @@ test('pictures hidden by cell previews remain related to their own row and resol
     + row(['Next']).repeat(40) + row([img('beyond table preview')]) + '</table>';
   const { root, route, read, service, args } = await setup(t, [chapter], { 'OPS/wing.png': png },
     { readMaxLineLength: 160 });
-  const aliases = [1, 2, 3, 4].map(index => route('body/figures/' + index + '/image.png'));
-  for (const resource of [root.resourceUri, route('sections/1/reading.txt'), route('body/tables/1/grid.txt')]) {
+  const aliases = [1, 2, 3, 4].map(index => route('figures/' + index + '/image.png'));
+  for (const resource of [root.resourceUri, route('sections/1/reading.txt'), route('tables/1/grid.txt')]) {
     const full = await read(resource);
     const record = full.lines.find(line => line.text.startsWith('r2c1='));
-    assert.ok(record.text.includes('[figure body/figures/1/image.png; ') && !record.text.includes('[figure body/figures/2/image.png') && !record.text.includes('[note'));
+    assert.ok(record.text.includes('[figure figures/1/image.png; ') && !record.text.includes('[figure figures/2/image.png') && !record.text.includes('[note'));
     const window = await read(resource, { offset: record.number, limit: 1 });
     assert.deepEqual(window.references.filter(ref => ref.kind === 'image').map(ref => [ref.uri, ref.inline]),
       [[aliases[0], true], [aliases[1], false]]);
@@ -386,14 +386,14 @@ test('pictures hidden by cell previews remain related to their own row and resol
       .some(ref => aliases.slice(0, 2).includes(ref.uri)));
   }
   const evidence = await service.exportResource({
-    ...args, resourceUri: route('body/tables/1/data.json'), exportFormat: 'json',
+    ...args, resourceUri: route('meta/tables/1/record.json'), exportFormat: 'json',
   });
   const table = JSON.parse(evidence.mainFiles.find(file => file.name === evidence.main).data);
   assert.deepEqual(table.pictureResources, [1, 2].map(occurrence => ({
-    occurrence, resourceUri: `docio://${root.source.mount}/body/figures/${occurrence}/image.png`,
+    occurrence, resourceUri: `docio://${root.source.mount}/figures/${occurrence}/image.png`,
   })));
   assert.equal((await service.renderResource({ ...args, resourceUri: table.pictureResources[1].resourceUri })).width, 3);
-  const grid = route('body/tables/2/grid.txt');
+  const grid = route('tables/2/grid.txt');
   assert.deepEqual((await read(grid, { offset: 1, limit: 1 })).references.filter(ref => ref.kind === 'image'), []);
   assert.ok((await read(grid, { offset: 2, limit: 1 })).references.some(ref => ref.inline && ref.uri === aliases[2]));
   assert.ok(!root.references.some(ref => ref.uri === aliases[3]));
@@ -411,8 +411,8 @@ test('ebook byte fitting includes only retained image references and omits ebook
   assert.ok(window.references.every(reference => reference.role !== 'navigation'));
   assert.deepEqual(window.references.filter(reference => reference.kind === 'image' && reference.inline)
     .map(reference => reference.label), ['Image: one', 'Image: two']);
-  const source = await service.renderResource({ ...args, resourceUri: root.root + '/body/figures/1/image.png' });
-  const repeated = await service.renderResource({ ...args, resourceUri: root.root + '/body/figures/3/image.png' });
+  const source = await service.renderResource({ ...args, resourceUri: root.root + '/figures/1/image.png' });
+  const repeated = await service.renderResource({ ...args, resourceUri: root.root + '/figures/3/image.png' });
   assert.notEqual(source.resourceUri, repeated.resourceUri);
   assert.deepEqual(source.image, repeated.image);
   const options = { targetBytes: 16384, maxBytes: 51200, args: {} };
@@ -471,13 +471,13 @@ test('lazy source evidence remains readable and exportable without loading JSON 
   const continued = await read(root.resourceUri, { offset: 2, limit: 1 });
   assert.equal(continued.lines[0].text, 'Second paragraph');
   assert.equal(evidenceReads.size, 0);
-  const metadata = await read(route('sections/1/meta.json'));
+  const metadata = await read(route('meta/sections/1/report.json'));
   assert.match(metadata.lines.map(line => line.text).join('\n'), /\.note \{color: red\}/);
   assert.equal(evidenceReads.size, 1);
-  for (const resourceUri of [root.resourceUri, route('data.json'), route('sections/1/reading.txt'), route('sections/1/meta.json')]) {
+  for (const resourceUri of [root.resourceUri, route('meta/ir.json'), route('sections/1/reading.txt'), route('meta/sections/1/report.json')]) {
     const exported = await service.exportResource({ ...args, resourceUri, exportFormat: 'json' });
     const raw = JSON.parse(exported.mainFiles.find(file => file.name === exported.main).data.toString('utf8'));
-    const section = resourceUri.endsWith('/meta.json') ? raw : raw.sections[0];
+    const section = resourceUri.endsWith('/report.json') ? raw.diagnostics : raw.sections[0];
     assert.match(section.sourceHtml, /Second paragraph/);
     assert.equal(section.stylesheets[0].source, '.note {color: red}');
   }
@@ -486,22 +486,22 @@ test('lazy source evidence remains readable and exportable without loading JSON 
 test('tampered lazy evidence is rejected when selected and does not force unrelated text windows to hydrate it', async t => {
   const { service, args, root, route, read } = await setup(t, ['<p>First paragraph</p><p>Second paragraph</p>']);
   const registry = service.resources.registry, state = await registry.load(root.source.mount);
-  const artifact = state.resources['data.json'].ebookEvidence.bytes.chunks[0].file;
+  const artifact = state.resources['meta/ir.json'].ebookEvidence.bytes.chunks[0].file;
   assert.match(artifact, /^[a-f\d]{64}\.ebjson$/);
   const path = join(await registry.directory(state.mount), artifact), original = await readFile(path);
   await writeFile(path, Buffer.from('tampered JSON evidence'));
   const continued = await read(root.resourceUri, { offset: 2, limit: 1 });
   assert.equal(continued.lines[0].text, 'Second paragraph');
-  await assert.rejects(read(route('data.json')), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
+  await assert.rejects(read(route('meta/ir.json')), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
   await assert.rejects(service.exportResource({ ...args, resourceUri: root.resourceUri, exportFormat: 'json' }), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
   await writeFile(path, original);
-  const recovered = await read(route('data.json'));
+  const recovered = await read(route('meta/ir.json'));
   assert.match(recovered.lines.map(line => line.text).join('\n'), /Second paragraph/);
 });
 
 test('lazy metadata continuation keeps its published line width when the service configuration changes', async t => {
   const { services, workspace, worker, args, route, read } = await setup(t, [`<p>${'long source text '.repeat(40)}</p>`]);
-  const metadataUri = route('sections/1/meta.json'), before = await read(metadataUri);
+  const metadataUri = route('meta/sections/1/report.json'), before = await read(metadataUri);
   const reopened = new DocumentService({ parseTimeoutMs: 30000, readMaxLineLength: 128 }, { workspace, officeWorker: worker });
   services.push(reopened);
   const after = await reopened.readResource({ ...args, resourceUri: metadataUri, limit: 2000 });

@@ -86,7 +86,7 @@ test('public supplementary cover links resolve to readable sections, image resou
   const source = { path: 'linked.epub', identity: 'linked-public', world: 'linked-test', scope: 'test', stat: async () => ({ kind: 'file', version: 'v1', size: bytes.length }), open: async function* () { yield bytes; } };
   const service = new DocumentService({}, { workspace, officeWorker: { request: async () => { throw Error('Unexpected Office worker request'); }, dispose: async () => {} } }); t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   const args = { source, format: 'epub', workspace }, root = await service.readResource(args), route = name => root.resourceUri.replace(/reading\.txt$/, name);
-  const rawExport = await service.exportResource({ ...args, resourceUri: route('data.json'), exportFormat: 'json' }), raw = JSON.parse(rawExport.mainFiles.find(file => file.name === rawExport.main).data.toString());
+  const rawExport = await service.exportResource({ ...args, resourceUri: route('meta/ir.json'), exportFormat: 'json' }), raw = JSON.parse(rawExport.mainFiles.find(file => file.name === rawExport.main).data.toString());
   const cover = raw.sections.find(section => section.supplemental && section.href.endsWith('/cover.xhtml')), link = raw.sections[1].links.find(link => link.href === 'cover.xhtml#front');
   assert.equal(link.target.section, cover.order); assert.ok(link.reading.resourceUri.endsWith(`/sections/${cover.order}/reading.txt`));
   const reading = await service.readResource({ ...args, resourceUri: link.reading.resourceUri, offset: link.reading.offset, limit: 3 });

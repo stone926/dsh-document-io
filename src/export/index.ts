@@ -1,8 +1,10 @@
+import { publicAlerts } from '../reading-facts.js';
+import { resourceReport } from '../resource-report.js';
 import type { ServiceArgs, Source } from '../service-types.js';
 import type { BoundResource } from '../resource-types.js';
 import { aborted, DocumentError } from '../errors.js';
 import { isOfficeConversionFormat, isWorkbook } from '../document-formats.js';
-import { parseResourceUri } from '../resource-registry.js';
+import { jsonBytes, parseResourceUri } from '../resource-registry.js';
 import { RECALCULATED_WORKBOOK } from '../xlsx/workbook-routes.js';
 import { fail } from '../resource-projection-utils.js';
 import { defaultAssetsEnabled, exportCategoryFor, isExportFormat, SOURCE_FORMAT_HINT, supportsAssets, supportsRecalculateFormat } from './capabilities.js';
@@ -103,6 +105,13 @@ async function produceBoundExport(owner: ExtractOwner, bound: BoundResource, for
     });
   }
 
+  if (includeEvidence) {
+    const report = resourceReport(bound.state, { alerts: publicAlerts(prepared.alerts) }, {
+      coverage: prepared.coverage, diagnostics: { selection: prepared.selection, representation: prepared.representation,
+        format, recalculated: prepared.recalculated },
+    });
+    prepared.evidenceFiles.push({ name: 'report.json', data: jsonBytes(report), encoding: 'utf8' });
+  }
   assertExportTotalBudget(prepared, owner.config.maxArtifactBytes);
   aborted(boundArgs.signal);
   return prepared;

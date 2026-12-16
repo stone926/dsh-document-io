@@ -16,16 +16,16 @@ test('original field reads keep the complete equation, source identity and indep
   assert.ok(reading.lines.some(line=>line.includes('CP 1117–1139')&&line.includes('admission=accepted')));
   assert.ok(reading.alerts.some(alert=>alert.message.includes('Verified source-position mappings are recorded with normalized objects')));
   assert.doesNotMatch(reading.lines.join('\n'),/docio:\/\//);
-  assert.ok(reading.lines.includes('Resources: binary/fields/1/data.json; binary/fields/1/latex.txt'));
+  assert.ok(reading.lines.includes('Resources: binary/fields/1/reading.txt; binary/fields/1/latex.txt'));
   const equationLine=reading.lines.indexOf(`$${input.entries[0].equation.text}$`)+1;
-  const details=reading.references.find(ref=>ref.uri===uri('binary/fields/1/data.json'));
-  assert.equal(details.inline,true);
+  const details=reading.references.find(ref=>ref.uri===uri('meta/objects/binary/fields/1/record.json'));
+  assert.equal(details.role,'evidence');
   assert.ok(details.lines.some(range=>range.start<=equationLine&&range.end>=equationLine));
-  assert.ok(reading.references.every(ref=>ref.inline===true&&ref.lines.length>0));
+  assert.ok(reading.references.every(ref=>(ref.inline || ref.role === 'evidence')&&ref.lines.length>0));
   const latex=legacyFieldResource(input,'binary/fields/1/latex.txt',uri);
   assert.ok(latex.lines.includes(input.entries[0].equation.text));
-  assert.ok(latex.references.some(ref=>ref.uri===uri('binary/storages/8/data.json')));
-  assert.deepEqual(legacyFieldResource(input,'binary/fields/1/data.json',uri).raw,input.entries[0]);
+  assert.ok(latex.references.some(ref=>ref.uri===uri('meta/objects/binary/storages/8/record.json')));
+  assert.deepEqual(legacyFieldResource(input,'meta/objects/binary/fields/1/record.json',uri).raw,input.entries[0]);
   assert.deepEqual(input,before);
 });
 
@@ -35,10 +35,10 @@ test('field inventory groups repeated diagnostics while retaining exact evidence
   const reading=legacyFieldResource(input,'binary/fields/reading.txt',uri);
   assert.equal(reading.lines.filter(line=>line.includes('DOC_FIELD_SPRM_UNSUPPORTED')).length,1);
   assert.match(reading.lines.join('\n'),/Unknown property \(2 occurrences\)/);
-  assert.deepEqual(legacyFieldResource(input,'binary/fields/data.json',uri).raw.issues,input.issues);
+  assert.deepEqual(legacyFieldResource(input,'meta/objects/binary/fields/record.json',uri).raw.issues,input.issues);
   const local=legacyFieldResource(input,'binary/fields/reading.txt',uri,path=>`evidence/${path}`);
-  assert.ok(local.lines.includes('Resources: evidence/binary/fields/1/data.json; evidence/binary/fields/1/latex.txt'));
-  assert.ok(local.references.some(ref=>ref.uri===uri('binary/fields/data.json')));
+  assert.ok(local.lines.includes('Resources: evidence/binary/fields/1/reading.txt; evidence/binary/fields/1/latex.txt'));
+  assert.ok(local.references.some(ref=>ref.uri===uri('meta/objects/binary/fields/record.json')));
 });
 
 test('unknown or excluded visibility remains explicit without discarding original evidence',()=>{
@@ -51,7 +51,7 @@ test('unknown or excluded visibility remains explicit without discarding origina
   const unavailable={entries:[field({mappingStatus:'unmapped',equation:null,diagnostics:[{code:'DOC_FIELD_PRM_UNSUPPORTED',message:'Unverified source property modifier.'}]})]};
   assert.match(legacyFieldResource(unavailable,'binary/fields/reading.txt',uri).lines.join('\n'),/DOC_FIELD_PRM_UNSUPPORTED/);
   assert.throws(()=>legacyFieldResource(unavailable,'binary/fields/1/latex.txt',uri),{code:'DOCUMENT_RESOURCE_UNAVAILABLE'});
-  assert.throws(()=>legacyFieldResource(unavailable,'binary/fields/2/data.json',uri),{code:'DOCUMENT_RESOURCE_NOT_FOUND'});
+  assert.throws(()=>legacyFieldResource(unavailable,'meta/objects/binary/fields/2/record.json',uri),{code:'DOCUMENT_RESOURCE_NOT_FOUND'});
 });
 
 test('partial equation diagnostics survive field reading and controls stay visibly escaped',()=>{

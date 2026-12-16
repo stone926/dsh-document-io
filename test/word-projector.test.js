@@ -1,3 +1,5 @@
+import { wordObjectImageRoute } from '../dist/word/word-image-routes.js';
+import { wordEvidencePath, wordStoryPath, wordObjectPath } from '../dist/word/word-routes.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { projectWord, projectWordReading, projectWordResource, wordResourceProjector, exportWordGraph, exportWordPortable, singlePlainWordLine } from '../dist/word/word-projector.js';
@@ -6,6 +8,18 @@ const uri = route => `docio://fixture.docx/${route}`;
 const options = { uri, lineWidth: 120 };
 const evidenced = node => { node.attributes.sourceXmlKind ??= 'reserialized-fragment'; return node; };
 const withXml = entries => ({ ...options, sourceXml: new Map(Object.entries(entries)) });
+
+test('bookmark navigation excludes generated DOC binding names and retains similarly named user bookmarks', () => {
+  const graph = fixture();
+  object(graph, 'p', 'paragraph');
+  graph.stories[0].attributes = { bookmarks: [{ name: 'dshEq_1' }, { name: 'dshEq_2' }] };
+  graph.originalFieldBindings = { bindings: [{ bookmarkName: 'dshEq_1' }], rejected: [{ name: 'dshEq_2' }] };
+  const index = () => projectWordResource(graph, 'index.txt', options).lines.join('\n');
+  assert.doesNotMatch(index(), /bookmarks\.txt/);
+  graph.stories[0].attributes.bookmarks.push({ name: 'dshEq_author' });
+  assert.match(index(), /bookmarks\.txt/);
+  assert.deepEqual(projectWordResource(graph, 'bookmarks.txt', options).lines, ['[reading.txt] dshEq_author']);
+});
 
 test('a repeated Word diagnostic keeps its locator, exact first message and complete source records', () => {
   const g = fixture();
@@ -36,12 +50,12 @@ test('Word table data shares visual-cell evidence and the actual projection cont
   const g=fixture();object(g,'table','table',null,{},'body/tables/1');
   object(g,'cell','cell','table',{row:1,column:1,columnSpan:2});
   for(const [i,value] of ['first paragraph','second paragraph'].entries()){object(g,`p${i}`,'paragraph','cell');text(g,`t${i}`,`p${i}`,value);}
-  const data=projectWordResource(g,'body/tables/1/data.json',options).raw.table;
+  const data=projectWordResource(g,'meta/tables/1/record.json',options).raw.table;
   assert.equal(data.projection.format,'records');
   assert.equal(data.data.table_cells[0].rawText,'first paragraph\nsecond paragraph');
   const imageGraph=fixture();object(imageGraph,'table','table',null,{},'body/tables/1');object(imageGraph,'cell','cell','table',{row:1,column:1});
   object(imageGraph,'im','picture','cell',{disposition:'unresolved'});
-  const out=projectWord(imageGraph,options), evidence=projectWordResource(imageGraph,'body/tables/1/data.json',options).raw.table;
+  const out=projectWord(imageGraph,options), evidence=projectWordResource(imageGraph,'meta/tables/1/record.json',options).raw.table;
   assert.equal(evidence.visualOnly,true);assert.equal(evidence.data.table_cells[0].rawText,'');
   assert.equal(evidence.imageCells.length,1);assert.ok(out.alerts.some(item=>item.code==='TABLE_VISUAL_ONLY'));
 });
@@ -106,12 +120,12 @@ test('unresolved automatic numbering stays visible with its source evidence in r
     assert.ok(!out.lines[0].includes('九'));
     assert.ok(!out.materializeOwnerIds.includes('p'));
     assert.ok(!out.references.some(ref => ref.uri?.includes(`${route}/`)));
-    const data=projectWordResource(g,`${route}/data.json`,options).raw;
+    const data=projectWordResource(g,wordEvidencePath(route),options).raw;
     assert.deepEqual(data.object.attributes.numbering,numbering);
     assert.equal(data.issues[0].code,'NUMBERING_FORMAT_UNSUPPORTED');
     assert.equal(data.readingImpact,'blocking');
-    const recovery=projectWordResource(g,`${route}/recovery.txt`,options).raw;
-    assert.equal(recovery.target,`${route}/data.json`);
+    const recovery=data.recoveryDetails;
+    assert.equal(recovery.target,wordEvidencePath(route));
     assert.equal(recovery.routes[0].kind,'numbering-context');
     assert.equal(recovery.routes[0].containsPayload,'verified');
     assert.equal(recovery.routes.at(-1).containsPayload,'unverified');
@@ -130,9 +144,9 @@ test('unresolved automatic numbering stays visible with its source evidence in r
     assert.ok(portable.markdown.startsWith('  [\\[list number unresolved\\]]('));
     assert.ok(!portable.markdown.trimStart().startsWith('1. '));
     assert.ok(!portable.markdown.trimStart().startsWith('- '));
-    assert.ok(portable.markdown.includes(`](${uri(`${route}/recovery.txt`)}) 题干正文`));
+    assert.ok(portable.markdown.includes(`](${uri(wordEvidencePath(route))}) 题干正文`));
     assert.match(portable.html,fmt==='bullet'?/<ul data-level="1">/:/<ol start="9" data-level="1">/);
-    assert.ok(portable.html.includes(`<li data-source-marker="" style="list-style-type:none"><a href="${uri(`${route}/recovery.txt`)}"`));
+    assert.ok(portable.html.includes(`<li data-source-marker="" style="list-style-type:none"><a href="${uri(wordEvidencePath(route))}"`));
     assert.ok(portable.html.includes(`${label}</a> 题干正文</li>`));
     assert.deepEqual(portable.sourceMap.sources.find(source=>source.sourceId==='p').semantics.numbering,numbering);
     assert.equal(portable.raw.coverage.knownLossCount,1);
@@ -180,7 +194,7 @@ test('resolved answer-line numbering retains underlined source spaces and their 
     text(g,`t${n}`,`p${n}`,n===6?'……':spaces,n===6?{}:{style:{underline:'single'}});
   }
   const projection=projectWord(g,opts);
-  for(const read of [projection,projectWordResource(g,'body/tables/1/cells/1/reading.txt',opts)]) {
+  for(const read of [projection,projectWordResource(g,'meta/objects/body/tables/1/cells/1/reading.txt',opts)]) {
     for(let n=1;n<=6;n++) {
       const rendered=read.lines.join('\n');
       assert.ok(rendered.includes(n===6?'6. ……':`${n}. <u>${spaces}</u>`),`paragraph ${79+n} retains its resolved marker and underline`);
@@ -389,7 +403,7 @@ test('spanning fields preserve physical paragraphs, adjacent text and original f
   assert.deepEqual(out.lines,['BEFORE FIRST','SECOND','LAST AFTER']);
   assert.equal(out.markdown,'BEFORE FIRST\n\nSECOND\n\nLAST AFTER');
   assert.equal(out.html,'<p>BEFORE FIRST</p><p>SECOND</p><p>LAST AFTER</p>');
-  assert.deepEqual(projectWordResource(g,'body/paragraphs/2/reading.txt',options).lines,['SECOND']);
+  assert.deepEqual(projectWordResource(g,'meta/objects/body/paragraphs/2/reading.txt',options).lines,['SECOND']);
   for(const [id,line] of [['p1',1],['p2',2],['p3',3],['first',1],['second',2],['last',3]]) {
     const spans=out.sourceMap.spans.filter(span=>span.sourceId===id&&!span.generated);
     assert.ok(spans.length>0,id);
@@ -402,7 +416,7 @@ test('spanning fields preserve physical paragraphs, adjacent text and original f
 });
 
 test('field-local read and all export formats aggregate only exact field paragraph fragments',()=>{
-  const g=spanningFieldFixture(),route='body/fields/1/reading.txt';
+  const g=spanningFieldFixture(),route='meta/objects/body/fields/1/reading.txt';
   assert.deepEqual(projectWordResource(g,route,options).lines,['FIRST','SECOND','LAST']);
   const out=exportWordPortable(g,route,options);
   assert.equal(out.text,'FIRST\nSECOND\nLAST');
@@ -420,7 +434,7 @@ test('field-local read and all export formats aggregate only exact field paragra
   }
   assert.deepEqual(projectWord(out.raw,options).lines,['FIRST','SECOND','LAST']);
   assert.deepEqual(projectWordResource(out.raw,route,options).lines,['FIRST','SECOND','LAST']);
-  const paragraph=exportWordGraph(g,'body/paragraphs/1/reading.txt');
+  const paragraph=exportWordGraph(g,'meta/objects/body/paragraphs/1/reading.txt');
   assert.deepEqual(projectWord(paragraph,options).lines,['BEFORE FIRST']);
   assert.equal(paragraph.objects.find(o=>o.sourceId==='field').attributes.continuationScope,'partial');
   assert.deepEqual(paragraph.objects.find(o=>o.sourceId==='field').attributes.continuationSourceIds,[]);
@@ -443,9 +457,9 @@ test('nested spanning fields retain instruction phase, independent local scopes,
   object(g,'inner3','field-fragment','outer3',{fieldId:'inner',paragraphId:'p3'});
   text(g,'c','inner3','C');text(g,'d','outer3','D');text(g,'tail','p3','tail');
   assert.deepEqual(projectWord(g,options).lines,['A','B\t2','line','CDtail']);
-  assert.deepEqual(projectWordResource(g,'body/fields/1/reading.txt',options).lines,['A','B\t2','line','CD']);
-  assert.deepEqual(projectWordResource(g,'body/fields/2/reading.txt',options).lines,['B\t2','line','C']);
-  const local=exportWordPortable(g,'body/fields/2/reading.txt',options);
+  assert.deepEqual(projectWordResource(g,'meta/objects/body/fields/1/reading.txt',options).lines,['A','B\t2','line','CD']);
+  assert.deepEqual(projectWordResource(g,'meta/objects/body/fields/2/reading.txt',options).lines,['B\t2','line','C']);
+  const local=exportWordPortable(g,'meta/objects/body/fields/2/reading.txt',options);
   assert.equal(local.text,'B\t2\nline\nC');
   assert.equal(local.markdown,'B\t2\nline\n\nC\n');
   assert.ok(local.html.includes('<p>B\t2<br>line</p><p>C</p>'));
@@ -458,11 +472,11 @@ test('excluded field continuations and local scopes suppress stored hidden or de
   const g=spanningFieldFixture();
   for(const id of ['field','fragment2','fragment3'])g.objects.find(o=>o.sourceId===id).attributes.excludedFromDefault=true;
   assert.deepEqual(projectWord(g,options).lines,['BEFORE ',' AFTER']);
-  assert.deepEqual(projectWordResource(g,'body/fields/1/reading.txt',options).lines,[]);
-  const out=exportWordPortable(g,'body/fields/1/reading.txt',options);
+  assert.deepEqual(projectWordResource(g,'meta/objects/body/fields/1/reading.txt',options).lines,[]);
+  const out=exportWordPortable(g,'meta/objects/body/fields/1/reading.txt',options);
   assert.equal(out.text,'');assert.equal(out.markdown,'\n');
   assert.doesNotMatch(out.html,/FIRST|SECOND|LAST/);
-  const review=exportWordPortable(g,'body/fields/1/reading.txt',{...options,review:true});
+  const review=exportWordPortable(g,'meta/objects/body/fields/1/reading.txt',{...options,review:true});
   assert.match(review.text,/FIRST\nSECOND\nLAST/);
   assert.match(review.text,/Excluded source field instruction; not executed: REF saved/);
 });
@@ -485,7 +499,7 @@ test('continuation indexes reject duplicate ownership and respect field-local ou
     assert.throws(()=>projectWord(g,options),error=>error.code==='DOCUMENT_WORKER_PROTOCOL');
   }
   for(const limits of [{maxLines:2},{maxOutputBytes:10},{maxObjects:5}]) {
-    assert.throws(()=>projectWordResource(spanningFieldFixture(),'body/fields/1/reading.txt',{...options,...limits}),error=>error.code==='DOCUMENT_TOO_LARGE');
+    assert.throws(()=>projectWordResource(spanningFieldFixture(),'meta/objects/body/fields/1/reading.txt',{...options,...limits}),error=>error.code==='DOCUMENT_TOO_LARGE');
   }
 });
 
@@ -500,7 +514,7 @@ test('field JSON scope keeps canonical source order under storage shuffles and w
   const ordinary=exportWordGraph(g);
   assert.deepEqual(projectWord(ordinary,options).lines,projectWord(g,options).lines);
   assert.deepEqual(ordinary.objects.find(o=>o.sourceId==='field').childIds,['instruction','first']);
-  const out=exportWordPortable(g,'body/fields/1/reading.txt',options);
+  const out=exportWordPortable(g,'meta/objects/body/fields/1/reading.txt',options);
   assert.equal(out.text,'FIRST\nSECOND\nLAST');
   assert.deepEqual(out.raw.stories[0].rootIds,['p1','p2','p3']);
   assert.deepEqual(projectWord(out.raw,options).lines,['FIRST','SECOND','LAST']);
@@ -532,8 +546,8 @@ test('field end inside a source hyperlink clips local reading, XML and aliases w
     const value=spans.map(span=>Array.from(out.lines[span.startLine-1]).slice(span.startChar,span.endChar).join('')).join('');
     assert.equal(value,id==='field'?'FIRSTSECOND':'SECOND');
   }
-  assert.deepEqual(projectWordResource(g,'body/fields/1/reading.txt',options).lines,['FIRST','SECOND']);
-  const local=exportWordPortable(g,'body/fields/1/reading.txt',options);
+  assert.deepEqual(projectWordResource(g,'meta/objects/body/fields/1/reading.txt',options).lines,['FIRST','SECOND']);
+  const local=exportWordPortable(g,'meta/objects/body/fields/1/reading.txt',options);
   for(const value of [local.text,local.markdown,local.html,JSON.stringify(local.raw)])assert.doesNotMatch(value,/AFTER_SECRET|BEFORE/);
   assert.equal(local.raw.objects.find(o=>o.sourceId==='link').attributes.sourceXmlKind,undefined,'a wrapper that holds text outside the field names no XML');
   assert.equal(local.raw.objects.find(o=>o.sourceId==='link').attributes.sourceXmlCompleteness,'selected-descendants');
@@ -544,8 +558,8 @@ test('field end inside a source hyperlink clips local reading, XML and aliases w
 test('an excluded field ending inside a source wrapper leaves its adjacent physical tail readable',()=>{
   const g=fieldEndingInLinkFixture(true);
   assert.deepEqual(projectWord(g,options).lines,['BEFORE ',' AFTER_SECRET']);
-  assert.deepEqual(projectWordResource(g,'body/fields/1/reading.txt',options).lines,[]);
-  const local=exportWordPortable(g,'body/fields/1/reading.txt',options);
+  assert.deepEqual(projectWordResource(g,'meta/objects/body/fields/1/reading.txt',options).lines,[]);
+  const local=exportWordPortable(g,'meta/objects/body/fields/1/reading.txt',options);
   assert.equal(local.text,'');
   assert.doesNotMatch(JSON.stringify(local.raw),/AFTER_SECRET|BEFORE/);
   assert.deepEqual(projectWord(local.raw,options).lines,[]);
@@ -563,8 +577,8 @@ test('source children preserve exact order and repeated source occurrences', () 
   const reading = projectWord(graph, options);
   assert.equal(reading.lines.join('\n'), 'repeat$x+1$repeat');
   assert.equal((reading.lines.join('\n').match(/repeat/g) ?? []).length, 2);
-  assert.deepEqual(projectWordResource(graph, 'body/reading.txt', options).lines, reading.lines);
-  assert.deepEqual(projectWordResource(graph, 'body/paragraphs/p1/reading.txt', options).lines, reading.lines);
+  assert.deepEqual(projectWordResource(graph, 'reading.txt', options).lines, reading.lines);
+  assert.deepEqual(projectWordResource(graph, 'meta/objects/body/paragraphs/p1/reading.txt', options).lines, reading.lines);
   assert.ok(reading.sourceMap.spans.some(span => span.sourceId === 'a' && span.startChar === 0 && span.endChar === 6));
   assert.ok(reading.sourceMap.spans.some(span => span.sourceId === 'b' && span.startChar === 11 && span.endChar === 17));
   assert.equal(reading.raw.futureGraphField.preserved, true);
@@ -644,7 +658,7 @@ test('unsupported structural revision stays local in every reading and portable 
  const g=fixture(),p=object(g,'p','paragraph',null,{},'body/paragraphs/1');text(g,'t','p','retained');
  p.issueIds=['revision'];g.issues.push({id:'revision',sourceId:'p',code:'STRUCTURAL_REVISION_UNSUPPORTED',message:'paragraph mark revision'});
  assert.match(projectWord(g,{...options,lineWidth:2000}).lines.join('\n'),/结构修订未完整解释/);
- const portable=exportWordPortable(g,'body/paragraphs/1/reading.txt',{...options,lineWidth:2000});
+ const portable=exportWordPortable(g,'meta/objects/body/paragraphs/1/reading.txt',{...options,lineWidth:2000});
  for(const value of [portable.text,portable.html,portable.markdown]){assert.match(value,/结构修订未完整解释/);assert.match(value,/retained/);}
 });
 
@@ -654,7 +668,7 @@ test('long source tokens retain graphemes and Unicode scalar spans; evidence JSO
  assert.deepEqual(result.lines.map(line=>line.length),[2000,2000]);
  assert.equal(result.lines.join(''),'𝑥'.repeat(2000));
  assert.ok(result.sourceMap.spans.every(span=>span.endChar===1000));
- const data=projectWordResource(g,'data.json',{...options,lineWidth:2000});assert.deepEqual(JSON.parse(data.lines.join('\n')).objects.map(item=>item.sourceId),['p','t']);
+ const data=projectWordResource(g,'meta/ir.json',{...options,lineWidth:2000});assert.deepEqual(JSON.parse(data.lines.join('\n')).objects.map(item=>item.sourceId),['p','t']);
  const oversized=fixture();object(oversized,'p','paragraph',null,{},'body/paragraphs/1');text(oversized,'t','p','x'+'\u0301'.repeat(2000));
  assert.equal(projectWord(oversized,{...options,lineWidth:2000}).lines.join(''),'x'+'\u0301'.repeat(2000));
 });
@@ -663,15 +677,15 @@ test('known-error and provisional mathematics stay diagnostic, with in-place rec
   equation(graph, 'e', 'p', 'WRONG_LATEX', 'accepted', 'known-error'); text(graph, 'after', 'p', ' after');
   const result = projectWord(graph, options), output = result.lines.join('\n');
   assert.ok(!output.includes('WRONG_LATEX')); assert.ok(output.indexOf('before') < output.indexOf('[equation unreadable ')); assert.ok(output.indexOf('[equation unreadable ') < output.indexOf(' after'));
-  assert.match(projectWordResource(graph, 'body/equations/e/recovery.txt', options).lines.join('\n'), /known-error/i);
+  assert.match(projectWordResource(graph, 'meta/objects/body/equations/e/record.json', options).lines.join('\n'), /known-error/i);
   assert.deepEqual(result.materializeOwnerIds, ['e']);
-  assert.throws(() => projectWordResource(graph, 'body/equations/e/latex.txt', options), { code: 'DOCUMENT_RESOURCE_UNAVAILABLE' });
-  assert.match(projectWordResource(graph, 'body/equations/e/candidate.txt', options).lines.join('\n'), /known-error/);
-  assert.match(projectWordResource(graph, 'body/equations/e/candidate.txt', options).lines.join('\n'), /WRONG_LATEX/);
+  assert.throws(() => projectWordResource(graph, 'equations/e/latex.txt', options), { code: 'DOCUMENT_RESOURCE_UNAVAILABLE' });
+  assert.match(projectWordResource(graph, 'meta/objects/body/equations/e/record.json', options).lines.join('\n'), /known-error/);
+  assert.match(projectWordResource(graph, 'meta/objects/body/equations/e/record.json', options).lines.join('\n'), /WRONG_LATEX/);
   assert.equal(exportWordGraph(graph).representations.some(rep => rep.latex === 'WRONG_LATEX'), false);
-  assert.ok(projectWordResource(graph, 'body/equations/e/data.json', options).raw.representations.some(rep => rep.latex === 'WRONG_LATEX'));
-  const recovery = projectWordResource(graph, 'body/equations/e/recovery.txt', options);
-  assert.equal(recovery.raw.target, 'layout/index.txt');
+  assert.ok(projectWordResource(graph, 'meta/objects/body/equations/e/record.json', options).raw.representations.some(rep => rep.latex === 'WRONG_LATEX'));
+  const recovery = projectWordResource(graph, 'meta/objects/body/equations/e/record.json', options);
+  assert.equal(recovery.raw.recoveryDetails.target, 'layout/index.txt');
   assert.ok(projectWordResource(graph, 'layout/index.txt', options));
 });
 test('rich source cells share projection, keep formula order, and expose immutable source JSON', () => {
@@ -684,10 +698,10 @@ test('rich source cells share projection, keep formula order, and expose immutab
   assert.deepEqual([tableBlock.startLine, tableBlock.endLine], [1, 2]);
   assert.ok(projection.sourceMap.generated.some(span =>
     span.startLine === 1 && span.endLine === 1 && span.reason === 'table dimensions'));
-  const cell = projectWordResource(graph, 'body/tables/1/cells/1/reading.txt', options);
+  const cell = projectWordResource(graph, 'meta/objects/body/tables/1/cells/1/reading.txt', options);
   assert.equal(cell.lines.join('\n'), 'A$z$^{B}');
-  assert.deepEqual(projectWordResource(graph, 'body/tables/1/grid.txt', options).lines, projection.lines);
-  const data = projectWordResource(graph, 'body/tables/1/cells/1/data.json', options).raw;
+  assert.deepEqual(projectWordResource(graph, 'tables/1/grid.txt', options).lines, projection.lines);
+  const data = projectWordResource(graph, 'meta/objects/body/tables/1/cells/1/record.json', options).raw;
   assert.deepEqual(data.object.childIds, ['p']); assert.equal(data.children[0].sourceId, 'p');
   assert.ok(projection.sourceMap.spans.some(span => span.sourceId === 'e' && span.precision === 'block'));
   assert.ok(projection.blocks.some(item => item.mapping === 'source-table-text'));
@@ -701,15 +715,15 @@ test('every available reference resolves, including missing object previews and 
   const projection = projectWord(graph, options);
   assert.equal(projection.lines.join('\n').match(/textbox content/g).length, 1);
   assert.ok(projection.lines.includes('[textbox: textbox content]'));
-  assert.ok(!projection.lines.join('\n').includes('docio://fixture.docx/textboxes/1/reading.txt'));
-  assert.ok(!projection.references.some(ref => ref.uri === uri('textboxes/1/reading.txt')));
+  assert.ok(!projection.lines.join('\n').includes('docio://fixture.docx/stories/textboxes/1/reading.txt'));
+  assert.ok(!projection.references.some(ref => ref.uri === uri('stories/textboxes/1/reading.txt')));
   const indexReference = projection.references.find(ref => ref.uri === uri('index.txt'));
   assert.equal(indexReference.inline, false);
   assert.equal(indexReference.lines, undefined);
   const portable=exportWordPortable(graph,'reading.txt',options);
-  assert.ok(portable.text.includes('[textbox: textboxes/1]: '+uri('textboxes/1/reading.txt')));
-  assert.ok(portable.html.includes('href="'+uri('textboxes/1/reading.txt')+'"'));
-  assert.match(projectWordResource(graph, 'textboxes/1/reading.txt', options).lines.join('\n'), /textbox content/);
+  assert.ok(portable.text.includes('[textbox: textboxes/1]: '+uri('stories/textboxes/1/reading.txt')));
+  assert.ok(portable.html.includes('href="'+uri('stories/textboxes/1/reading.txt')+'"'));
+  assert.match(projectWordResource(graph, 'stories/textboxes/1/reading.txt', options).lines.join('\n'), /textbox content/);
   assert.equal(projectWordResource(graph, `${textbox.route}/image.png`, options), null);
   for (const reference of projection.references) {
     assert.equal(reference.status, 'available');
@@ -721,7 +735,7 @@ test('deleted source remains reviewable; field instructions never enter current 
   text(graph, 'deleted', 'p', 'deleted', { excludedFromDefault: true, disposition: 'excluded', revision: 'delete' });
   assert.equal(projectWord(graph, options).lines.join('\n'), 'current');
   assert.match(projectWordResource(graph, 'review/reading.txt', options).lines.join('\n'), /deleted/);
-  assert.equal(projectWordResource(graph, 'review/changes.json', options).raw.length, 1);
+  assert.equal(projectWordResource(graph, 'review/changes.txt', options).raw.length, 1);
 });
 test('controls are visible, normal source characters preserved, HTML escaped at output boundary', () => {
   const graph = fixture(); object(graph, 'p', 'paragraph'); text(graph, 't', 'p', '<script>&\u001b\u202e𝑥');
@@ -734,24 +748,24 @@ test('controls are visible, normal source characters preserved, HTML escaped at 
 test('source XML is explicitly reserialized, known fields and future fields are retained', () => {
   const graph = fixture(); const node = equation(graph, 'e', null, 'x'); node.futureField = { value: 1 };
   const xml = '<m:oMath xmlns:m="m"><m:r><m:t>x</m:t></m:r></m:oMath>';
-  assert.equal(projectWordResource(graph, 'body/equations/e/source.xml', options), null, 'the leaf exists when the caller supplies the XML');
-  const source = projectWordResource(graph, 'body/equations/e/source.xml', withXml({ e: xml }));
+  assert.equal(projectWordResource(graph, 'meta/objects/body/equations/e/source.xml', options), null, 'the leaf exists when the caller supplies the XML');
+  const source = projectWordResource(graph, 'meta/objects/body/equations/e/source.xml', withXml({ e: xml }));
   assert.match(source.lines.join('\n'), /not byte-identical/); assert.equal(source.raw.text, xml);
   assert.deepEqual(source.raw, { text: xml, sourceId: 'e', locator: node.locator, kind: 'reserialized-subtree', byteIdenticalToSource: false });
-  assert.deepEqual(projectWordResource(graph, 'body/equations/e/data.json', options).raw.sourceEvidence,
-    { state: 'ready', kind: 'reserialized-fragment', completeness: 'full-subtree', byteIdenticalToSource: false, route: 'body/equations/e/source.xml' });
-  assert.equal(projectWordResource(graph, 'body/equations/e/data.json', options).raw.object.futureField.value, 1);
+  assert.deepEqual(projectWordResource(graph, 'meta/objects/body/equations/e/record.json', options).raw.sourceEvidence,
+    { state: 'ready', kind: 'reserialized-fragment', completeness: 'full-subtree', byteIdenticalToSource: false, route: 'meta/objects/body/equations/e/source.xml' });
+  assert.equal(projectWordResource(graph, 'meta/objects/body/equations/e/record.json', options).raw.object.futureField.value, 1);
   assert.equal(projectWordResource(graph, 'unknown/unsupported.txt', options), null);
 });
 test('only durable verified image artifact recipes become available previews', () => {
   const graph = fixture(), image = object(graph, 'picture', 'picture', null, { disposition: 'represented' });
   const rep = { id: 'image', sourceId: 'picture', kind: 'static-image', status: 'ready', admission: 'accepted', artifact: { path: 'assets/image.png', width: 20, height: 30 } };
   graph.representations.push(rep); image.representationIds.push(rep.id);
-  assert.equal(projectWordResource(graph, `${image.route}/image.png`, options), null);
+  assert.equal(projectWordResource(graph, wordObjectImageRoute(image), options), null);
   rep.artifact.path = 'a'.repeat(64) + '.png';
-  const preview = projectWordResource(graph, `${image.route}/image.png`, options);
+  const preview = projectWordResource(graph, wordObjectImageRoute(image), options);
   assert.equal(preview.type, 'image'); assert.equal(preview.metadata.width, 20);
-  assert.match(projectWord(graph, options).lines.join('\n'), /\[image body\/figures\/picture\/image\.png\]/);
+  assert.match(projectWord(graph, options).lines.join('\n'), /\[image figures\/picture\/image\.png\]/);
 });
 test('accepted diagnostic candidate cannot become the reading representation', () => {
   const graph = fixture(), node = equation(graph, 'e', null, 'BAD_CANDIDATE');
@@ -781,12 +795,12 @@ test('unsupported table structure stays in original order with declared grid fal
   object(graph, 'unresolved', 'unresolved', 'table', { disposition: 'unresolved' });
   object(graph, 'cell2', 'cell', 'table', { row: 1, column: 2 }); text(graph, 't2', 'cell2', 'LAST_CELL');
   const result = projectWord(graph, options), output = result.lines.join('\n');
-  assert.ok(output.includes('[unresolved body/tables/table/recovery.txt]'));
+  assert.ok(output.includes('[unresolved table; see issues.txt]'));
   assert.match(exportWordPortable(graph, 'reading.txt', options).text, /grid structure is unsupported/);
-  assert.ok(output.indexOf('FIRST_CELL') < output.indexOf('[unresolved body/unresolveds/unresolved/recovery.txt]'));
-  assert.ok(output.indexOf('[unresolved body/unresolveds/unresolved/recovery.txt]') < output.indexOf('LAST_CELL'));
+  assert.ok(output.indexOf('FIRST_CELL') < output.indexOf('[unresolved unresolved; see issues.txt]'));
+  assert.ok(output.indexOf('[unresolved unresolved; see issues.txt]') < output.indexOf('LAST_CELL'));
   const portable = exportWordPortable(graph, 'reading.txt', options);
-  for(const content of [portable.html,portable.markdown]) assert.ok(content.includes('href="'+uri('body/unresolveds/unresolved/recovery.txt')+'"'));
+  for(const content of [portable.html,portable.markdown]) assert.ok(content.includes('href="'+uri('meta/objects/body/unresolveds/unresolved/record.json')+'"'));
 });
 test('portable table export contains full cells and grid widths ignore long inline URI budget', () => {
   const graph = fixture(); object(graph, 'table', 'table', null, { coordinateBase: 1 }, 'body/tables/1');
@@ -795,22 +809,22 @@ test('portable table export contains full cells and grid widths ignore long inli
   const wide = { ...options, lineWidth: 2000 };
   const read = projectWord(graph, wide);
   assert.match(read.lines.join('\n'), /…\[\+\d+ chars /); assert.ok(!read.lines.join('\n').includes('SUFFIX'));
-  assert.ok(read.lines.some(line => line.includes('body/tables/1/cells/1/reading.txt]')));
+  assert.ok(read.lines.some(line => line.includes('meta/objects/body/tables/1/cells/1/record.json]')));
   const portable = exportWordPortable(graph, 'reading.txt', wide);
   assert.ok(portable.text.includes('SUFFIX<script>')); assert.ok(!portable.text.includes('cell preview'));
   assert.match(portable.html, /<table>/); assert.match(portable.html, /SUFFIX&lt;script&gt;/); assert.ok(!portable.html.includes('<script>'));
   assert.ok(portable.markdown.includes('SUFFIX\\<script\\>'));
-  assert.ok(exportWordPortable(graph, 'body/tables/1/table.html', wide).html.includes('<table>'));
+  assert.ok(exportWordPortable(graph, 'meta/tables/1/table.html', wide).html.includes('<table>'));
 });
 test('portable links are serializer-owned; matching literal source URI remains literal', () => {
   const graph = fixture(); object(graph, 'p', 'paragraph');
-  text(graph, 'literal', 'p', uri('body/unresolveds/o/data.json'));
+  text(graph, 'literal', 'p', uri('meta/objects/body/unresolveds/o/record.json'));
   object(graph, 'o', 'unresolved', 'p', { disposition: 'unresolved' });
   const exported = exportWordPortable(graph, 'reading.txt', options);
   assert.equal((exported.html.match(/href="docio:\/\/fixture.docx\/body\/unresolveds\/o\/data.json"/g) ?? []).length, 0);
-  assert.equal((exported.html.match(/href="docio:\/\/fixture.docx\/body\/unresolveds\/o\/recovery.txt"/g) ?? []).length, 1);
+  assert.equal((exported.html.match(/href="docio:\/\/fixture.docx\/meta\/objects\/body\/unresolveds\/o\/record.json"/g) ?? []).length, 1);
   assert.ok(exported.html.startsWith('<!doctype html>'));
-  assert.ok(exported.html.includes('<p>docio://fixture.docx/body/unresolveds/o/data.json'));
+  assert.ok(exported.html.includes('<p>docio://fixture.docx/meta/objects/body/unresolveds/o/record.json'));
 });
 test('short footnotes keep anchor text and source evidence while separators stay excluded', () => {
   const graph = fixture(); object(graph, 'p', 'paragraph');
@@ -824,9 +838,9 @@ test('short footnotes keep anchor text and source evidence while separators stay
   const projected = projectWord(graph, options);
   assert.match(projected.lines.join('\n'), /\[footnote 5: note source body\]/);
   assert.equal(projected.coverage.textReadingBoundary.externalStoryCount, 0);
-  assert.ok(projectWordResource(graph, 'body/paragraphs/p/reading.txt', options).references.some(ref => ref.uri === uri('footnotes/5/reading.txt')));
-  assert.ok(!projected.references.some(ref => ref.uri === uri('footnotes/-1/reading.txt')));
-  assert.equal(projectWordResource(graph, 'footnotes/5/reading.txt', options).lines.join('\n'), 'note source body');
+  assert.ok(projectWordResource(graph, 'meta/objects/body/paragraphs/p/reading.txt', options).references.some(ref => ref.uri === uri('stories/footnotes/5/reading.txt')));
+  assert.ok(!projected.references.some(ref => ref.uri === uri('stories/footnotes/-1/reading.txt')));
+  assert.equal(projectWordResource(graph, 'stories/footnotes/5/reading.txt', options).lines.join('\n'), 'note source body');
 });
 
 test('source rows keep full numeric tokens and merges in a text grid', () => {
@@ -972,7 +986,7 @@ test('every Word table starts with its dimensions, so adjacent tables stay apart
   assert.deepEqual(out.lines, [
     '[table 2x2]', '| a | b |', '| --- | --- |', '| c | d |',
     '[table 2x2]', '| e | f |', '| --- | --- |', '| g | h |',
-    '[table body/tables/3/grid.txt; 3x2; coordinate records (rNcM="text", rNcM:rPcQ=merged, omitted=empty)]', 'r1c1:r1c2="wide"', 'r2c1="i"', 'r3c1=""',
+    '[table tables/3/grid.txt; 3x2; coordinate records (rNcM="text", rNcM:rPcQ=merged, omitted=empty)]', 'r1c1:r1c2="wide"', 'r2c1="i"', 'r3c1=""',
     '[table 2x1]', 'only', 'column',
   ]);
   assert.deepEqual(out.sourceMap.generated.filter(item => item.reason === 'table dimensions').map(item => item.startLine),
@@ -988,9 +1002,9 @@ test('single-column table multiline reading and complete cell recovery retain so
   text(g, 'text', 'cell', 'a|b\nc\\d'.repeat(40));
   const preview = projectWord(g, {...options, lineWidth: 200, grid: { maxCellCharacters: 64 }});
   assert.equal(preview.lines[0], '[table 1x1]');
-  assert.match(preview.lines[1], /…\[\+\d+ chars body\/tables\/1\/cells\/1\/reading\.txt\]/u);
-  assert.ok(preview.references.some(ref => ref.uri === uri('body/tables/1/cells/1/reading.txt')));
-  const recovered = projectWordResource(g, 'body/tables/1/cells/1/reading.txt', { ...options, lineWidth: 2000 });
+  assert.match(preview.lines[1], /…\[\+\d+ chars meta\/objects\/body\/tables\/1\/cells\/1\/record\.json\]/u);
+  assert.ok(preview.references.some(ref => ref.uri === uri('meta/objects/body/tables/1/cells/1/record.json')));
+  const recovered = projectWordResource(g, 'meta/objects/body/tables/1/cells/1/reading.txt', { ...options, lineWidth: 2000 });
   assert.equal(recovered.lines.join('\n'), 'a|b\nc\\d'.repeat(40));
 });
 
@@ -1001,7 +1015,7 @@ test('wide tables split between complete records and keep all source cells for p
     text(g, `t${column}`, `c${column}`, '字'.repeat(1000));
   }
   const out = projectWord(g, { ...options, maxTableRowBytes: 8192 });
-  assert.equal(out.lines[0], '[table body/tables/1/grid.txt; 1x60; coordinate records (rNcM="text", rNcM:rPcQ=merged, omitted=empty)]');
+  assert.equal(out.lines[0], '[table tables/1/grid.txt; 1x60; coordinate records (rNcM="text", rNcM:rPcQ=merged, omitted=empty)]');
   assert.ok(out.lines.slice(1).every(line => Buffer.byteLength(line) <= 8192 && /^r1c\d+=/.test(line)));
   assert.ok(out.lines.length > 2);
   assert.ok(out.lines.some(line => line.includes('r1c60=')));
@@ -1015,12 +1029,12 @@ test('wide tables split between complete records and keep all source cells for p
 test('field recovery leads to its instruction evidence and exposes unverified layout separately', () => {
   const g = fixture();
   const field = object(g, 'f', 'field', null, {disposition: 'unresolved', fieldClass: 'math', resultStatus: 'missing', instruction: 'EQ \\unknown(x)', sourceXmlKind: 'reserialized-field-span', sourceXmlCompleteness: 'full-span'}, 'body/fields/1');
-  const recovery = projectWordResource(g, 'body/fields/1/recovery.txt', options);
-  assert.equal(recovery.raw.target, 'body/fields/1/data.json');
-  assert.equal(recovery.raw.routes[0].containsPayload, 'verified');
-  assert.equal(recovery.raw.routes.at(-1).containsPayload, 'unverified');
+  const recovery = projectWordResource(g, 'meta/objects/body/fields/1/record.json', options);
+  assert.equal(recovery.raw.recoveryDetails.target, 'meta/objects/body/fields/1/record.json');
+  assert.equal(recovery.raw.recoveryDetails.routes[0].containsPayload, 'verified');
+  assert.equal(recovery.raw.recoveryDetails.routes.at(-1).containsPayload, 'unverified');
   assert.match(recovery.lines.join('\n'), /object.attributes.instruction/);
-  const data = projectWordResource(g, 'body/fields/1/data.json', options).raw;
+  const data = projectWordResource(g, 'meta/objects/body/fields/1/record.json', options).raw;
   assert.equal(data.sourceEvidence.completeness, 'full-span');
   assert.equal(data.readingImpact, 'blocking');
   assert.equal(projectWord(g, options).coverage.readingImpact.blocking, 1);
@@ -1033,7 +1047,7 @@ test('partial EQ source text cannot appear as a complete mathematical interpreta
   g.representations.push({id: 'eq-source', sourceId: 'f', role: 'reading', kind: 'text', status: 'ready', admission: 'accepted', sourceCoverage: 'partial', text: 'EQ \\f(1,ab)'});
   const out = exportWordPortable(g, 'reading.txt', options);
   for (const value of [out.text, out.markdown, out.html]) assert.match(value, /partial field instruction; mathematical meaning is unresolved/);
-  assert.ok(out.references.some(ref => ref.uri === uri('body/fields/1/recovery.txt')));
+  assert.ok(out.references.some(ref => ref.uri === uri('meta/objects/body/fields/1/record.json')));
   assert.equal(projectWord(g, options).coverage.readingImpact.degraded, 1);
 });
 
@@ -1107,7 +1121,7 @@ test('generated source markers and long URI tokens remain intact at a narrow pre
   const g = fixture(); object(g, 'p', 'paragraph'); object(g, 'o', 'unresolved', 'p', { disposition: 'unresolved' });
   const opts = { uri: route => `docio://${'文档'.repeat(80)}.docx/${route}`, lineWidth: 20 };
   const result = projectWord(g, opts);
-  assert.deepEqual(result.lines, ['[unresolved body/unresolveds/o/recovery.txt]']);
+  assert.deepEqual(result.lines, ['[unresolved o; see issues.txt]']);
   for (const ref of result.references.filter(ref => /unresolved/.test(ref.uri))) {
     assert.ok(!result.lines[0].includes(ref.uri));
     assert.ok(ref.lines.some(range => range.start === 1 && range.end === 1));
@@ -1119,7 +1133,7 @@ test('Word escapes literal marker lines and preserves decorated, underscore and 
   const g = fixture();
   for (const [id, value, style] of [
     ['a', ' \t  '], ['u', '   ', { underline: 'single' }], ['s', '  ', { strike: true }],
-    ['h', ' ', { highlight: 'yellow' }], ['x', '____'], ['w', '\u3000'], ['literal', ' [image body/figures/1/image.png]'],
+    ['h', ' ', { highlight: 'yellow' }], ['x', '____'], ['w', '\u3000'], ['literal', ' [image figures/1/image.png]'],
   ]) {
     object(g, `p-${id}`, 'paragraph');
     text(g, id, `p-${id}`, value, { style });
@@ -1127,12 +1141,12 @@ test('Word escapes literal marker lines and preserves decorated, underscore and 
   const out = projectWord(g, options);
   assert.deepEqual(out.lines, [
     '<u>   </u>', '<s>  </s>', '<mark data-highlight="yellow"> </mark>', '____', '\u3000',
-    '\\ [image body/figures/1/image.png]',
+    '\\ [image figures/1/image.png]',
   ]);
   assert.ok(!out.sourceMap.spans.some(span => span.sourceId === 'a'));
   const span = out.sourceMap.spans.find(span => span.sourceId === 'literal' && !span.generated);
   assert.equal(span.startChar, 1);
-  assert.equal(out.lines[span.startLine - 1].slice(span.startChar, span.endChar), ' [image body/figures/1/image.png]');
+  assert.equal(out.lines[span.startLine - 1].slice(span.startChar, span.endChar), ' [image figures/1/image.png]');
   assert.ok(out.sourceMap.generated.some(entry => entry.startLine === span.startLine && entry.reason === 'reserved marker escape'));
   assert.ok(!out.references.some(ref => ref.kind === 'image'));
 });
@@ -1184,7 +1198,7 @@ test('unanchored textbox story content joins default reading once and local scop
   g.stories.push({ id: 'box', kind: 'textbox', route: 'textboxes/1', rootIds: ['bp'] });
   assert.equal(projectWord(g, options).lines.join('\n').match(/orphan textbox content/g).length, 1);
   assert.match(exportWordPortable(g, 'reading.txt', options).markdown, /orphan textbox content/);
-  assert.equal(exportWordPortable(g, 'body/paragraphs/p/reading.txt', options).text, 'body');
+  assert.equal(exportWordPortable(g, 'meta/objects/body/paragraphs/p/reading.txt', options).text, 'body');
 });
 
 test('textboxes anchored in external stories stay out of body and remain independently readable', () => {
@@ -1202,8 +1216,8 @@ test('textboxes anchored in external stories stay out of body and remain indepen
     for (const node of g.objects.slice(boxStart)) node.storyId=boxId;
     g.stories.push({id,kind,route,rootIds:[p.sourceId]},
       {id:boxId,kind:'textbox',route:boxRoute,rootIds:[`${boxId}-p`],attributes:{anchorId:anchor.sourceId}});
-    assert.ok(projectWordResource(g,`${route}/reading.txt`,options).lines.join('\n').includes(`${kind} content`));
-    assert.equal(projectWordResource(g,`${boxRoute}/reading.txt`,options).lines.join('\n'),`${kind} content`);
+    assert.ok(projectWordResource(g,wordStoryPath(route) + 'reading.txt',options).lines.join('\n').includes(`${kind} content`));
+    assert.equal(projectWordResource(g,wordStoryPath(boxRoute) + 'reading.txt',options).lines.join('\n'),`${kind} content`);
   }
   const output=projectWord(g,options);
   assert.deepEqual(output.lines,['main body']);
@@ -1219,8 +1233,8 @@ test('equation text fallback remains readable without claiming admitted LaTeX', 
   const g = fixture(); const equation = object(g, 'e', 'equation', null, { disposition: 'unresolved' });
   equation.representationIds = ['fallback']; g.representations.push({ id: 'fallback', sourceId: 'e', kind: 'text', role: 'reading', admission: 'accepted', execution: 'ready', text: 'x/2 [OMML unknown]' });
   assert.equal(projectWord(g, options).lines.join('\n'), 'x/2 [OMML unknown]');
-  assert.throws(() => projectWordResource(g, `${equation.route}/latex.txt`, options), { code: 'DOCUMENT_RESOURCE_UNAVAILABLE' });
-  assert.match(projectWordResource(g, `${equation.route}/reading.txt`, options).lines.join('\n'), /x\/2/);
+  assert.throws(() => projectWordResource(g, wordObjectPath(equation.route) + '/latex.txt', options), { code: 'DOCUMENT_RESOURCE_UNAVAILABLE' });
+  assert.match(projectWordResource(g, 'meta/objects/' + equation.route + '/reading.txt', options).lines.join('\n'), /x\/2/);
 });
 
 test('embedded MathType LaTeX enters reading and retains source and saved-preview recovery when partial',()=>{
@@ -1230,19 +1244,19 @@ test('embedded MathType LaTeX enters reading and retains source and saved-previe
   text(g,'b','p',' after');
   assert.equal(projectWord(g,options).lines.join('\n'),'before $\\frac{x}{2}$ after');
   assert.equal(exportWordPortable(g,'reading.txt',options).markdown.trim(),'before $\\frac{x}{2}$ after');
-  assert.equal(projectWordResource(g,'body/objects/1/latex.txt',options).lines.join('\n'),'\\frac{x}{2}');
+  assert.equal(projectWordResource(g,'meta/objects/body/objects/1/latex.txt',options).lines.join('\n'),'\\frac{x}{2}');
   o.attributes.style={vertAlign:'superscript'};
   assert.match(projectWord(g,options).lines.join('\n'),/before \^\{\\frac\{x\}\{2\}\} after/);
   delete o.attributes.style;
   g.representations[1].sourceCoverage='partial';
   const hash='a'.repeat(64);o.representationIds.push('preview');g.representations.push({id:'preview',sourceId:o.sourceId,kind:'static-image',role:'preview',status:'ready',admission:'accepted',artifact:{path:hash+'.png',sha256:hash,width:10,height:10}});
   const out=projectWord(g,options);
-  assert.match(out.lines.join('\n'),/\[image body\/objects\/1\/image\.png; formula conversion incomplete\]/);
+  assert.match(out.lines.join('\n'),/\[image figures\/1\/image\.png; formula conversion incomplete\]/);
   assert.match(exportWordPortable(g,'reading.txt',options).text, /partial mathematical conversion/);
-  assert.ok(out.references.some(ref=>ref.uri===uri('body/objects/1/recovery.txt')));
-  assert.ok(out.references.some(ref=>ref.kind==='image'&&ref.uri===uri('body/objects/1/image.png')));
+  assert.ok(out.references.some(ref=>ref.uri===uri('meta/objects/body/objects/1/record.json')));
+  assert.ok(out.references.some(ref=>ref.kind==='image'&&ref.uri===uri('figures/1/image.png')));
   assert.ok(!out.lines.join('\n').includes('[unresolved: body/objects/1]'));
-  for(const leaf of ['data.json','recovery.txt','image.png']) assert.ok(out.references.find(ref=>ref.uri===uri('body/objects/1/'+leaf)).lines.length > 0);
+  for (const path of ['meta/objects/body/objects/1/record.json', 'figures/1/image.png']) assert.ok(out.references.find(ref => ref.uri === uri(path)).lines.length > 0);
 });
 
 test('generic embedded preview reports interpretation separately from formula conversion', () => {
@@ -1253,25 +1267,25 @@ test('generic embedded preview reports interpretation separately from formula co
     status: 'ready', artifact: { path: 'a'.repeat(64) + '.png', width: 3, height: 3 } });
   graph.issues.push({ id: 'unknown-object', sourceId: drawing.sourceId, code: 'EMBEDDED_OBJECT_UNINTERPRETED', message: 'Unsupported object type.' });
   const out = projectWord(graph, options);
-  assert.equal(out.lines.join('\n'), '[image body/objects/1/image.png; embedded object interpretation incomplete]');
-  assert.ok(out.references.some(ref => ref.uri === uri('body/objects/1/recovery.txt')));
+  assert.equal(out.lines.join('\n'), '[image figures/1/image.png; embedded object interpretation incomplete]');
+  assert.ok(out.references.some(ref => ref.uri === uri('meta/objects/body/objects/1/record.json')));
 });
 
 test('unconverted embedded math exposes its reason beside the preview in every projection',()=>{
   const g=fixture(), o=object(g,'o','object',null,{disposition:'unresolved',embeddedMath:[{part:'word/embeddings/ole1.bin',code:'AXMATH_UNKNOWN_RECORD',message:'Unknown record 77',offset:31}],embeddedSources:[{part:'word/embeddings/ole1.bin',bytes:3,sha256:'a'.repeat(64),encoding:'base64',data:'YWJj'}]},'body/objects/1');
   o.representationIds=['preview'];g.representations.push({id:'preview',sourceId:'o',kind:'static-image',role:'preview',admission:'accepted',status:'ready',artifact:{path:'a'.repeat(64)+'.png',width:3,height:3}});
   const output=exportWordPortable(g,'reading.txt',options);
-  assert.equal(projectWord(g,{...options,lineWidth:2000}).lines.join('\n'),'[image body/objects/1/image.png; formula conversion incomplete]');
+  assert.equal(projectWord(g,{...options,lineWidth:2000}).lines.join('\n'),'[image figures/1/image.png; formula conversion incomplete]');
   for(const text of [output.text,output.markdown,output.html]){
     assert.match(text,/AXMATH_UNKNOWN_RECORD: Unknown record 77/);assert.match(text,/byte 31/);assert.match(text,/word\/embeddings\/ole1.bin/);
   }
   assert.match(output.html,/<img /);assert.match(output.markdown,/!\[object o\]/);
-  assert.ok(output.references.some(ref=>ref.uri===uri('body/objects/1/recovery.txt')));
-  assert.ok(output.markdown.includes('[Unresolved content]('+uri('body/objects/1/recovery.txt')+')'));
-  assert.ok(output.html.includes('href="'+uri('body/objects/1/recovery.txt')+'"'));
-  const recovery=projectWordResource(g,'body/objects/1/recovery.txt',options).lines.join('\n');
+  assert.ok(output.references.some(ref=>ref.uri===uri('meta/objects/body/objects/1/record.json')));
+  assert.ok(output.markdown.includes('[Unresolved content]('+uri('meta/objects/body/objects/1/record.json')+')'));
+  assert.ok(output.html.includes('href="'+uri('meta/objects/body/objects/1/record.json')+'"'));
+  const recovery=projectWordResource(g,'meta/objects/body/objects/1/record.json',options).lines.join('\n');
   assert.match(recovery,/Unknown record 77/);assert.match(recovery,/embeddedSources\[\].data/);
-  assert.equal(projectWordResource(g,'body/objects/1/data.json',options).raw.object.attributes.embeddedSources[0].data,'YWJj');
+  assert.equal(projectWordResource(g,'meta/objects/body/objects/1/record.json',options).raw.object.attributes.embeddedSources[0].data,'YWJj');
 });
 
 test('partial math carries byte diagnostics and stays unresolved in coverage',()=>{
@@ -1279,9 +1293,9 @@ test('partial math carries byte diagnostics and stays unresolved in coverage',()
   g.representations[0].sourceCoverage='partial';
   o.attributes.embeddedMath=[{part:'word/embeddings/eq.bin',provenance:{stream:'Equation Native'},diagnostics:[{code:'MTEF_TRAILING_DATA',message:'3 trailing bytes remain uninterpreted',offset:37,streamOffset:65}]}];
   const out=projectWord(g,options);
-  assert.match(projectWordResource(g, 'body/equations/e/recovery.txt', options).lines.join('\n'),
+  assert.match(projectWordResource(g, 'meta/objects/body/equations/e/record.json', options).lines.join('\n'),
     /MTEF_TRAILING_DATA.*MTEF byte 37; Equation Native byte 65/);
-  assert.match(out.lines.join('\n'),/\[equation source incomplete body\/equations\/e\/recovery\.txt\]/);
+  assert.match(out.lines.join('\n'),/\[equation source incomplete e; see issues.txt\]/);
   assert.equal(out.coverage.projectionDispositions.unresolved,1);
   assert.equal(out.coverage.projectionDispositions.represented,undefined);
 });
@@ -1300,10 +1314,10 @@ test('unmapped binary objects have one source marker and retain original CP evid
  obj.locator={kind:'doc-binary',stream:'WordDocument',cpStart:25,cpEnd:26,ranges:[{offset:2050,byteLength:2}]};
  text(g,'b','p',' after');
  const reading=projectWord(g,options);
- assert.equal(reading.lines.join('\n'),'before [image unavailable binary/body/objects/1/recovery.txt] after');
+ assert.equal(reading.lines.join('\n'),'before [image unavailable obj; see issues.txt] after');
  assert.equal(reading.coverage.readingImpact.blocking,1);
- assert.equal(projectWordResource(g,'binary/body/objects/1/data.json',options).raw.object.locator.cpStart,25);
- assert.ok(reading.references.some(ref=>ref.uri===uri('binary/body/objects/1/recovery.txt')));
+ assert.equal(projectWordResource(g,'binary/meta/objects/body/objects/1/record.json',options).raw.object.locator.cpStart,25);
+ assert.ok(reading.references.some(ref=>ref.uri===uri('binary/meta/objects/body/objects/1/record.json')));
 });
 
 test('scoped textbox exports retain reachable story evidence and issues while isolating unrelated stories', () => {
@@ -1317,7 +1331,7 @@ test('scoped textbox exports retain reachable story evidence and issues while is
   const secret = text(g, 'secret', 'other', 'SECRET_STORY'); secret.storyId = 'unrelated';
   g.stories.push({ id: 'unrelated', kind: 'textbox', route: 'textboxes/2', rootIds: ['other'] });
   g.issues.push({ id: 'private-issue', sourceId: 'secret', code: 'PRIVATE', message: 'SECRET_ISSUE' });
-  const portable = exportWordPortable(g, 'body/paragraphs/1/reading.txt', options);
+  const portable = exportWordPortable(g, 'meta/objects/body/paragraphs/1/reading.txt', options);
   assert.deepEqual(portable.raw.objects.map(item => item.sourceId), ['p', 'b', 'q', 'e']);
   assert.deepEqual(portable.raw.stories.map(item => item.id), ['body', 'box']);
   assert.deepEqual(portable.raw.issues.map(item => item.id), ['math']);
@@ -1325,7 +1339,7 @@ test('scoped textbox exports retain reachable story evidence and issues while is
   for (const span of portable.sourceMap.spans) assert.ok(portable.sourceMap.sources.some(item => item.sourceId === span.sourceId));
   assert.match(portable.text, /no admitted text representation/);
   assert.ok(!JSON.stringify({ raw: portable.raw, sourceMap: portable.sourceMap }).includes('SECRET_'));
-  const anchor = exportWordGraph(g, 'body/textboxs/b/data.json');
+  const anchor = exportWordGraph(g, 'meta/objects/body/textboxs/b/record.json');
   assert.deepEqual(anchor.objects.map(item => item.sourceId), ['b', 'q', 'e']);
   assert.deepEqual(anchor.issues.map(item => item.id), ['math']);
 });
@@ -1354,7 +1368,7 @@ function textboxTable(rows = [
 
 test('textbox root tables retain source rows, cell precision and anchor references in body and portable output',()=>{
   const {g,table,rows}=textboxTable(), opts={...options,lineWidth:2000};
-  const reading=projectWord(g,opts), local=projectWordResource(g,'textboxes/23/reading.txt',opts);
+  const reading=projectWord(g,opts), local=projectWordResource(g,'stories/textboxes/23/reading.txt',opts);
   const tableLines=reading.lines.filter(line=>line.startsWith('|'));
   assert.deepEqual(['[table 3x8]',...tableLines],local.lines);
   assert.equal(reading.lines[reading.lines.findIndex(line=>line.startsWith('|'))-1],'[table 3x8]');
@@ -1368,11 +1382,11 @@ test('textbox root tables retain source rows, cell precision and anchor referenc
     assert.ok(reading.sourceMap.spans.some(s=>s.sourceId===`cell-${r+1}-${c+1}`&&s.precision==='block'));
   }
   assert.ok(reading.sourceMap.spans.some(s=>s.sourceId==='anchor'&&s.precision==='block'&&s.startLine===first-1&&s.endLine===last));
-  assert.ok(!reading.references.some(ref => ref.uri === uri('textboxes/23/reading.txt')));
+  assert.ok(!reading.references.some(ref => ref.uri === uri('stories/textboxes/23/reading.txt')));
   assert.ok(reading.lines.includes('[textbox]'));
   assert.ok(reading.lines.includes('[/textbox]'));
   assert.ok(reading.blocks.some(b=>b.blockId===table.sourceId&&b.mapping==='source-table-markdown'));
-  const portable=exportWordPortable(g,'body/paragraphs/1/reading.txt',opts);
+  const portable=exportWordPortable(g,'meta/objects/body/paragraphs/1/reading.txt',opts);
   assert.ok(portable.markdown.includes(tableLines.join('\n')));
   assert.ok(!portable.markdown.includes('\\| Row'));
   assert.match(portable.html,/<\/p><table><tr><td rowspan="1" colspan="1">次数<\/td>/);
@@ -1399,8 +1413,8 @@ test('textbox merged tables retain merge strategy, formulas, previews and list o
   assert.match(grid,/^r1c1:r2c1="left"/m);
   assert.ok(grid.includes('r1c2=') && grid.includes('r2c2='));
   assert.ok(grid.includes('$x^2$'), grid);
-  assert.ok(reading.references.some(ref => ref.inline && ref.uri === uri('body/figures/boxed-picture/image.png')));
-  assert.ok(grid.includes('[image body/figures/boxed-picture/image.png]'), grid);
+  assert.ok(reading.references.some(ref => ref.inline && ref.uri === uri('figures/boxed-picture/image.png')));
+  assert.ok(grid.includes('[image figures/boxed-picture/image.png]'), grid);
   assert.ok(!grid.includes('r1c1..r2c1') && !grid.includes('merged from r1c1'));
   assert.ok(reading.blocks.some(b=>b.blockId===table.sourceId&&b.mapping==='source-table-records'));
   const portable=exportWordPortable(g,'reading.txt',{...options,lineWidth:2000});
@@ -1437,7 +1451,7 @@ test('textbox tables inside cells stay nested blocks and retain scripts around t
   assert.ok(inner);assert.equal(projected.lines[inner.startLine-1].slice(inner.startChar,inner.endChar),'nested');
   const exported=exportWordPortable(direct,'reading.txt',options);
   for(const output of [exported.html,exported.markdown])assert.equal((output.match(/<table>/g)||[]).length,2);
-  const local=projectWordResource(direct,'body/tables/1/table.html',options).lines.join('\n');
+  const local=projectWordResource(direct,'meta/tables/1/table.html',options).lines.join('\n');
   assert.equal((local.match(/<table>/g)||[]).length,2);assert.match(local,/nested/);
 });
 
@@ -1448,7 +1462,7 @@ test('merge continuation cells containing only a nested table stay visible in po
   object(g,'inner','table','continuation',{},'body/tables/2');
   object(g,'inner-cell','cell','inner',{row:1,column:1});text(g,'only-nested','inner-cell','CONTINUATION_TABLE');
   const portable=exportWordPortable(g,'reading.txt',options);
-  for(const output of [portable.text,portable.html,portable.markdown,projectWordResource(g,'body/tables/1/table.html',options).lines.join('\n')]) {
+  for(const output of [portable.text,portable.html,portable.markdown,projectWordResource(g,'meta/tables/1/table.html',options).lines.join('\n')]) {
     assert.match(output,/CONTINUATION_TABLE/);assert.match(output,/merged from r1c1/);
   }
 });
@@ -1471,7 +1485,7 @@ test('deferred textbox table blocks retain cycle and output budget enforcement',
   const again=object(g,'again','textbox','cell-1-1',{storyRef:'box'});again.storyId='box';
   assert.throws(()=>projectWord(g,options),{code:'DOCUMENT_WORKER_PROTOCOL'});
   assert.throws(()=>exportWordPortable(g,'reading.txt',options),{code:'DOCUMENT_WORKER_PROTOCOL'});
-  assert.throws(()=>projectWordResource(g,'textboxes/23/tables/1/table.html',options),{code:'DOCUMENT_WORKER_PROTOCOL'});
+  assert.throws(()=>projectWordResource(g,'meta/stories/textboxes/23/tables/1/table.html',options),{code:'DOCUMENT_WORKER_PROTOCOL'});
   const {g:cross}=textboxTable([['A']]);
   const toOther=object(cross,'to-other','textbox','cell-1-1',{storyRef:'other'});toOther.storyId='box';
   const start=cross.objects.length, other=object(cross,'other-table','table',null,{},'textboxes/24/tables/1');
@@ -1479,7 +1493,7 @@ test('deferred textbox table blocks retain cycle and output budget enforcement',
   object(cross,'to-first','textbox','other-cell',{storyRef:'box'});
   for(const item of cross.objects.slice(start))item.storyId='other';
   cross.stories.push({id:'other',kind:'textbox',route:'textboxes/24',rootIds:[other.sourceId]});
-  for(const route of ['textboxes/23/tables/1/table.html','textboxes/24/tables/1/table.html']) {
+  for(const route of ['meta/stories/textboxes/23/tables/1/table.html','meta/stories/textboxes/24/tables/1/table.html']) {
     assert.throws(()=>projectWordResource(cross,route,options),{code:'DOCUMENT_WORKER_PROTOCOL'});
   }
 });
@@ -1512,7 +1526,7 @@ test('single-format portable exports retain content, markers, and evidence', () 
 test('export resource index reuse preserves independent scope and diagnostics', () => {
   for (const graph of [spanningFieldFixture(), textboxTable().g]) {
     const project=wordResourceProjector(graph,options);
-    const routes=['issues.txt','coverage.json','body/reading.txt',...graph.objects.flatMap(object=>[`${object.route}/data.json`,`${object.route}/reading.txt`])];
+    const routes=['issues.txt','coverage.json','reading.txt',...graph.objects.flatMap(object=>[`${object.route}/data.json`,`${object.route}/reading.txt`])];
     for (const route of [...routes,...routes.reverse()]) assert.deepEqual(project(route),projectWordResource(graph,route,options),route);
   }
 });
@@ -1522,30 +1536,30 @@ test('known-loss text flags exclude unowned and missing-owner issues while full 
   g.issues.push({id:'unowned',code:'LOSS_UNOWNED',message:'Explicit package loss',knownLoss:true},
     {id:'missing-owner',ownerId:'missing',code:'LOSS_MISSING_OWNER',message:'Explicit unavailable owner loss',knownLoss:true});
   const project=wordResourceProjector(g,options);
-  for(const route of ['body/texts/plain/reading.txt','body/texts/plain/data.json','body/texts/plain/recovery.txt','issues.txt']) {
+  for(const route of ['meta/objects/body/texts/plain/reading.txt','meta/objects/body/texts/plain/record.json','meta/objects/body/texts/plain/record.json','issues.txt']) {
     assert.equal(project(route).semanticQuality,'not-verified',route);
   }
-  const covered=project('diagnostics.json');
+  const covered=project('meta/report.json');
   assert.equal(covered.semanticQuality,'not-verified');
   assert.equal(covered.raw.coverage.knownLossCount,2);
   assert.equal(covered.raw.coverage.semanticQuality,'known-loss');
   assert.equal(project('issues.txt').raw.summary.reduce((sum,group)=>sum+group.knownLossCount,0),2);
   const owned=structuredClone(g);
   owned.issues.push({id:'owned',ownerId:'plain',code:'LOSS_OWNED',message:'Explicit owned loss',knownLoss:true});
-  assert.equal(wordResourceProjector(owned,options)('body/texts/plain/reading.txt').semanticQuality,'known-loss');
+  assert.equal(wordResourceProjector(owned,options)('meta/objects/body/texts/plain/reading.txt').semanticQuality,'known-loss');
 });
 
 test('known-loss caches preserve local span scope and global text metadata scope',()=>{
   const g=fixture();text(g,'good',null,'readable');equation(g,'bad',null,'wrong','rejected','known-error');
   g.issues.push({id:'unowned',code:'LOSS_UNOWNED',message:'Explicit package loss',knownLoss:true});
   const project=wordResourceProjector(g,options);
-  for(const route of ['body/equations/bad/reading.txt','body/texts/good/data.json','body/texts/good/recovery.txt']) {
+  for(const route of ['meta/objects/body/equations/bad/reading.txt','meta/objects/body/texts/good/record.json','meta/objects/body/texts/good/record.json']) {
     assert.equal(project(route).semanticQuality,'known-loss',route);
     assert.deepEqual(project(route),projectWordResource(g,route,options),route);
   }
-  assert.equal(project('body/texts/good/reading.txt').semanticQuality,'not-verified');
-  assert.equal(project('diagnostics.json').raw.coverage.knownLossCount,2);
-  assert.equal(project('body/texts/good/reading.txt').semanticQuality,'not-verified');
+  assert.equal(project('meta/objects/body/texts/good/reading.txt').semanticQuality,'not-verified');
+  assert.equal(project('meta/report.json').raw.coverage.knownLossCount,2);
+  assert.equal(project('meta/objects/body/texts/good/reading.txt').semanticQuality,'not-verified');
 });
 
 test('known-loss checks reuse source indexes without iterating every graph ledger for each footnote',()=>{
@@ -1553,14 +1567,14 @@ test('known-loss checks reuse source indexes without iterating every graph ledge
   for(let i=0;i<250;i++)evidenced(text(g,`t${i}`,null,`text ${i}`));
   evidenced(object(g,'missing','field',null,{disposition:'unresolved',resultStatus:'missing'}));
   g.issues.push({id:'package',code:'PACKAGE_LOSS',message:'Explicit package loss',knownLoss:true});
-  const routes=g.objects.map(object=>`${object.route}/source.xml`);
+  const routes=g.objects.map(object=>wordEvidencePath(object.route, 'source.xml'));
   for(const key of Object.keys(visits)) {
     const original=g[key][Symbol.iterator];
     g[key][Symbol.iterator]=function*(){for(const value of original.call(this)){visits[key]++;yield value;}};
   }
   const project=wordResourceProjector(g,{...options,sourceXml:new Map(g.objects.map(object=>[object.sourceId,`<${object.kind}/>`]))});
   for(const key of Object.keys(visits))visits[key]=0;
-  assert.equal(project('body/texts/t0/reading.txt').semanticQuality,'not-verified');
+  assert.equal(project('meta/objects/body/texts/t0/reading.txt').semanticQuality,'not-verified');
   assert.deepEqual(visits,{objects:0,issues:0,representations:0},JSON.stringify(visits));
   for(const key of Object.keys(visits))visits[key]=0;
   for(const route of routes)assert.equal(project(route).semanticQuality,'known-loss');
@@ -1585,7 +1599,7 @@ test('Word projection formats chromatic color, bold/italic/highlight exports, de
   text(g,'ct1','cp1','标题');
   const out=projectWord(g,options);
   assert.equal(out.lines[0],'<span data-color="#C00000"><mark data-highlight="yellow">重点</mark></span>链接正文');
-  assert.equal(out.lines[1],'[floating image body/figures/1/image.png]');
+  assert.equal(out.lines[1],'[floating image figures/1/image.png]');
   assert.ok(out.alerts.some(item=>item.code==='READING_ORDER_ANCHORED'));
   assert.ok(!out.lines.some(line=>line.includes('cell background')));
   assert.match(out.markdown,/<em><strong><span data-color="#C00000" style="color:#C00000"><mark data-highlight="yellow" style="background-color:#ffff00">重点<\/mark><\/span><\/strong><\/em>\[链接\]\(https:\/\/example\.com\)/);

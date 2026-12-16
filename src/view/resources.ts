@@ -7,7 +7,7 @@ import { DocumentError } from '../errors.js';
 import { documentField, fieldRoute } from '../document-fields.js';
 import { isWorkbook } from '../document-formats.js';
 import { resourceUri, readingContinuationUri, parseResourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
-import { workbookReadingRoute } from '../xlsx/workbook-routes.js';
+import { parseWorksheetRoute } from '../xlsx/workbook-routes.js';
 import { pageNumbers } from './intervals.js';
 import type { WorksheetReference } from './worksheet-reference.js';
 import type { Selection } from '../grid-types.js';
@@ -75,7 +75,7 @@ export function documentResources(access: DocumentAccess, plan: ViewPlan, inputU
   const verify = <T extends WindowCandidate | FrozenReading>(reading: T) => {
     if (reading.source.mount !== mount || reading.source.version !== version
       || reading.source.displayPath !== source.displayPath) sourceMismatch();
-    if (plan.field && documentField(reading.route) !== plan.field && (!isWorkbook(source.format) || !(workbookReadingRoute.test(reading.route)
+    if (plan.field && documentField(reading.route) !== plan.field && (!isWorkbook(source.format) || !(parseWorksheetRoute(reading.route)?.kind === 'reading'
       || /^(recalculated\/)?reading\.txt$/u.test(reading.route)))) {
       throw new DocumentError('INVALID_ARGS', 'find.field requires a workbook, worksheet or range reading, or comment/link on a PDF, Word document or presentation.');
     }

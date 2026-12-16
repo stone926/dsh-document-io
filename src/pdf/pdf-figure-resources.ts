@@ -8,7 +8,7 @@ import type { BoundResource, PdfPageIndexEntry, ResourceState, TextResource } fr
 import { fail, ref } from '../resource-projection-utils.js';
 import { lineRange } from '../reading-facts.js';
 
-const figure = new RegExp('^pages/([1-9]\\d*)/figures/([1-9]\\d*)/(' + IMAGE_RESOURCE_LEAF_PATTERN + '|meta\\.json)$');
+const figure = new RegExp('^(?:meta/)?pages/([1-9]\\d*)/figures/([1-9]\\d*)/(' + IMAGE_RESOURCE_LEAF_PATTERN + '|record\\.json)$');
 
 export function figureIndex(page: PdfPageIndexEntry, uri: (path: string) => string): TextResource {
   const lines = ['[Source bitmaps in pixels. Clipping, masks and overlays may change their appearance]'];
@@ -46,7 +46,7 @@ export async function ensurePdfFigure(pdf: PdfResources, bound: BoundResource, r
     clippedBounds: item.bbox, coordinateOrigin: 'TOPLEFT', unit: 'pdf-point' };
   const { registry, owner } = pdf;
   const { config, service } = owner;
-  if (route.endsWith('/meta.json')) {
+  if (route.endsWith('/record.json')) {
     return registry.locked(state.mount, current => {
       if (!current.resources[route]) registry.publish(current, route, {
         type: 'text', selection: 'PDF figure metadata', representation: 'pdf-figure-metadata-v1',

@@ -1,3 +1,4 @@
+import { wordEvidencePath, wordObjectPath } from '../word/word-routes.js';
 import displayWidth from 'string-width';
 import { DocumentError } from '../errors.js';
 import { quoteCell, tableCellRecord, type AtomicTextRange } from '../cell-records.js';
@@ -109,7 +110,7 @@ function emitRecordTable(table: WordProjectedTable, ctx: Context, flow: Flow, ur
   for (const source of anchors.values()) source.atomic = atomicSegments(source.parts, ctx, uri);
   const cellPath = (row: number, col: number) => {
     const source = anchors.get(`${row}:${col}`);
-    return source ? `${source.object.route}/reading.txt` : `${object.route}/data.json`;
+    return source ? wordEvidencePath(source.object.route) : wordEvidencePath(object.route);
   };
   let rendered;
   try {
@@ -126,7 +127,7 @@ function emitRecordTable(table: WordProjectedTable, ctx: Context, flow: Flow, ur
   const startLine = flow.lineCount + 1;
   const legendNeeded = rendered.format === 'records' && !flow.generated.some(entry => entry.reason === 'table coordinate legend');
   const tableMarker = legendNeeded
-    ? `[table ${object.route}/grid.txt; ${rows}x${columns}; coordinate records (rNcM="text", rNcM:rPcQ=merged, omitted=empty)]`
+    ? `[table ${wordObjectPath(object.route)}/grid.txt; ${rows}x${columns}; coordinate records (rNcM="text", rNcM:rPcQ=merged, omitted=empty)]`
     : `[table ${rows}x${columns}]`;
   appendLine(flow, tableMarker, ctx);
   flow.generated.push({ startLine, endLine: startLine, reason: 'table dimensions' });
@@ -212,7 +213,7 @@ export function renderWordTableFlow(table: WordProjectedTable, ctx: Context, flo
     appendSegments(flow, [{ text: `[cell background ${color}: ${range}]`, ids: [object.sourceId], generated: true }], ctx, uri);
   }
   if (shading.truncated) {
-    const route = `${object.route}/data.json`;
+    const route = wordEvidencePath(object.route);
     const address = uri ? uri(route) : ref(ctx, route, 'Full cell backgrounds', 'data');
     appendSegments(flow, [{ text: `[more cell backgrounds: ${ctx.portable ? address : route}]`, ids: [object.sourceId],
       generated: true, evidenceUris: [address], evidenceRoutes: [route] }], ctx, uri);
@@ -264,7 +265,7 @@ export function renderWordTableFlow(table: WordProjectedTable, ctx: Context, flo
       appendSegments(flow, [{ text: `[merge continuation ${range}${source}]`, ids: [child.sourceId], generated: true }], ctx, uri);
     }
     let pending: Segment[] = [];
-    const path = `${child.route}/reading.txt`;
+    const path = wordEvidencePath(child.route);
     const flush = () => {
       const raw = pending.map(part => resolveSegmentText(part, ctx, uri)).join('');
       const width = ctx.options.maxTableRowBytes === Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : ctx.width;

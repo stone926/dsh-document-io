@@ -15,7 +15,7 @@ export function fieldRoute(format: string, route: string, field: SearchField, pa
   if (field !== 'comment' && field !== 'link') return;
   if (format !== 'pdf' && !isPresentation(format) && !isWord(format)) return;
   if (documentField(route) === field) return route;
-  if (isWord(format) && (page || !['reading.txt', 'body/reading.txt'].includes(route))) return;
+  if (isWord(format) && (page || route !== 'reading.txt')) return;
   const reading = /^(?:(pages|slides)\/([1-9]\d*)\/)?reading\.txt$/u.exec(route);
   if (!reading) return;
   const unit = format === 'pdf' ? 'pages' : 'slides';

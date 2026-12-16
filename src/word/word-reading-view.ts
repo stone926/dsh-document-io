@@ -15,11 +15,11 @@ export interface WordReadSummary {
 export type StoredWordResource = TextResource & { wordReadSummary?: WordReadSummary };
 
 export function isBodyReading(route: string): boolean {
-  return route === 'reading.txt' || route === 'body/reading.txt';
+  return route === 'reading.txt';
 }
 
 export function isStoredWordLeaf(route: string): boolean {
-  return /(?:reading|latex|candidate|grid)\.txt$/.test(route);
+  return /(?:reading|latex|grid)\.txt$/.test(route);
 }
 
 export function hasOriginalFieldEquations(graph: WordGraph): boolean {
@@ -49,11 +49,11 @@ export function addWordSourceAlerts(resource: TextResource, graph: WordGraph, fo
     const fallback = (graph.normalization as { fallback?: string } | undefined)?.fallback === 'original-binary-static';
     resource.alerts.unshift(fallback
       ? { code: 'WORD_BINARY_FALLBACK', severity: 'warning', impact: 'degraded',
-        message: 'Normalization failed; reading uses original DOC text pieces and admitted source-bound fields. Layout, ordinary-text formatting and unmapped inline objects remain unresolved. See provenance.json.' }
+        message: 'Normalization failed; reading uses original DOC text pieces and admitted source-bound fields. Layout, ordinary-text formatting and unmapped inline objects remain unresolved. See index.txt.' }
       : { code: 'WORD_NORMALIZED_SOURCE', severity: 'warning', impact: 'none', ...(bound ? { params: { boundFields: bound } } : {}),
         message: bound
-          ? `Reading uses normalized DOCX with ${bound} original field equations bound by source-position bookmarks. Other original/normalized correspondence and overall fidelity remain unverified. See provenance.json.`
-          : 'Reading derives from normalized DOCX. Original DOC storage inventory is partial; live use and object correspondence remain unknown. See provenance.json.' });
+          ? `Reading uses normalized DOCX with ${bound} original field equations bound by source-position bookmarks. Other original/normalized correspondence and overall fidelity remain unverified. See index.txt.`
+          : 'Reading derives from normalized DOCX. Original DOC storage inventory is partial; live use and object correspondence remain unknown. See index.txt.' });
   }
   for (const message of (graph.legacy as { warnings?: string[] } | undefined)?.warnings ?? []) {
     resource.alerts.push({ code: 'WORD_CONTAINER_RECOVERED', severity: 'warning', impact: 'none', message });

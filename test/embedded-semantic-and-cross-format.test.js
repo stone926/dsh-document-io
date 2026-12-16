@@ -247,7 +247,7 @@ test('Word (DOCX) mounts readable embedded XLSX and PDF objects with source-grou
   const reading = await service.readResource({ source, format: 'docx', limit: 100 });
   const body = reading.lines.map(l => l.text).join('\n');
 
-  assert.match(body, /\[embedded XLSX docio:\/\/memo\.docx\/embedded\/Budget\.xlsx\/versions\/1\/reading\.txt; sheets: "Budget"; preview body\/objects\/1\/image\.png\]/u);
+  assert.match(body, /\[embedded XLSX docio:\/\/memo\.docx\/embedded\/Budget\.xlsx\/versions\/1\/reading\.txt; sheets: "Budget"; preview figures\/1\/image\.png\]/u);
   const pdfFp = createHash('sha256').update(pdfDocumentBytes([['Word Embedded PDF Receipt 888']])).digest('hex').slice(0, 6);
   assert.match(body, new RegExp(`\\[embedded PDF docio://memo\\.docx/embedded/${pdfFp}\\.pdf/versions/1/reading\\.txt\\]`));
 
@@ -265,10 +265,10 @@ test('Word (DOCX) mounts readable embedded XLSX and PDF objects with source-grou
 
   const idx = await service.readResource({
     source, format: 'docx',
-    resourceUri: `${reading.root}/embedded-documents/index.txt`,
+    resourceUri: `${reading.root}/embedded/index.txt`,
   });
   assert.equal(idx.lines.length, 2);
-  assert.match(idx.lines[0].text, /Budget\.xlsx.*preview body\/objects\/1\/image\.png/);
+  assert.match(idx.lines[0].text, /Budget\.xlsx.*preview figures\/1\/image\.png/);
 });
 
 test('Excel (XLSX) mounts readable embedded PDF and DOCX oleObjects and clears uninterpreted oleObject diagnostics', async t => {
@@ -330,7 +330,7 @@ test('Excel (XLSX) mounts readable embedded PDF and DOCX oleObjects and clears u
 
   const idx = await service.readResource({
     source, format: 'xlsx',
-    resourceUri: `${reading.root}/embedded-documents/index.txt`,
+    resourceUri: `${reading.root}/embedded/index.txt`,
   });
   assert.equal(idx.lines.length, 2);
   assert.match(idx.lines[0].text, /Sheet 1 object 1 \(DOCX\)/);

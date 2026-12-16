@@ -1,3 +1,4 @@
+import { wordSourceOwner, wordEvidencePath } from '../word/word-routes.js';
 import { DEFAULT_CONFIG } from '../config.js';
 import { DocumentError } from '../errors.js';
 import { isStaticImageBackend } from '../office/office-static-image.js';
@@ -8,7 +9,7 @@ import { codeImpact } from '../reading-semantics.js';
 import type { AlertImpact, AlertParams, ImageResource, PublishedResource, ReferenceDto, ResourceAlert } from '../resource-types.js';
 import { isImageMediaType } from '../image/image-delivery.js';
 import { officeImageCrop } from '../office/office-image-crop.js';
-import { wordObjectImageRoute } from './word-image-routes.js';
+import { wordFigureKey, wordObjectImageRoute } from './word-image-routes.js';
 import type { WordGraph, WordObject, WordRepresentation, WordIssue, WordPreviewPlan, WordProjectionOptions, WordSourceMap, WordSourceSpan, WordStory } from './word-types.js';
 
 export const WORD_PROJECTION_VERSION = 'word-projection-v1';
@@ -258,6 +259,10 @@ export function buildContext(graph: WordGraph, options: WordProjectionOptions): 
   }
   const owned = new Set<string>();
   for (const object of graph.objects) {
+    if (object.kind === 'drawing' || object.kind === 'object' || object.kind === 'ole') {
+      const key = wordFigureKey(object);
+      if (!routes.has(key)) routes.set(key, object);
+    }
     for (const id of object.childIds) {
       const child = objects.get(id);
       if (!child || child.parentId !== object.sourceId || owned.has(id)) fail('Word child identity is missing, duplicated, or belongs to another parent.');
@@ -387,7 +392,7 @@ function plannedPreview(artifact: Record<string, unknown>): WordPreviewPlan | un
 }
 
 export function previewAsset(object: WordObject, ctx: Context): PublishedResource | undefined {
-  const route = wordObjectImageRoute(object.route), existing = ctx.assets.get(route);
+  const route = wordObjectImageRoute(object), existing = ctx.assets.get(route);
   if (existing?.type === 'image' && (existing.artifact || existing.wordPreview)) return existing;
   for (const rep of reps(object, ctx)) {
     const artifact = rep.artifact;
@@ -450,13 +455,13 @@ function unresolvedKind(object: WordObject, ctx: Context) {
 }
 
 export function marker(object: WordObject, ctx: Context, message: string, label?: string): Segment[] {
-  const route = `${object.route}/recovery.txt`;
-  const dataRoute = `${object.route}/data.json`;
+  const route = wordEvidencePath(object.route);
+  const dataRoute = route;
   const data = markerRef(ctx, object, dataRoute, `${object.kind} details`, 'data');
-  const recovery = markerRef(ctx, object, route, `${object.kind} recovery`, 'text');
+  const recovery = data;
   ctx.requests.add(object.sourceId);
   const segment: Segment = {
-    text: label ?? `[${unresolvedKind(object, ctx)} ${route}]`,
+    text: label ?? `[${unresolvedKind(object, ctx)} ${object.sourceId}; see issues.txt]`,
     ids: [object.sourceId],
     generated: true,
     resourceLink: { kind: 'unresolved', route, dataRoute, uri: recovery, data, title: escapeWordText(message) },
@@ -466,12 +471,12 @@ export function marker(object: WordObject, ctx: Context, message: string, label?
 }
 
 export function previewMarker(object: WordObject, ctx: Context, diagnostic?: { message: string; formula: boolean }): Segment {
-  const route = wordObjectImageRoute(object.route);
-  const dataRoute = `${object.route}/data.json`;
-  const recoveryRoute = diagnostic ? `${object.route}/recovery.txt` : undefined;
+  const route = wordObjectImageRoute(object);
+  const dataRoute = wordEvidencePath(object.route);
+  const recoveryRoute = diagnostic ? dataRoute : undefined;
   const uri = markerRef(ctx, object, route, 'Saved source preview', 'image');
   const data = markerRef(ctx, object, dataRoute, 'Object details', 'data');
-  const recovery = recoveryRoute ? markerRef(ctx, object, recoveryRoute, diagnostic?.formula ? 'Formula recovery' : 'Object recovery', 'text') : undefined;
+  const recovery = diagnostic ? data : undefined;
   const notice = diagnostic ? diagnostic.formula ? '; formula conversion incomplete' : '; embedded object interpretation incomplete' : '';
   if (diagnostic) ctx.requests.add(object.sourceId);
   const floating = record(object.attributes.layout) && object.attributes.layout.kind === 'floating';
@@ -542,6 +547,11 @@ export function conversionReasons(object: WordObject, ctx: Context, includeStati
     reasons.push('Known-error conversion retained as source evidence.');
   }
   return [...new Set(reasons)];
+}
+
+export function reviewObject(object: WordObject) {
+  const { revision, style, nodeKind } = object.attributes;
+  return !!revision || nodeKind === 'delText' || !!(record(style) && (style.hidden || style.webHidden));
 }
 
 export function excluded(object: WordObject) { return object.attributes.excludedFromDefault === true || object.attributes.disposition === 'excluded'; }
@@ -642,8 +652,9 @@ export function rootIds(ctx: Context) {
 }
 
 export function scopeIds(route: string, ctx: Context): string[] | null {
-  if (['', 'reading.txt', 'body/reading.txt', 'data.json', 'review/reading.txt'].includes(route)) return rootIds(ctx);
-  const base = route.replace(/\/(?:reading\.txt|grid\.txt|table\.html|data\.json)$/, '');
+  if (['', 'reading.txt', 'meta/ir.json', 'review/reading.txt'].includes(route)) return rootIds(ctx);
+  if (!route.endsWith('/reading.txt') && !route.endsWith('/grid.txt') && !route.endsWith('/table.html')) return null;
+  const base = wordSourceOwner(route);
   const story = ctx.graph.stories.find(item => item.route === base);
   if (story) return story.rootIds;
   const object = ctx.routes.get(base);

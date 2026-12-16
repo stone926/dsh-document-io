@@ -107,7 +107,7 @@ test('math comments are bound beside the equation while Word layout markers stay
   assert.deepEqual(note.locator.nodePath, [...formula.locator.nodePath, 3, 2]);
   const reading = projectWordReading(graph, { uri: route => `docio://fixture/${route}`, lineWidth: 160 });
   assert.deepEqual(reading.lines, ['$2+3$[comment 7: verify] after']);
-  assert.ok(reading.references.some(ref => ref.uri === 'docio://fixture/comments/7/reading.txt'));
+  assert.ok(reading.references.some(ref => ref.uri === 'docio://fixture/stories/comments/7/reading.txt'));
 });
 
 test('malformed Word math metadata still exposes the source limitation', async () => {

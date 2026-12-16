@@ -26,7 +26,7 @@ function imageMarkdown(image: PortableImageAsset): string {
 
 function imageMarkerPattern(image: PortableImageAsset): RegExp {
   const figureRoute = image.route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const figureNumber = /^body\/figures\/(\d+)\//u.exec(image.route)?.[1];
+  const figureNumber = /^figures\/(\d+)\//u.exec(image.route)?.[1];
   const slideFigureNumber = /^slides\/\d+\/figures\/(\d+)\//u.exec(image.route)?.[1];
   const patterns = [`\\[(?:figure|equation preview) ${figureRoute}\\]`];
   if (figureNumber) patterns.push(`\\[(?:inline )?image ${figureNumber}(?:\\s+"[^"]*")?\\]`);
@@ -194,7 +194,7 @@ export async function portableResource(
     const route = parseResourceUri(reference.uri).route;
     const table = state.resources[route];
     if (!table || table.type === 'image') continue;
-    const evidence = state.resources[route.replace(/\/grid\.txt$/, '/data.json')];
+    const evidence = state.resources['meta/' + route.replace(/\/grid\.txt$/, '/record.json')];
     const tableRaw = (table.raw ?? (evidence?.type !== 'image' && evidence?.ebookEvidence
       ? await readEbookRaw(owner.registry, state, evidence.ebookEvidence, signal) : undefined)) as TableIR | undefined;
     if (!tableRaw?.data?.table_cells) continue;

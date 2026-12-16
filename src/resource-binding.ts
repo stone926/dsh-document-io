@@ -11,28 +11,27 @@ import { isEbook, isPresentation, isWord, isWorkbook } from './document-formats.
 import { ebookImageRoute, EBOOK_TEXT_BINDING_VERSION } from './ebook/ebook-image-cache.js';
 import { fail } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
-import { RECALCULATED_WORKBOOK } from './xlsx/workbook-routes.js';
+import { RECALCULATED_WORKBOOK, parseWorksheetRoute } from './xlsx/workbook-routes.js';
 import { embeddedOfficeSource } from './office/embedded-office-resources.js';
 import { IMAGE_RESOURCE_LEAF_PATTERN, isEmbeddedResourceMount, isImageResourceRoute, isPrivateResourceMount, resourceUri, VERSION_HISTORY_ROUTE, type ParsedResourceUri } from './resource-uri.js';
 import type { Selection } from './grid-types.js';
 import { currentRecoveryMode, RECOVERY_POLICY_VERSION, withRecoveryMode } from './recovery-policy.js';
 
 export const READING_VERSION = 'reading-v5.5.0-native';
-const WORD_READING_VERSION = 'word-source-graph-v41';
-const readingVersion = (format: string) => format === 'pdf' ? 'pdf-document-text-v8' : isWord(format) ? WORD_READING_VERSION : isWorkbook(format) ? 'workbook-node-v9' : isPresentation(format) ? 'presentation-node-v17' : isEbook(format) ? EBOOK_TEXT_BINDING_VERSION : READING_VERSION;
+const WORD_READING_VERSION = 'word-source-graph-v42';
+const readingVersion = (format: string) => format === 'pdf' ? 'pdf-document-text-v9' : isWord(format) ? WORD_READING_VERSION : isWorkbook(format) ? 'workbook-node-v10' : isPresentation(format) ? 'presentation-node-v18' : isEbook(format) ? EBOOK_TEXT_BINDING_VERSION : READING_VERSION;
 const officeInputPolicy = (format: string) => format === 'doc' ? DOC_FIELD_VISIBILITY_PREPARATION : 'source-content-1';
 const usesSharedRoutes = (format: string) => format === 'pdf' || isWorkbook(format) || isPresentation(format);
 
 const locationKind = (format: string) => format === 'pdf' ? 'pdf-page' : isEbook(format) ? 'ebook-section' : isWorkbook(format) ? 'worksheet' : isPresentation(format) ? 'slide' : 'structural';
 
 export function slideReadingIndex(format: string, route: string): number | undefined {
-  const match = isPresentation(format) && /^slides\/([1-9]\d*)\//.exec(route);
+  const match = isPresentation(format) && /^(?:meta\/)?slides\/([1-9]\d*)\//.exec(route);
   const index = match ? Number(match[1]) : undefined;
   return Number.isSafeInteger(index) ? index : undefined;
 }
 
 const pageImageRoute = new RegExp(String.raw`^(pages|slides)/([1-9]\d*)/${IMAGE_RESOURCE_LEAF_PATTERN}$`);
-const worksheetImageRoute = new RegExp(String.raw`^(?:recalculated/)?sheets/([1-9]\d*)(?:/ranges/([A-Z]+[1-9]\d*):([A-Z]+[1-9]\d*))?/${IMAGE_RESOURCE_LEAF_PATTERN}$`);
 
 export function pageImageIndex(format: string, route: string): number | undefined {
   const match = pageImageRoute.exec(route);
@@ -44,13 +43,11 @@ export function pageImageIndex(format: string, route: string): number | undefine
 
 export function worksheetImageSelection(state: ResourceState, route: string): Selection | undefined {
   if (!isWorkbook(state.format)) return undefined;
-  const match = worksheetImageRoute.exec(route);
-  if (!match) return undefined;
-  const [, index, start, end] = match;
-  const sheet = state.workbook?.sheetNames[Number(index) - 1];
+  const match = parseWorksheetRoute(route);
+  if (match?.kind !== 'image') return undefined;
+  const sheet = state.workbook?.sheetNames[Number(match.selector) - 1];
   if (!sheet) return undefined;
-  if (!start || !end) return { sheet };
-  return { sheet, range: start === end ? start : `${start}:${end}` };
+  return match.range ? { sheet, range: match.range } : { sheet };
 }
 
 type ResourceBinding = Pick<DocumentResources, 'service' | 'config' | 'registry' | 'backendIdentity'>;

@@ -2,7 +2,7 @@ import type { SeenNotice } from './disclosed.js';
 import type { ExploreResource, RelatedResource } from '../read-window-types.js';
 import type { ResourceReference } from '../resource-types.js';
 import { rangeInWindow } from '../reading-facts.js';
-import { parseResourceUri } from '../resource-uri.js';
+import { isMetaRoute, parseResourceUri } from '../resource-uri.js';
 import { codePointLength, escapeLine, quote, truncate } from './escape.js';
 
 const RELATED_LIMIT = 6;
@@ -16,6 +16,15 @@ function isVisibleImageReference(ref: ResourceReference, visibleImageRoutes: Rea
   }
   try {
     return visibleImageRoutes.has(parseResourceUri(ref.uri).route);
+  } catch {
+    return false;
+  }
+}
+
+function isEvidenceReference(ref: ResourceReference) {
+  if (ref.kind !== 'data' || !ref.uri?.startsWith('docio://')) return false;
+  try {
+    return isMetaRoute(parseResourceUri(ref.uri).route);
   } catch {
     return false;
   }
@@ -35,6 +44,7 @@ export function relatedInWindow(
   for (const ref of references) {
     if (ref.status === 'available' && !ref.inline && ref.role === undefined && ref.scope !== 'document'
       && ref.lines?.some(range => selected?.(range) ?? rangeInWindow(range, first, last))
+      && !isEvidenceReference(ref)
       && !isVisibleImageReference(ref, visibleImageRoutes)
       && !related.has(ref.uri)) {
       related.set(ref.uri, { label: ref.label, kind: ref.kind, uri: ref.uri });

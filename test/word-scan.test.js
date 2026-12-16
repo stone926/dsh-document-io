@@ -126,10 +126,10 @@ test('an evidence deadline leaves the normalized DOC graph and its provenance av
  const error=new DocumentError('DOCUMENT_TIMEOUT','Evidence timed out',{stage:'evidence',retryable:true});
  reader.evidence=async()=>assert.fail('The scan should return the eager sidecar failure.');
  reader.build=async request=>({...await build(request),evidenceError:error});
- f.mount.evidence='data.json';
+ f.mount.evidence='meta/ir.json';
  const scan=await scanWord(f.service,f.mount,{source:f.source,format:'doc'}),graph=f.mount.graph(scan);
  assert.equal(scan.origin,'normalized');assert.equal(scan.retryNormalization,undefined);
- assert.equal(scan.evidence,undefined);assert.deepEqual(scan.evidenceFailure,{route:'data.json',error});
+ assert.equal(scan.evidence,undefined);assert.deepEqual(scan.evidenceFailure,{route:'meta/ir.json',error});
  assert.equal(graph.normalization.sourceSha256,hash(f.original));
  assert.equal(graph.source.originalSha256,hash(f.original));
 });

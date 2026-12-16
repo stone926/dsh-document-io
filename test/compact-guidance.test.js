@@ -96,15 +96,15 @@ test('real indexed routes share an exact list only inside the window. Delivery c
   const entries = n => {
     const path = 'pages/' + n + '/';
     const route = path + 'figures/index.txt';
-    return { diagnosticsRoute: path + 'diagnostics.json', explore: [{ route, uri: root + '/' + route }] };
+    return { diagnosticsRoute: 'issues.txt', explore: [{ route, uri: root + '/' + route }] };
   };
   const alarms = [2, 4, 5, 8].map(n => alert('PDF_DIRECTION_CONTROLS', n));
   alarms.push(alert('PDF_DIRECTION_CONTROLS', 5), alert(sparse, 8, { percent: 92 }));
   const args = { pages: '2,4-5,8', limit: 6 };
   const { text, value } = await pages(alarms, args, undefined, entries);
   assert.match(text, /Explore: pages\/<N>\/figures\/index\.txt \(N=2,4-5\)/u);
-  assert.match(text, /\+1 diagnostic each: pages\/<N>\/diagnostics\.json \(N=2,4\)/u);
-  assert.match(text, /\+2 diagnostics: pages\/5\/diagnostics\.json/u);
+  assert.equal(text.match(/\+1 diagnostic: issues\.txt/gu)?.length, 2);
+  assert.match(text, /\+2 diagnostics: issues\.txt/u);
   assert.doesNotMatch(text, /92%|pages\/8\//u);
   assert.match(text, /\(Source pages\/4\)/u);
   assert.equal(parseResourceUri(root + '/pages/4').canonicalUri, value.groups[1].file_path);
@@ -122,12 +122,12 @@ test('real indexed routes share an exact list only inside the window. Delivery c
   assert.equal(plan(text).skipWideSheetHeader, true);
   const subset = { pages: '2,4-5' };
   const delivered = await pages(alarms, subset, plan(text), entries);
-  assert.doesNotMatch(delivered.text, /diagnostics\.json|figures\/index/u);
-  const filtered = text.replace(/^\(\+1 diagnostic each:.+$/mu, '2: (+1 diagnostic each: pages/<N>/diagnostics.json (N=2,4))');
-  assert.match((await pages(alarms, subset, plan(filtered), entries)).text, /diagnostic each/u);
+  assert.doesNotMatch(delivered.text, /issues\.txt|figures\/index/u);
+  const filtered = text.replaceAll('(+1 diagnostic: issues.txt)', '2: (+1 diagnostic: issues.txt)');
+  assert.match((await pages(alarms, subset, plan(filtered), entries)).text, /diagnostic: issues\.txt/u);
   assert.match((await pages(alarms, subset, plan(text, 3), entries)).text, /Explore:/u);
   const unlisted = await pages([alert('PDF_DIRECTION_CONTROLS', 3)], { pages: '3' }, plan(text), entries);
-  assert.match(unlisted.text, /pages\/3\/diagnostics\.json/u);
+  assert.doesNotMatch(unlisted.text, /issues\.txt/u); // The ledger is shared across pages.
 });
 
 test('hidden slides share their actual positions, while sheet notices retain separate names and scopes', () => {
@@ -248,14 +248,14 @@ test('read and export corrections are single, copyable, version-pinned and never
   };
   for (const container of ['pages/7', 'slides/7', 'sheets/3']) {
     const path = root + '/' + container + '/figures/2';
-    const suggested = correction({ file_path: path + '/meta.json', view: 'image@90' });
+    const suggested = correction({ file_path: root + '/meta/' + container + '/figures/2/record.json', view: 'image@90' });
     assert.deepEqual(suggested, { file_path: path + '/image.png', view: 'image@90' });
     assert.equal(parseReadRequest(suggested, caps).kind, 'document-image');
   }
   const book = 'docio://report.xlsx/versions/9';
   const name = "2025 sales' \u{e0001}";
-  const sheet = correction({ file_path: book + '/sheets/' + encodeURIComponent(name) + '/reading.txt' });
-  assert.deepEqual(sheet, { file_path: book, range: "'2025 sales'' \u{e0001}'" });
+  const sheet = parseResourceUri(book + '/sheets/' + encodeURIComponent(name) + '/reading.txt');
+  assert.equal(decodeURIComponent(sheet.route.split('/')[1]), name);
   const long = failure(() => parseReadRequest({ file_path: root + '/pages/1/reading.txt', pages: '3', lines: Array(350).fill('1').join(',') }, caps));
   assert.doesNotMatch(long, /Try read/u);
   assert.match(long, /document root/u);

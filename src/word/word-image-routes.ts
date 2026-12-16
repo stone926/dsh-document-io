@@ -1,7 +1,21 @@
+import { wordObjectPath } from './word-routes.js';
 import { IMAGE_RESOURCE_LEAF, IMAGE_RESOURCE_LEAF_PATTERN } from '../resource-uri.js';
+import type { WordGraph } from './word-types.js';
 import type { ReadingLine } from '../read-window-types.js';
 
-export const wordObjectImageRoute = (objectRoute: string) => `${objectRoute}/${IMAGE_RESOURCE_LEAF}`;
+type ImageOwner = { route: string; attributes: Record<string, unknown> };
+
+export function wordFigureKey(object: ImageOwner) {
+  return object.route.replace(/\/(?:objects|drawings|oles)\/([^/]+)$/u,
+    (_, ordinal: string) => '/figures/' + String(object.attributes.figureIndex ?? ordinal));
+}
+
+export function wordObjectForKey(graph: WordGraph, key: string) {
+  const figure = key.includes('/figures/');
+  return graph.objects.find(object => object.route === key || (figure && wordFigureKey(object) === key));
+}
+
+export const wordObjectImageRoute = (object: ImageOwner) => `${wordObjectPath(wordFigureKey(object))}/${IMAGE_RESOURCE_LEAF}`;
 
 export const wordLayoutImageRoute = (page: number) => `layout/pages/${page}/${IMAGE_RESOURCE_LEAF}`;
 
@@ -11,9 +25,9 @@ export function wordLayoutPageIntro(page: number, native: boolean) {
 }
 
 export function wordLayoutTextPage(route: string) {
-  const match = /^layout\/pages\/([1-9]\d*)\/(reading\.txt|native\.txt|diagnostics\.json)$/u.exec(route);
+  const match = /^(?:meta\/)?layout\/pages\/([1-9]\d*)\/(reading\.txt|native\.txt|report\.json)$/u.exec(route);
   if (!match) return;
-  return { page: Number(match[1]), native: match[2] === 'native.txt', diagnostics: match[2] === 'diagnostics.json' };
+  return { page: Number(match[1]), native: match[2] === 'native.txt', diagnostics: match[2] === 'report.json' };
 }
 
 export function needsWordLayoutNote(route: string, first?: ReadingLine | string): boolean {

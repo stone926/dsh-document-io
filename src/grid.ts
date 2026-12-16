@@ -736,7 +736,7 @@ function worksheetRecords(
           if (cell.kind === 'string') strings++;
         }
         if (cell.kind === 'formula') reading.hasFormulas = true;
-        const path = `${prefix}sheets/${index}/cells/${addr}.json`;
+        const path = `${prefix}meta/sheets/${index}/cells/${addr}.json`;
         const record = worksheetCellRecord(ref, cell, maxCell, path);
         cuts += Number(record.cut);
         token = record.text;

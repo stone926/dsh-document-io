@@ -5,6 +5,7 @@ import sharp from 'sharp';
 import { withRecoveryMode } from '../dist/recovery-policy.js';
 import { parseAxmathContents } from '../dist/word/word-axmath.js';
 import { readEmbeddedObject } from '../dist/word/word-embedded-object.js';
+import { projectWordResource } from '../dist/word/word-projector.js';
 import { parseMtef } from '../dist/word/word-mtef.js';
 import { axChar, axmath, embeddedStream, mathTypeOle } from './embedded-equation-fixture.js';
 import { build, issueCodes, objectsOf, R } from './word-docx-fixture.js';
@@ -152,7 +153,8 @@ test('DOCX native graph locates MTEF and AxMath formulas, preserves source parts
   const image = await sharp({ create: { width: 8, height: 4, channels: 3, background: 'navy' } }).png().toBuffer();
   const ole = (rel, id) => `<x:r><x:object><v:shape><v:imagedata r:id="drawing"/></v:shape><o:OLEObject r:id="${rel}" ProgID="${id}"/></x:object></x:r>`;
   const mtefPart = 'word/embeddings/m.bin', axmathPart = 'word/embeddings/a.bin';
-  const graph = await build(`<x:p>${ole('m', 'Equation.3')}${ole('a', 'Equation.AxMath')}</x:p>`, {
+  const picture = '<x:r><x:pict><v:shape><v:imagedata r:id="drawing"/></v:shape></x:pict></x:r>';
+  const graph = await build(`<x:p>${ole('m', 'Equation.3')}${picture}${ole('a', 'Equation.AxMath')}</x:p>`, {
     rels: [['m', R + 'oleObject', 'embeddings/m.bin', false], ['a', R + 'oleObject', 'embeddings/a.bin', false],
       ['drawing', R + 'image', 'media/outline.png', false]],
     extra: { [mtefPart]: mathType, [axmathPart]: axOle, 'word/media/outline.png': image },
@@ -161,7 +163,11 @@ test('DOCX native graph locates MTEF and AxMath formulas, preserves source parts
   assert.deepEqual(objects.map(object => object.attributes.embeddedMath[0].text), ['\\frac{x}{2}', 'ab']);
   assert.deepEqual(objects.map(object => object.attributes.embeddedMath[0].provenance.part), [mtefPart, axmathPart]);
   assert.deepEqual(objects.map(object => object.attributes.embeddedMath[0].provenance.objectSha256), [digest(mathType), digest(axOle)]);
-  assert.equal(objects[1].attributes.embeddedSources[0].sha256, digest(axOle));
+  assert.deepEqual(objects.map(object => object.attributes.embeddedSources[0].sha256), [digest(mathType), digest(axOle)]);
+  const options = { uri: route => `docio://sample.docx/${route}` };
+  assert.deepEqual([1, 2, 3].map(index => projectWordResource(graph, `figures/${index}/image.png`, options).selection),
+    [objects[0].route, objectsOf(graph, 'picture')[0].route, objects[1].route]);
+  assert.equal(projectWordResource(graph, 'meta/figures/3/record.json', options).raw.object.sourceId, objects[1].sourceId);
   for (const object of objects) {
     const reps = graph.representations.filter(rep => object.representationIds.includes(rep.id));
     assert.ok(reps.some(rep => rep.kind === 'static-image' && rep.artifact.sourceSha256 === digest(image)));

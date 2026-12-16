@@ -8,6 +8,16 @@ import { attachmentText } from '../dist/pdf/pdf-native-text-attachment.js';
 import { validPdfStructure } from '../dist/pdf/pdf-structure.js';
 import { resolveConfig } from '../dist/config.js';
 
+test('URI annotations decode BOM-less UTF-8 without losing legacy PDFDocEncoding targets', async () => {
+  for (const [uriBytes, expected] of [
+    [Buffer.from('file:///资料/时序电路.pptx#30. 演示文稿'), 'file:///资料/时序电路.pptx#30. 演示文稿'],
+    [Buffer.from('https://example.org/café', 'latin1'), 'https://example.org/café'],
+  ]) {
+    const source = await openPdfDeclarationSource(await pdfWithStructure({ uriBytes }));
+    assert.equal(source.structure({}).annotations.find(item => item.uri).uri, expected);
+  }
+});
+
 test('catalog follows destination names and reply identities without evaluating actions or disclosing password fields', async () => {
   for (const compressed of [false, true]) {
     const source = await openPdfDeclarationSource(await pdfWithStructure({ compressed }));

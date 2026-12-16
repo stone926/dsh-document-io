@@ -28,7 +28,7 @@ export interface WordBodySummary {
 const ACCOUNTING_COUNTS = [
   'responsibilityCount', 'represented', 'unresolved', 'knownLossCount', 'reportedKnownLossIssueCount',
   'visualOnlyObjectCount', 'savedPreviewAvailableCount', 'drawingsNotExtracted',
-  'externalStoryCharacterCount', 'issueCount', 'reviewCount',
+  'externalStoryCharacterCount', 'issueCount', 'reviewCount', 'formCount',
 ] as const;
 
 function addAccounting(total: ReturnType<typeof wordAccounting>, batch: ReturnType<typeof wordAccounting>): void {

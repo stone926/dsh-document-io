@@ -16,8 +16,8 @@ import { selectedSlideFixture } from './pptx-structured-fixture.js';
 test('symbol audit routes resolve and structured accounting controls header quality', async t=>{
   const {service}=await setup(t);
   const state={mount:'r_0123456789abcdef01234567',alias:'sample.pptx',source:{sourcePath:'sample.pptx'},format:'pptx',recipe:{selection:null},resources:{},journal:{alerts:[]}};
-  const uri=service.resources.registry.uri(state.mount,'diagnostics.json');
-  assert.equal(parseResourceUri(uri).route,'diagnostics.json');
+  const uri=service.resources.registry.uri(state.mount,'meta/report.json');
+  assert.equal(parseResourceUri(uri).route,'meta/report.json');
   const messages=[extractionAlert('SYMBOL_PUA_UNMAPPED: {"slide":2,"message":"Unmapped font symbol","codePoints":["U+F077"],"severity":"warning"}')];
   const accounting = extractionAccounting(messages, 1, 'source slide 2', uri, uri);
   const resource = { type: 'text', lines: ['[U+F077]'], alerts: messages, references: [], sourceAccounting: accounting };
@@ -199,8 +199,8 @@ test('PDF filenames and page evidence stay semantic, distinct, and resolvable af
   assert.equal(first.resourceUri, 'docio://分析%20结果%2523.pdf/versions/1/pages/1/reading.txt');
   const second = await service.readResource({ ...args, page: 2 });
   const all = [...first.references, ...second.references].filter(reference => reference.status === 'available');
-  assert.ok(all.some(reference => reference.uri.endsWith('/pages/1/source-map.json')));
-  assert.ok(all.some(reference => reference.uri.endsWith('/pages/2/data.json')));
+  assert.ok(all.some(reference => reference.uri.endsWith('/meta/pages/1/source-map.json')));
+  assert.ok(all.some(reference => reference.uri.endsWith('/meta/pages/2/ir.json')));
   assert.ok(all.some(reference => reference.uri.endsWith('/pages/1/image.png')));
   assert.ok(all.every(reference => reference.uri.startsWith('docio://分析%20结果%2523.pdf/')));
   const state = await service.resources.registry.load(first.source.mount);
@@ -294,7 +294,7 @@ test('presentation pictures use their slide and object positions even when their
 test('slide resources and portable exports follow the relative markers without rewriting literal text', async t => {
   const { workspace } = await setup(t);
   const pictureRoute = 'slides/1/figures/1/image.png';
-  const unavailableRoute = 'slides/1/figures/2/meta.json';
+  const unavailableRoute = 'meta/slides/1/figures/2/record.json';
   const tableRoute = 'slides/1/tables/1/grid.txt';
   const pictureUri = `docio://deck.pptx/${pictureRoute}`;
   const literal = `A literal reference is ${pictureUri}`;
@@ -372,7 +372,7 @@ test('slide resources and portable exports follow the relative markers without r
     assert.deepEqual(exported.assetFiles.find(file => file.name === 'image-001.png').data, picture);
     assert.equal(exported.coverage.assets, 'partial');
     assert.ok(exported.evidenceFiles.some(file => file.name === `tables/${tableRoute}`));
-    assert.ok(exported.evidenceFiles.some(file => file.name === `tables/${tableRoute.replace('grid.txt', 'data.json')}`));
+    assert.ok(exported.evidenceFiles.some(file => file.name === `tables/${tableRoute.replace('grid.txt', 'record.json')}`));
     const body = exported.mainFiles.find(file => file.name === exported.main).data.toString();
     assert.ok(body.includes(literal), 'source text with a literal URI remains unchanged');
     if (exportFormat === 'text') {
@@ -550,7 +550,7 @@ test('long worksheet JSON remains complete on export and portable HTML/Markdown 
   assert.equal(whole.root, read.root);
   assert.equal(whole.route, 'reading.txt');
   assert.notEqual(whole.resourceUri, read.resourceUri);
-  const cell = service.resources.registry.uri(read.source.mount, 'sheets/1/cells/A1.json');
+  const cell = service.resources.registry.uri(read.source.mount, 'meta/sheets/1/cells/A1.json');
   const selected = { ...input, selection: undefined, resourceUri: cell };
   const first = await service.readResource({ ...selected, limit: 1 });
   const reopened = new DocumentService({ readMaxLineLength: 200 }, {
@@ -626,7 +626,7 @@ test('PPTX source furniture evidence survives the reading source-map projection'
   assert.ok(reading.lines.some(line => line.text === '[furniture] 7'));
   assert.ok(reading.lines.some(line => line.text === '2'));
   const exported = await service.exportResource({
-    ...input, resourceUri: reading.root + '/source-map.json', exportFormat: 'json',
+    ...input, resourceUri: reading.root + '/meta/source-map.json', exportFormat: 'json',
   });
   const sourceMap = JSON.parse(exported.mainFiles[0].data);
   const furniture = sourceMap.entries.filter(block => block.contentLayer === 'furniture');
@@ -756,7 +756,7 @@ test('a structurally unreliable table reaches the reading alert and uses explici
   assert.ok(grid.alerts.some(item => item.code === 'TABLE_STRUCTURE_UNVERIFIED'));
   assert.match(grid.lines[0], /^r1c1=/);
   assert.ok(grid.lines.some(line => line.includes('新课程代码')));
-  const evidence = await service.readResource({ ...presentation, resourceUri: service.resources.registry.uri(state.mount, 'slides/1/tables/1/data.json') });
+  const evidence = await service.readResource({ ...presentation, resourceUri: service.resources.registry.uri(state.mount, 'meta/slides/1/tables/1/record.json') });
   assert.ok(evidence.lines.some(line => line.text.includes('新课程代码')));
 });
 

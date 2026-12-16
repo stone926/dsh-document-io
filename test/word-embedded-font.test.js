@@ -1,3 +1,4 @@
+import { wordEvidencePath } from '../dist/word/word-routes.js';
 import assert from 'node:assert/strict';
 import { hash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -168,7 +169,7 @@ test('Word reads the selected font mapping and reports competing evidence for al
   const ledger = issues.lines.map(line => line.text).join('\n');
   assert.match(ledger, /SYMBOL_PUA_CONFLICT: 7 occurrences; 4 source objects/);
   assert.match(ledger, /2 conflicting source characters. For one occurrence, reading uses "β" \(reverse-cmap\) for U\+F034. Other candidates include "🗐"/);
-  const details = await service.readResource({ ...args, resourceUri: `${candidate.root}/${symbol.route}/data.json`, limit: 500 });
+  const details = await service.readResource({ ...args, resourceUri: `${candidate.root}/${wordEvidencePath(symbol.route)}`, limit: 500 });
   const data = JSON.parse(details.lines.map(line => line.text).join('\n'));
   assert.deepEqual(data.issues.find(issue => issue.code === 'SYMBOL_PUA_CONFLICT').details.mappings[0].conflict, proofs[1].conflict);
 });

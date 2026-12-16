@@ -1,4 +1,4 @@
-import { actionableLabel, issueCounts } from './resource-index.js';
+import { actionableLabel, issueCounts } from './resource-issues.js';
 import type { ResourceState, TextResource, TextUnits } from './resource-types.js';
 import type {
   ExploreResource, ReadingContext, ReadingFacts, ReadingLine, ReadingPart, WindowCandidate,
@@ -10,7 +10,7 @@ import { clipUnits, distinctLeafAlerts, lineRange, mergeRanges, numberedLineByte
 import { isEbook, isPresentation, isWord } from './document-formats.js';
 import { alert, fail, ref } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
-import { workbookReadingRoute } from './xlsx/workbook-routes.js';
+import { parseWorksheetRoute } from './xlsx/workbook-routes.js';
 import { IMAGE_RESOURCE_LEAF, resourceUri, storedImageRoute, VERSION_HISTORY_ROUTE } from './resource-uri.js';
 
 type ReadingWindow = Pick<DocumentResources, 'config' | 'registry' | 'sourceDto'>;
@@ -132,6 +132,7 @@ function readingContext(resource: TextResource, offset: number): ReadingContext 
 }
 
 function issueRoute(route: string) {
+  if (route.startsWith('meta/objects/binary/')) return 'binary/issues.txt';
   return (/^(binary|recalculated)\//u.exec(route)?.[0] ?? '') + 'issues.txt';
 }
 
@@ -144,7 +145,7 @@ function buildExploreResources(
   units: TextUnits | undefined,
 ): ExploreResource[] {
   const unit = /^((?:pages|slides)\/[1-9]\d*\/)reading\.txt$/u.exec(route)?.[1];
-  if (!unit && !/^(?:(?:recalculated|binary|review|binary\/body)\/)?reading\.txt$/u.test(route)) return [];
+  if (!unit && !/^(?:(?:recalculated|binary|review)\/)?reading\.txt$/u.test(route)) return [];
   const explore: ExploreResource[] = [];
   const push = (rel: string, summary = '') => {
     if (explore.length >= 4 || explore.some(item => item.route === rel)) return;
@@ -175,10 +176,10 @@ function buildExploreResources(
   };
   if (!prefix) {
     add('comments.txt', 'comments', accounting?.commentCount);
-    add('forms.txt', 'forms');
-    if (unit && state.format === 'pdf' && resource.references.some(r => r.uri?.endsWith('/embedded-documents/index.txt'))) {
-      push('embedded-documents/index.txt', 'attachments');
-    } else add('embedded-documents/index.txt', 'embedded documents');
+    add('forms.txt', 'forms', accounting?.formCount);
+    if (unit && state.format === 'pdf' && resource.references.some(r => r.uri?.endsWith('/embedded/index.txt'))) {
+      push('embedded/index.txt', 'attachments');
+    } else add('embedded/index.txt', 'embedded documents');
     add('media/index.txt', 'audio and video', accounting?.mediaCount);
   }
   if (state.format === 'pdf') {
@@ -336,7 +337,7 @@ function readingPart(
 ): ReadingPart | undefined {
   const span = units?.spans[0];
   if (!units || !span) return undefined;
-  const unitLeaf = /^(?:layout\/pages|pages|slides|sections)\/\d+\/reading\.txt$/.test(route) || workbookReadingRoute.test(route);
+  const unitLeaf = /^(?:layout\/pages|pages|slides|sections)\/\d+\/reading\.txt$/.test(route) || parseWorksheetRoute(route)?.kind === 'reading';
   if (!unitLeaf) return undefined;
   const range = units.kind === 'sheet'
     ? resource.workbookEvidence?.selection?.range ?? (resource.raw as WorkbookIR | undefined)?.selection?.range

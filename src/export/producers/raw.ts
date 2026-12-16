@@ -66,25 +66,28 @@ export async function produceRawExport(
 
   const media = requestedRoute && mediaOriginalRoute.test(requestedRoute)
     ? await originalOfficeMedia(owner, bound, requestedRoute) : undefined;
-  const allowedOriginalRoute = media || requestedRoute === undefined
+  const payload = isWord(state.format) && requestedRoute?.endsWith('/payload.bin')
+    ? await owner.word.exportObjectPayload(bound, requestedRoute) : undefined;
+  const original = media ?? payload;
+  const allowedOriginalRoute = original || requestedRoute === undefined
     || requestedRoute === 'reading.txt'
     || requestedRoute === `original.${state.format}`;
   if (!allowedOriginalRoute) {
-    fail('INVALID_ARGUMENT', 'original export requires a document path, a document root, an embedded document or an audio/video resource URI.');
+    fail('INVALID_ARGUMENT', 'original export requires a document path, a document root, an embedded document, a Word object payload or an audio/video resource URI.');
   }
 
-  const data = media?.data ?? await owner.registry.bytes(state, 'source.bin');
+  const data = original?.data ?? await owner.registry.bytes(state, 'source.bin');
   checkedExportBytes(data.length, owner.config.maxArtifactBytes);
   const embeddedFilename = state.source.embedding?.filename;
-  const fileName = media?.fileName ?? defaultMainFileName('original', source.path, state.format, requestedRoute, embeddedFilename);
-  const representation = media ? 'office-media-original-v1' : 'original-source-bytes-v2';
+  const fileName = original?.fileName ?? defaultMainFileName('original', source.path, state.format, requestedRoute, embeddedFilename);
+  const representation = payload ? 'word-object-payload-v1' : media ? 'office-media-original-v1' : 'original-source-bytes-v2';
   const evidenceFiles: ExportFile[] = [];
   if (includeEvidence) {
     evidenceFiles.push({
       name: 'coverage.json',
       data: jsonBytes({
         scope: fileName,
-        ...(media && { part: media.part, resource: requestedRoute }),
+        ...(original && { part: original.part, resource: requestedRoute }),
         representation,
         semanticFidelity: 'not-proven',
         originalBytesPreserved: true,
@@ -97,7 +100,7 @@ export async function produceRawExport(
     category: 'raw',
     source: owner.sourceDto(state, bound.version),
     representation,
-    selection: media?.part ?? `original ${state.format} bytes`,
+    selection: original?.part ?? `original ${state.format} bytes`,
     defaultFileName: fileName,
     main: fileName,
     mainFiles: [{ name: fileName, data, encoding: 'binary' }],

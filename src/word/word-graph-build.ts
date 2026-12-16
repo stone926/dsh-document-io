@@ -1,3 +1,5 @@
+import { wordObjectPath } from '../word/word-routes.js';
+import { wordObjectImageRoute } from './word-image-routes.js';
 import type { MediaPart } from '../image/media-containers.js';
 import { wordPackageMedia } from '../office/ooxml-media.js';
 import { createHash } from 'node:crypto';
@@ -524,7 +526,7 @@ function formatWordChartText(title: string, data: OoxmlChartData, route: string,
   const summary = formatOoxmlChartSummary(data);
   const parts = [title ? `chart: ${title}` : 'chart'];
   if (summary) parts.push(summary);
-  parts.push(route + '/grid.txt');
+  parts.push(wordObjectPath(route) + '/grid.txt');
   const head = imageRoute ? `[${parts.join('; ')} — inspect ${imageRoute}]` : `[${parts.join('; ')}]`;
   const lines = [
     head,
@@ -588,7 +590,7 @@ async function materializeWordChartsAndDiagrams(
           ...(fallback.sourceWorkbookPart ? { sourceWorkbookPart: fallback.sourceWorkbookPart } : {}),
         };
         job.object.attributes.disposition = 'represented';
-        const imageRoute = job.object.attributes.drawingLocator ? `${job.object.route}/image.png` : undefined;
+        const imageRoute = job.object.attributes.drawingLocator ? wordObjectImageRoute(job.object) : undefined;
         builder.representation(job.object, formatWordChartText(title, data, job.object.route, imageRoute));
         continue;
       }
@@ -649,7 +651,7 @@ async function materializeWordChartsAndDiagrams(
           ...(outline.embeddedImageCount ? { embeddedImageCount: outline.embeddedImageCount } : {}),
         };
         job.object.attributes.disposition = 'represented';
-        const imageRoute = job.object.attributes.drawingLocator ? `${job.object.route}/image.png` : undefined;
+        const imageRoute = job.object.attributes.drawingLocator ? wordObjectImageRoute(job.object) : undefined;
         const mermaidLines = outline.source !== 'drawing-fallback' ? renderDiagramMermaid(outline, limits) : undefined;
         const layoutTag = outline.layoutKind ? ` (${outline.layoutKind})` : '';
         const imageNote = outline.embeddedImageCount ? `; ${outline.embeddedImageCount} embedded image${outline.embeddedImageCount === 1 ? '' : 's'}` : '';

@@ -1430,7 +1430,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
   for (const token of ['A1="Workbook fixture"', 'A2="Equipment"', 'C2=130{=B2*0.13}', 'D2="00123"', 'E2=FALSE', 'C3={=SUM(B2:B3)}']) {
     assert.ok(workbookText.includes(token), `XLSX missing ${token}`);
   }
-  const structure = { uri: workbook.value.root + '/data.json' };
+  const structure = { uri: workbook.value.root + '/meta/ir.json' };
   const auditLines = [];
   let auditNext = { file_path: structure.uri, limit: 2000 };
   for (let count = 0; auditNext && count < 32; count++) {
@@ -1906,7 +1906,7 @@ test('document image aliases have identical wire values, text and attachment met
     if (name.endsWith('.epub')) {
       const book = await h.call('read', { file_path: name });
       assert.equal(book.isError, false, JSON.stringify(book.error));
-      file = book.value.root + '/body/figures/1/image.png';
+      file = book.value.root + '/figures/1/image.png';
     }
     const args = { file_path: file, ...selectors };
     const read = await h.call('read', { ...(args.sheet ? { file_path: file, range: 'Sheet!A1:D2' } : args), view: 'image' });

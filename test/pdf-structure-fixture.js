@@ -1,6 +1,6 @@
 import { PDFDocument, PDFString, PDFName, PDFHexString } from '@cantoo/pdf-lib';
 
-export async function pdfWithStructure({ cycle = false, compressed = true } = {}) {
+export async function pdfWithStructure({ cycle = false, compressed = true, uriBytes } = {}) {
   const pdf = await PDFDocument.create();
   const c = pdf.context;
   const text = s => PDFHexString.fromText(s);
@@ -21,7 +21,7 @@ export async function pdfWithStructure({ cycle = false, compressed = true } = {}
   const Rect = [24, 50, 260, 100];
   const note = register({ Subtype: 'Highlight', Rect, T: text('小宋'), Contents: text('Tuesday deadline'), M: PDFString.of('D:20260602') });
   const reply = register({ Subtype: 'Text', Rect, IRT: note, T: text('Kim'), Contents: text('Confirm time') });
-  const uri = register({ Subtype: 'Link', Rect, A: { S: 'URI', URI: PDFString.of('https://example.org/Tuesday') } });
+  const uri = register({ Subtype: 'Link', Rect, A: { S: 'URI', URI: uriBytes ? PDFHexString.of(uriBytes.toString('hex')) : PDFString.of('https://example.org/Tuesday') } });
   const jump = register({ Subtype: 'Link', Rect, Dest: PDFString.of('agenda') });
   const script = register({ Subtype: 'Link', Rect, A: { S: 'JavaScript', JS: PDFString.of('no-script') } });
   const checkbox = register({ Subtype: 'Widget', Rect, FT: 'Btn', T: text('Complete'), V: 'Yes' });

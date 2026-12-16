@@ -18,7 +18,7 @@ test('Office series expose an address and export unescaped chart data including 
     await writeFile(join(h.directory, path), data);
     const parent = await h.call('read', { file_path: path });
     assert.equal(parent.isError, false, JSON.stringify(parent.error));
-    const route = parent.content[0].text.match(/(?:body|slides\/1|sheets\/1)\/(?:drawings|tables|charts)\/1\/grid\.txt/u)?.[0];
+    const route = parent.content[0].text.match(/(?:(?:slides|sheets)\/1\/)?(?:drawings|tables|charts)\/1\/grid\.txt/u)?.[0];
     assert.ok(route, parent.content[0].text);
     const file_path = 'docio://' + path + '/versions/1/' + route;
     const grid = await h.call('read', { file_path });

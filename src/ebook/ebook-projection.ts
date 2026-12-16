@@ -202,7 +202,7 @@ function tablePicturePositions(resources: [string, PublishedResource][]) {
   const leaves = new Map(resources);
   for (const [route, grid] of resources) {
     if (grid.type !== 'text' || !route.endsWith('/grid.txt')) continue;
-    const data = leaves.get(route.replace(/grid\.txt$/u, 'data.json'));
+    const data = leaves.get('meta/' + route.replace(/grid\.txt$/u, 'record.json'));
     for (const block of grid.blocks ?? []) {
       for (const { occurrence, inline } of block.tablePictures ?? []) {
         positions.set(occurrence, { grid, lines: lineRange(block.startLine, block.endLine), inline,
@@ -213,7 +213,7 @@ function tablePicturePositions(resources: [string, PublishedResource][]) {
   return positions;
 }
 
-export function projectEbookResources(raw: EbookDocument, view: TextResource, prepared: PreparedPicture[], uri: (route: string) => string, existingResources: [string, PublishedResource][] = []): [string, PublishedResource][] {
+export function projectEbookResources(raw: EbookDocument, view: TextResource, prepared: PreparedPicture[], uri: (route: string) => string, existingResources: [string, PublishedResource][] = [], format?: string): [string, PublishedResource][] {
   const resources: [string, PublishedResource][] = [], blocks = view.blocks ?? [];
   const byBlock = new Map(blocks.map(block => [block.blockId, block]));
   const pictures = new Map(prepared.map(picture => [picture.pictureIndex, picture]));
@@ -232,7 +232,7 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
   for (const [index, picture] of raw.pictures.entries()) {
     const item = pictures.get(index), asset = picture.asset as EbookImageAsset | undefined;
     let reference: ResourceReference;
-    const figureDir = `body/figures/${index + 1}`;
+    const figureDir = `figures/${index + 1}`;
     const available = Boolean((item?.artifact || item?.ebookSource) && item.evidenceKind === 'embedded-asset');
     if (item && (item.artifact || item.ebookSource) && item.evidenceKind === 'embedded-asset') {
       const route = `${figureDir}/${IMAGE_RESOURCE_LEAF}`;
@@ -280,7 +280,7 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
       ...(available && item ? { width: item.width, height: item.height } : {}),
       ...(!available ? { limitation: reference.reason } : {}),
     };
-    resources.push([`${figureDir}/meta.json`, {
+    resources.push([`meta/${figureDir}/record.json`, {
       type: 'text',
       lines: [],
       raw: meta,
@@ -356,7 +356,7 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
     }
     resources.push([`sections/${section.order}/reading.txt`, { type: 'text', lines: selected.length ? view.lines.slice(start - 1, end) : ['[No static reading blocks. Source in section metadata]'], blocks: selected.map(block => ({ ...block, startLine: block.startLine - start + 1, endLine: block.endLine - start + 1 })), ...(sectionRubyLines ? { rubyLines: sectionRubyLines } : {}), references: [], alerts: view.alerts, raw: sectionRaw, selection: `${sectionLabel(section)}: ${section.title}`, representation: 'ebook-section-reading-v6', processedUnits: 1, totalUnits: 1, semanticQuality,
       ...(selected.length && !section.supplemental ? { units: singleUnit('section', section.order, totalUnits, end - start + 1, section.title) } : {}) }]);
-    resources.push([`sections/${section.order}/meta.json`, { type: 'text', lines: [], raw: section, references: [], alerts: [], selection: `${sectionLabel(section)} source evidence`, representation: 'ebook-section-source-v6', processedUnits: 1, totalUnits: 1 }]);
+    resources.push([`meta/sections/${section.order}/report.json`, { type: 'text', lines: [], raw: section, references: [], alerts: [], selection: `${sectionLabel(section)} source evidence`, representation: 'ebook-section-source-v6', processedUnits: 1, totalUnits: 1 }]);
   }
   const annotateTarget = (target: import('./ebook-parser.js').EbookTarget | undefined) => {
     if (target?.kind !== 'internal' || target.position?.kind === 'omitted' || !target.section || !sectionStarts.has(target.section)) return;
@@ -392,7 +392,7 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
   const spineCount = raw.sections.length - supplementalCount;
   const figureCount = raw.pictures.filter(p => p.usage !== 'stylesheet').length;
   const tableCount = raw.tables.length;
-  const formatName = String((raw.metadata as { format?: string } | undefined)?.format ?? 'EBOOK').toUpperCase();
+  const formatName = String(format ?? (raw.metadata as { format?: string } | undefined)?.format ?? 'EBOOK').toUpperCase();
   const indexLines = [
     `[Summary] ${formatName} book | ${spineCount} spine section${spineCount === 1 ? '' : 's'}${supplementalCount ? ` (${supplementalCount} supplemental)` : ''} | ${view.lines.length} reading lines | ${figureCount} figure${figureCount === 1 ? '' : 's'}, ${tableCount} table${tableCount === 1 ? '' : 's'}`,
     '[Units]',

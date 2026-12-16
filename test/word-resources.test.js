@@ -1,3 +1,4 @@
+import { wordEvidencePath } from '../dist/word/word-routes.js';
 import { resolvePages } from '../dist/view/pages.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -63,7 +64,7 @@ test('Word serves the original JPEG and materializes separate PNGs for cropped o
  const args={source:input,format:'docx'}, reading=await service.readResource(args);
  const routes=reading.references.filter(ref=>ref.kind==='image').map(ref=>ref.uri);
  assert.equal(routes.length,5);
- assert.ok(routes.every(route=>/^docio:\/\/source\.docx\/versions\/1\/body\/figures\/[1-9]\d*\/image\.png$/.test(route)));
+ assert.ok(routes.every(route=>/^docio:\/\/source\.docx\/versions\/1\/figures\/[1-9]\d*\/image\.png$/.test(route)));
  const readImage=(index,extra={})=>service.renderResource({...args,resourceUri:routes[index],imageOutput:'attachment',...extra});
  const original=await readImage(0), warm=await readImage(0), originalPng=await readImage(3);
  assert.equal(original.resourceUri,routes[0]);
@@ -103,7 +104,7 @@ test('DOC serves the original admitted PICF image and applies a source crop reco
   const source={path,identity:path,world:'unit',scope:'test',version:'1',
    stat:async()=>({kind:'file',version:'1',size:bytes.length}),open:async function*(){yield bytes;}};
   const args={source,format:'doc'},bound=await service.resources.bind(args);
-  const resourceUri=service.resources.registry.uri(bound.state.mount,'binary/body/figures/1/image.png');
+  const resourceUri=service.resources.registry.uri(bound.state.mount,'binary/figures/1/image.png');
   const result=await service.renderResource({...args,resourceUri,imageOutput:'attachment'});
   assert.equal(result.mimeType,'image/png');
   assert.deepEqual([result.width,result.height],[cropped?1:2,1]);
@@ -130,10 +131,10 @@ function reopened(t,workspace,request=async op=>assert.fail(`A stored Word resou
 test('Word semantic aliases resolve local objects before full reading, source mapping and export share admitted text',async t=>{
  const {service,calls}=await setup(t),input=source();
  const bound=await service.resources.bind({source:input,format:'docx',intent:'text'});
- const uri=service.resources.registry.uri(bound.state.mount,'body/paragraphs/1/reading.txt');
+ const uri=service.resources.registry.uri(bound.state.mount,'meta/objects/body/paragraphs/1/record.json');
  assert.match(uri,/a%20%23%25\.docx/);
  const result=await service.readResource({source:input,format:'docx',resourceUri:uri});
- assert.equal(result.lines[0].text,'A ⊆ B');
+ assert.deepEqual(JSON.parse(result.lines.map(l=>l.text).join('\n')).reading,['A ⊆ B','second','third']);
  assert.equal(calls.filter(c=>c==='word_build').length,1);assert.ok(!calls.includes('parse'));
  const exported=await service.exportResource({source:input,format:'docx',resourceUri:uri,exportFormat:'text'});
  assert.equal(exported.mainFiles[0].data.toString(),result.lines.map(x=>x.text).join('\n')+'\n');
@@ -168,9 +169,9 @@ test('original DOC body and field resources work independently of Office normali
  service.normalize=async()=>assert.fail('Explicit original reading must not invoke Office normalization');
  const bound=await service.resources.bind({source:input,format:'doc',intent:'text'});
  const uri=path=>service.resources.registry.uri(bound.state.mount,path);
- const result=await service.readResource({source:input,format:'doc',resourceUri:uri('binary/body/reading.txt')});
+ const result=await service.readResource({source:input,format:'doc',resourceUri:uri('binary/reading.txt')});
  assert.equal(result.lines[0].text,'$1\\leq x_i\\leq9$');
- assert.equal(result.route,'binary/body/reading.txt');
+ assert.equal(result.route,'binary/reading.txt');
  assert.equal(result.diagnosticsRoute,'binary/issues.txt');
  assert.equal(`${result.root}/${result.diagnosticsRoute}`,resourceUri(bound.state.alias,'binary/issues.txt',bound.version));
  assert.ok(result.alerts.some(alert=>alert.code==='WORD_ORIGINAL_BINARY_SOURCE'));
@@ -180,31 +181,31 @@ test('original DOC body and field resources work independently of Office normali
  const index=await originalLeaf('index.txt');
  const indexText=index.lines.map(line=>line.text).join('\n');
  assert.ok(indexText.includes('binary/issues.txt')); assert.doesNotMatch(indexText,/\.json/);
- const ledger=await originalLeaf('objects/index.txt');
- assert.ok(ledger.lines.some(line=>line.text.includes('binary/body/reading.txt')));
+ const ledger=await originalLeaf('meta/objects/index.txt');
+ assert.ok(ledger.lines.some(line=>line.text.includes('binary/reading.txt')));
  assert.ok(!ledger.alerts.some(alert=>alert.code==='WORD_ORIGINAL_BINARY_SOURCE'));
  const field=await service.readResource({source:input,format:'doc',resourceUri:uri('binary/fields/1/latex.txt')});
  assert.ok(field.lines.some(line=>line.text==='1\\leq x_i\\leq9'));
  assert.equal(field.facts.converted,undefined);
- assert.ok(field.references.some(ref=>ref.uri===field.root+'/binary/fields/data.json'));
- assert.ok(!field.references.some(ref=>ref.uri===field.root+'/issues.txt'||ref.uri===field.root+'/source-map.json'));
- const report=await service.readResource({source:input,format:'doc',resourceUri:uri('provenance.json'),limit:18});
+ assert.ok(field.references.some(ref=>ref.uri===field.root+'/meta/objects/binary/fields/record.json'));
+ assert.ok(!field.references.some(ref=>ref.uri===field.root+'/issues.txt'||ref.uri===field.root+'/meta/source-map.json'));
+ const report=await service.readResource({source:input,format:'doc',resourceUri:uri('meta/report.json'),limit:18});
  assert.ok(report.lines.some(line=>line.text.includes('"execution": "not-requested"')));
  const fieldWindow=await service.readResource({source:input,format:'doc',resourceUri:uri('binary/fields/reading.txt'),offset:5,limit:1});
  assert.ok(fieldWindow.lines[0].text.includes('1\\leq x_i\\leq9'));
- assert.ok(fieldWindow.references.some(ref=>ref.uri===fieldWindow.root+'/binary/fields/1/data.json'));
+ assert.ok(fieldWindow.references.some(ref=>ref.uri===fieldWindow.root+'/meta/objects/binary/fields/1/record.json'));
  assert.ok(fieldWindow.references.some(ref=>ref.uri===fieldWindow.root+'/binary/fields/1/latex.txt'));
- const data=await service.readResource({source:input,format:'doc',resourceUri:uri('binary/body/objects/1/data.json')});
+ const data=await service.readResource({source:input,format:'doc',resourceUri:uri('binary/meta/objects/body/objects/1/record.json')});
  assert.ok(data.lines.some(line=>line.text.includes('binary/body/objects/1')));
- const portable=await service.exportResource({source:input,format:'doc',resourceUri:uri('binary/body/reading.txt'),exportFormat:'text',includeEvidence:true});
+ const portable=await service.exportResource({source:input,format:'doc',resourceUri:uri('binary/reading.txt'),exportFormat:'text',includeEvidence:true});
  assert.ok(portable.mainFiles[0].data.toString().includes('$1\\leq x_i\\leq9$'));
  assert.ok(portable.evidenceFiles.some(file=>file.name==='legacy-field-evidence.json'));
  const fieldExport=await service.exportResource({source:input,format:'doc',resourceUri:uri('binary/fields/reading.txt'),exportFormat:'text',includeEvidence:true});
- assert.ok(fieldExport.evidenceFiles.some(file=>file.name==='objects/binary/fields/1/data.json'));
+ assert.ok(fieldExport.evidenceFiles.some(file=>file.name==='objects/binary/fields/1/record.json'));
  assert.ok(fieldExport.evidenceFiles.some(file=>file.name==='objects/binary/fields/1/latex.txt'));
  assert.equal(calls.filter(op=>op==='word_binary').length,1);
  assert.ok(!calls.includes('word_build'));
- for (const route of ['binary/body/reading.txt','binary/fields/reading.txt']) {
+ for (const route of ['binary/reading.txt','binary/fields/reading.txt']) {
   input.set(`read-${route}`,`changed for read ${route}`);
   const fresh=await service.readResource({source:input,format:'doc',resourceUri:uri(route)});
   assert.ok(fresh.resourceUri.endsWith(`/${route}`));
@@ -250,9 +251,9 @@ async function setupNativePicture(t,mutate=()=>{}) {
 
 test('original binary previews persist verified pixels and survive reading, render, portable exports and service restart',async t=>{
  const {service,workspace,calls,input,bound,uri}=await setupNativePicture(t);
- const route='binary/body/figures/1/image.png',args={source:input,format:'doc',resourceUri:uri(route)};
- const read=await service.readResource({...args,resourceUri:uri('binary/body/reading.txt')});
- assert.match(read.lines.map(line=>line.text).join('\n'),/NATIVE \[image binary\/body\/figures\/1\/image\.png\]/);
+ const route='binary/figures/1/image.png',args={source:input,format:'doc',resourceUri:uri(route)};
+ const read=await service.readResource({...args,resourceUri:uri('binary/reading.txt')});
+ assert.match(read.lines.map(line=>line.text).join('\n'),/NATIVE \[image binary\/figures\/1\/image\.png\]/);
  assert.doesNotMatch(read.lines.map(line=>line.text).join('\n'),/unresolved/);
  assert.ok(read.references.some(ref=>ref.uri===`${read.root}/${route}`&&ref.kind==='image'));
  assert.equal(read.facts.quality,'not-verified');
@@ -273,7 +274,7 @@ test('original binary previews persist verified pixels and survive reading, rend
   assert.deepEqual(legacy.image,rendered.image);
  }
  for(const format of ['markdown','html','json']) {
-  const exported=await service.exportResource({...args,resourceUri:uri('binary/body/reading.txt'),exportFormat:format,include_assets:true});
+  const exported=await service.exportResource({...args,resourceUri:uri('binary/reading.txt'),exportFormat:format,include_assets:true});
   const payload=exported.mainFiles.find(file=>file.name===exported.main).data.toString();
   assert.equal(exported.coverage.assets,'complete');
   assert.deepEqual(exported.assetFiles.find(file=>file.name==='image-001.png').data,nativePicturePng);
@@ -298,18 +299,18 @@ for(const mutation of ['digest','length','omitted','origin','identity'])test(`na
   if(mutation==='origin')native.source.origin='normalized';
   if(mutation==='identity')native.source.originalSha256='b'.repeat(64);
  });
- await assert.rejects(service.readResource({source:input,format:'doc',resourceUri:uri('binary/body/reading.txt')}),{code:'DOCUMENT_WORKER_PROTOCOL'});
+ await assert.rejects(service.readResource({source:input,format:'doc',resourceUri:uri('binary/reading.txt')}),{code:'DOCUMENT_WORKER_PROTOCOL'});
  assert.equal((await service.resources.registry.load(bound.state.mount)).word?.binaryGraphArtifact,undefined);
 });
 
 test('native preview bytes fail closed after registry corruption and portable exports preserve explicit failure evidence',async t=>{
- const {service,input,bound,uri}=await setupNativePicture(t),args={source:input,format:'doc',resourceUri:uri('binary/body/figures/1/image.png')};
+ const {service,input,bound,uri}=await setupNativePicture(t),args={source:input,format:'doc',resourceUri:uri('binary/figures/1/image.png')};
  await service.renderResource(args);
  const state=await service.resources.registry.load(bound.state.mount),native=await service.resources.word.graph(state,state.word.binaryGraphArtifact);
  const artifact=native.representations.find(rep=>rep.id==='native-preview').artifact.path;
  await writeFile(join(await service.resources.registry.directory(state.mount),artifact),Buffer.from('tampered image'));
  await assert.rejects(service.renderResource(args),{code:'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH'});
- const exported=await service.exportResource({...args,resourceUri:uri('binary/body/reading.txt'),exportFormat:'html',include_assets:true});
+ const exported=await service.exportResource({...args,resourceUri:uri('binary/reading.txt'),exportFormat:'html',include_assets:true});
  assert.equal(exported.coverage.assets,'partial');
  assert.ok(exported.alerts.some(alert=>alert.code==='WORD_PREVIEW_EXPORT_FAILED'));
  assert.equal(exported.assetFiles.length,0);
@@ -339,15 +340,15 @@ test('native rendering selects its own graph beside normalized previews and reje
  const normalizedArtifact=await putGraph(registry,state,normalized);
  await registry.locked(state.mount,current=>{current.word.graphArtifact=normalizedArtifact;});
  service.resources.word.ensureLegacy=async()=>registry.load(state.mount);
- assert.deepEqual((await service.renderResource({source:input,format:'doc',resourceUri:uri('body/figures/1/image.png')})).image,normalizedPixels);
- assert.deepEqual((await service.renderResource({source:input,format:'doc',resourceUri:uri('binary/body/figures/1/image.png')})).image,nativePicturePng);
+ assert.deepEqual((await service.renderResource({source:input,format:'doc',resourceUri:uri('figures/1/image.png')})).image,normalizedPixels);
+ assert.deepEqual((await service.renderResource({source:input,format:'doc',resourceUri:uri('binary/figures/1/image.png')})).image,nativePicturePng);
  state=await registry.load(state.mount);const binaryArtifact=state.word.binaryGraphArtifact;
  assert.notEqual(binaryArtifact,normalizedArtifact);assert.equal(state.word.graphArtifact,normalizedArtifact);
  await registry.locked(state.mount,current=>{current.word.binaryGraphArtifact=normalizedArtifact;});
- await assert.rejects(service.renderResource({source:input,format:'doc',resourceUri:uri('binary/body/figures/1/image.png')}),{code:'DOCUMENT_WORKER_PROTOCOL'});
+ await assert.rejects(service.renderResource({source:input,format:'doc',resourceUri:uri('binary/figures/1/image.png')}),{code:'DOCUMENT_WORKER_PROTOCOL'});
  assert.equal((await registry.load(state.mount)).word.graphArtifact,normalizedArtifact);
  await registry.locked(state.mount,current=>{current.word.graphArtifact=binaryArtifact;delete current.word.binaryGraphArtifact;});
- assert.deepEqual((await service.renderResource({source:input,format:'doc',resourceUri:uri('binary/body/figures/1/image.png')})).image,nativePicturePng);
+ assert.deepEqual((await service.renderResource({source:input,format:'doc',resourceUri:uri('binary/figures/1/image.png')})).image,nativePicturePng);
 });
 
 const savedImage=Buffer.from('bytes of a saved image');
@@ -365,9 +366,9 @@ test('a planned preview is made once from the saved image and stored for every o
  const {service,workspace,calls,wordReader}=await setup(t),input=source(),requests=[];
  wordReader.preview=async request=>{calls.push('word_preview');requests.push(request);return nativePicturePng;};
  const bound=await changedGraph(service,input,g=>plannedPictures(g,'sharp',2)),registry=service.resources.registry;
- const render=(owner,index)=>owner.renderResource({source:input,format:'docx',resourceUri:registry.uri(bound.state.mount,`body/figures/${index}/image.png`)});
+ const render=(owner,index)=>owner.renderResource({source:input,format:'docx',resourceUri:registry.uri(bound.state.mount,`figures/${index}/image.png`)});
  const read=await service.readResource({source:input,format:'docx'});
- assert.match(read.lines.map(line=>line.text).join('\n'),/\[image body\/figures\/1\/image\.png\]/);
+ assert.match(read.lines.map(line=>line.text).join('\n'),/\[image figures\/1\/image\.png\]/);
  assert.equal(requests.length,0,'a reading names a planned preview without making its pixels');
  const first=await render(service,1);
  assert.deepEqual(first.image,nativePicturePng);assert.equal(first.evidenceKind,'saved-preview');assert.equal(first.width,1);assert.equal(first.height,1);
@@ -389,7 +390,7 @@ test('concurrent readers of one planned preview make its pixels once',async t=>{
  let release;const gate=new Promise(resolve=>release=resolve);
  wordReader.preview=async()=>{calls.push('word_preview');await gate;return nativePicturePng;};
  const bound=await changedGraph(service,input,g=>plannedPictures(g,'sharp',2));
- const render=index=>service.renderResource({source:input,format:'docx',resourceUri:service.resources.registry.uri(bound.state.mount,`body/figures/${index}/image.png`)});
+ const render=index=>service.renderResource({source:input,format:'docx',resourceUri:service.resources.registry.uri(bound.state.mount,`figures/${index}/image.png`)});
  const pending=[render(1),render(2),render(1)];
  await new Promise(resolve=>setTimeout(resolve,50));release();
  for(const rendered of await Promise.all(pending))assert.deepEqual(rendered.image,nativePicturePng);
@@ -403,7 +404,7 @@ test('a planned metafile preview uses the verified package part and shares its n
   plannedPictures(g,'windows-gdiplus',2,planned);
   g.representations[2].artifact.height=64;
  });
- const render=index=>service.renderResource({source:input,format:'docx',resourceUri:service.resources.registry.uri(bound.state.mount,`body/figures/${index}/image.png`)});
+ const render=index=>service.renderResource({source:input,format:'docx',resourceUri:service.resources.registry.uri(bound.state.mount,`figures/${index}/image.png`)});
  await assert.rejects(render(1),{code:'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH'},'a part the package no longer yields is not rendered');
  evidence.parts.set('word/media/image1.bin',Buffer.alloc(bytes.length));
  await assert.rejects(render(1),{code:'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH'});
@@ -426,7 +427,7 @@ test('a planned preview of an original field picture reads the picture from the 
   Object.assign(g.representations.at(-1).artifact,{source:{field:'legacy-field-9',backend:'sharp'},sourceSha256:hash(Buffer.from('another picture'))});
   g.legacy={objects:[],fieldEvidence:{entries:[{sourceId:'legacy-field-7',route:'binary/fields/1',picture:{payloadBase64:savedImage.toString('base64')}}]}};
  });
- const render=index=>service.renderResource({source:input,format:'docx',resourceUri:service.resources.registry.uri(bound.state.mount,`body/figures/${index}/image.png`)});
+ const render=index=>service.renderResource({source:input,format:'docx',resourceUri:service.resources.registry.uri(bound.state.mount,`figures/${index}/image.png`)});
  assert.deepEqual((await render(1)).image,nativePicturePng);
  assert.deepEqual(requests,[{image:{bytes:savedImage},bytes:savedImage.length,sha256:hash(savedImage),width:1,height:1,backend:'sharp'}]);
  await assert.rejects(render(2),{code:'DOCUMENT_RESOURCE_UNAVAILABLE'});
@@ -436,7 +437,7 @@ test('Word candidates retain all distinct alerts and their diagnostics namespace
  const {service}=await setup(t),input=source();
  const {state,version}=await service.resources.bind({source:input,format:'docx',intent:'text'});
  const resource={lines:['one'],references:[],alerts:Array.from({length:7},(_,i)=>({code:`TEST_${i}`,message:`Diagnostic ${i}`,severity:'warning'}))};
- for (const [route,diagnostics] of [['binary/body/reading.txt','binary/issues.txt'],['binary/fields/reading.txt','binary/issues.txt'],['binary/storages/1/latex.txt','binary/issues.txt'],['reading.txt','issues.txt']]) {
+ for (const [route,diagnostics] of [['binary/reading.txt','binary/issues.txt'],['binary/fields/reading.txt','binary/issues.txt'],['meta/objects/binary/storages/1/latex.txt','binary/issues.txt'],['reading.txt','issues.txt']]) {
   const result=windowCandidate(service.resources,state,route,resource,1,1,version);
   assert.deepEqual(result.alerts,resource.alerts);
   assert.equal(result.diagnosticsRoute,diagnostics);
@@ -588,8 +589,8 @@ test('the first Word reading is the leaf its scan stored and decodes no graph on
  assert.equal(first.lines[0].text,'A ⊆ B');assert.equal(graphReads,0,'the stored body reading carries the facts of its graph');
  const state=await service.resources.registry.load(first.source.mount);
  assert.match(state.word.graphArtifact,/^[0-9a-f]{64}\.jsonl$/);
- assert.equal(state.word.projections['reading.txt'],state.word.projections['body/reading.txt']);
- assert.equal((await service.readResource({source:input,format:'docx',resourceUri:first.root+'/body/reading.txt',limit:1})).lines[0].text,'A ⊆ B');
+ assert.equal(state.word.projections['reading.txt'],state.word.projections['reading.txt']);
+ assert.equal((await service.readResource({source:input,format:'docx',resourceUri:first.root+'/reading.txt',limit:1})).lines[0].text,'A ⊆ B');
  assert.equal(graphReads,0);
  const index=await service.readResource({source:input,format:'docx',resourceUri:first.root+'/index.txt'});
  assert.ok(index.lines.length);assert.ok(graphReads>0,'another leaf is projected from the stored graph');
@@ -604,11 +605,11 @@ test('读取图头仍校验末尾对象行的字节，换图不复用前一代�
  const changed=structuredClone(graph); changed.representations[0].sourceCoverage='partial';
  const other=await putGraph(registry,state,changed);
  await registry.locked(state.mount,current=>{current.word.graphArtifact=other;return current;});
- assert.equal((await service.resources.word.resource(bound,'diagnostics.json')).resource.semanticQuality,'known-loss');
+ assert.equal((await service.resources.word.resource(bound,'meta/report.json')).resource.semanticQuality,'known-loss');
  await registry.locked(state.mount,current=>{current.word.graphArtifact=state.word.graphArtifact;return current;});
  const file=join(await registry.directory(state.mount),state.word.graphArtifact);
  const {appendFile}=await import('node:fs/promises'); await appendFile(file,'\n');
- await assert.rejects(service.readResource({source:input,format:'docx',resourceUri:first.root+'/diagnostics.json'}),{code:'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH'});
+ await assert.rejects(service.readResource({source:input,format:'docx',resourceUri:first.root+'/meta/report.json'}),{code:'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH'});
 });
 
 test('concurrent first readings share one scan and both body routes read its stored leaf',async t=>{
@@ -619,12 +620,12 @@ test('concurrent first readings share one scan and both body routes read its sto
  const original=word.graph.bind(word);let graphReads=0;
  word.graph=async(...args)=>{graphReads++;return original(...args);};
  const statePromise=word.ensureGraph(bound);await started;
- const leftPromise=word.resource(bound,'reading.txt'),rightPromise=word.resource(bound,'body/reading.txt');
+ const leftPromise=word.resource(bound,'reading.txt'),rightPromise=word.resource(bound,'reading.txt');
  release();const[state,left,right]=await Promise.all([statePromise,leftPromise,rightPromise]);
  assert.ok(state.word.graphArtifact);
  assert.ok(state.word.projections['reading.txt']);
  assert.equal(left.state.word.projections['reading.txt'],state.word.projections['reading.txt']);
- assert.equal(right.state.word.projections['body/reading.txt'],state.word.projections['reading.txt']);
+ assert.equal(right.state.word.projections['reading.txt'],state.word.projections['reading.txt']);
  assert.deepEqual(left.resource.lines,['A ⊆ B','second','third']);assert.deepEqual(right.resource.lines,left.resource.lines);
  assert.equal(left.resource.wordReadSummary.graphArtifact,state.word.graphArtifact);
  assert.equal(graphReads,0);assert.equal(calls.filter(op=>op==='word_build').length,1);
@@ -696,6 +697,21 @@ async function changedGraph(service,input,change) {
  return bound;
 }
 
+test('meta/ir.json exports the source graph including unadmitted candidates', async t => {
+ const { service } = await setup(t);
+ const input = source();
+ const bound = await changedGraph(service, input, graph => {
+   const rep = { ...graph.representations[0], id: 'candidate', text: 'alternate', role: 'candidate', admission: 'rejected' };
+   graph.objects[1].representationIds.push(rep.id);
+   graph.representations.push(rep);
+ });
+ const resourceUri = service.resources.registry.uri(bound.state.mount, 'meta/ir.json');
+ const result = await service.exportResource({ source:input,format:'docx',resourceUri,exportFormat:'json',includeEvidence:true });
+ const ir = JSON.parse(result.mainFiles[0].data);
+ assert.equal(ir.representations.find(r => r.id === 'candidate').text, 'alternate');
+ assert.equal(ir.exportProjection, undefined);
+});
+
 test('native Word original export saves original bytes without parsing and includes scoped evidence when requested',async t=>{
  const {service,calls}=await setup(t),input=source();
  const out=await service.exportResource({source:input,format:'docx',exportFormat:'original',includeEvidence:true});
@@ -720,7 +736,7 @@ test('Word window facts and the issue ledger preserve source responsibility loss
  assert.equal(result.facts.quality,'known-loss');
  assert.equal(result.facts.drawingsNotExtracted,undefined);
  const ledger=await service.readResource({source:input,format:'docx',resourceUri:`${result.root}/${result.diagnosticsRoute}`});
- assert.equal(ledger.lines.filter(line=>/^warning EMBEDDED_OBJECT_UNINTERPRETED /.test(line.text)).length,24);
+ assert.equal(ledger.lines.filter(line=>/EMBEDDED_OBJECT_UNINTERPRETED: 24 occurrences/.test(line.text)).length,1);
  assert.ok(ledger.lines.some(line=>line.text.includes('24 source issues')));
 });
 
@@ -758,10 +774,11 @@ test('Word marker paths open text evidence relative to the root', async t => {
  assert.equal(result.facts.drawingsNotExtracted, 1);
  const body = result.lines.map(line => line.text).join('\n');
  for (const [label, route] of [
-  ...markers.map(([label, item]) => [label, `${item.route}/recovery.txt`]), ['comment 2', 'comments/2/reading.txt'],
+  ...markers.map(([label, item]) => [label, wordEvidencePath(item.route)]), ['comment 2', 'stories/comments/2/reading.txt'],
  ]) {
-  assert.ok(body.includes(`[${label} ${route}]`), route);
-  assert.ok(result.references.some(ref => ref.uri === `${result.root}/${route}` && ref.inline), route);
+  const marker = markers.find(([, item]) => wordEvidencePath(item.route) === route);
+  assert.ok(body.includes(marker ? `[${label} ${marker[1].sourceId}; see issues.txt]` : `[${label} ${route}]`), route);
+  assert.ok(result.references.some(ref => ref.uri === `${result.root}/${route}`), route);
   assert.ok((await read({resourceUri: `${result.root}/${route}`})).lines.length, route);
  }
  assert.ok(!result.alerts.some(alert => alert.code === 'WORD_CONTENT_UNRESOLVED'));
@@ -789,26 +806,26 @@ test('the XML of a source object is read from the stored package for its leaf, i
   g.objects[0].attributes.sourceXmlKind='reserialized-fragment';evidence.xml.set(place(g.objects[0]),xml);
  });
  const uri=route=>service.resources.registry.uri(bound.state.mount,route),read=route=>service.readResource({source:input,format:'docx',resourceUri:uri(route)});
- const data=await read('body/paragraphs/1/data.json'),object=JSON.parse(data.lines.map(line=>line.text).join('\n'));
- assert.deepEqual(object.sourceEvidence,{state:'ready',kind:'reserialized-fragment',completeness:'full-subtree',byteIdenticalToSource:false,route:'body/paragraphs/1/source.xml'});
+ const data=await read('meta/objects/body/paragraphs/1/record.json'),object=JSON.parse(data.lines.map(line=>line.text).join('\n'));
+ assert.deepEqual(object.sourceEvidence,{state:'ready',kind:'reserialized-fragment',completeness:'full-subtree',byteIdenticalToSource:false,route:'meta/objects/body/paragraphs/1/source.xml'});
  assert.equal(object.object.sourceXml,undefined);assert.ok(!calls.includes('word_source_xml'),'the data of an object names its XML without reading it');
  const requests=[],sourceXml=wordReader.sourceXml.bind(wordReader);
  wordReader.sourceXml=async(stored,targets,signal)=>{requests.push({stored,targets});return sourceXml(stored,targets,signal);};
- const leaf=await read('body/paragraphs/1/source.xml');
+ const leaf=await read('meta/objects/body/paragraphs/1/source.xml');
  assert.deepEqual(leaf.lines.map(line=>line.text),['[Reserialized source subtree; not byte-identical to original part]',xml]);
  const state=await service.resources.registry.load(bound.state.mount);
  assert.equal(requests.length,1);assert.equal(requests[0].stored.sha256,state.source.sourceHash);assert.match(requests[0].stored.file,/source\.bin$/);
  assert.deepEqual(requests[0].targets.map(target=>target.locator),[{kind:'ooxml',part:'word/document.xml',nodePath:[0,0]}]);
- const exported=await service.exportResource({source:input,format:'docx',resourceUri:uri('body/paragraphs/1/source.xml'),exportFormat:'xml'});
+ const exported=await service.exportResource({source:input,format:'docx',resourceUri:uri('meta/objects/body/paragraphs/1/source.xml'),exportFormat:'xml'});
  assert.equal(exported.main,'source.xml');assert.equal(exported.mainFiles[0].data.toString(),xml);
  assert.ok(exported.alerts.some(alert=>alert.code==='WORD_RESERIALIZED_SOURCE'));
- const bundle=await service.exportResource({source:input,format:'docx',resourceUri:uri('body/paragraphs/1/data.json'),exportFormat:'json',includeEvidence:true});
+ const bundle=await service.exportResource({source:input,format:'docx',resourceUri:uri('meta/objects/body/paragraphs/1/record.json'),exportFormat:'json',includeEvidence:true});
  assert.equal(JSON.parse(bundle.mainFiles[0].data).sourceEvidence.relativePath,'objects/body/paragraphs/1/source.xml');
  assert.equal(bundle.evidenceFiles.find(file=>file.name==='objects/body/paragraphs/1/source.xml').data.toString(),xml);
- await assert.rejects(read('body/texts/1/source.xml'),{code:'DOCUMENT_RESOURCE_NOT_FOUND'});
+ await assert.rejects(read('meta/objects/body/texts/1/source.xml'),{code:'DOCUMENT_RESOURCE_NOT_FOUND'});
  evidence.xml.clear();
- await assert.rejects(read('body/paragraphs/1/source.xml'),{code:'DOCUMENT_RESOURCE_NOT_FOUND'});
- await assert.rejects(service.exportResource({source:input,format:'docx',resourceUri:uri('body/paragraphs/1/source.xml'),exportFormat:'xml'}),{code:'DOCUMENT_RESOURCE_NOT_FOUND'});
+ await assert.rejects(read('meta/objects/body/paragraphs/1/source.xml'),{code:'DOCUMENT_RESOURCE_NOT_FOUND'});
+ await assert.rejects(service.exportResource({source:input,format:'docx',resourceUri:uri('meta/objects/body/paragraphs/1/source.xml'),exportFormat:'xml'}),{code:'DOCUMENT_RESOURCE_NOT_FOUND'});
 });
 
 test('Word text and semantic exports keep preview positions and local evidence, including preview failures',async t=>{
@@ -829,7 +846,7 @@ test('Word text and semantic exports keep preview positions and local evidence, 
   assert.match(body,/assets\/image-001\.png/);
   assert.doesNotMatch(body,/Diagnostics:/);
   assert.ok(out.assetFiles.some(f=>f.name==='image-001.png'));
-  const local=JSON.parse(out.evidenceFiles.find(f=>f.name==='objects/body/objects/1/data.json').data);
+  const local=JSON.parse(out.evidenceFiles.find(f=>f.name==='objects/body/objects/1/record.json').data);
   assert.equal(local.sourceEvidence.relativePath,'objects/body/objects/1/source.xml');
   assert.equal(out.evidenceFiles.find(f=>f.name===local.sourceEvidence.relativePath).data.toString(),'<object/>');
   if(format==='html')assert.match(body,/<img[^>]*src="assets\/image-001.png"/);
@@ -883,12 +900,16 @@ test('Word exports share identical previews and embedded parts while preserving 
  const copied=out.evidenceFiles.find(file=>file.name===embedded[0].relativePath);assert.equal(copied.encoding,'binary');assert.deepEqual(copied.data,payload);
  assert.equal(out.assetRecords.length,2);assert.equal(out.assetRecords[0].relativePath,out.assetRecords[1].relativePath);assert.notEqual(out.assetRecords[0].sourceRoute,out.assetRecords[1].sourceRoute);
  const readingText=out.evidenceFiles.find(file=>file.name==='reading.txt').data.toString();
- assert.ok(readingText.includes('[image body/objects/1/image.png]: assets/image-001.png'));
- assert.ok(readingText.includes('[image body/objects/2/image.png]: assets/image-001.png'));
+ assert.ok(readingText.includes('[image figures/1/image.png]: assets/image-001.png'));
+ assert.ok(readingText.includes('[image figures/2/image.png]: assets/image-001.png'));
  for (const index of [1,2]) {
-  const data=JSON.parse(out.evidenceFiles.find(file=>file.name===`objects/body/objects/${index}/data.json`).data);
+  const data=JSON.parse(out.evidenceFiles.find(file=>file.name===`objects/body/objects/${index}/record.json`).data);
   assert.equal(data.sourceEvidence.relativePath,`objects/body/objects/${index}/source.xml`);
   assert.equal(out.evidenceFiles.find(file=>file.name===data.sourceEvidence.relativePath).data.toString(),sourceXml);
+  assert.deepEqual(data.payload, {route: `meta/objects/body/objects/${index}/payload.bin`, format: 'original'});
+  const raw = await service.exportResource({source: input, format: 'docx', resourceUri: service.resources.registry.uri(out.source.mount, data.payload.route), exportFormat: 'original'});
+  assert.equal(raw.main, 'payload.bin');
+  assert.deepEqual(raw.mainFiles[0].data, payload);
   const source=data.object.attributes.embeddedSources[0];assert.equal(source.encoding,'package-part');assert.equal(source.part,`word/embeddings/ole${index}.bin`);
  }
 });
@@ -1063,10 +1084,10 @@ test('DOC layout exposes conversion preparation from the frozen PDF', async t =>
  service.derive=async()=>({image:Buffer.from('prepared page'),page:1,pageCount:1,width:20,height:20});
  const args={source:input,format:'doc'};
  const first=await service.renderResource({...args,page:1});
- const metadataUri=service.resources.registry.uri(first.mount,'layout/meta.json');
+ const metadataUri=service.resources.registry.uri(first.mount,'meta/report.json');
  const metadata=await service.readResource({...args,resourceUri:metadataUri});
  assert.deepEqual(first.docFieldVisibilityPreparation,preparation);
- assert.deepEqual(JSON.parse(metadata.lines.map(line=>line.text).join('\n')).docFieldVisibilityPreparation,preparation);
+ assert.deepEqual(JSON.parse(metadata.lines.map(line=>line.text).join('\n')).layout.docFieldVisibilityPreparation,preparation);
  assert.equal(conversions,1);
 });
 
@@ -1106,13 +1127,13 @@ test('Word layout reading and original native text share PDF page extraction and
  for(const item of links)assert.equal(item.lines[0].start,index.lines.find(line=>line.text.startsWith('Page 2 ')).number);
  assert.ok(blank.alerts.some(alert=>alert.code==='PDF_NO_NATIVE_TEXT'));
  assert.equal(blank.diagnosticsRoute,'issues.txt');
- const diagnostics=await service.readResource({source:input,format:'docx',resourceUri:uri('layout/pages/3/diagnostics.json')});
+ const diagnostics=await service.readResource({source:input,format:'docx',resourceUri:uri('meta/layout/pages/3/report.json')});
  const report=JSON.parse(diagnostics.lines.map(line=>line.text).join('\n'));
- assert.equal(report.page,3);
- assert.ok(report.alerts.some(alert=>alert.code==='PDF_NO_NATIVE_TEXT'));
+ assert.equal(report.diagnostics.page,3);
+ assert.ok(report.diagnostics.alerts.some(alert=>alert.code==='PDF_NO_NATIVE_TEXT'));
  assert.equal(diagnostics.diagnosticsRoute,'issues.txt');
- const meta=await service.readResource({source:input,format:'docx',resourceUri:uri('layout/meta.json')});
- assert.ok(JSON.parse(meta.lines.map(line=>line.text).join('\n')).warnings.includes('Synthetic layout limitation'));
+ const meta=await service.readResource({source:input,format:'docx',resourceUri:uri('meta/report.json')});
+ assert.ok(JSON.parse(meta.lines.map(line=>line.text).join('\n')).layout.warnings.includes('Synthetic layout limitation'));
  assert.equal(blank.references.find(ref=>ref.kind==='image').uri,blank.root+'/layout/pages/3/image.png');
  const first=await read(1);
  assert.match(first.lines.map(line=>line.text).join('\n'),/text layer of the rendered page; source-object mapping unknown\nSaved body on rendered page/);
@@ -1122,7 +1143,7 @@ test('Word layout reading and original native text share PDF page extraction and
  assert.deepEqual(model.lines.slice(1,-1),first.lines.slice(1,-1));
  assert.equal(model.lines.at(-1).text, 'Image recovery: layout/pages/1/image.png');
  assert.equal((await read(1)).lines[0].text,first.lines[0].text);
- const nativeArgs={source:input,format:'docx',resourceUri:uri('layout/pages/1/native.txt')};
+ const nativeArgs={source:input,format:'docx',resourceUri:uri('meta/layout/pages/1/native.txt')};
  const native=await service.readResource(nativeArgs);
  assert.ok(native.lines.some(line=>line.text==='[page 1]'));
  assert.ok(first.lines.some(line=>line.text==='\\[page 1]'));
@@ -1149,7 +1170,7 @@ test('missing static source pictures mark export assets partial without refusing
  assert.equal(out.coverage.assets,'partial');assert.match(out.mainFiles[0].data.toString(),/A ⊆ B/);
  assert.equal(out.assetRecords[0].sourceRoute,'body/figures/1');assert.equal(out.assetRecords[0].status,'unavailable');
  assert.ok(out.alerts.some(alert=>alert.code==='WORD_SOURCE_PREVIEW_UNAVAILABLE'));
- const recovery=await service.exportResource({source:input,format:'docx',resourceUri:service.resources.registry.uri(bound.state.mount,'body/figures/1/recovery.txt'),exportFormat:'text',includeEvidence:true});
+ const recovery=await service.exportResource({source:input,format:'docx',resourceUri:service.resources.registry.uri(bound.state.mount,'meta/figures/1/record.json'),exportFormat:'text',includeEvidence:true});
  assert.equal(recovery.evidenceFiles.find(file=>file.name==='objects/body/figures/1/source.xml').data.toString(),'<picture/>');
 });
 
@@ -1166,9 +1187,15 @@ test('unconverted embedded bytes are portable, hash checked and scoped across ex
   assert.equal(manifest[0].status,'available');assert.equal(manifest[0].sourceId,'o');
   assert.match(out.mainFiles[0].data.toString(),/Unknown record 77/);
  }
+ const root = (await service.readResource({source:input,format:'docx'})).root;
+ const raw = {source:input, format:'docx', resourceUri: root + '/meta/objects/body/objects/1/payload.bin'};
+ const handle = await service.readResource(raw);
+ assert.match(handle.lines[0].text, /format="original"/);
+ assert.deepEqual((await service.exportResource({...raw, exportFormat:'original'})).mainFiles[0].data,payload);
  await changedGraph(service,input,g=>{
-  g.objects[1].attributes.embeddedSources=[{part:'word/embeddings/bad.bin',bytes:1,sha256:hash(payload),encoding:'base64',data:'YQ=='}];
+  g.objects.find(object=>object.sourceId==='o').attributes.embeddedSources=[{part:'word/embeddings/bad.bin',bytes:1,sha256:hash(payload),encoding:'base64',data:'YQ=='}];
  });
+ await assert.rejects(service.exportResource({...raw, exportFormat:'original'}), {code:'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH'});
  const failed=await service.exportResource({source:input,format:'docx',exportFormat:'text',includeEvidence:true});
  assert.doesNotMatch(failed.mainFiles[0].data.toString(),/Diagnostics:/);
  assert.ok(failed.alerts.some(a=>a.code==='WORD_EMBEDDED_SOURCE_EXPORT_FAILED' && /do not match their declared size or SHA-256/.test(a.message)));
@@ -1211,7 +1238,7 @@ test('original binary reading stays independent when a fresh source read retries
  const read=(route,extra={})=>service.readResource({...args,resourceUri:`${root}/${route}`,...extra});
  await assert.rejects(read('normalization/source.docx'),{code:'DOCUMENT_INVALID_URI'});
  const fallback=await read('reading.txt',{limit:1});
- const binaryRoute='binary/body/reading.txt',objectRoute='binary/body/texts/1/data.json';
+ const binaryRoute='binary/reading.txt',objectRoute='binary/meta/objects/body/texts/1/record.json';
  assert.equal((await read(binaryRoute,{limit:1})).lines[0].text,'A ⊆ B');
  const originalObject=await read(objectRoute);
  assert.match(originalObject.lines.map(line=>line.text).join('\n'),/binary\/body\/texts\/1/);
@@ -1234,10 +1261,10 @@ test('storing the leaf of a formula in another story preserves a committed body 
   g.stories.push({id:'h',kind:'header',route:'headers/1',rootIds:['header-math']});
  });
  const first=await service.readResource({source:input,format:'docx',limit:1});
- const latex=await service.readResource({source:input,format:'docx',resourceUri:service.resources.registry.uri(bound.state.mount,'headers/1/equations/1/latex.txt')});
+ const latex=await service.readResource({source:input,format:'docx',resourceUri:service.resources.registry.uri(bound.state.mount,'stories/headers/1/equations/1/latex.txt')});
  assert.deepEqual(latex.lines.map(line=>line.text),['x']);
  const state=await service.resources.registry.load(bound.state.mount);
- assert.ok(state.word.projections['headers/1/equations/1/latex.txt']);
+ assert.ok(state.word.projections['stories/headers/1/equations/1/latex.txt']);
  const next=await service.readResource({source:input,format:'docx',resourceUri:first.resourceUri,offset:2,limit:1});
  assert.equal(next.resourceUri,first.resourceUri);
  assert.equal(next.lines[0].text,'second');
@@ -1273,7 +1300,7 @@ test('original DOC storage math travels in separate portable evidence without en
   assert.doesNotMatch(out.mainFiles[0].data.toString(),/x\^2/);
   assert.doesNotMatch(out.mainFiles[0].data.toString(),/Diagnostics:/);
  }
- const local=await service.exportResource({source:input,format:'docx',resourceUri:service.resources.registry.uri(bound.state.mount,'body/paragraphs/1/data.json'),exportFormat:'json',includeEvidence:true});
+ const local=await service.exportResource({source:input,format:'docx',resourceUri:service.resources.registry.uri(bound.state.mount,'meta/objects/body/paragraphs/1/record.json'),exportFormat:'json',includeEvidence:true});
  assert.ok(!local.evidenceFiles.some(f=>f.name.includes('legacy')||f.name.endsWith('.bin')));
  assert.doesNotMatch(local.mainFiles[0].data.toString(),/ObjectPool|x\^2/);
 });
@@ -1308,7 +1335,7 @@ test('portable original field bindings retain scoped bookmark proof without priv
   assert.ok(!JSON.stringify(evidence).includes('private-'));
   assert.doesNotMatch(out.mainFiles[0].data.toString(),/Diagnostics:/);
  }
- const selected=await service.exportResource({source:input,format:'docx',resourceUri:service.resources.registry.uri(bound.state.mount,'body/equations/1/reading.txt'),exportFormat:'markdown',includeEvidence:true});
+ const selected=await service.exportResource({source:input,format:'docx',resourceUri:service.resources.registry.uri(bound.state.mount,'meta/objects/body/equations/1/record.json'),exportFormat:'markdown',includeEvidence:true});
  const local=JSON.parse(selected.evidenceFiles.find(f=>f.name==='original-field-bindings.json').data);
  assert.equal(local.bindings.length,1);assert.equal(local.bindings[0].bookmarkName,'dshEq_first');
  assert.doesNotMatch(JSON.stringify(local),/dshPic_other|field-30|private-/);
@@ -1337,15 +1364,15 @@ test('a Word resource whose alias record disappeared is rebuilt from its source 
   const input = source('reset.docx');
   const bound = await service.resources.bind({ source: input, format: 'docx', intent: 'text' });
   const registry = service.resources.registry;
-  const uri = registry.uri(bound.state.mount, 'body/paragraphs/1/reading.txt');
+  const uri = registry.uri(bound.state.mount, 'meta/objects/body/paragraphs/1/record.json');
   const first = await service.readResource({ source: input, format: 'docx', resourceUri: uri });
-  assert.equal(first.lines[0].text, 'A ⊆ B');
+  assert.deepEqual(JSON.parse(first.lines.map(l=>l.text).join('\n')).reading, ['A ⊆ B', 'second', 'third']);
   await rm(join(registry.root, `alias-${hash(bound.state.alias)}.json`));
   await assert.rejects(registry.load(bound.state.alias), { code: 'DOCUMENT_RESOURCE_NOT_FOUND', reason: 'alias-not-registered' });
   const graphs = calls.filter(call => call === 'word_build').length;
   const rebuilt = await service.readResource({ source: input, format: 'docx', resourceUri: uri });
   assert.deepEqual(rebuilt.lines, first.lines);
-  assert.equal(parseResourceUri(rebuilt.resourceUri).route, 'body/paragraphs/1/reading.txt');
+  assert.equal(parseResourceUri(rebuilt.resourceUri).route, 'meta/objects/body/paragraphs/1/record.json');
   assert.ok(calls.filter(call => call === 'word_build').length >= graphs);
   const again = await service.readResource({ source: input, format: 'docx', resourceUri: rebuilt.resourceUri });
   assert.deepEqual(again.lines, first.lines);

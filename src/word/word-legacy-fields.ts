@@ -45,8 +45,8 @@ export function legacyFieldResource(inventory: LegacyFieldInventory | undefined,
     }
     return lines;
   };
-  if (['binary/fields/index.txt','binary/fields/reading.txt','binary/fields/data.json'].includes(route)) {
-    if (route.endsWith('data.json')) return result(JSON.stringify(inventory ?? {entries:[],status:'unavailable'},null,2).split('\n'),inventory ?? {entries:[]},'original DOC field inventory');
+  if (['binary/fields/index.txt','binary/fields/reading.txt','meta/objects/binary/fields/record.json'].includes(route)) {
+    if (route.endsWith('record.json')) return result(JSON.stringify(inventory ?? {entries:[],status:'unavailable'},null,2).split('\n'),inventory ?? {entries:[]},'original DOC field inventory');
     const lines = [`Original DOC main-story fields: ${entries.length}`,diagnosticText(boundary)];
     if (!inventory) lines.push('Original field mapping evidence is unavailable');
     const groups=new Map<string,{message:string;count:number}>();
@@ -57,7 +57,8 @@ export function legacyFieldResource(inventory: LegacyFieldInventory | undefined,
     }
     if (groups.size) {
       const from=references.length,start=lines.length+1;
-      lines.push(`Diagnostics: ${ref('binary/fields/data.json','Original DOC field inventory','data')}`);
+      references.push({ status: 'available', uri: uri('meta/objects/binary/fields/record.json'),
+        label: 'Field inventory', kind: 'data', reason: null, inline: false, role: 'evidence' });
       for (const {message,count} of groups.values()) lines.push(`${message}${count>1 ? ` (${count} occurrences)` : ''}`);
       bindRange(from,start,lines.length);
     }
@@ -65,22 +66,26 @@ export function legacyFieldResource(inventory: LegacyFieldInventory | undefined,
       const from=references.length,start=lines.length+2;
       lines.push('',caption(field));
       if (route.endsWith('reading.txt')) lines.push(...formula(field));
-      const paths=[ref(`${field.route}/data.json`,'Original DOC field details','data')];
+      references.push({ status: 'available', uri: uri('meta/objects/' + field.route + '/record.json'),
+        label: 'Field evidence', kind: 'data', reason: null, inline: false, role: 'evidence' });
+      const paths=[ref(`${field.route}/reading.txt`,'Original DOC field','text')];
       if (field.equation?.text) paths.push(ref(`${field.route}/latex.txt`,'Original DOC field LaTeX','text'));
       lines.push(`Resources: ${paths.join('; ')}`);
       bindRange(from,start,lines.length);
     }
     return result(lines,inventory ?? {entries:[]},'original DOC main-story field evidence');
   }
-  const match=/^(binary\/fields\/[1-9]\d*)\/(reading\.txt|latex\.txt|data\.json)$/.exec(route);
+  const match=/^(?:meta\/objects\/)?(binary\/fields\/[1-9]\d*)\/(reading\.txt|latex\.txt|record\.json)$/.exec(route);
   const field=match && entries.find(entry=>entry.route===match[1]);
   if (!field) throw new DocumentError('DOCUMENT_RESOURCE_NOT_FOUND','This original DOC field is not inventoried.');
-  if (match![2]==='data.json') return result(JSON.stringify(field,null,2).split('\n'),field,field.route);
+  if (match![2]==='record.json') return result(JSON.stringify(field,null,2).split('\n'),field,field.route);
   const latexOnly=match![2]==='latex.txt';
   if (latexOnly && !field.equation?.text) throw new DocumentError('DOCUMENT_RESOURCE_UNAVAILABLE','The original DOC field has no decoded equation; inspect its data resource.');
   const lines=[`${latexOnly ? '% ' : ''}${caption(field)}`,`${latexOnly ? '% ' : ''}${diagnosticText(boundary)}`,...formula(field,latexOnly)];
-  lines.push(`${latexOnly ? '% ' : ''}Details: ${ref(`${field.route}/data.json`,'Original DOC field details','data')}`);
-  if (field.storageRoute) lines.push(`${latexOnly ? '% ' : ''}Stored source: ${ref(`${field.storageRoute}/data.json`,'Original DOC stored payload','data')}`);
+  for (const path of [field.route, field.storageRoute]) {
+    if (path) references.push({ status: 'available', uri: uri('meta/objects/' + path + '/record.json'),
+      label: 'Original DOC source evidence', kind: 'data', reason: null, inline: false, role: 'evidence' });
+  }
   bindRange(0,1,lines.length);
   return result(lines,field,field.route);
 }

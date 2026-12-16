@@ -1,3 +1,4 @@
+import { resourceReport } from './resource-report.js';
 import { presentationMediaResources } from './office/office-media-resources.js';
 import { jsonLines } from './resource-payloads.js';
 import type { DerivedArtifact } from './service-types.js';
@@ -18,7 +19,7 @@ import { IMAGE_RESOURCE_LEAF } from './resource-uri.js';
 import {
   ebookSectionAlerts, ebookSectionLeafAlerts, ebookSectionUnit, projectEbookResources,
 } from './ebook/ebook-projection.js';
-import { presentationFields } from './office/office-field-readings.js';
+import { presentationFields, workbookFields } from './office/office-field-readings.js';
 import type { PptxStructure } from './pptx/pptx-types.js';
 import { EBOOK_SOURCES, unpackEbook } from './ebook/ebook-packing.js';
 import type { EbookDocument } from './ebook/ebook-parser.js';
@@ -28,7 +29,7 @@ import { materializeEbookBody } from './ebook/ebook-body-storage.js';
 import { materializeEbookEvidence } from './ebook/ebook-evidence.js';
 import type { EvidenceWindow } from './ebook/ebook-evidence-store.js';
 import {
-  alert, asText, escapeHtml, fail, label, linesByteLength, readingExtractionAlerts, ref, safeLines, split,
+  alert, escapeHtml, fail, label, linesByteLength, readingExtractionAlerts, ref, safeLines, split,
 } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { projectWorkbookResources, takeWorkbookStructure } from './xlsx/workbook-resources.js';
@@ -272,19 +273,15 @@ function publishEmbeddedInventory(
   format: string,
   slidePage: number | undefined,
   uri: (route: string) => string,
-  evidenceText: EvidenceTextFn,
   resources: [string, PublishedResource][],
   references: ResourceReference[],
-): void {
+) {
   if (!embedded.length) return;
-  const directory = slidePage === undefined ? 'embedded-documents' : `slides/${slidePage}/embedded-documents`;
+  const directory = slidePage === undefined ? 'embedded' : `slides/${slidePage}/embedded`;
   const facts = embedded.map(({ file: _file, ...source }) => {
     const meta = embeddedPreviewMeta.get(source.sourceId);
     return { ...source, ...(meta?.previewRoute ? { previewRoute: meta.previewRoute } : {}) };
   });
-  const evidence = directory + '/data.json';
-  resources.push([evidence, { type: 'text', ...evidenceText(facts), raw: facts, selection: 'embedded Office source evidence',
-    representation: 'embedded-office-evidence-v1', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
   resources.push([directory + '/index.txt', { type: 'text',
     lines: embedded.map(item => {
       const meta = embeddedPreviewMeta.get(item.sourceId);
@@ -294,11 +291,11 @@ function publishEmbeddedInventory(
       return `${unitLabel} object ${item.ordinal} (${item.format.toUpperCase()}) ${item.uri}${suffix}`;
     }),
     itemCount: embedded.length, selection: 'embedded Office documents', representation: 'embedded-office-index-v1',
-    references: [...embedded.map((item, index) => ({ ...ref(item.uri, `${item.format.toUpperCase()} document`, 'text'), lines: [lineRange(index + 1)] })),
-      { ...ref(uri(evidence), 'Embedded Office source evidence', 'data'), scope: 'document' }],
+    references: [...embedded.map((item, index) => ({ ...ref(item.uri, `${item.format.toUpperCase()} document`, 'text'), lines: [lineRange(index + 1)] }))],
     alerts: [], processedUnits: 1, totalUnits: 1 }]);
   references.push({ ...ref(uri(directory + '/index.txt'), 'Embedded Office documents', 'data'),
     ...(slidePage === undefined ? { scope: 'document' } : { lines: [lineRange(1)] }) });
+  return facts;
 }
 
 function pairEmbeddedPreviews(
@@ -404,8 +401,8 @@ function projectTableEntry(params: {
       if (routes.length) dstCell.text = `[image cell ${routes.join(', ')}]`;
     }
   }
-  const directory = `${base}/tables/${id}`;
-  const route = `${directory}/grid.txt`, dataRoute = `${directory}/data.json`;
+  const directory = `${base ? base + '/' : ''}tables/${id}`;
+  const route = `${directory}/grid.txt`, dataRoute = `meta/${directory}/record.json`;
   const grid = projectTable(table, { maxCellCharacters: maxLineChars, tableId: id, maxViewBytes: maxArtifactBytes,
     maxLineChars: presentation ? Math.max(maxLineChars, dataRoute.length + TABLE_RECORD_OVERHEAD) : maxLineChars,
     cellPath: () => dataRoute });
@@ -473,7 +470,7 @@ function projectTableEntry(params: {
   const evidence = book ? { lines: [] } : evidenceText(tableDataView);
   resources.push([dataRoute, { type: 'text', ...evidence, selection: `table ${id} data`, representation: 'table-ir-v4', raw: tableDataView, references: previews, alerts: [], processedUnits: 1, totalUnits: 1 }]);
   const html = tableHtml(table, raw.tables);
-  resources.push([`${directory}/table.html`, { type: 'text', lines: split(html), selection: `table ${id} HTML`, representation: 'table-html-v4', raw: tableEvidence,
+  resources.push([`meta/${directory}/table.html`, { type: 'text', lines: split(html), selection: `table ${id} HTML`, representation: 'table-html-v4', raw: tableEvidence,
     references: previewIndex ? [{ ...previewIndex, inline: false, role: 'evidence' }, ...previews] : [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
   const showLegend = grid.format === 'records' && !recordsLegendShown;
   if (showLegend) recordsLegendShown = true;
@@ -590,7 +587,7 @@ function finalizeEbookProjection(
   view.representation = EBOOK_READING_REPRESENTATION;
   view.coverage = { ...view.coverage, ...metadata.coverage };
   view.semanticQuality = metadata.coverage?.semanticQuality === 'known-loss' ? 'known-loss' : 'not-verified';
-  resources.push(...projectEbookResources(book, view, pictureResources, uri, resources));
+  resources.push(...projectEbookResources(book, view, pictureResources, uri, resources, metadata.format));
   for (const [route, resource] of resources) {
     if (resource.type !== 'text' || /^sections\/\d+\/reading\.txt$/.test(route)) continue;
     resource.lines = safeLines(resource.lines, readMaxLineLength, resource.blocks ?? [], {
@@ -723,6 +720,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     const workbook = projectWorkbookResources(owner.config, state, raw as WorkbookIR, prefix, alerts, embeddedById);
     ({ lines, blocks, coverage: workbookCoverage, sheets: workbookSheetFacts, unreadSheets: workbookUnreadSheets, sheetSpans } = workbook);
     references.push(...workbook.embeddedReferences);
+    if (!prefix) resources.push(...workbookFields(raw as WorkbookIR, owner.config));
   } else {
     const original = takeDecodedStructure(parsed.artifacts['view.txt']!, data => split(data.toString('utf8'))) as string[];
     const index = takeDecodedStructure(parsed.artifacts['line-index.json']!) as {
@@ -749,14 +747,14 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       const picture = raw.pictures?.[pictureIndex], prepared = preparedByIndex.get(pictureIndex);
       if (picture?.equationPreview === 'complete') savedEquations.add(pictureIndex);
       const mimeType = prepared?.mimeType ?? 'image/png';
-      const directory = base + '/figures/' + id;
+      const directory = (base ? base + '/' : '') + 'figures/' + id;
       const imageRoute = prepared?.evidenceKind === 'embedded-asset' ? `${directory}/${IMAGE_RESOURCE_LEAF}` : undefined;
       if (imageRoute && prepared?.evidenceKind === 'embedded-asset') {
         resources.push([imageRoute, { type: 'image', artifact: prepared.artifact, imageHash: prepared.imageHash, evidenceKind: 'embedded-asset', selection: 'embedded image asset',
           metadata: { width: prepared.width, height: prepared.height, mimeType, renderer: 'embedded-asset', warnings: [], pageKind: 'embedded-asset' } }]);
       }
       const reason = imageRoute ? undefined : prepared?.reason ?? 'embedded-image-unavailable';
-      const metaRoute = directory + '/meta.json';
+      const metaRoute = 'meta/' + directory + '/record.json';
       const meta = { sourcePage: slide ?? null, sourceObject: picture?.sourceObject, description: picture?.description,
         ...(picture?.title && { title: picture.title }), provenance: picture?.prov ?? [],
         ...(prepared?.sourceImage && { sourceImage: prepared.sourceImage }),
@@ -776,7 +774,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
 
     for (const entry of entries) {
       const slide = entry.locations?.[0]?.page;
-      const base = isPresentation(state.format) && slide ? `slides/${slide}` : 'body';
+      const base = isPresentation(state.format) && slide ? `slides/${slide}` : '';
       if (absorbedPreviewLines.has(entry.startLine)) {
         replacement.set(entry.startLine, { end: entry.endLine, lines: [], markerOffset: 0 });
         continue;
@@ -855,7 +853,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       slideObjects, tableAlertsBySourceLine, bound, references, atomicLines, tableAlertExtents,
     }));
   }
-  publishEmbeddedInventory(embedded, embeddedPreviewMeta, state.format, slidePage, uri, evidenceText, resources, references);
+  const embeddedRecords = publishEmbeddedInventory(embedded, embeddedPreviewMeta, state.format, slidePage, uri, resources, references);
   const tableMessages = new Set(tableAlertExtents.flatMap(({ facts }) => facts.map(item => item.message)));
   for (let index = alerts.length - 1; index >= 0; index--) {
     const item = alerts[index]!;
@@ -898,7 +896,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     : presentation ? standaloneSlidePictureCount(raw) : (raw.pictures?.length ?? 0);
   if (!isWorkbook(state.format)) view.sourceAccounting = extractionAccounting(alerts,
     pictureCount + (raw.tables ?? []).reduce((count, table) => count + (table.imageCells?.length ?? 0), 0),
-    selection, uri('issues.txt'), uri('diagnostics.json'));
+    selection, uri('issues.txt'), uri('meta/report.json'));
   if (book) {
     finalizeEbookProjection(book, raw, view, metadata, pictureResources, owner.config.readMaxLineLength, uri, resources, alerts);
   }
@@ -909,7 +907,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     view.representation = `recalculated-${view.representation}`;
     for (const entry of resources) { entry[0] = prefix + entry[0]; if (entry[1].type === 'text') entry[1].representation = `recalculated-${entry[1].representation}`; }
   }
-  return { view, resources, metadata, slideObjects, compatibilityAudit };
+  return { view, resources, metadata, slideObjects, compatibilityAudit, embeddedRecords };
 }
 
 export function tableHtml(table: TableIR, tables: TableIR[] = (table as TableIR & { nestedTableData?: TableIR[] }).nestedTableData ?? [], active = new Set<string>()): string {
@@ -968,8 +966,8 @@ export function projectSlideReading(owner: Pick<DocumentResources, 'config' | 'r
     sourceAccounting: extractionAccounting(selectedAlerts,
       standaloneSlidePictureCount(raw, page)
       + (raw.tables ?? []).filter(item => item.prov?.some(prov => prov.page_no === page)).reduce((count, item) => count + (item.imageCells?.length ?? 0), 0),
-      `source slide ${page}`, owner.registry.uri(state.mount, `${base}/diagnostics.json`), owner.registry.uri(state.mount, `${base}/source-map.json`)) };
-  const resources = projection.resources.filter(([route]) => route.startsWith(`${base}/`));
+      `source slide ${page}`, owner.registry.uri(state.mount, 'issues.txt'), owner.registry.uri(state.mount, `meta/${base}/source-map.json`)) };
+  const resources = projection.resources.filter(([route]) => route.startsWith(`${base}/`) || route.startsWith(`meta/${base}/`));
   const noteLines: string[] = [];
   for (const block of selectedBlocks) {
     if (block.contentLayer !== 'notes') continue;
@@ -1000,11 +998,12 @@ export function projectSlideReading(owner: Pick<DocumentResources, 'config' | 'r
     coverage: metadata.coverage ?? {},
     ...(projection.compatibilityAudit !== undefined ? { compatibilityAudit: projection.compatibilityAudit } : {}),
   };
-  resources.push([`${base}/diagnostics.json`, {
+  resources.push([`meta/${base}/report.json`, {
     type: 'text',
     lines: [],
     jsonText: true,
-    raw: slideDiagnostics,
+    raw: resourceReport(state, view, { diagnostics: slideDiagnostics, coverage: slideDiagnostics.coverage,
+      embedded: projection.embeddedRecords, compatibility: projection.compatibilityAudit }),
     selection: view.selection,
     representation: 'diagnostics-v5',
     references: [],

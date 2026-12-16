@@ -56,7 +56,7 @@ test('EPUB public reading preserves spine order, source map and frozen continuat
   assert.ok(text.indexOf('第一章') < text.indexOf('第二章'));
   for (const expected of ['中文与 emoji 😀', '最后一个段落，尾部完整。', '甲', '乙', '图像替代文本']) assert.ok(text.includes(expected), expected);
   assert.ok(!text.includes('DO_NOT_EXECUTE_OR_INCLUDE'));
-  const mapped = await service.exportResource({ ...args, resourceUri: uri.replace(/reading\.txt$/, 'source-map.json'), exportFormat: 'json' });
+  const mapped = await service.exportResource({ ...args, resourceUri: uri.replace(/reading\.txt$/, 'meta/source-map.json'), exportFormat: 'json' });
   const map = JSON.parse(mapped.mainFiles.find(file => file.name === mapped.main).data.toString('utf8'));
   assert.ok(map.entries.some(entry => entry.section === 1 && entry.href === 'OPS/one.xhtml'));
   assert.ok(map.entries.some(entry => entry.section === 2 && entry.href === 'OPS/two.xhtml'));

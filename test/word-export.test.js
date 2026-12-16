@@ -30,8 +30,8 @@ test('embedded bytes that the bundle holds as a file replace their base64 copies
 
 test('a bundle without binary files keeps its JSON files unread', t => {
   const files = [
-    { name: 'data.json', data: jsonBytes({ attributes: { embeddedSources: [embedded()] }, drawingXml: '<drawing>' + '证据'.repeat(5000) + '</drawing>' }) },
-    { name: 'source-map.json', data: Buffer.from('{"spans":[[0,1,1,null,null,"block",false]]}\n') },
+    { name: 'meta/ir.json', data: jsonBytes({ attributes: { embeddedSources: [embedded()] }, drawingXml: '<drawing>' + '证据'.repeat(5000) + '</drawing>' }) },
+    { name: 'meta/source-map.json', data: Buffer.from('{"spans":[[0,1,1,null,null,"block",false]]}\n') },
   ];
   const before = files.map(file => file.data);
   t.mock.method(JSON, 'parse', () => assert.fail('Nothing in this bundle can replace a base64 copy.'));
@@ -71,7 +71,7 @@ test('evidence compaction copies only changed paths and shares unchanged parsed 
 for (const schemaVersion of ['word-source-map-v2', 'word-reading-v1']) test(`${schemaVersion} extension evidence shares its embedded bytes and keeps its other fields`, () => {
   const source = '<unknown>' + '扩展'.repeat(3000) + '</unknown>';
   const value = { schemaVersion, extensions: { unknown: [{ customXml: source, embedded: embedded({ unknownMetadata: { preserved: [true, null, 7] } }) }] } };
-  const files = [{ name: 'data.json', data: jsonBytes(value) }, { name: 'evidence/embedded.bin', data: payload, encoding: 'binary' }];
+  const files = [{ name: 'meta/ir.json', data: jsonBytes(value) }, { name: 'evidence/embedded.bin', data: payload, encoding: 'binary' }];
   compactWordEvidence(files);
   const actual = JSON.parse(files[0].data), extension = actual.extensions.unknown[0];
   assert.equal(extension.customXml, source);

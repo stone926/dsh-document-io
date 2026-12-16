@@ -39,7 +39,7 @@ export interface WordSourceSpan {
   startLine: number; endLine: number; startChar?: number; endChar?: number;
   precision: 'unicode-scalar' | 'block'; generated?: boolean;
 }
-export type WordEvidenceRoute = 'data.json' | 'source-map.json';
+export type WordEvidenceRoute = 'meta/ir.json' | 'meta/source-map.json';
 
 export interface WordSourceMap {
   schemaVersion: 'word-projection-v1'; projection: string; characterUnit: 'unicode-scalar';

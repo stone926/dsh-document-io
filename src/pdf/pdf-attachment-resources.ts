@@ -11,11 +11,10 @@ import type { PdfAttachment, PdfStructure } from './pdf-structure.js';
 import { alert, fail, ref } from '../resource-projection-utils.js';
 import type { BoundResource, ResourceReference, ResourceState } from '../resource-types.js';
 
-const INDEX = 'embedded-documents/index.txt';
-const DATA = 'embedded-documents/data.json';
+const INDEX = 'embedded/index.txt';
 
 export function pdfAttachmentRoute(route: string) {
-  return route === INDEX || route === DATA || /^embedded-documents\/[1-9]\d*\/reading\.txt$/u.test(route);
+  return route === INDEX || /^embedded\/[1-9]\d*\/reading\.txt$/u.test(route);
 }
 
 async function loadTexts(owner: DocumentResources, state: ResourceState, version: number | undefined, attachments: PdfAttachment[],
@@ -39,7 +38,7 @@ async function loadTexts(owner: DocumentResources, state: ResourceState, version
     if (!text || data.length !== file.bytes || hash(data) !== file.sha256) fail('WORKER_PROTOCOL', 'Invalid PDF text attachment data.');
     remaining -= file.bytes;
     if (Buffer.byteLength(text) > config.maxArtifactBytes) continue;
-    const route = 'embedded-documents/' + file.ordinal + '/reading.txt';
+    const route = 'embedded/' + file.ordinal + '/reading.txt';
     const artifact = await registry.putBytes(state, Buffer.from(text), 'txt');
     texts.set(file.ordinal, { ...file, artifact, route, uri: resourceUri(registry.addressName(state.mount), route, version),
       format: name.slice(name.lastIndexOf('.') + 1).toLowerCase() });
@@ -79,7 +78,6 @@ export async function ensurePdfAttachments(owner: DocumentResources, bound: Boun
       return location + ' attachment ' + (i + 1) + ' ' + JSON.stringify(name) + ' — '
         + (uri ?? (atDepthLimit ? '[embedded depth limit]' : '[unsupported or over budget]'));
     });
-    const artifact = await registry.putBytes(state, Buffer.from(JSON.stringify(records)), 'json');
     const alerts = structure.incomplete ? [alert('PDF_STRUCTURE_INCOMPLETE', 'The PDF attachment inventory may be partial.')] : [];
     return registry.locked(mount, current => {
       if (current.resources[INDEX]) return current;
@@ -88,8 +86,7 @@ export async function ensurePdfAttachments(owner: DocumentResources, bound: Boun
         registry.publish(current, file.route, { ...common, lines: [], references: [], artifactText: file.artifact,
           selection: 'PDF text attachment ' + file.ordinal, representation: 'pdf-attachment-text-v1' });
       }
-      registry.publish(current, INDEX, { ...common, lines, references, representation: 'embedded-office-index-v1' });
-      registry.publish(current, DATA, { ...common, lines: [], references: [], artifactText: artifact, representation: 'pdf-attachments-v1' });
+      registry.publish(current, INDEX, { ...common, lines, references, raw: records, itemCount: records.length, representation: 'embedded-office-index-v1' });
       return current;
     }, signal);
   }, bound.args.signal);

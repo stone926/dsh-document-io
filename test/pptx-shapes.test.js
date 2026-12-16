@@ -285,7 +285,7 @@ test('PPTX table previews truncate between complete script tokens in native and 
   assert.deepEqual(filled.readingAtoms, native.readingAtoms);
   assert.deepEqual(native.readingAtoms.map(({ start, end }) => native.text.slice(start, end)), ['&lt;', '&gt;', '<sub>', '</sub>']);
 
-  const path = 'slides/1/tables/1/data.json';
+  const path = 'meta/slides/1/tables/1/record.json';
   const { cuts, lines } = projectTable(table, { maxLineChars: path.length + 64, cellPath: () => path });
   assert.equal(cuts, 2);
   assert.deepEqual(lines.map(line => line.split('…')[0]), ['r1c1="tags "', 'r1c2="tags "']);

@@ -1,4 +1,4 @@
-import { buildIssuesLedger } from '../dist/resource-index.js';
+import { buildIssuesLedger } from '../dist/resource-issues.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -76,7 +76,7 @@ async function assertRepeatedPathReadIsReadOnly(service, registry, args) {
 }
 
 test('line ranges, window membership and units follow their leaf lines', () => {
-  const bound = { label: 'a', kind: 'data', status: 'available', uri: 'docio://d/data.json', reason: null };
+  const bound = { label: 'a', kind: 'data', status: 'available', uri: 'docio://d/meta/ir.json', reason: null };
   assert.equal(referenceInWindow({ ...bound, inline: true, lines: [{ start: 5, end: 7 }] }, 7, 9), true);
   assert.equal(referenceInWindow({ ...bound, inline: true, lines: [{ start: 5, end: 7 }] }, 8, 9), false);
   assert.equal(referenceInWindow({ ...bound, inline: false, scope: 'document' }, 800, 900), true);
@@ -213,7 +213,7 @@ test('coded extraction warnings carry their slide or page as a unit and keep the
   }));
   assert.equal(
     symbol.message,
-    'Slide 4: Unmapped font symbol (3 characters); U+F077; details in diagnostics.json',
+    'Slide 4: Unmapped font symbol (3 characters); U+F077',
   );
   assert.deepEqual(symbol.unit, { kind: 'slide', index: 4 });
   assert.equal(symbol.count, 3);
@@ -369,7 +369,7 @@ test('a presentation reading stores slide units, line-bound references and unit 
   assert.deepEqual(references['Figure 1'].lines, [{ start: figureLine, end: figureLine }]);
   assert.equal(references['Figure 1'].status, 'unavailable');
   assert.equal(references['Figure 1'].reason, 'picture-artifact-unavailable');
-  assert.ok(state.resources['slides/3/figures/1/meta.json']);
+  assert.ok(state.resources['meta/slides/3/figures/1/record.json']);
   assert.ok(!references['Figure 1 provenance']);
   for (const reference of leaf.references) {
     assert.equal(reference.lines.length, 1, reference.label);
@@ -430,9 +430,9 @@ test('a presentation reading stores slide units, line-bound references and unit 
   assert.deepEqual(first.units.spans.map(span => span.unit), [1]);
 
   const tableLeaf = slides['slides/2/tables/1/grid.txt'];
-  const sourceTable = slides['slides/2/tables/1/data.json'].raw;
+  const sourceTable = slides['meta/slides/2/tables/1/record.json'].raw;
   assert.equal(tableLeaf.lines.length, 4);
-  for (const line of tableLeaf.lines) assert.match(line, /r[12]c[12]=.*slides\/2\/tables\/1\/data\.json\]/);
+  for (const line of tableLeaf.lines) assert.match(line, /r[12]c[12]=.*meta\/slides\/2\/tables\/1\/record\.json\]/);
   assert.deepEqual(sourceTable.data.table_cells.map(cell => cell.text),
     fixture.raw.tables[0].data.table_cells.map(cell => cell.text));
 });
@@ -511,12 +511,12 @@ test('a workbook freezes sheet records and reads detail leaves on demand', async
   assert.equal(leaf.workbookEvidence.sheets.length, 3);
   assert.equal(leaf.raw, undefined);
   assert.equal(state.resources['formula-details.txt'], undefined);
-  assert.equal(state.resources['sheets/1/cells/A1.json'], undefined);
-  assert.equal(state.resources['sheets/1/ranges/A1:A1/audit.json'], undefined);
-  const cell = await service.readResource({ ...args, resourceUri: registry.uri(state.mount, 'sheets/1/cells/A1.json') });
+  assert.equal(state.resources['meta/sheets/1/cells/A1.json'], undefined);
+  assert.equal(state.resources['meta/sheets/1/ranges/A1:A1/report.json'], undefined);
+  const cell = await service.readResource({ ...args, resourceUri: registry.uri(state.mount, 'meta/sheets/1/cells/A1.json') });
   assert.equal(JSON.parse(cell.lines.map(line => line.text).join('\n')).address, 'A1');
-  const data = await service.readResource({ ...args, resourceUri: registry.uri(state.mount, 'sheets/1/ranges/A1:A1/audit.json') });
-  assert.deepEqual(JSON.parse(data.lines.map(line => line.text).join('\n')).sheets[0].cells.map(item => item.address), ['A1']);
+  const data = await service.readResource({ ...args, resourceUri: registry.uri(state.mount, 'meta/sheets/1/ranges/A1:A1/report.json') });
+  assert.deepEqual(JSON.parse(data.lines.map(line => line.text).join('\n')).workbook.sheets[0].cells.map(item => item.address), ['A1']);
   const sheetUri = registry.uri(state.mount, 'sheets/2/grid.txt');
   const worksheet = await service.readResource({ ...args, resourceUri: sheetUri });
   assert.equal(worksheet.root, whole.root);
@@ -608,7 +608,7 @@ test('a book reading stores section units, section alerts and occurrence-bound r
   for (const [i, alt] of ['single', 'twice', 'again'].entries()) {
     const image = images.find(reference => reference.label === 'Image: ' + alt);
     const number = i + 1;
-    const route = `body/figures/${number}/image.png`;
+    const route = `figures/${number}/image.png`;
     assert.equal(image.inline, true);
     assert.equal(image.uri, registry.uri(state.mount, route));
     assert.equal(whole.references.find(reference => reference.label === image.label).uri, `${whole.root}/${route}`);
@@ -616,8 +616,8 @@ test('a book reading stores section units, section alerts and occurrence-bound r
     assert.ok(line > 0);
     assert.deepEqual(image.lines, [{ start: line, end: line }]);
   }
-  const secondImage = state.resources['body/figures/2/image.png'];
-  const thirdImage = state.resources['body/figures/3/image.png'];
+  const secondImage = state.resources['figures/2/image.png'];
+  const thirdImage = state.resources['figures/3/image.png'];
   assert.equal(secondImage.digest, thirdImage.digest, 'occurrence routes share the content-addressed image recipe');
   assert.ok(leaf.references.every(reference => reference.role !== 'navigation'));
 
@@ -640,7 +640,7 @@ test('a book reading stores section units, section alerts and occurrence-bound r
   assert.deepEqual(codes(first), codes(third));
   const sectionImage = first.references.find(reference => reference.label === 'Image: single');
   assert.deepEqual(sectionImage.lines, single.lines, 'the first section starts at the first line of the book');
-  const evidence = await service.readResource({ ...args, resourceUri: uri('sections/1/meta.json'), limit: 1 });
+  const evidence = await service.readResource({ ...args, resourceUri: uri('meta/sections/1/report.json'), limit: 1 });
   assert.ok(evidence.lines.length);
   assert.ok(first.lines.every(line => !line.text.includes('[Section source and style evidence]')));
 
@@ -771,7 +771,6 @@ test('a numbered Word reading preserves document navigation on continuation', as
   assert.deepEqual(first.references.map(facts), [
     ['Word inventory', false, 'document', undefined],
     ['Complete Word issue ledger', false, 'document', undefined],
-    ['All source objects for reading windows', false, 'document', undefined],
   ]);
   assert.ok(first.references.every(reference => reference.role === 'navigation'));
 
@@ -825,6 +824,13 @@ test('page diagnostics keep each affected location and link only identical expla
   assert.equal(lines[2], '- degraded PDF_Y (pages="5" view="image"): A long explanation for this page');
 });
 
+test('issue counts use alert records independently of the affected character count', () => {
+  const alert = { code: 'SYMBOL_PUA_UNMAPPED', severity: 'warning', message: 'Unknown font mapping.' };
+  const { lines } = buildIssuesLedger([{ ...alert, count: 3 }, { ...alert, count: 2 }]);
+  assert.match(lines[1], /SYMBOL_PUA_UNMAPPED ×2 .*5 occurrences/);
+  assert.match(lines[2], /2 actionable issues/);
+});
+
 test('Word issue alerts carry impact, count and the lines of their source objects', () => {
   const graph = wordGraph('symbol text');
   graph.objects.push({
@@ -851,7 +857,7 @@ test('Word issue alerts carry impact, count and the lines of their source object
   );
   const options = { uri: route => `docio://facts.docx/${route}`, lineWidth: 120 };
   const reading = projectWord(graph, options);
-  assert.deepEqual(reading.lines, ['symbol text', '[drawing not rendered body/drawings/1/recovery.txt]']);
+  assert.deepEqual(reading.lines, ['symbol text', '[drawing not rendered o; see issues.txt]']);
 
   const group = reading.alerts.find(alert => alert.code === 'SYMBOL_PUA_DECODED');
   assert.equal(group.message, 'Source issue SYMBOL_PUA_DECODED; see issues.txt.');
@@ -865,20 +871,19 @@ test('Word issue alerts carry impact, count and the lines of their source object
   const named = reading.references.filter(reference => reference.uri.includes('/body/drawings/1/'));
   assert.deepEqual(named.map(reference => [reference.inline, reference.lines]), [
     [true, [{ start: 2, end: 2 }]],
-    [true, [{ start: 2, end: 2 }]],
+
   ]);
   const evidence = reading.references.filter(reference => !reference.inline);
   assert.deepEqual(evidence.map(reference => reference.label), [
     'Word content index',
     'Complete issue ledger',
-    'Diagnostics and coverage',
+
   ]);
   assert.ok(evidence.every(reference => reference.lines === undefined && reference.scope === undefined));
 
-  const recovery = projectWordResource(graph, 'body/drawings/1/recovery.txt', options);
-  assert.ok(recovery.references.length >= 1);
-  for (const reference of recovery.references) {
-    assert.equal(reference.inline, true, reference.label);
-    assert.ok(boundText(recovery, reference).join('\n').includes(reference.uri), reference.label);
+  const recovery = projectWordResource(graph, 'meta/objects/body/drawings/1/record.json', options);
+  assert.ok(recovery.raw.recoveryDetails.routes.length >= 1);
+  for (const { uri } of recovery.raw.recoveryDetails.routes) {
+    assert.ok(recovery.raw.recoveryText.join('\n').includes(uri));
   }
 });

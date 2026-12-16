@@ -67,7 +67,7 @@ test('current workbook ordinal routes refresh from package inventory before pars
   const args = { source, format: 'xlsx' };
   const initial = await service.readResource({ ...args, selection: { sheet: 'Data', range: 'A1' } });
   const rangeUri = 'docio://ordinals.xlsx/' + 'sheets/1/ranges/A1:A1/reading.txt';
-  const cellUri = 'docio://ordinals.xlsx/' + 'sheets/1/cells/A1.json';
+  const cellUri = 'docio://ordinals.xlsx/' + 'meta/sheets/1/cells/A1.json';
   source.replace(reorderedWorkbook('Inserted', 170));
   const revisited = await service.readResource({ ...args, resourceUri: rangeUri });
   assert.equal(revisited.part.label, 'Inserted');
@@ -138,7 +138,7 @@ test('worksheet drawing text uses package relationships, anchor ranges and saved
   assert.match(lines[0], /objects with uninterpreted content: 1 drawing/);
   assert.equal(lines[1], '[Drawing text 1 B2:D7; hidden]');
   assert.equal(lines[2], '  "工作\\nplan"');
-  assert.match(lines[3], /^  "长+"…\[\+\d+ chars sheets\/1\/data\.json\]$/u);
+  assert.match(lines[3], /^  "长+"…\[\+\d+ chars meta\/sheets\/1\/ir\.json\]$/u);
   assert.equal(lines[4], '[Drawing text 2 (absolute anchor)] "Absolute note"');
   assert.equal(lines[5], '[Drawing images: 1 at A9]');
   assert.equal(lines[6], 'A1=44562');
@@ -189,7 +189,7 @@ test('worksheet drawing evidence preserves visual notices and accepts anchored r
   const args = { source: memorySource('drawing.xlsx', Buffer.from(zipSync(files))), format: 'xlsx' };
   const root = await service.readResource(args);
   assert.ok(root.lines.some(line => line.text === '[Drawing text 1 F6] "Map"'));
-  const audit = await service.readResource({ ...args, resourceUri: resourceUri(root.source.mount, 'sheets/1/ranges/F6:F6/data.json') });
+  const audit = await service.readResource({ ...args, resourceUri: resourceUri(root.source.mount, 'meta/sheets/1/ranges/F6:F6/ir.json') });
   assert.deepEqual(JSON.parse(audit.lines.map(line => line.text).join('\n')).sheets[0].objects[0].drawing.textShapes,
     [{ anchor: 'one-cell', range: 'F6', paragraphs: ['Map'] }]);
 });
@@ -234,23 +234,23 @@ test('worksheet comments follow cell records and recover from frozen workbook an
   const source = memorySource('notes.xlsx', bytes);
   const args = { source, format: 'xlsx' };
   const selected = await service.readResource({ ...args, selection: { sheet: 'Data', range: 'C3' } });
-  const noteUri = resourceUri(selected.source.mount, 'sheets/1/cells/A1.json');
+  const noteUri = resourceUri(selected.source.mount, 'meta/sheets/1/cells/A1.json');
   await assert.rejects(service.readResource({ ...args, resourceUri: noteUri }), { code: 'DOCUMENT_RESOURCE_NOT_FOUND' });
   const root = await service.readResource(args);
   assert.equal(root.root, selected.root);
   for (const selection of [undefined, { sheet: 'Data' }, { sheet: 'Data', range: 'A1:C3' }]) {
     const reading = selection ? await service.readResource({ ...args, selection }) : root;
     const body = reading.lines.map(line => line.text).join('\n');
-    assert.match(body, /A1:B1=44562\[comment "作者: 说明\\n(?:👩‍🔬)+"\]…\[\+\d+ chars sheets\/1\/cells\/A1\.json\]/u);
+    assert.match(body, /A1:B1=44562\[comment "作者: 说明\\n(?:👩‍🔬)+"\]…\[\+\d+ chars meta\/sheets\/1\/cells\/A1\.json\]/u);
     assert.ok(body.includes('B1[comment "作者: 合并覆盖格"]'));
     assert.ok(body.includes('C3[comments "Tutor: Main\\nTutor: Reply"]'));
     assert.doesNotMatch(body, /C2\[|Thread compatibility text/);
-    const uri = resourceUri(reading.source.mount, 'sheets/1/cells/A1.json');
+    const uri = resourceUri(reading.source.mount, 'meta/sheets/1/cells/A1.json');
     const read = await service.readResource({ ...args, resourceUri: uri });
     assert.deepEqual(JSON.parse(read.lines.map(line => line.text).join('\n')).comments,
       [{ kind: 'note', text, author: '作者' }]);
   }
-  const uri = resourceUri(selected.source.mount, 'sheets/1/cells/C3.json');
+  const uri = resourceUri(selected.source.mount, 'meta/sheets/1/cells/C3.json');
   const read = await service.readResource({ ...args, resourceUri: uri });
   const cell = JSON.parse(read.lines.map(line => line.text).join('\n'));
   assert.equal(cell.kind, 'missing');
@@ -477,7 +477,7 @@ test('workbooks emit conditional warnings, verify comment-only VML and empty dra
   assert.doesNotMatch(projected.lines[0], /objects.*interpreted/);
   assert.match(projected.lines[0], /A1:D2/);
   assert.ok(projected.lines.some(line => line.includes('[Drawing images: 1 at F8 ("Signature")')));
-  assert.ok(projected.lines.some(line => line.includes('…[+124 chars sheets/1/cells/A1.json]')));
+  assert.ok(projected.lines.some(line => line.includes('…[+124 chars meta/sheets/1/cells/A1.json]')));
   assert.ok(projected.warnings.some(warning => warning.startsWith('Long cells')));
 
   const md = exportWorkbookPortable(rich.book, {}, 'markdown');
@@ -494,7 +494,7 @@ test('workbooks emit conditional warnings, verify comment-only VML and empty dra
   });
   const args = { source: memorySource('rich.xlsx', richBytes), format: 'xlsx' };
   const root = await service.readResource(args);
-  const f8 = await service.readResource({ ...args, resourceUri: resourceUri(root.source.mount, 'sheets/1/cells/F8.json') });
+  const f8 = await service.readResource({ ...args, resourceUri: resourceUri(root.source.mount, 'meta/sheets/1/cells/F8.json') });
   const f8Data = JSON.parse(f8.lines.map(l => l.text).join('\n'));
   assert.equal(f8Data.kind, 'missing');
   assert.equal(f8Data.anchoredImages.length, 1);

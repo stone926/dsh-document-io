@@ -6,17 +6,18 @@ import { parseResourceUri } from '../resource-uri.js';
 import { fail } from '../resource-projection-utils.js';
 import { closedRange, invalidSelection } from '../selection.js';
 import { checkAreaBudget, type WorksheetReference } from '../view/worksheet-reference.js';
+import { parseWorksheetRoute } from './workbook-routes.js';
 import { normalizeWorkbookSelection } from './workbook-resource-detail.js';
 import { ensureWorkbookInventory, ensureWorkbookSheets, recordWorkbookInventory } from './workbook-resources.js';
 
 type WorkbookSelectionResources = Pick<DocumentResources, 'config' | 'registry' | 'service' | 'flights' | 'bind'>;
 
 export async function resolveWorkbookSelections(owner: WorkbookSelectionResources, bound: BoundResource,
-  references: WorksheetReference[], uri = bound.args.resourceUri): Promise<Selection[]> {
+  references: WorksheetReference[]): Promise<Selection[]> {
   const { args, state } = bound;
   if (!isWorkbook(state.format)) invalidSelection('range-invalid', 'range applies only to XLS and XLSX workbooks');
-  const match = uri && /^(?:recalculated\/)?sheets\/([1-9]\d*)\//u.exec(parseResourceUri(uri).route);
-  const index = match ? Number(match[1]) : undefined;
+  const match = args.resourceUri && parseWorksheetRoute(parseResourceUri(args.resourceUri).route);
+  const index = match ? Number(match.selector) : undefined;
   let names: string[], selections: Selection[];
   if (references[0]?.allSheets) {
     if (index !== undefined || references.length !== 1) invalidSelection('range-invalid', 'Search all worksheets from the workbook root.');
@@ -54,7 +55,7 @@ export async function resolveWorkbookSelections(owner: WorkbookSelectionResource
 export async function renderWorksheetView(owner: WorkbookSelectionResources, bound: BoundResource, args: ServiceArgs,
   maxImages: number): Promise<RenderBatchResult> {
   if (!args.worksheetReferences) return owner.service.renderWorksheetAreas(bound.args);
-  const selections = await resolveWorkbookSelections(owner, bound, args.worksheetReferences, args.resourceUri);
+  const selections = await resolveWorkbookSelections(owner, bound, args.worksheetReferences);
   if (selections.length > maxImages) fail('TOO_LARGE', 'Select fewer worksheet areas to stay within the image count limit.');
   const items: RenderBatchResult['items'] = [];
   const missingFonts = new Set<string>();

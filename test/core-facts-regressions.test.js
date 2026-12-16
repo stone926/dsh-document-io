@@ -184,7 +184,7 @@ test('two image-cell tables of one slide keep their own alert facts', async t =>
   }
   assert.equal(whole.facts.visualOnlyObjectCount, 4);
   assert.equal(slide.facts.visualOnlyObjectCount, 4);
-  const evidence = await service.readResource({ ...args, resourceUri: whole.root + '/diagnostics.json' });
+  const evidence = await service.readResource({ ...args, resourceUri: whole.root + '/meta/report.json' });
   assert.equal(evidence.facts.visualOnlyObjectCount, undefined);
 });
 
@@ -315,7 +315,7 @@ function tableGraph() {
 
 test('a Word table HTML leaf binds each reference to the lines that carry its marker or link', () => {
   const uri = route => `docio://fixture.docx/${route}`;
-  const leaf = projectWordResource(tableGraph(), 'body/tables/1/table.html', { uri, lineWidth: 120 });
+  const leaf = projectWordResource(tableGraph(), 'meta/tables/1/table.html', { uri, lineWidth: 120 });
   assert.ok(leaf.lines.length > 3, 'the leaf spans several lines');
   const lineOf = text => leaf.lines.findIndex(line => line.includes(text)) + 1;
   const listed = line => leaf.references
@@ -326,16 +326,11 @@ test('a Word table HTML leaf binds each reference to the lines that carry its ma
   assert.deepEqual(listed(lineOf('Ordinary paragraph')), []);
   assert.deepEqual(listed(lineOf('[Row 1]')), []);
   const last = leaf.lines.length;
-  assert.match(leaf.lines[last - 1], /<aside>.*body\/unresolved\/1\/recovery\.txt.*body\/tables\/1\/recovery\.txt/);
-  assert.deepEqual(listed(last), [
-    'body/tables/1/data.json',
-    'body/tables/1/recovery.txt',
-    'body/unresolved/1/data.json',
-    'body/unresolved/1/recovery.txt',
-  ]);
-  const tableMarker = leaf.lines.findIndex(line => line === '[unresolved body/tables/1/recovery.txt]') + 1;
+  assert.match(leaf.lines[last - 1], /<aside>.*meta\/objects\/body\/unresolved\/1\/record\.json.*meta\/tables\/1\/record\.json/);
+  assert.deepEqual(listed(last), ['meta/objects/body/unresolved/1/record.json', 'meta/tables/1/record.json']);
+  const tableMarker = leaf.lines.findIndex(line => line.includes('[unresolved table; see issues.txt]')) + 1;
   assert.ok(tableMarker > 0 && tableMarker < last);
-  assert.deepEqual(listed(tableMarker), ['body/tables/1/data.json', 'body/tables/1/recovery.txt']);
+  assert.deepEqual(listed(tableMarker), ['meta/tables/1/record.json']);
   for (const reference of leaf.references) {
     assert.equal(reference.inline, true, reference.label);
     assert.ok(reference.lines.every(range => range.start >= 1 && range.end <= last), reference.label);
@@ -416,7 +411,7 @@ test('an original DOC reading continues from its published binary graph after so
   const source = memorySource('original.doc', 'first line\nsecond line\nthird line');
   const args = { source, format: 'doc' };
   const bound = await service.resources.bind({ ...args, intent: 'text' });
-  const route = 'binary/body/reading.txt';
+  const route = 'binary/reading.txt';
   const resourceUri = registry.uri(bound.state.mount, route);
 
   const first = await service.readResource({ ...args, resourceUri, limit: 1 });

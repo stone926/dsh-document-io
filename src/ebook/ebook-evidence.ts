@@ -1,3 +1,5 @@
+import { resourceReport } from '../resource-report.js';
+import { safeLines } from '../resource-projection-utils.js';
 import { eachBounded, FILE_TASKS } from '../bounded-tasks.js';
 import {
   evidenceLines, readEvidence, storeEvidence, EVIDENCE_BATCH_CHARS,
@@ -35,7 +37,7 @@ interface SectionEvidence {
 export type EbookEvidence =
   | JsonEvidence
   | { kind: 'book' }
-  | { kind: 'section-meta'; lines: EvidenceLines }
+  | { kind: 'section-meta'; lines: EvidenceLines; report: ReturnType<typeof resourceReport> }
   | { kind: 'figure-meta'; bytes: EvidenceBytes; lines: EvidenceLines }
   | SectionEvidence;
 
@@ -169,16 +171,22 @@ export async function freezeEbookEvidence(
   const data = await storeEvidence(registry, state, maxBytes, writer => bookLines(writer, book, index), signal, FILE_TASKS, maxUncompressedBytes);
   root.ebookEvidence = { kind: 'book' };
   delete root.raw;
+  const sectionViews = new Map(resources);
   const figureMetas: TextResource[] = [];
   await eachBounded(resources, FILE_TASKS, async ([route, resource]) => {
     if (resource.type !== 'text' || resource.raw === undefined) return;
     if (/^sections\/\d+\/reading\.txt$/.test(route)) {
       resource.ebookEvidence = sectionEvidence(index, resource.raw as EbookDocument);
-    } else if (/^sections\/\d+\/meta\.json$/.test(route)) {
+    } else if (/^meta\/sections\/\d+\/report\.json$/.test(route)) {
       const lines = index.sections.get(resource.raw as EbookSection);
       if (!lines) fail('INVALID_OUTPUT', 'Ebook section metadata is missing a root record.');
-      resource.ebookEvidence = { kind: 'section-meta', lines };
-    } else if (/^body\/figures\/\d+\/meta\.json$/.test(route)) {
+      const section = resource.raw as EbookSection;
+      const reading = sectionViews.get(`sections/${section.order}/reading.txt`);
+      const report = resourceReport(state, reading?.type === 'text' ? reading : resource, {
+        coverage: { section: section.order, href: section.href, supplemental: !!section.supplemental },
+      });
+      resource.ebookEvidence = { kind: 'section-meta', lines, report };
+    } else if (/^meta\/figures\/\d+\/record\.json$/.test(route)) {
       figureMetas.push(resource);
       return;
     } else if (route.endsWith('.json')) {
@@ -210,13 +218,13 @@ export async function freezeEbookEvidence(
     for (const line of compact.lines) yield* writer.line(line);
   }, signal);
   resources.push(
-    ['data.json', view({ kind: 'json', ...data }, root.selection, 'extracted-ir-v4')],
-    ['source-map.json', view({ kind: 'json', ...storedMap }, 'reading source map snapshot', 'source-map-v5')],
+    ['meta/ir.json', view({ kind: 'json', ...data }, root.selection, 'extracted-ir-v4')],
+    ['meta/source-map.json', view({ kind: 'json', ...storedMap }, 'reading source map snapshot', 'source-map-v5')],
   );
 }
 
 function dataEvidence(state: ResourceState): JsonEvidence {
-  const resource = state.resources['data.json'];
+  const resource = state.resources['meta/ir.json'];
   const evidence = resource?.type !== 'image' ? resource?.ebookEvidence : undefined;
   if (evidence?.kind !== 'json') fail('RESOURCE_REPRODUCTION_MISMATCH', 'Stored ebook root evidence is missing.');
   return evidence;
@@ -229,7 +237,13 @@ export async function exportEbookEvidence(
   const budget = Math.min(maxBytes ?? registry.maxBytes, registry.maxBytes);
   const reader = readEvidence(registry, state, commonBytes, signal);
   if (evidence.kind === 'json' || evidence.kind === 'book') return reader.compact([0, commonBytes.size], budget);
-  if (evidence.kind === 'section-meta' || evidence.kind === 'figure-meta') {
+  if (evidence.kind === 'section-meta') {
+    const prefix = Buffer.from(JSON.stringify(evidence.report).slice(0, -1) + ',"diagnostics":');
+    checkedExportBytes(prefix.length + 1, budget);
+    const section = await reader.compact([evidence.lines.checkpoints[0]!, evidence.lines.end], budget - prefix.length - 1);
+    return Buffer.concat([prefix, section, Buffer.from('}')]);
+  }
+  if (evidence.kind === 'figure-meta') {
     return reader.compact([evidence.lines.checkpoints[0]!, evidence.lines.end], budget);
   }
   const parts: Buffer[] = [];
@@ -269,10 +283,27 @@ export async function materializeEbookEvidence(
   const evidence = resource.ebookEvidence;
   if (!evidence) return resource;
   let output = raw ? { ...resource, raw: await readEbookRaw(registry, state, evidence, signal) } : resource;
-  if (evidence.kind === 'json' || evidence.kind === 'section-meta' || evidence.kind === 'figure-meta') {
-    const bytes = evidence.kind === 'json' || evidence.kind === 'figure-meta' ? evidence.bytes : dataEvidence(state).bytes;
-    const indent = evidence.kind === 'section-meta' ? SECTION_INDENT : 0;
-    const lines = await readEvidence(registry, state, bytes, signal).lines(evidence.lines, indent, window);
+  if (evidence.kind === 'section-meta') {
+    // Splice the book's section slice into its report without duplicating source HTML or decoding unrelated chapters.
+    const header = JSON.stringify(evidence.report, null, 2).slice(0, -2) + ',\n  "diagnostics":';
+    const before = safeLines(header.split('\n'), state.recipe.lineWidth).lines;
+    const total = before.length + evidence.lines.total + 1;
+    const start = window?.offset ?? 1;
+    if (start > total + 1) fail('OFFSET_OUT_OF_RANGE', `Offset is beyond the ${total}-line selected view.`);
+    const end = Math.min(total, start - 1 + (window?.limit ?? total));
+    const lines = before.slice(start - 1, end);
+    const offset = Math.max(1, start - before.length);
+    const limit = Math.min(evidence.lines.total, end - before.length) - offset + 1;
+    if (limit > 0) {
+      const reader = readEvidence(registry, state, dataEvidence(state).bytes, signal);
+      const body = await reader.lines(evidence.lines, SECTION_INDENT, { ...window, offset, limit });
+      for (const line of body) lines.push(line);
+    }
+    if (end === total && start + lines.length === total) lines.push('}');
+    return { ...output, lines, ...(window && { lineWindow: { start, total } }) };
+  }
+  if (evidence.kind === 'json' || evidence.kind === 'figure-meta') {
+    const lines = await readEvidence(registry, state, evidence.bytes, signal).lines(evidence.lines, 0, window);
     output = { ...output, lines, ...(window ? { lineWindow: { start: window.offset, total: evidence.lines.total } } : {}) };
   }
   return output;

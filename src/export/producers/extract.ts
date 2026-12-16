@@ -19,7 +19,7 @@ import { alert, asText, escapeHtml, fail, label, linesBytes } from '../../resour
 import { exportEbookEvidence, readEbookRaw } from '../../ebook/ebook-evidence.js';
 import { slideReadingIndex } from '../../resource-binding.js';
 import { ensureWorkbookDetail, ensureWorkbookSelection, recalculateResourceWorkbook, workbookDetail } from '../../xlsx/workbook-resources.js';
-import { RECALCULATED_WORKBOOK, workbookDetailRoute, workbookReadingRoute, workbookSelectionSidecarRoute } from '../../xlsx/workbook-routes.js';
+import { RECALCULATED_WORKBOOK, workbookAuditRoute, parseWorksheetRoute, isWorksheetSelection } from '../../xlsx/workbook-routes.js';
 import { exportWorkbookEvidence } from '../../xlsx/workbook-evidence.js';
 import { prepareSlideExport, slideExportImage, slideFigureExportReferences } from '../../pptx/pptx-export.js';
 import { readPresentationEvidence, readPresentationText } from '../../pptx/presentation-evidence.js';
@@ -89,8 +89,8 @@ function* tableMarkerEvidenceFiles(
     const route = parseResourceUri(reference.uri).route;
     if (reference.kind === 'grid' && (reference.inline || reference.role === undefined) && route.endsWith('/grid.txt')) {
       paths.add(route);
-      paths.add(route.replace(/grid\.txt$/, 'data.json'));
-    } else if (reference.kind === 'data' && /^slides\/\d+\/(?:tables\/\d+\/data|figures\/\d+\/meta)\.json$/.test(route)) {
+      paths.add('meta/' + route.replace(/grid\.txt$/, 'record.json'));
+    } else if (reference.kind === 'data' && /^meta\/slides\/\d+\/(?:tables|figures)\/\d+\/record\.json$/.test(route)) {
       paths.add(route);
     }
   }
@@ -98,7 +98,7 @@ function* tableMarkerEvidenceFiles(
     const resource = asText(state.resources[route]);
     owner.registry.verify(resource);
     yield {
-      name: `tables/${route}`,
+      name: `tables/${route.replace(/^meta\//u, '')}`,
       data: route.endsWith('.json') ? jsonBytes(resource.raw) : linesBytes(resource.lines),
       encoding: 'utf8',
     };
@@ -134,7 +134,7 @@ async function resolveExtractResource(
     } else {
       const selection = args.selection?.sheet
         ? args.selection
-        : args.resourceUri && !state.resources[route] && (workbookReadingRoute.test(route) || workbookSelectionSidecarRoute.test(route))
+        : args.resourceUri && !state.resources[route] && isWorksheetSelection(route)
           ? route
           : undefined;
       if (selection) ({ state, route } = await ensureWorkbookSelection(owner, activeBound, selection, args.signal));
@@ -143,7 +143,8 @@ async function resolveExtractResource(
 
   let resource: PublishedResource | undefined = state.resources[route];
   owner.registry.verify(resource);
-  if (!resource && isWorkbook(state.format) && workbookDetailRoute.test(route)) {
+  if (!resource && isWorkbook(state.format) && (parseWorksheetRoute(route)?.kind === 'detail' || workbookAuditRoute.test(route))) {
+    if (workbookAuditRoute.test(route) && !state.resources['reading.txt']) state = await owner.ensureUnit(activeBound, args.signal);
     if (!route.startsWith(RECALCULATED_WORKBOOK)) {
       state = await ensureWorkbookDetail(owner, { ...activeBound, state }, route, args.signal);
     }
@@ -503,7 +504,8 @@ export async function produceContentExtract(
   let assetsCoverage: BundleCoverage['assets'] = 'not-applicable';
 
   if (delimited) {
-    const raw = resource.raw;
+    const raw = isWorkbook(state.format) && route.endsWith('/report.json')
+      ? (resource.raw as { workbook?: WorkbookIR }).workbook : resource.raw;
     if (!isDelimitedSource(raw)) fail('INVALID_ARGUMENT', DELIMITED_SOURCE);
     const output = exportDelimited(raw, format === 'csv' ? ',' : '\t', {
       selection: (raw as WorkbookIR).selection ?? state.recipe.selection,

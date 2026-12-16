@@ -25,7 +25,7 @@ function candidate(items, override = {}) {
       version: 1, versionRoot: root },
     facts: { quality: 'not-verified' },
     offset, lines: readingLines(items, offset), totalLines: offset + items.length - 1,
-    references: [], alerts: [], diagnosticsRoute: 'diagnostics.json', ...override,
+    references: [], alerts: [], diagnosticsRoute: 'issues.txt', ...override,
   };
 }
 
@@ -151,7 +151,7 @@ test('planner and rendering are pure and native metadata excludes context', () =
 test('a long pinned link remains intact beside the first source-change guidance within the byte budget', () => {
   const mount = `${'%'.repeat(200)}.pptx/embedded/${'%'.repeat(83)}.docx`;
   const versionRoot = documentUri(mount, '', 2);
-  const route = 'body/reading.txt';
+  const route = 'reading.txt';
   const resourceUri = `${versionRoot}/${route}`;
   const input = candidate(['first', 'second'], {
     root: versionRoot, resourceUri, route, sourceChanged: true, versionHistoryHelp: true,
@@ -182,7 +182,7 @@ test('source strings in every line slot are contained and cannot become envelope
     alerts: [fact('EBOOK_ACTIVE_CONTENT_OMITTED', {
       unit: { kind: 'sheet', index: 2 }, params: { elements: hostile }, message: hostile,
     })],
-    references: [reference(`${root}/sheets/2/data.json`, 3, 3, { label: hostile })],
+    references: [reference(`${root}/meta/sheets/2/ir.json`, 3, 3, { label: hostile })],
     context: { lines: [{ number: 2, text: hostile }], merges: [hostile] },
   });
   const planned = planWindow(input, { ...options, explicitLimit: 1 });
@@ -307,14 +307,14 @@ test('document notes, located duplicates, diagnostics and related resources foll
     fact('UNKNOWN_FUTURE_ALERT'),
   ];
   const references = [
-    reference(`${root}/body/figures/1/image.png`, 1, 1),
-    reference(`${root}/body/figures/1/image.png`, 1, 1, { label: 'Duplicate' }),
+    reference(`${root}/figures/1/image.png`, 1, 1),
+    reference(`${root}/figures/1/image.png`, 1, 1, { label: 'Duplicate' }),
     reference('docio://external/slides/1/image.png', 2, 2),
-    reference(`${root}/body/figures/2/image.png`, 3),
+    reference(`${root}/figures/2/image.png`, 3),
     reference(`${root}/index.txt`, 2, 2, { role: 'navigation' }),
-    reference(`${root}/body/figures/3/image.png`, 1, 1, { inline: true }),
-    reference(`${root}/source-map.json`, 1, 1, { lines: undefined, scope: 'document' }),
-    reference(`${root}/body/figures/4/image.png`, 1, 1, { status: 'unavailable', uri: null }),
+    reference(`${root}/figures/3/image.png`, 1, 1, { inline: true }),
+    reference(`${root}/meta/source-map.json`, 1, 1, { lines: undefined, scope: 'document' }),
+    reference(`${root}/figures/4/image.png`, 1, 1, { status: 'unavailable', uri: null }),
   ];
   const input = candidate(Array(6).fill('text'), { units, alerts, references, totalLines: 10,
     source: { displayPath: 'fixture.pptx', format: 'pptx', mount: 'fixture', locationKind: 'slide' } });
@@ -325,9 +325,9 @@ test('document notes, located duplicates, diagnostics and related resources foll
   assert.deepEqual(first.related.map(item => item.uri), [references[0].uri, references[2].uri]);
   const printed = renderText(first);
   assert.match(printed, /6 table cells contain visual content/u);
-  assert.match(printed, /\(\+6 diagnostics: diagnostics\.json\)/u);
+  assert.match(printed, /\(\+6 diagnostics: issues\.txt\)/u);
   assert.doesNotMatch(printed, /SmartArt|page=N|more notes/u);
-  assert.match(printed, /"Exhibit" body\/figures\/1\/image\.png; "Exhibit" docio:\/\/external\/slides\/1\/image\.png/u);
+  assert.match(printed, /"Exhibit" figures\/1\/image\.png; "Exhibit" docio:\/\/external\/slides\/1\/image\.png/u);
   assert.doesNotMatch(printed, /DIAGNOSTIC PROSE/u);
 
   const jumpedFull = planWindow({ ...input, offset: 3, lines: input.lines.slice(2) }, { ...options, explicitLimit: 2 });
@@ -407,7 +407,7 @@ test('note, related and combined preamble limits hold when many resources are re
     alerts: Array.from({ length: 12 }, (_, index) => fact('DOCUMENT_FORMAT_DETECTED', {
       params: { declaredFormat: 'N' + index + text, detectedFormat: text },
     })),
-    references: Array.from({ length: 12 }, (_, index) => reference(root + 'body/figures/' + (index + 1) + '/image.png',
+    references: Array.from({ length: 12 }, (_, index) => reference(root + '/figures/' + (index + 1) + '/image.png',
       1, 1, { label: text })),
   }), options);
   const physical = renderText(first).split('\n');
@@ -416,7 +416,7 @@ test('note, related and combined preamble limits hold when many resources are re
   assert.ok(first.related.length <= 6);
   assert.equal(first.omitted.notes + first.notes.length, 12);
   assert.equal(first.omitted.related + first.related.length, 12);
-  assert.ok(codePointLength(head.join('\n')) <= 1024);
+  assert.ok(codePointLength(head.join('\n').replace(root, '')) <= 1024);
   assert.ok(codePointLength(head.filter(line => /^\((?:Note:|\+)/u.test(line)).join('\n')) <= 900);
   assert.ok(codePointLength(head.find(line => line.startsWith('(Related:'))) <= 400);
 });

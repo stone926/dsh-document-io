@@ -13,9 +13,9 @@ const encoded = (value: unknown) => Buffer.from(JSON.stringify(value));
 const mismatch = (message = 'Electronic book image evidence failed its content digest check.'): never => { throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', message); };
 const enoent = (error: unknown) => (error as { code?: string })?.code === 'ENOENT';
 const ebook = (format: string) => ['epub', 'azw3', 'mobi'].includes(format);
-export const EBOOK_TEXT_BINDING_VERSION = 'ebook-reading-v20';
+export const EBOOK_TEXT_BINDING_VERSION = 'ebook-reading-v21';
 export const EBOOK_READING_REPRESENTATION = 'ebook-reading-v6';
-const ebookImagePattern = new RegExp(String.raw`^body/figures/[1-9]\d*/${IMAGE_RESOURCE_LEAF_PATTERN}$`);
+const ebookImagePattern = new RegExp(String.raw`^figures/[1-9]\d*/${IMAGE_RESOURCE_LEAF_PATTERN}$`);
 export const ebookImageRoute = (route: string) => ebookImagePattern.test(canonicalImageRoute(route));
 function verifyEbookImageRecipe(recipe: ImageResource) {
   if (!recipe || recipe.type !== 'image' || !recipe.digest) mismatch('Invalid electronic book image binding.');
@@ -93,7 +93,7 @@ export async function readEbookTextBinding(directory: string, pointer: string, p
   }
   const resource = await readText(route);
   const resources = { [route]: resource };
-  if (resource.ebookEvidence?.kind === 'section-meta') resources['data.json'] = await readText('data.json');
+  if (resource.ebookEvidence?.kind === 'section-meta') resources['meta/ir.json'] = await readText('meta/ir.json');
   aborted(signal);
   return { ...bound, resources };
 }
