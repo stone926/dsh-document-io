@@ -816,6 +816,7 @@
                     "type": "string",
                     "enum": [
                       "rendered page",
+                      "isolated drawing",
                       "embedded image",
                       "saved preview",
                       "page crop",

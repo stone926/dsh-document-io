@@ -50,6 +50,9 @@ function docioImageHeaderText(value: ImageReadResult, batch: ReturnType<typeof p
     ? itemDescription(value.images[0]!, true, value.dpi)
     : `(${escapeLine(value.source.format)} rendered ${value.images.length}${batch ? '' : ' images'}${unitTotalLabel(value)}${batch?.dimensions ?? ''}${value.dpi !== undefined ? ` at ${value.dpi} DPI` : ''}; root ${displayResourceRoot(value)})`;
   const notes = formatNoteLines(value.notes, { image: true }).map(line => escapeLine(line));
+  if (value.images.some(item => item.label.evidence === 'isolated drawing')) {
+    notes.push('(Note: For surrounding text boxes and other shapes, see the full pages in layout/index.txt)');
+  }
   const envelope = [
     '<path>' + escapeLine(value.source.displayPath, { embedded: true }) + '</path>', '<type>image</type>',
     '<content>', ...sourceChangeNotes(value), header, ...notes, '</content>',

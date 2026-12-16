@@ -212,7 +212,7 @@ export function buildWorkbookIndex(
     return Boolean(name) && !name.startsWith('_xlnm.');
   });
   if (userDefinedNames.length && maxDefinedNamesInIndex > 0) {
-    lines.push(`[Defined Names] (${userDefinedNames.length} non-builtin)`);
+    lines.push(`## Defined Names (${userDefinedNames.length} non-builtin)`);
     for (const item of userDefinedNames.slice(0, maxDefinedNamesInIndex)) {
       const name = String(item.name).trim();
       const expr = typeof item.expression === 'string' ? item.expression.trim()

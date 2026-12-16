@@ -229,7 +229,7 @@ export interface ImageLabel {
   total?: number;
   sheet?: string;
   range?: string;
-  evidence: 'rendered page' | 'embedded image' | 'saved preview' | 'page crop' | 'worksheet range' | 'printed page';
+  evidence: 'rendered page' | 'isolated drawing' | 'embedded image' | 'saved preview' | 'page crop' | 'worksheet range' | 'printed page';
 }
 export type {
   ExportAssetRecord,

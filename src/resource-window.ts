@@ -1,4 +1,4 @@
-import { actionableLabel, issueCounts } from './resource-issues.js';
+import { actionableLabel, issueCounts, WORD_ISSUE_SOURCE, wordIssueCounts } from './resource-issues.js';
 import type { ResourceState, TextResource, TextUnits } from './resource-types.js';
 import type {
   ExploreResource, ReadingContext, ReadingFacts, ReadingLine, ReadingPart, WindowCandidate,
@@ -188,7 +188,9 @@ function buildExploreResources(
       if (path) push(path);
     }
   }
-  const issues = actionableLabel(issueCounts(resource.alerts));
+  const issues = actionableLabel(isWord(state.format)
+    ? wordIssueCounts(resource.alerts.filter(item => item.source?.startsWith(WORD_ISSUE_SOURCE)))
+    : issueCounts(resource.alerts));
   if (issues) push(issueRoute(route), issues);
   if (unit) {
     add('figures/index.txt', 'images');

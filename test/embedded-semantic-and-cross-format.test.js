@@ -322,6 +322,15 @@ test('Excel (XLSX) mounts readable embedded PDF and DOCX oleObjects and clears u
   });
   assert.match(readDoc.lines.map(l => l.text).join('\n'), /Audit Footnote Details/);
 
+  const report = await service.exportResource({
+    source, format: 'docx', exportFormat: 'json',
+    resourceUri: 'docio://ledger.xlsx/embedded/Audit%20Notes.docx/versions/1/meta/report.json',
+  });
+  const { provenance } = JSON.parse(report.mainFiles[0].data);
+  assert.equal(provenance.embedded.parentAlias, 'ledger.xlsx');
+  assert.equal(provenance.embedded.depth, 1);
+  assert.equal(provenance.source.origin, 'original');
+
   const readPdf = await service.readResource({
     source, format: 'pdf',
     resourceUri: 'docio://ledger.xlsx/embedded/Voucher%2042.pdf/versions/1/reading.txt',

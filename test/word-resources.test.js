@@ -738,6 +738,10 @@ test('Word window facts and the issue ledger preserve source responsibility loss
  const ledger=await service.readResource({source:input,format:'docx',resourceUri:`${result.root}/${result.diagnosticsRoute}`});
  assert.equal(ledger.lines.filter(line=>/EMBEDDED_OBJECT_UNINTERPRETED: 24 occurrences/.test(line.text)).length,1);
  assert.ok(ledger.lines.some(line=>line.text.includes('24 source issues')));
+ const summary = ledger.lines.find(line => line.text.startsWith('[Summary]')).text;
+ const entry = result.explore.find(item => item.route === 'issues.txt');
+ assert.match(entry.summary, /24 actionable issues/);
+ assert.ok(summary.includes(entry.summary));
 });
 
 test('Word marker paths open text evidence relative to the root', async t => {
@@ -1456,8 +1460,8 @@ test('Streaming Word index.txt and worker pre-projected index.txt match full-bod
   assert.equal(liveIdx.lines.map(l => l.text).join('\n'), expectedText);
   assert.match(expectedText, /Chapter 1 Overview — lines .*\[1 table\]/);
   assert.match(expectedText, /Chapter 2 Details — lines /);
-  assert.match(expectedText, /\[Comments\] \(1 total: 0 open, 1 resolved\)/);
-  assert.match(expectedText, /\[Linked Textbox Chains\]/);
+  assert.match(expectedText, /## Comments \(1 total: 0 open, 1 resolved\)/);
+  assert.match(expectedText, /## Linked Textbox Chains/);
 
   const largePad = ('<w:p><w:r><w:t>' + 'Word '.repeat(250) + '</w:t></w:r></w:p>').repeat(900);
   const largeDocx = docx(

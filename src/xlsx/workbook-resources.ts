@@ -282,9 +282,8 @@ async function freezeWorksheet(owner: WorkbookReadingResources, state: ResourceS
     sheet: selection.sheet,
     ...(selection.range ? { range: selection.range } : {}),
     warnings: [...new Set([...(metadata?.warnings ?? []), ...reading.alerts.map(item => item.message)])],
-    coverage: metadata?.coverage ?? reading.coverage ?? {},
   };
-  reading.reportSections = { diagnostics, coverage: diagnostics.coverage };
+  reading.reportSections = { diagnostics, coverage: metadata?.coverage ?? reading.coverage };
   const meta = worksheetDirectory(index, selection.range, prefix + 'meta/');
   owner.registry.publish(state, route, reading);
   owner.registry.publish(state, directory + 'grid.txt', grid);
@@ -467,7 +466,7 @@ async function publishRecalculation(owner: WorkbookRecalculationResources, bound
     const raw = mergeRecalculatedWorkbook(original, calculated.raw, calculated.metadata);
     const parsed: DerivedArtifact = { metadata: { format: current.format, warnings: [], coverage: {} }, artifacts: { 'document.json': jsonBytes(raw) } };
     const { view, resources } = owner.project(current, parsed, [], RECALCULATED_WORKBOOK);
-    view.reportSections = { diagnostics: { recalculated: true, warnings: view.alerts.map(a => a.message), coverage: view.coverage ?? {} } };
+    view.reportSections = { diagnostics: { recalculated: true, warnings: view.alerts.map(a => a.message) } };
     await freezeWorkbook(owner, current, view, signal);
     for (const [route, resource] of resources) owner.registry.publish(current, route, resource);
     owner.registry.publish(current, target, view);

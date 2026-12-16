@@ -992,18 +992,14 @@ export function projectSlideReading(owner: Pick<DocumentResources, 'config' | 'r
       lines: [lineRange(1, selectedLines.length)],
     });
   }
-  const slideDiagnostics = {
-    slide: page,
-    warnings: metadata.warnings ?? [],
-    coverage: metadata.coverage ?? {},
-    ...(projection.compatibilityAudit !== undefined ? { compatibilityAudit: projection.compatibilityAudit } : {}),
-  };
   resources.push([`meta/${base}/report.json`, {
     type: 'text',
     lines: [],
     jsonText: true,
-    raw: resourceReport(state, view, { diagnostics: slideDiagnostics, coverage: slideDiagnostics.coverage,
-      embedded: projection.embeddedRecords, compatibility: projection.compatibilityAudit }),
+    raw: resourceReport(state, view, {
+      diagnostics: { slide: page, warnings: metadata.warnings ?? [] }, coverage: metadata.coverage,
+      embedded: projection.embeddedRecords, compatibility: projection.compatibilityAudit,
+    }),
     selection: view.selection,
     representation: 'diagnostics-v5',
     references: [],

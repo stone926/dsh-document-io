@@ -527,10 +527,10 @@ test('Word supports comment reply threads with [resolved], safe static HTML altC
   const rootUri = body.resourceUri.replace(/\/reading\.txt$/, '');
   const idx = await service.readResource({ source: wordSource, format: 'docx', resourceUri: `${rootUri}/index.txt`, limit: 200 });
   const idxText = linesText(idx);
-  assert.match(idxText, /\[Comments\] \(2 total: 1 open, 1 resolved\)/);
+  assert.match(idxText, /## Comments \(2 total: 1 open, 1 resolved\)/);
   assert.match(idxText, /comment 1 by Alice: stories\/comments\/1\/reading\.txt/);
   assert.match(idxText, /  - comment 2 by Bob \[resolved\]: stories\/comments\/2\/reading\.txt/);
-  assert.match(idxText, /\[Linked Textbox Chains\]/);
+  assert.match(idxText, /## Linked Textbox Chains/);
   assert.match(idxText, /chain 7 \(2 boxes\): stories\/textboxes\/1\/reading\.txt -> stories\/textboxes\/2\/reading\.txt/);
 
   const c2 = await service.readResource({ source: wordSource, format: 'docx', resourceUri: `${rootUri}/stories/comments/2/reading.txt`, limit: 200 });
@@ -652,7 +652,7 @@ test('Excel supports PivotTable metadata, ListObject tables, active autoFilter c
   const rootUri = reading.resourceUri.replace(/\/reading\.txt$/, '');
   const idx = await service.readResource({ source: xlSource, format: 'xlsx', resourceUri: `${rootUri}/index.txt`, limit: 200 });
   const idxText = linesText(idx);
-  assert.match(idxText, /\[Defined Names\] \(2 non-builtin\)/);
+  assert.match(idxText, /## Defined Names \(2 non-builtin\)/);
   assert.match(idxText, /TaxRate = 0\.13/);
   assert.match(idxText, /SalesSource = RawData!\$A\$1:\$C\$4/);
   assert.doesNotMatch(idxText, /_xlnm\.Print_Area/);

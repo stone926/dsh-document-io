@@ -1,3 +1,4 @@
+import { buildProvenancePayload } from '../resource-index.js';
 import { resourceReport } from '../resource-report.js';
 import { singleWordPayload, verifiedWordPayload } from './word-payload.js';
 import { wordSourceOwner, wordEvidencePath } from './word-routes.js';
@@ -386,15 +387,18 @@ export class WordResources {
     return result.size ? result : undefined;
   }
 
-  private report(state: ResourceState, resource: TextResource, provenance?: unknown, embedded?: unknown) {
-    const raw = resource.raw as Record<string, unknown>;
+  private report(state: ResourceState, resource: TextResource, provenance?: Record<string, unknown>, embedded?: unknown) {
+    const { provenance: metadata, coverage, issues, ...diagnostics } = resource.raw as Record<string, unknown>;
     const layout = state.word?.layout;
     const data = resourceReport(state, resource, {
-      provenance: provenance ?? raw.provenance,
-      coverage: raw.coverage, issues: raw.issues, embedded,
-      diagnostics: { ...raw, provenance: undefined, issues: undefined, coverage: undefined,
-        failures: Object.values(state.failures).map(f => ({ stage: f.stage, code: f.code, message: f.message })),
-        layoutWarnings: layout?.warnings ?? [] },
+      provenance: {
+        ...buildProvenancePayload(state),
+        ...(metadata && typeof metadata === 'object' ? metadata : {}),
+        ...provenance,
+      },
+      coverage, issues, embedded,
+      diagnostics: { ...diagnostics,
+        failures: Object.values(state.failures).map(f => ({ stage: f.stage, code: f.code, message: f.message })) },
       layout: layout && { pageCount: layout.pageCount, warnings: layout.warnings,
         fieldEvaluation: state.format === 'docx' ? 'saved-results' : 'renderer-dependent',
         mapping: 'unknown', visualMatch: 'not-verified', containerPreparation: layout.containerPreparation,
@@ -464,7 +468,7 @@ export class WordResources {
       return { state, resource: res };
     }
     if (route === `original.${bound.state.format}`) return { state: bound.state, resource: text([`Original source bytes. ${EXPORT_ORIGINAL}`]) };
-    let provenance: unknown;
+    let provenance: Record<string, unknown> | undefined;
     if (bound.state.format === 'doc' && route === 'meta/report.json' && bound.state.word?.layout
         && !bound.state.word.graphArtifact && !bound.state.word.legacyArtifact) {
       return { state: bound.state, resource: this.report(bound.state, text([], {})) };
@@ -876,8 +880,8 @@ export class WordResources {
       resourceUri: this.registry.uri(state.mount, route),
       representation: 'word-drawing-image-v1',
       selectionLabel: `rendered Word drawing ${ownerRoute}`,
-      evidenceKind: 'rendered-page',
-      label: { format: state.format, evidence: 'rendered page' },
+      evidenceKind: 'isolated-drawing-render',
+      label: { format: state.format, evidence: 'isolated drawing' },
       alerts: fontAlert ? [fontAlert] : [],
     };
   }

@@ -325,6 +325,7 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
   const blocksBySection = group(blocks, block => (block.locations ?? []).flatMap(location => location.section === undefined ? [] : [location.section]));
   const textsBySection = group(raw.texts, text => text.locations.map(location => location.section));
   const picturesBySection = group(raw.pictures, picture => [Number(picture.section)]);
+  const sectionFeatures = new Map<number, string>();
   const tablesByRef = new Map(raw.tables.map(table => [table.self_ref, table]));
   for (const reference of view.references) {
     const table = /\/tables\/(\d+)\//.exec(reference.uri ?? ''), block = table ? byBlock.get(`#/tables/${Number(table[1]) - 1}`) : undefined;
@@ -343,6 +344,11 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
       pictures: picturesBySection.get(section.order) ?? [], tables: [...selectedIds].flatMap(id => { const table = tablesByRef.get(id); return table ? [table] : []; }),
       ...(raw.linkTargets ? { linkTargets: Object.fromEntries(section.links.flatMap(link =>
         Object.hasOwn(raw.linkTargets!, link.href) ? [[link.href, raw.linkTargets![link.href]!]] : [])) } : {}) };
+    const figures = sectionRaw.pictures.filter(picture => picture.usage !== 'stylesheet').length;
+    const tables = sectionRaw.tables.length;
+    const features = [figures && `${figures} figure${figures === 1 ? '' : 's'}`,
+      tables && `${tables} table${tables === 1 ? '' : 's'}`].filter(Boolean);
+    if (features.length) sectionFeatures.set(section.order, ' | ' + features.join(', '));
     const semanticQuality = section.issueCodes?.some(code => ebookWarningHasKnownLoss(code, [section])) ? 'known-loss' : 'not-verified';
     let sectionRubyLines: Record<number, import('../resource-types.js').RubyLineSpan[]> | undefined;
     if (selected.length && view.rubyLines) {
@@ -403,7 +409,7 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
     const lines = indexLinesBySection.get(section); if (lines) lines.push(lineRange(indexLines.length)); else indexLinesBySection.set(section, [lineRange(indexLines.length)]);
   };
   if (raw.navigation?.length) {
-    indexLines.push('[Table of Contents]');
+    indexLines.push('## Table of Contents');
     for (const item of raw.navigation) {
       const indent = '  '.repeat(Math.min(Math.max(item.depth - 1, 0), 12));
       const reading = annotateTarget(item.target);
@@ -416,11 +422,11 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
       } else indexLines.push(`${indent}- ${item.text} [target unavailable]`);
     }
   }
-  indexLines.push('[Sections]');
+  indexLines.push('## Sections');
   for (const section of raw.sections) {
     const extent = sectionExtents.get(section.order);
     const range = extent && extent.end >= extent.start ? ` (lines ${extent.start}-${extent.end})` : ' (empty)';
-    indexLine(section.order, `- ${section.supplemental ? `Linked resource ${section.order}` : `${section.spineOrdinal ?? section.order}.`} ${section.title} — sections/${section.order}/reading.txt${range}`);
+    indexLine(section.order, `- ${section.supplemental ? `Linked resource ${section.order}` : `${section.spineOrdinal ?? section.order}.`} ${section.title} — sections/${section.order}/reading.txt${range}${sectionFeatures.get(section.order) ?? ''}`);
   }
   indexLines.push('[Sub-resources]', '- Issues: issues.txt');
   resources.push(['index.txt', {

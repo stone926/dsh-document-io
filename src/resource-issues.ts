@@ -17,6 +17,15 @@ export function issueCounts(alerts: readonly ResourceAlert[]) {
   return counts;
 }
 
+export const WORD_ISSUE_SOURCE = 'issues.txt#';
+
+// Word projections coalesce identical source issues, including across streaming batches.
+export function wordIssueCounts(groups: readonly { impact?: AlertImpact; count?: number }[]) {
+  const counts = issueCounts([]);
+  for (const group of groups) counts[group.impact ?? 'none'] += group.count ?? 1;
+  return counts;
+}
+
 export function actionableLabel(counts: ReturnType<typeof issueCounts>) {
   const n = counts.blocking + counts.degraded;
   return n ? `${n} actionable issue${n === 1 ? '' : 's'}${counts.none ? ', ' + counts.none + ' info' : ''}` : '';

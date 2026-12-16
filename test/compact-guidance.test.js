@@ -284,3 +284,15 @@ test('prose loses only the terminal full stop. Internal punctuation and source d
   write('p2', 'A', 'First. Next.');
   assert.deepEqual(lines, ['p1: First. Next', 'p2: see line 1']);
 });
+
+test('an isolated Word drawing points to surrounding page content', () => {
+  const item = {
+    label: { format: 'docx', evidence: 'isolated drawing' },
+    resourceUri: 'docio://sample.docx/figures/1/image.png',
+    image: { width: 800, height: 600, bytes: 100, attachmentRef: 'drawing', mimeType: 'image/png' },
+  };
+  const [header] = docioImageContent({ source: { format: 'docx', displayPath: 'sample.docx' },
+    root: 'docio://sample.docx', images: [item], notes: [] });
+  assert.match(header.text, /isolated drawing.*figures\/1\/image\.png[\s\S]*text boxes.*layout\/index\.txt/);
+  assert.doesNotMatch(header.text, /rendered page/);
+});

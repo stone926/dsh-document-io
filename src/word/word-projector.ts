@@ -4,7 +4,8 @@ import { wordMediaResource } from '../office/office-media-resources.js';
 import { chartGrid } from '../office/office-chart-grid.js';
 import { documentField } from '../document-fields.js';
 import { commentHeader, wordBookmarks, wordFields } from '../office/office-field-readings.js';
-import { issueLedgerFooter } from '../resource-issues.js';
+import { unitTitle } from '../view/outline.js';
+import { issueLedgerFooter, WORD_ISSUE_SOURCE, wordIssueCounts } from '../resource-issues.js';
 import { diagnosticText, diagnosticWriter } from '../diagnostic-text.js';
 import { escapeHtml } from '../resource-projection-utils.js';
 import { DocumentError } from '../errors.js';
@@ -507,7 +508,7 @@ function sourceAlerts(ctx: Context) {
   for (const group of issueSummary(ctx)) {
     alert(ctx, group.code, `Source issue ${group.code}; see issues.txt.`, group.severity,
       {
-        impact: group.impact, count: group.count, source: `issues.txt#${group.impact}-${group.severity}`,
+        impact: group.impact, count: group.count, source: `${WORD_ISSUE_SOURCE}${group.impact}-${group.severity}`,
         sourceIds: group.sourceIds,
         ...(group.params && { params: group.params }),
       });
@@ -551,8 +552,9 @@ function classifyIndexSpan(route: string): Pick<IndexRouteSpan, 'kind'> | undefi
   return undefined;
 }
 
-function collectIndexBodyStats(ctx: Context, body?: Flow): {
+function collectIndexBodyStats(ctx: Context, body?: Flow, headinglessLines?: number): {
   totalLines: number;
+  lead: string;
   headings: IndexHeadingEntry[];
   spans: IndexRouteSpan[];
 } {
@@ -573,16 +575,19 @@ function collectIndexBodyStats(ctx: Context, body?: Flow): {
         spans.push({ startLine: span.startLine, endLine: span.endLine, route: span.route, ...classified });
       }
     }
-    return { totalLines: body.lines.length, headings, spans };
+    return { totalLines: body.lines.length, headings, spans, lead: unitTitle(body.lines, 1, body.lines.length).text };
   }
 
   // Stream root blocks one by one so large documents do not materialize the entire body AST or full lines[] in RAM.
   const flow = newFlow();
+  let lead = '';
   let tableLegendSentinel: Flow['generated'][number] | undefined;
   for (const id of rootIds(ctx)) {
     const baseLine = flow.lineCount;
     const blocks = projectWordBlocks([id], ctx);
     renderWordBlocksToFlow(blocks, ctx, flow);
+    if (!lead) lead = unitTitle(flow.lines, 1, flow.lines.length).text;
+    if (headinglessLines !== undefined && lead) break;
     for (const block of flow.blocks) {
       if (block.heading || block.label === 'title' || block.label === 'section_header') {
         const localIdx = block.startLine - 1 - baseLine;
@@ -609,7 +614,7 @@ function collectIndexBodyStats(ctx: Context, body?: Flow): {
     flow.generated.length = 0;
     if (tableLegendSentinel) flow.generated.push(tableLegendSentinel);
   }
-  return { totalLines: flow.lineCount, headings, spans };
+  return { totalLines: headinglessLines ?? flow.lineCount, headings, spans, lead };
 }
 
 export function projectWordIndex(graph: WordGraph, options: WordProjectionOptions, headinglessLines?: number) {
@@ -617,8 +622,7 @@ export function projectWordIndex(graph: WordGraph, options: WordProjectionOption
 }
 
 function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
-  const { totalLines, headings, spans } = headinglessLines === undefined ? collectIndexBodyStats(ctx, body)
-    : { totalLines: headinglessLines, headings: [], spans: [] };
+  const { totalLines, headings, spans, lead } = collectIndexBodyStats(ctx, body, headinglessLines);
   const format = String(ctx.graph.source?.originalFormat ?? ctx.graph.source?.format ?? 'docx').toUpperCase();
   const isDoc = format === 'DOC';
   const prefix = ctx.graph.source?.origin === 'original-binary' ? 'binary/' : '';
@@ -628,8 +632,7 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
       : ' (read via normalized DOCX; original binary retained)')
     : '';
   const summary = issueSummary(ctx);
-  const blocking = summary.filter(g => g.impact === 'blocking').reduce((s, g) => s + g.count, 0);
-  const degraded = summary.filter(g => g.impact === 'degraded').reduce((s, g) => s + g.count, 0);
+  const { blocking, degraded } = wordIssueCounts(summary);
   const knownLoss = textKnownLoss(ctx);
   const quality = knownLoss ? `known-loss (${blocking} blocking, ${degraded} degraded)` : 'not-verified';
   const revisions = ctx.graph.objects.filter(reviewObject).length;
@@ -678,7 +681,10 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
     }
   }
 
-  if (!headings.length) lines.push(`- Body | ${totalLines ? 'lines 1-' + totalLines : 'empty'} | ${prefix}reading.txt`);
+  if (!headings.length) {
+    const name = lead ? `Body — ${lead.slice(0, 120)}` : 'Body';
+    lines.push(`- ${name} | ${totalLines ? 'lines 1-' + totalLines : 'empty'} | ${prefix}reading.txt`);
+  }
   lines.push('[Sub-resources]');
   if (revisions > 0) {
     lines.push(`- Tracked changes & hidden text (${revisions} item${revisions === 1 ? '' : 's'}): ${prefix}review/reading.txt | ${prefix}review/changes.txt`);
@@ -700,7 +706,7 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
   if (commentStories.length) {
     const resolvedCount = commentStories.filter(s => s.attributes?.resolved === true).length;
     const openCount = commentStories.length - resolvedCount;
-    lines.push(`[Comments] (${commentStories.length} total: ${openCount} open, ${resolvedCount} resolved) comments.txt`);
+    lines.push(`## Comments (${commentStories.length} total: ${openCount} open, ${resolvedCount} resolved) comments.txt`);
     const byRoute = new Map(commentStories.map(s => [s.route, s]));
     const childrenByParent = new Map<string, typeof commentStories>();
     const roots: typeof commentStories = [];
@@ -739,7 +745,7 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
     }
   }
   if (textboxChains.size) {
-    lines.push('[Linked Textbox Chains]');
+    lines.push('## Linked Textbox Chains');
     for (const [chainId, chain] of textboxChains) {
       chain.sort((a, b) => Number(a.attributes?.chainIndex ?? 0) - Number(b.attributes?.chainIndex ?? 0));
       const routeSeq = chain.map(s => `${wordStoryPath(s.route)}reading.txt`).join(' -> ');
@@ -750,7 +756,7 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
   const boundary = textReadingBoundary(ctx);
   const external = boundary.stories.filter(story => story.outsideBodyReadingCharacterCount > 0 || story.outsideBodyResponsibilityCount > 0);
   if (external.length) {
-    lines.push('[External Stories Outside Body]');
+    lines.push('## External Stories Outside Body');
     const byKind = new Map<string, typeof external>();
     for (const story of external) {
       const list = byKind.get(story.kind) ?? [];
@@ -816,11 +822,10 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
   if (route === 'issues.txt') {
     const examples = new Map<string, WordIssue>();
     const summary = issueSummary(ctx, examples);
-    const counts = { blocking: 0, degraded: 0, 'deferred-visual': 0, none: 0 };
+    const counts = wordIssueCounts(summary);
     const lines = ['[Actionable Gaps]'];
     const add = diagnosticWriter(lines);
     for (const group of summary) {
-      counts[group.impact] += group.impact === 'none' ? group.count : 1;
       if (group.impact === 'none') continue;
       const issue = examples.get(issueGroupKey(group.impact, group))!;
       const id = issue.sourceId ?? issue.ownerId ?? 'document', object = ctx.objects.get(id);

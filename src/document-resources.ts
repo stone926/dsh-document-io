@@ -266,10 +266,8 @@ export class DocumentResources {
           format: current.format,
           warnings: [...new Set([...(projection.metadata.warnings ?? []),
             ...(workbook ? projection.view.alerts.map(item => item.message) : [])])],
-          coverage: projection.metadata.coverage ?? projection.view.coverage ?? {},
-          ...(projection.compatibilityAudit !== undefined ? { compatibilityAudit: projection.compatibilityAudit } : {}),
         };
-        const sections = { diagnostics, coverage: diagnostics.coverage, provenance,
+        const sections = { diagnostics, coverage: projection.metadata.coverage ?? projection.view.coverage, provenance,
           compatibility: projection.compatibilityAudit, embedded: projection.embeddedRecords };
         if (workbook) projection.view.reportSections = sections;
         const compactMap = ebook || presentation ? undefined

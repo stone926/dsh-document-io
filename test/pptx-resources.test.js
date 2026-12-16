@@ -442,7 +442,11 @@ test('public PPTX single-slide reads skip corrupt unselected slides and publish 
   assert.equal(journal.sealed, false);
   assert.deepEqual(failures, {});
   assert.ok(Object.keys(resources).every(route => /^(meta\/)?slides\/2\//.test(route)));
-  assert.ok(resources['meta/slides/2/report.json'].raw.compatibility.unmapped.every(source => source.slide === 2));
+  const report = resources['meta/slides/2/report.json'].raw;
+  assert.ok(report.compatibility.unmapped.every(source => source.slide === 2));
+  assert.ok(report.coverage);
+  assert.equal(report.diagnostics.compatibilityAudit, undefined);
+  assert.equal(report.diagnostics.coverage, undefined);
   const tableSource = resources['meta/slides/2/tables/1/record.json'].raw;
   assert.match(tableSource.data.table_cells.find(cell => cell.formulaSource).formulaSource, /^slide:2:texts:/);
   const image = await app.renderResource({ ...args, resourceUri: selected.root + '/slides/2/figures/1/image.png' });
