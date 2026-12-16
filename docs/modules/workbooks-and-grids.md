@@ -10,7 +10,7 @@
 
 ## 工作簿解析与预算
 
-- 原生 XLSX 在独立 Node Worker 线程（`xlsx-worker.ts`）中流式解压并解析 XML（`xlsx/xlsx-zip.ts` 对未设置 UTF-8 标志位的 ZIP 成员名同时提供可逆 `utf-8` / `gb18030` 名称别名），保留稀疏单元格记录、公式表达式与保存缓存、数字/日期格式、富文本与符号字体、合并区域、旧式与线程批注、活跃 `autoFilter` 筛选条件、`dataValidations` 与 `conditionalFormatting` 规则、结构化表格（`tablePart`）与数据透视表元数据（`pivotTablePart` + `pivotCacheDefinition`，由 `xlsx/xlsx-structured-metadata.ts` 解析，正文仅输出单行摘要并辅助 `grid.ts` 精确锁定表头行，数据验证与条件格式沉淀至工作表 `audit.json`/`data.json` 与单格 `cells/<A1>.json`）、DrawingML 形状/锚点图片/嵌入式图表与 SmartArt（`xlsx/xlsx-drawings.ts` 经共享 `office/ooxml-charts.ts` 与 `office/ooxml-diagrams.ts` 提取 `xl/charts/chart*.xml` 与现代 `chartEx` 的标题、图表类型、坐标轴单位、格式化缓存系列数据或无缓存时的工作簿单元格回退数据，以及 SmartArt `data*.xml` / `drawing*.xml` 回退大纲、节点图片统计与 Mermaid，并在标头附带快速看图路由），Excel 365 单元格内嵌图片（`xlsx/xlsx-rich-images.ts` 经 `xl/metadata.xml` 与 `xl/richData/` 映射）与工作表浮动原图（直接注册为 `sheets/<N>/figures/<k>/image.png` 无损直读），以及工作表 `<oleObject>` 嵌入的 Office/PDF 文档（经共享 `office/embedded-document-payload.ts` 提取并挂载至 `<workbook>/embedded/<name>`，同时在正文与 `embedded-documents/{index.txt,data.json}` 暴露入口）。非内置 `definedNames` 完整收录进工作簿 `index.txt`。旧式 `.xls` 经 `ctx.officeKit` 归一化为 XLSX 后共用同一解析器。
+- 原生 XLSX 在独立 Node Worker 线程（`xlsx-worker.ts`）中流式解压并解析 XML（`xlsx/xlsx-zip.ts` 对未设置 UTF-8 标志位的 ZIP 成员名同时提供可逆 `utf-8` / `gb18030` 名称别名），保留稀疏单元格记录、公式表达式与保存缓存、数字/日期格式、富文本与符号字体、合并区域、旧式与线程批注、活跃 `autoFilter` 筛选条件、`dataValidations` 与 `conditionalFormatting` 规则、结构化表格（`tablePart`）与数据透视表元数据（`pivotTablePart` + `pivotCacheDefinition`，由 `xlsx/xlsx-structured-metadata.ts` 解析，正文仅输出单行摘要并辅助 `grid.ts` 精确锁定表头行，数据验证与条件格式沉淀至工作表 `meta/sheets/<N>/report.json`、`meta/sheets/<N>/ir.json` 与单格 `meta/sheets/<N>/cells/<A1>.json`）、DrawingML 形状/锚点图片/嵌入式图表与 SmartArt（`xlsx/xlsx-drawings.ts` 经共享 `office/ooxml-charts.ts` 与 `office/ooxml-diagrams.ts` 提取 `xl/charts/chart*.xml` 与现代 `chartEx` 的标题、图表类型、坐标轴单位、格式化缓存系列数据或无缓存时的工作簿单元格回退数据，以及 SmartArt `data*.xml` / `drawing*.xml` 回退大纲、节点图片统计与 Mermaid，并在标头附带快速看图路由），Excel 365 单元格内嵌图片（`xlsx/xlsx-rich-images.ts` 经 `xl/metadata.xml` 与 `xl/richData/` 映射）与工作表浮动原图（直接注册为 `sheets/<N>/figures/<k>/image.png` 无损直读），以及工作表 `<oleObject>` 嵌入的 Office/PDF 文档（经共享 `office/embedded-document-payload.ts` 提取并挂载至 `<workbook>/embedded/<name>`，同时在正文与 `embedded/index.txt` 和 `meta/report.json` 暴露入口）。非内置 `definedNames` 完整收录进工作簿 `index.txt`。旧式 `.xls` 经 `ctx.officeKit` 归一化为 XLSX 后共用同一解析器。
 - 核心容量预算取自宿主 `Config`（`maxInputBytes`、`maxArchiveEntries`、`maxUncompressedBytes`、`maxNestingDepth`、`maxRangeCells`、`maxArtifactBytes`、`readMaxLineLength`、`maxImageBytes`、`maxImagePixels`、`maxEmbeddedDepth`）。
 - 样式与共享字符串严格按工作簿 OPC 关系解析；默认展开可见工作表，显式表名可选中隐藏表，闭合 A1 `range` 受 Excel 边界（`XFD1048576`）与 `maxRangeCells` 约束。
 - `range="*"` 搜索在同一个解析任务内展开可见、`hidden` 和 `veryHidden` 工作表，归一化、ZIP 读取与共享字符串解析由整批共用。OOXML 图表页保留目录位置。`xlsx/xlsx-projections.ts` 按工作表划分单表证据，其他表仅以目录记录出现。`xlsx/workbook-resources.ts` 在同一次注册表写入中发布各表的正文、网格、JSON、源映射和诊断，`xlsx/workbook-evidence.ts` 在该批次复用相同的目录记录文件。图表的单表公式回退范围与显式选表一致。
@@ -21,24 +21,29 @@
 
 - [legacy-xls.ts](../../src/xlsx/legacy-xls.ts) 依据 BIFF 的 `BOUNDSHEET` 类型和同版本子流 `BOF` 类型识别独立图表页。归一化元数据的 `sourceChartSheets` 记录名称与顺序，`takeWorkbookStructure` 对照转换后的工作表身份设置 `sourceChartSheet`。整本、选表和重算阅读保留图表数据并标注 `chart sheet`，普通工作表截图提示仅用于具备工作表坐标的对象。
 - [xlsx-drawings.ts](../../src/xlsx/xlsx-drawings.ts) 分别记录绘图锚点 `range` 和可选的 `previewRange`。两格锚点按实际矩形生成图片地址。单格锚点依据 DrawingML 尺寸和偏移量，按 96 DPI、64×20 像素的名义单元格及一格边距计算估算预览区。显示时标为 `estimated preview`，选区相交检查与位置记录仍使用原始锚点。预览地址受工作表范围读图开关、表格边界和单元格数量预算约束。图片已有 `figureRoute` 时在图片清单中直接显示资源路径。
-- 系列数据完整的图表在标题行给出 `sheets/<N>/charts/<K>/grid.txt`。闭合选区的图表地址包含 `ranges/<A1>-<B2>/`，序号对应该选区中的绘图顺序。[workbook-resource-detail.ts](../../src/xlsx/workbook-resource-detail.ts) 从冻结的单表证据读取系列。[office-chart-grid.ts](../../src/office/office-chart-grid.ts) 将列名与数据行投影为 `TableIR`，使用表格阅读与导出的同一套单元格处理函数。
+- 系列数据完整的图表在标题行给出 `sheets/<N>/charts/<K>/grid.txt`。闭合选区的图表地址包含 `ranges/<A1>:<B2>/`，序号对应该选区中的绘图顺序。[workbook-resource-detail.ts](../../src/xlsx/workbook-resource-detail.ts) 从冻结的单表证据读取系列。[office-chart-grid.ts](../../src/office/office-chart-grid.ts) 将列名与数据行投影为 `TableIR`，使用表格阅读与导出的同一套单元格处理函数。
 
 - `read.range` 支持表名、`Sales!$B$2:$F$18`、`'Q 1'!C:C`、`'O''Brien'!2:8` 及数组。可与单元格混淆的表名用单引号表示。省略表名的地址按工作表 URI 或唯一可见 worksheet 解析，多候选时返回表名提示。
 - `workbook_inventory` 按需检查行列范围。`parseWorksheet` 的坐标扫描覆盖值、公式、内联文本、合并区域和链接。批注与绘图的位置也计入边界。`xlsx/xlsx-areas.ts` 按相交的记录确定开放维度的起止坐标，空选区以首个坐标生成空范围读数。确定的区域使用闭合 A1 资源路由。
 - 文本与图像选择按工作簿顺序取表，同表内按请求顺序取区。相同选区归并一次，独立矩形合计面积受 `maxRangeCells` 约束。`range` 在每张表内使用原始 A1 坐标，`lines` 在各个工作表或选区的阅读叶内解释。`view/search-projection.ts` 将单元格记录拆为值、公式、批注和链接片段，各片段带单元格位置。带筛选的分组窗口保留整行及首个命中字段，合并跨入提示按原选区显示。
 
-- **工作簿单元格记录**：整本工作簿与整表读取以 `[Sheet i/N "Name" A1:F20]` 开头，逐行输出稀疏记录（如 `A1:C4="Header"`、`B3=11{=A1*2}`、`D3="文本"[comment "批注"]`）；显式矩形选区从第 1 行直接输出选区数据（空范围输出 `[Empty range ...]`），公式表示说明通过 `WORKBOOK_FORMULA_LEGEND` 告警按会话首次披露，选区附加属性通过 `WORKSHEET_SELECTION_DETAILS` 告警呈现；超长单元格按 `readMaxLineLength` 优先保留公式/缓存/链接证据并附 `[+N chars sheets/1/cells/K17.json]` 追读路径；工作表跨版本序号变更时，经未版本化别名访问会在首部提示原表名与当前表名。
+- **工作簿单元格记录**：整本工作簿与整表读取以 `[Sheet i/N "Name" A1:F20]` 开头，逐行输出稀疏记录（如 `A1:C4="Header"`、`B3=11{=A1*2}`、`D3="文本"[comment "批注"]`）；显式矩形选区从第 1 行直接输出选区数据（空范围输出 `[Empty range ...]`），公式表示说明通过 `WORKBOOK_FORMULA_LEGEND` 告警按会话首次披露，选区附加属性通过 `WORKSHEET_SELECTION_DETAILS` 告警呈现；超长单元格按 `readMaxLineLength` 优先保留公式/缓存/链接证据并附 `[+N chars meta/sheets/1/cells/K17.json]` 追读路径；工作表跨版本序号变更时，经未版本化别名访问会在首部提示原表名与当前表名。
 - **文档表格（Word / PPTX / Ebook）**：无合并且宽度在预算内的简单多列表输出 Markdown 管道表；含合并跨度、结构疑点（`TABLE_STRUCTURE_UNVERIFIED`）、跨度修复（`TABLE_SPAN_OVERLAP_REPAIRED`）或超宽行时改用 `rNcM` 坐标记录，并在首次出现时附自解释微图例；父文表格预览被截断时在表格标记中附目标 `grid.txt` 的剩余行起点 `offset`。
 - **冻结证据与惰性路由**：`xlsx/workbook-evidence.ts` 按内容摘要分别保存工作簿元数据与各工作表记录，单表、范围、单格 JSON 与导出按需读取，无需重复解析。
 
 | 路由 | 内容 |
 | --- | --- |
-| `index.txt`, `audit.json`, `data.json`, `issues.txt`, `diagnostics.json`, `source-map.json` | 工作簿四段式目录、覆盖审计、完整提取 IR、问题账本、诊断与单行有序来源映射 |
-| `sheets/<N>/{reading.txt,grid.txt,image.png}` | 1-based 顺序工作表的正文、紧凑单元格记录与区域图 |
-| `sheets/<N>/ranges/A1-B2/{reading.txt,grid.txt,image.png,data.json,audit.json,source-map.json}` | 精确 A1 范围的正文、网格、区域图与证据（单格记为 `A1-A1`） |
-| `sheets/<N>/cells/A1.json`, `sheets/<N>/{data.json,audit.json,diagnostics.json,source-map.json}` | 单格完整详情（含已重算时的 `recalculatedValue`）与工作表提取 IR、审计数据、诊断及来源映射 |
-| `recalculated/...` | 与默认工作簿树严格同构的 Office 引擎重算基线（支持 `read(..., recalculate=true)` 或直访） |
+| `index.txt`、`issues.txt`、`comments.txt`、`links.txt` | 工作表清单、问题账本、已提取的批注和链接 |
+| `sheets/<N或表名>/{reading.txt,grid.txt,image.png}` | 整表正文、紧凑记录和图像 |
+| `sheets/<N>/ranges/A1:B2/{reading.txt,grid.txt,image.png}` | 选区正文、网格和区域图，单格写为 `A1:A1` |
+| `meta/sheets/<N>/cells/A1.json`、`meta/sheets/<N>/figures/<K>/record.json` | 单格详情、插图记录 |
+| `meta/{report.json,source-map.json,ir.json}` | 诊断与 `workbook` 审计、逐行映射和完整 IR。工作表和范围的证据路径在 `meta/` 后插入相应单元路径 |
+| `recalculated/` | Office 重算后的工作簿、单元与证据 |
+
+[document-resources.ts](../../src/document-resources.ts) 在绑定版本后把百分号编码的工作表名称转换为序号。有效的 1-based 序号优先，存在同名数字表且指向另一张表时返回提示。范围段兼容 `A1-B2`，规范 URI 使用 `A1:B2`。目录中的 `range` 参数按表名引用规则加引号。
 
 - **便携导出**：HTML 与 Markdown 共用 `worksheetCellPortable` 保留单元格值、公式、背景填充色、超链接、绘图、嵌入式图表与批注（Markdown 超 256 列或含合并时输出 HTML `<table>`）；CSV/TSV 仅适用于单张工作表、选区或单张表格，默认输出存储公式表达式，经显式 `recalculate=true`（存在 `recalculation` 基线）时优先输出重算标量值（无重算结果时回退公式表达式）并附 `semantics.json`。
 
 工作表字符串的 `value` 和公式的 `cached.value` 保存源值。富文本 run 的字体优先于单元格样式，读法发生变化时另存 `readingValue` 及具体位置的映射或未决记录。正文、搜索、Markdown 与 HTML 取阅读值。工作表 CSV/TSV 从存储值、公式或显式重算结果导出。
+
+[workbook-routes.ts](../../src/xlsx/workbook-routes.ts) 解析工作表、范围、图表、图像与证据路由。[workbook-view.ts](../../src/xlsx/workbook-view.ts) 在给定工作表 URI 和 `range` 的组合请求中，用绑定后的工作表序号解析文本和图像选区。

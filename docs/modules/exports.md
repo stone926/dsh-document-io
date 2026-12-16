@@ -38,7 +38,7 @@
   - 省略 `output` 时托管在工作区 `.agents/docio/export/` 下：非 PDF 的 `markdown`/`html`（未显式关闭 `assets`）、多主文件、含实际资产或开启 `evidence` 时分配托管目录，其余分配托管单文件。
 - **主产物 / 纯媒体资产 / 审计证据三层分离**：
   - **`assets`（`boolean | string`，仅 `text`/`markdown`/`html`/`json`）**：单文件输出时须显式传独立目录路径（不传或 `false` 则不导出，传 `true` 报 `INVALID_ARGS`），主文档自动计算相对路径链接；目录或省略 `output` 时只接受布尔开关（非 PDF 的 `markdown`/`html` 默认 `true`，`text`/`json` 与 PDF 默认 `false`），存放于 `<output>/assets`；资产目录只放纯媒体文件（统一 1-based `image-001.<ext>` 并按 SHA-256 去重；无图时不建空目录）。
-  - **`evidence`（`boolean | string`，全格式通用）**：单文件输出时须显式传独立目录路径（不传或 `false` 则不产出，传 `true` 报 `INVALID_ARGS`）；目录或省略 `output` 时只接受布尔开关（默认 `false`），存放于 `<output>/evidence`。`evidence` 目录收纳唯一的 `manifest.json`（`schemaVersion: 6`，含去重后的公开告警，单文件模式 `files[0].relativePath` 为文件名）、统一 Schema v6 的 `assets.json`（存在资产记录时，含按实际媒体类型记录的 `mediaType`）及格式专属取证 JSON（如 `source-map.json`、`page-index.json`、`raw.json`、`issues.json`、`coverage.json`、`semantics.json`、`ebook-chapters.json`、Word `objects/...` 与 `reading.txt` 等）；Word 开启 `evidence` 时，正文中的 `objects/...` 引用自动重写为指向 `evidence` 目录的相对路径。
+  - **`evidence`（`boolean | string`，全格式通用）**：单文件输出时须显式传独立目录路径（不传或 `false` 则不产出，传 `true` 报 `INVALID_ARGS`）；目录或省略 `output` 时只接受布尔开关（默认 `false`），存放于 `<output>/evidence`。`evidence` 目录收纳唯一的 `manifest.json`（`schemaVersion: 6`，含去重后的公开告警，单文件模式 `files[0].relativePath` 为文件名）、统一 Schema v6 的 `assets.json`（存在资产记录时，含按实际媒体类型记录的 `mediaType`）及格式专属取证 JSON（如 `source-map.json`、`page-index.json`、`raw.json`、`issues.json`、`coverage.json`、`semantics.json`、`ebook-chapters.json`、Word `objects/...` 与 `reading.txt` 等）；Word 开启 `evidence` 时，正文中随包提供的对象证据引用重写为指向 `evidence` 目录的相对路径。
 - **发布、权限与回滚**
   - [export-publisher.ts](../../src/host/export-publisher.ts) 校验 `sandboxPolicy`、来源标识、私有资源目录和目标占用状态。单文件模式还检查主文件、外部 `assets` 与外部 `evidence` 的路径重叠。新建转换或 `original` 二进制主文件时，`binaryExportIntents` 为当前调用和目标登记写入意图。
   - [export-paths.ts](../../src/host/export-paths.ts) 为本地发布绑定 DSH 工作区的物理路径。`workspace-write` 模式使用策略指定的根目录。根目录内的目标按相对路径拼接到物理根目录，逐段通过 `lstat` 检查符号链接，再核对宿主解析的目标路径。重叠检查使用绑定后的路径，回执使用宿主提供的显示路径。
@@ -46,3 +46,7 @@
   - 导出遵守所选内容版本且不消费别名上的内容变化提示；返回值遵循 `export.schema.json`（`schemaVersion: 6`）。目录模式文本回执（`presentation/export.ts`）在首行给出一次目标目录绝对路径，目录内的主文件、其余文件、`assets` 与 `evidence` 使用相对路径并排除已在 `Main file` 列出的入口文件，外部目录路径保留绝对路径。资产和证据的补充提示依据调用时的目标类型生成。显式文件目标使用目录路径，目录及托管目标使用布尔值。有证据目录时回执列出相关证据文件，同一文件只列一次。
 
 演示稿的整篇文本导出沿用阅读中的重复图提示。请求图片资产时，导出器根据重复图行的源块编号恢复各次出现的资源路由，HTML 和 Markdown 在各自幻灯片位置引用图片资产。[演示稿导出](../../src/pptx/pptx-export.ts)
+
+导出对输入 URI 使用阅读端的版本与工作表名称绑定。`meta/ir.json`、`meta/report.json` 与单对象 `record.json` 可作为 JSON 导出来源。Word 的 [word-resource-export.ts](../../src/word/word-resource-export.ts) 按源图键关联对象记录与 `source.xml`，演示稿的 [extract.ts](../../src/export/producers/extract.ts) 在 `tables/` 下写入表格和图片证据。虚拟路径的 `meta/` 层级与实体包中 `assets/`、`evidence/` 的组织方式分别由资源投影与导出器处理。
+
+启用 `evidence` 时，[export/index.ts](../../src/export/index.ts) 在 `evidence/report.json` 中写入导出来源、覆盖情况、告警和选择范围。`meta/ir.json` 的 Word JSON 导出保留源图中的候选表示。单一嵌入源在对象记录中提供 `payload.bin` 路由，`format="original"` 导出和证据包共用 [word-payload.ts](../../src/word/word-payload.ts) 的字节数与 SHA-256 验证。

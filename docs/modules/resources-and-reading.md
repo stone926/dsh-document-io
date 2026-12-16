@@ -5,7 +5,7 @@
 | 职责 | 源码入口 | 代表测试 |
 | --- | --- | --- |
 | 资源协调、绑定与版本索引 | [document-resources.ts](../../src/document-resources.ts)、[resource-binding.ts](../../src/resource-binding.ts)、[resource-index.ts](../../src/resource-index.ts)、[version-list.ts](../../src/version-list.ts)、[embedded-office-resources.ts](../../src/office/embedded-office-resources.ts) | [resource-lifecycle.test.js](../../test/resource-lifecycle.test.js)、[alias-revisions.test.js](../../test/alias-revisions.test.js)、[version-list.test.js](../../test/version-list.test.js)、[virtual-resource-system.test.js](../../test/virtual-resource-system.test.js) |
-| 阅读事实、语义告警与窗口候选 | [reading-facts.ts](../../src/reading-facts.ts)、[reading-semantics.ts](../../src/reading-semantics.ts)、[reading-navigation.ts](../../src/reading-navigation.ts)、[resource-window.ts](../../src/resource-window.ts)、[resource-projection.ts](../../src/resource-projection.ts) | [core-facts.test.js](../../test/core-facts.test.js)、[core-facts-regressions.test.js](../../test/core-facts-regressions.test.js) |
+| 阅读事实、语义告警与窗口候选 | [reading-facts.ts](../../src/reading-facts.ts)、[reading-semantics.ts](../../src/reading-semantics.ts)、[resource-issues.ts](../../src/resource-issues.ts)、[reading-navigation.ts](../../src/reading-navigation.ts)、[resource-window.ts](../../src/resource-window.ts)、[resource-projection.ts](../../src/resource-projection.ts) | [core-facts.test.js](../../test/core-facts.test.js)、[core-facts-regressions.test.js](../../test/core-facts-regressions.test.js) |
 | PDF 原生文字提取与页级路由 | [pdf-worker-client.ts](../../src/pdf/pdf-worker-client.ts)、[pdf-worker.ts](../../src/pdf-worker.ts)、[pdf-resources.ts](../../src/pdf/pdf-resources.ts)、[pdf-reading-artifact.ts](../../src/pdf/pdf-reading-artifact.ts)、[pdf-native-*.ts](../../src/pdf/pdf-native-extraction.ts)、[pdfium-engine*.ts](../../src/pdf/pdfium-engine.ts) | [pdf-document-reading.test.js](../../test/pdf-document-reading.test.js)、[pdf-native-projection.test.js](../../test/pdf-native-projection.test.js)、[pdf-native-service.test.js](../../test/pdf-native-service.test.js)、[pdfium-public-reading.test.js](../../test/pdfium-public-reading.test.js) |
 | 文本视图与来源映射 | [plan.ts](../../src/view/plan.ts)、[reading.ts](../../src/view/reading.ts)、[resources.ts](../../src/view/resources.ts)、[project.ts](../../src/view/project.ts)、[context.ts](../../src/view/context.ts) | [reading-view.test.js](../../test/reading-view.test.js)、[document-selectors.test.js](../../test/document-selectors.test.js) |
 | 文件行流与窗口交付 | [text-resource.ts](../../src/host/text-resource.ts)、[reading.ts](../../src/presentation/reading.ts)、[view-window.ts](../../src/presentation/view-window.ts)、[view.ts](../../src/presentation/view.ts) | [adapter.test.js](../../test/adapter.test.js)、[host-contract.test.js](../../test/host-contract.test.js) |
@@ -19,6 +19,7 @@
 - 绑定状态包含阅读配方（`ReadingRecipe`：`version`、行宽、`renderDpi`、`officeInputPolicy`、`grid`、后端指纹及 Office 代次）。恢复模式和字符规则版本也属于配方。从原路径或当前别名访问时，模式切换登记下一版。旧版入口按冻结的配方派生内容，窗口从首次阅读起便返回带版本号的续读地址。
 - PPTX、Word 与 XLSX 中的嵌入 Office/PDF 文档（支持 `pptx`、`ppt`、`docx`、`doc`、`xls`、`xlsx`、`pdf`，含 `Ole10Native`、`Package` 与 CFB `CONTENTS` 流解包）挂载在 `<parent>/embedded/<name>`，递归深度受 `maxEmbeddedDepth`（默认 `4`）控制，在 `parseResourceUri` 与提取层共享校验，访问时重新授权最外层来源。嵌入别名按 `L1 原文件名 → L2 包内文档标题 → L3 宿主对象非默认标题 → L4 非默认工作表名` 依次选取，无有效语义名时使用首次内容的 6 位短指纹；挂载前做大小写不敏感重名检测，不重名直接挂载，重名追加自增序号（`-2`、`-3`），并在注册表持久化 `identity → alias` 指针，同一嵌入件后续内容变化时沿用原挂载别名递增版本号而不重命名。
 - `parseResourceUri` 将合法 URI 归类为三级节点（Level A 文档/版本/嵌入/基线根、Level B 结构单元/对象容器、Level C 终端叶），折叠路由段多余连续斜线，并对 `<mount>` 中的未编码空格与括号执行幂等重编码匹配；图像叶多 DPI 变体按 `dpi` 保存在 `ImageResource.variants` 中，公开路由统一为规范 `<base>/image.png`。
+- `docio://<mount>[/embedded/<child>…][/versions/<N>][/<basis>]/<route>` 中的版本号绑定最近的挂载。`versions/<N>/embedded/<child>` 进入子挂载时重新确定版本，子路径可显式指定版本号。`embedded` 和 `media` 默认选择 `index.txt`。单元默认选择 `reading.txt`，图像视图选择 `image.png`。表格与图表默认选择 `grid.txt`，公式选择 `latex.txt`。
 - 持久化注册表目录（`.agents/docio/resources-v7`）由 `ResourceRegistry` 按 `cacheMaxBytes`（默认 `2 GiB`，`0` 关闭）执行增量 LRU 回收：超出容量时跳过加锁及当前受保护的 mount 并淘汰最久未使用的 `r_<hex>` 目录（保留 `id-*`/`claim-*` 语义别名指针），后续访问已淘汰来源的原路径时自动重建新 mount。
 
 ## 文本查询的执行
@@ -50,7 +51,7 @@
 | 引用 `ResourceReference` | `uri`, `label`, `kind`, `inline`, `lines`, `scope`, `role` | 绑定正文内联标记与整叶证据导航（`scope: 'document'`） |
 | 单元 `TextUnits` | `kind` (`page`/`slide`/`sheet`/`section`), `total`, `spans`, `exact` | 标识窗口所处的文档单元范围及大纲起点 |
 
-- `resource-projection.ts` 在长行折行时同步重映射块、单元跨度和引用行号；`resource-index.ts` 在紧凑 `source-map.json` 中透传合并块的 `mergedBlockIds` 与联合外包框。
+- `resource-projection.ts` 在长行折行时同步重映射块、单元跨度和引用行号；`resource-index.ts` 在紧凑 `meta/source-map.json` 中透传合并块的 `mergedBlockIds` 与联合外包框。
 - `resource-window.ts` 生成 `WindowCandidate`，按内部起始行、`limit` 和 `readMaxBytes` 截取正文行，附带跨表格或工作表续读的表头上下文。`presentation/window.ts` 生成下一次续读的 `window.next.file_path` 与 `window.next.lines`。单叶正文、搜索和大纲共享注记选择与动作合并逻辑。
 - `readNavigation` 为 `find` 搜索与 `view="outline"` 提供冻结叶全行序列、单元跨度与标题起点；字面搜索做 NFKC 与大小写折叠、跨行软连接、PDF 软连字符及电子书注音双匹配，命中行保持原行号。
 
@@ -60,19 +61,19 @@
 
 - [pdf-worker.ts](../../src/pdf-worker.ts) 使用 PDFium 读取文字与几何，沿源内容流核对 `/ActualText`、`/ToUnicode`、实际字体与编码。范围替代文字由标记内容或结构树绑定到源文字对象。普通 PDFium 文本以引擎读值进入严谨模式，异常码和可定位的编码矛盾使用对应的源位置、字体程序及绘制编码调查。符号 TrueType 字体在实际字符码缺少映射时按需检查内嵌 Unicode cmap。部分有效的映射逐码生效，未决位置在读数中以原码标记表示，并写入诊断和源映射。
 - [pdf-native-tounicode.ts](../../src/pdf/pdf-native-tounicode.ts) 分开记录实际字符码宽度与映射表声明的编码空间。简单字体声明单一 `<0000>–<FFFF>` 编码空间且含单字节规则时，单字节目标参与逐码核对。同码重复声明、补零后目标冲突、未定义的 WinAnsi 占位槽和自定义编码保持未决。
-- [pdf-native-truetype.ts](../../src/pdf/pdf-native-truetype.ts) 对显式 WinAnsi 的非符号 TrueType 字体核对源字节、映射目标、PDFium 读值和声明字宽。内嵌程序的摘要、Unicode cmap、GID、字形边界、可用的字形名和度量共同确认读值。严谨与启发式模式均接纳此类 `verified` 结果。字体未内嵌且其余证据一致时，启发式模式接纳 `supported` 结果。`TrueTypeEncoding` 按连续操作数字节保存原码、映射表、恢复依据和可用的 GID，`diagnostics.json` 的 `fontCodeRepairs` 按字体统计位置。PDFium 折行标记与源字节 `2D` 对应时，声明单列连字符的来源。
+- [pdf-native-truetype.ts](../../src/pdf/pdf-native-truetype.ts) 对显式 WinAnsi 的非符号 TrueType 字体核对源字节、映射目标、PDFium 读值和声明字宽。内嵌程序的摘要、Unicode cmap、GID、字形边界、可用的字形名和度量共同确认读值。严谨与启发式模式均接纳此类 `verified` 结果。字体未内嵌且其余证据一致时，启发式模式接纳 `supported` 结果。`TrueTypeEncoding` 按连续操作数字节保存原码、映射表、恢复依据和可用的 GID，`meta/report.json` 的 `diagnostics.fontCodeRepairs` 按字体统计位置。PDFium 折行标记与源字节 `2D` 对应时，声明单列连字符的来源。
 - [pdf-native-declaration-glyphs.ts](../../src/pdf/pdf-native-declaration-glyphs.ts) 在上述码宽异常下核对连续空格。单个字符串操作数内的多个 `20` 字节对应一个空格，且完整文字对象的单字节目标、字符次序和前进方向均吻合时，两侧字符按各自原始字节偏移绑定。合并的空格保留 PDFium 读值，该绘制指令计入 `unboundTextShows`。
 - [pdf-native-mark-contour.ts](../../src/pdf/pdf-native-mark-contour.ts) 核对专用 CFF 子集唯一可打印字形的实心圆轮廓。[pdf-native-emphasis.ts](../../src/pdf/pdf-native-emphasis.ts) 结合字体摘要、单字节名义字母或数字、独立绘制对象、水平基线、字号和墨迹框，把正下方的小圆点逐字绑定到唯一对应的汉字或假名。两种模式均以 `<span data-emphasis="underDot">` 表示着重范围。正文中的句点、间隔号、项目符号和数学点走普通字符路径。TrueType 字母或数字位于疑似着重位置时保留未决码。
 - `EmphasisMark` 声明以空逻辑区间关联原码、字形、墨点框、正文框和原生 UTF-16 偏移。独立墨点的一次绘制对应同一标记内容范围内重复的名义字符时，原替代值保存在 `source.alternate`，`underDots.alternates` 提供声明编号、正文偏移和原值。`PDF_EMPHASIS_ALTERNATE` 在阅读窗口中提示冲突和页图。其他有效替代文字按其声明范围进入正文。相邻着重字共享样式，检索使用连续正文。
 - [pdf-native-inline-order.ts](../../src/pdf/pdf-native-inline-order.ts) 依据横向基线、字号、文字对象内的字形顺序和字形间距，重排跨对象错序的中文行。下划线可出现在中西文混排标识中。全角标点墨迹较窄时以相邻字形起点的距离核对字宽，重排结果保留各段的 UTF-16 源范围。
 - 默认路径读取达到 `pdfFirstPageThreshold`（默认 300 页，0 关闭）且处于 `maxDocumentPages` 范围的 PDF 时，宿主先检查页数，再按页读取并按 `documentReadBytes` 填充窗口，续读参数记录 `pages="1-"` 和版本化位置。显式行号与全书搜索、大纲使用全文行号。同一窗口的页面共享[输入快照](storage-and-lifecycle.md)，每个单页任务在[子进程](worker-and-parsing.md)中校验源摘要并取得独立解析状态。
-- [pdf-native-structure.ts](../../src/pdf/pdf-native-structure.ts) 从已解析的 PDF 目录和物理页字典提取书签、命名目标、批注、回复、链接与表单，深度受 `maxNestingDepth` 约束、总量受 `maxArtifactBytes` 约束。密码字段显示占位符。页索引与大纲将已解析的书签绑定到物理页。单页读取也发布文档级结构，`bookmarks.txt`、`forms.txt`、`comments.txt`、`links.txt` 和 `structure.json` 复用同一份记录。后三种文本字段可按页读取。结构检索使用对应叶的行号。交叉引用按对象号、偏移和代号核验，空闲链表头（对象 0）的代号仅作占位。目录解析不可用、页数不一致或达到结构预算时，字段读取和检索显示范围不完整的提示。
-- [pdf-native-form-values.ts](../../src/pdf/pdf-native-form-values.ts) 根据按钮状态、控件顺序和 `Opt` 读取导出值。选择框按保存值和相符的选项索引解析显示文字，索引无法核实时采用能唯一对应的名称。`forms.txt` 将同页同一父字段的相同读值合并为一行，`structure.json` 保留各控件的对象号、坐标和字段信息。
+- [pdf-native-structure.ts](../../src/pdf/pdf-native-structure.ts) 从已解析的 PDF 目录和物理页字典提取书签、命名目标、批注、回复、链接与表单，深度受 `maxNestingDepth` 约束、总量受 `maxArtifactBytes` 约束。密码字段显示占位符。页索引与大纲将已解析的书签绑定到物理页。单页读取也发布文档级结构，`bookmarks.txt`、`forms.txt`、`comments.txt`、`links.txt` 和 `meta/ir.json` 的 `structure` 节 复用同一份记录。后三种文本字段可按页读取。结构检索使用对应叶的行号。交叉引用按对象号、偏移和代号核验，空闲链表头（对象 0）的代号仅作占位。目录解析不可用、页数不一致或达到结构预算时，字段读取和检索显示范围不完整的提示。
+- [pdf-native-form-values.ts](../../src/pdf/pdf-native-form-values.ts) 根据按钮状态、控件顺序和 `Opt` 读取导出值。选择框按保存值和相符的选项索引解析显示文字，索引无法核实时采用能唯一对应的名称。`forms.txt` 将同页同一父字段的相同读值合并为一行，`meta/ir.json` 的 `structure` 节 保留各控件的对象号、坐标和字段信息。
 - [office-field-readings.ts](../../src/office/office-field-readings.ts) 按 Word 批注故事和演示稿批注记录生成 `comments.txt`。Word 关系及静态 `HYPERLINK` 域和演示稿的超链接动作生成 `links.txt`。检索按字段内容匹配，保留用于定位的对象路径或幻灯片页号。
 - 工作簿检索按表保留命中、行号和续读位置。隐藏表的匹配组显示可见性，完整工作表的连续空结果在文本中按表号区间合并，带范围的选择保留各自地址。
 - PDF、演示文稿、电子书和工作簿的 `issues.txt` 导航与清单共用影响级别分类。存在阻断或降级项时，导航标注清单总条数，清单按影响级别分组。
-- PDF 目录的 `Names/EmbeddedFiles`、关联文件 `AF` 与页面 `FileAttachment` 提供附件清单。访问 `embedded-documents/index.txt` 或 `data.json` 时，[pdf-attachment-resources.ts](../../src/pdf/pdf-attachment-resources.ts) 在 `maxEmbeddedDepth` 内按需取出文件流，校验长度和摘要，复用嵌入文档挂载与命名逻辑。文件名以 `UF` 优先，原名可用且后缀符合内容格式时参与地址生成。清单为每个支持的 Office 或 PDF 子文档列出版本化 URI。
-- XML、JSON、TXT、CSV、TSV 附件以 `embedded-documents/<N>/reading.txt` 提供原文。解码采用严格 UTF-8 或带字节序标记的 UTF-16，统一换行，原始字节总量受 `maxArtifactBytes` 约束。达到嵌套深度上限时清单显示名称和限制信息。页面内位图的 `pages/<N>/figures/index.txt` 列出源像素尺寸和图片路径，`figures/<K>/meta.json` 记录尺寸与裁剪边界。
+- PDF 链接的 URI 字节串兼容带字节序标记的 Unicode、无标记的有效 UTF-8 与 PDFDocEncoding。PDF 目录的 `Names/EmbeddedFiles`、关联文件 `AF` 与页面 `FileAttachment` 提供附件清单。访问 `embedded/index.txt` 或 `meta/report.json` 时，[pdf-attachment-resources.ts](../../src/pdf/pdf-attachment-resources.ts) 在 `maxEmbeddedDepth` 内按需取出文件流，校验长度和摘要，复用嵌入文档挂载与命名逻辑。文件名以 `UF` 优先，原名可用且后缀符合内容格式时参与地址生成。清单为每个支持的 Office 或 PDF 子文档列出版本化 URI。
+- XML、JSON、TXT、CSV、TSV 附件以 `embedded/<N>/reading.txt` 提供原文。解码采用严格 UTF-8 或带字节序标记的 UTF-16，统一换行，原始字节总量受 `maxArtifactBytes` 约束。达到嵌套深度上限时清单显示名称和限制信息。页面内位图的 `pages/<N>/figures/index.txt` 列出源像素尺寸和图片路径，`meta/pages/<N>/figures/<K>/record.json` 记录尺寸与裁剪边界。
 - 在源位置连续、同字体且属于同一绘制指令的普通文本行中，4 个及以上未决码合并为包含全部十六进制码的标记，逐码证据仍在源映射和诊断中。
 - 原 PDF 整篇读取在单个任务中完成全部物理页并校验后一次发布 `pdf-document-text-v1`；并行度取可用 CPU 数、`pdfMaxWorkers`（默认 6）与总页数按 60 页分片向下取整的最小值，至少为 1。并行度大于 1 时，`pdf/pdf-native-extraction.ts` 通过 `worker_threads` 复用 `pdf-worker.js` 将连续页区间分发至并行分块并按物理页序流式拼接（输出与单线程逐字节一致）。指定 `page` 仅提取该页（可复用已缓存全文）。每页以生成的 `[page n]` 开头，与物理页图一一对应。
 - PDF 图形对象中的多张位图和连续文字由 [pdfium-engine-clip.ts](../../src/pdf/pdfium-engine-clip.ts) 和 [pdf-native-visual-coverage.ts](../../src/pdf/pdf-native-visual-coverage.ts) 按同一 Form XObject 的直接成员定位。组合图文字以页图路径和结束标记划定范围。[pdf-native-figure-labels.ts](../../src/pdf/pdf-native-figure-labels.ts) 依据基线和字形位置排列横排标签，配对分开绘制的上下标。等号、分数线、上下对齐的整数与同基线字母共同确定形如 `x = (1/3) T` 的读值。来源映射记录各标签的原始行、UTF-16 区间、边界框和分数线位置。[pdf-native-figure-validation.ts](../../src/pdf/pdf-native-figure-validation.ts) 在结果校验时按原文重建读值并核对整个图内文字范围。
@@ -90,9 +91,13 @@
 
 | 路由 | 含义 |
 | --- | --- |
-| `reading.txt` / `index.txt` / `versions` / `versions/<N>` | 根阅读正文、四段式全景导航单、版本账本、指定历史版本根 |
-| `issues.txt` / `diagnostics.json` / `source-map.json` / `data.json` / `provenance.json` | 按影响度分组问题账本、结构化诊断与覆盖率、按行单调递增紧凑来源映射、结构化 IR、转换/嵌入血统 |
-| `pages/<n>/{reading.txt,image.png,data.json,source-map.json,diagnostics.json}` | PDF 物理页正文、页图（支持 `view="image@200"`）与页级证据 |
-| `slides/<n>/{reading.txt,notes.txt,image.png,data.json,source-map.json,diagnostics.json}`, `slides/<n>/figures/<k>/{image.png,meta.json}`, `slides/<n>/tables/<k>/{grid.txt,table.html,data.json}`, `embedded-documents/{index.txt,data.json}` | 演示稿单页正文、演讲者备注、页图、内嵌图、表格与嵌入件清单 |
-| `audit.json`, `sheets/<N>/{reading.txt,grid.txt,image.png,data.json,audit.json,source-map.json,diagnostics.json}`, `sheets/<N>/figures/<k>/{image.png,meta.json}`, `sheets/<N>/cells/<A1>.json`, `sheets/<N>/ranges/<A1-B2>/...`, `recalculated/...` | 工作簿审计、工作表/选区正文、网格、区域图、工作表内嵌原图（单元格 `richData` 与浮动图）、提取 IR、单格详情与同构重算基线 |
-| `sections/<n>/{reading.txt,meta.json}`, `body/figures/<k>/{image.png,meta.json}`, `body/tables/<k>/{grid.txt,table.html,data.json}` | 电子书章节正文、元数据、内嵌图与表格 |
+| `reading.txt`、`index.txt`、`issues.txt`、`versions`、`versions/<N>` | 主正文、三段式导航、问题账本、版本列表与版本根 |
+| `comments.txt`、`links.txt`、`forms.txt`、`bookmarks.txt`、`embedded/index.txt`、`media/index.txt` | 批注、超链接、表单、书签、嵌入清单与音视频清单，按格式及提取内容发布 |
+| `pages/<N>/`、`slides/<N>/`、`sheets/<N或表名>/`、`sections/<N>/` | 物理页、幻灯片、工作表与电子书章节。幻灯片备注位于 `slides/<N>/notes.txt` |
+| `tables/<K>/grid.txt`、`figures/<K>/image.png`、`equations/<K>/latex.txt` | 正文表格、图片、Word 公式。页、幻灯片、工作表与 Word 故事内的对象以单元路径为前缀 |
+| `meta/report.json`、`meta/source-map.json`、`meta/ir.json` | 报告、逐行映射和结构数据。页、幻灯片、工作表及范围的单元路径位于 `meta/` 与文件名之间 |
+| `meta/…/record.json`、`meta/…/table.html`、`meta/objects/…/source.xml`、`meta/objects/…/payload.bin` | 对象记录、表格 HTML、Word 源片段与嵌入字节 |
+
+`index.txt` 依次列出 `[Summary]`、`[Units]` 与 `[Sub-resources]`。PDF 与演示稿的索引、大纲在单元内优先取标题，缺少标题时取首条可读正文，正文候选中完整文字的优先级高于孤立字符。纯图页的大纲提供 `view="image"` 和页码。`issues.txt` 的 `[Actionable Gaps]` 按影响和问题代码分组，列出位置、查看参数与代表性说明，`[Summary]` 汇总计数，`[Machine Evidence]` 指向报告及源映射。`Explore` 最多显示四项，包含已列出的账本时省略重复诊断入口。
+
+[resource-report.ts](../../src/resource-report.ts) 生成 `docio-report-v1`，含 `source`、`coverage` 与 `issues`，并按来源附加 `provenance`、`diagnostics`、`compatibility`、`workbook`、`layout` 或 `embedded`。`recalculated/` 与 `binary/` 基线出现在 `meta/` 之前。
