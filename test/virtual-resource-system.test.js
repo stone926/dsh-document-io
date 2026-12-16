@@ -78,6 +78,12 @@ async function createService(t, config = {}) {
   return service;
 }
 
+function assertReadingIndex(text) {
+  const headings = [...text.matchAll(/^\[([^\]]+)\]/gmu)].map(match => match[1]);
+  assert.deepEqual(headings, ['Summary', 'Units', 'Sub-resources']);
+  assert.doesNotMatch(text, /\.json\b|meta\//u);
+}
+
 test('read advertises every supported document extension without front-loading navigation', () => {
   const words = new Set(READ_TOOL_DESCRIPTION.toLowerCase().split(/[^a-z0-9]+/u));
   for (const ext of DOCUMENT_EXTENSIONS) assert.ok(words.has(ext.slice(1)), ext);
@@ -88,7 +94,7 @@ test('read advertises every supported document extension without front-loading n
   assert.ok(Object.values(READ_PARAMETER_DESCRIPTIONS).every(text => !text.endsWith('.')));
 });
 
-test('touchpoint 5: LLM input normalization handles double slashes, unencoded spaces/parens in mount, and Level B containers', () => {
+test('URI normalization handles repeated slashes, mount punctuation and default container leaves', () => {
   const collapsed = parseResourceUri('docio://a.pdf//pages//2//image.png');
   assert.equal(collapsed.mount, 'a.pdf');
   assert.equal(collapsed.route, 'pages/2/image.png');
@@ -122,7 +128,7 @@ test('touchpoint 5: LLM input normalization handles double slashes, unencoded sp
   );
 });
 
-test('touchpoint 5: categorized error hints produce actionable Try read JSON calls', () => {
+test('invalid selectors and URIs include a concrete read call', () => {
   const caps = resolveAdapterCaps({});
 
   assert.throws(
@@ -197,7 +203,7 @@ test('three-tier addressing matrix unlocks selectors and dpi on Level A roots fo
   );
 });
 
-test('PDF index.txt, issues.txt, diagnostics.json, single-line source-map.json, and Explore in root/outline/search', async t => {
+test('PDF reading navigation separates the index and issues from the report and source map', async t => {
   const service = await createService(t);
   const source = memorySource('paper.pdf', pdfDocumentBytes([['First page heading', 'Alpha paragraph'], ['Second page content', 'Beta paragraph']]));
   const candidate = await service.readResource({ source, format: 'pdf', modelRead: true });
@@ -223,9 +229,8 @@ test('PDF index.txt, issues.txt, diagnostics.json, single-line source-map.json, 
 
   const index = await service.readResource({ source, format: 'pdf', resourceUri: `${candidate.root}/index.txt` });
   const indexText = index.lines.map(l => l.text).join('\n');
+  assertReadingIndex(indexText);
   assert.match(indexText, /^\[Summary\] PDF document \| 2 physical pages/u);
-  assert.match(indexText, /\[Sub-resources\]/u);
-  assert.match(indexText, /\[Units\]/u);
   assert.match(indexText, /pages\/1\/reading\.txt/u);
   assert.match(indexText, /pages\/2\/reading\.txt/u);
 
@@ -245,7 +250,7 @@ test('PDF index.txt, issues.txt, diagnostics.json, single-line source-map.json, 
   }
 });
 
-test('workbook 4-section index.txt, sheets/<N> routes, audit.json/meta/ir.json naming, and cross-edit sheet reorder warning', async t => {
+test('workbook indexes expose named sheet ranges and ordinal bindings report reordering', async t => {
   const service = await createService(t);
   const v1 = makeXlsx([
     { name: 'Summary', cells: [{ address: 'A1', value: 'Total' }, { address: 'B1', value: 100 }] },
@@ -258,6 +263,7 @@ test('workbook 4-section index.txt, sheets/<N> routes, audit.json/meta/ir.json n
 
   const index = await service.readResource({ source, format: 'xlsx', resourceUri: 'docio://financials.xlsx/index.txt' });
   const indexText = index.lines.map(l => l.text).join('\n');
+  assertReadingIndex(indexText);
   assert.match(indexText, /\[Summary\] XLSX workbook \| 2 sheets \(1 visible, 1 hidden\)/u);
   assert.match(indexText, /Sheet 1 "Summary" \| visible .* \| range="Summary"/u);
   assert.match(indexText, /Sheet 2 "Q3 Revenue" \| hidden .* \| range="'Q3 Revenue'"/u);
@@ -305,12 +311,13 @@ test('presentation index falls back to first non-marker body line when a slide h
     false,
   );
   const text = index.lines.join('\n');
+  assertReadingIndex(text);
   assert.match(text, /- Slide 1 \(lines 1-2\): "Opening body line" \| slides\/1\/reading\.txt/u);
   assert.match(text, /- Slide 2 \(lines 3-4\) \| slides\/2\/reading\.txt/u);
   assert.doesNotMatch(text, /: \|/u);
 });
 
-test('Word 4-section index.txt bridges headings to paragraph ranges and moves full object ledger to objects/index.txt', async t => {
+test('Word headings have reading ranges and the object inventory lives under meta/objects', async t => {
   const service = await createService(t);
   const bytes = docx(
     '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>1. Definitions</w:t></w:r></w:p>'
@@ -325,8 +332,8 @@ test('Word 4-section index.txt bridges headings to paragraph ranges and moves fu
   await service.readResource({ source, format: 'docx', modelRead: true });
   const index = await service.readResource({ source, format: 'docx', resourceUri: 'docio://contract.docx/index.txt' });
   const indexText = index.lines.map(l => l.text).join('\n');
+  assertReadingIndex(indexText);
   assert.match(indexText, /^\[Summary\] DOCX document/u);
-  assert.match(indexText, /\[Units\]/u);
   assert.match(indexText, /1\. Definitions — lines \d+-\d+/u);
   assert.match(indexText, /2\. Pricing — lines \d+-\d+/u);
   assert.doesNotMatch(indexText, /objects\/index\.txt/u);
@@ -456,8 +463,7 @@ test('Word reading, review and form navigation retain business values and isolat
   assert.ok(reading.explore.some(item => item.route === 'review/reading.txt'));
   assert.ok(reading.explore.some(item => item.route === 'forms.txt'));
   const index = await read('index.txt');
-  assert.match(index, /\[Summary\][\s\S]*\[Units\][\s\S]*\[Sub-resources\]/);
-  assert.doesNotMatch(index, /\.json/);
+  assertReadingIndex(index);
   assert.match(await read('forms.txt'), /Pending/);
   assert.match(await read('bookmarks.txt'), /Intro/);
   const changes = await read('review/changes.txt');
