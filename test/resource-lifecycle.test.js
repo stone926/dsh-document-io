@@ -144,7 +144,7 @@ test('portable markup encodes raw text once and old reading encodings require a 
     state.key = hash(jsonBytes({ source: state.source, recipe: state.recipe }));
     return state;
   });
-  assert.equal(service.resources.registry.root, join(workspace, '.agents', 'docio', 'resources-v7'));
+  assert.equal(service.resources.registry.root, join(workspace, '.agents', 'docio', 'resources'));
   await rm(join(service.resources.registry.root, `key-${currentKey}.json`));
   await writeFile(join(service.resources.registry.root, `key-${state.key}.json`), JSON.stringify({ mount: state.mount }));
   await assert.rejects(service.readResource({ ...args, resourceUri: first.resourceUri }), { code: 'DOCUMENT_RESOURCE_RECIPE_CHANGED' });
@@ -229,7 +229,7 @@ test('worksheet and source slide visibility notes survive direct reads, image le
   service.render = async args => args.format === 'pptx'
     ? { ...baseImage, page: 2, pageCount: 3, pageKind: 'slide', sourceSlideHidden: true }
     : { ...baseImage, selection, pageKind: 'worksheet-range', worksheetVisibility: 'veryHidden', sourceWorksheetOrder: 2,
-      worksheetRenderPreparation: { schema: 'worksheet-range-reveal-1', hiddenSheetRevealed: true, revealedRowRecords: 2, revealedColumnSpans: 1,
+      worksheetRenderPreparation: { schema: 'worksheet-range-reveal', hiddenSheetRevealed: true, revealedRowRecords: 2, revealedColumnSpans: 1,
         defaultRowsHidden: false, defaultColumnsHidden: false, worksheetFilterRemoved: false } };
   for (const [format, selector, code, message] of [
     ['xlsx', { selection }, 'WORKSHEET_HIDDEN_CONTENT', /very hidden.*2 hidden rows and 1 hidden column span/],

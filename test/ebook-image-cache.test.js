@@ -8,8 +8,8 @@ import { zipSync, strToU8 } from 'fflate';
 import { ResourceRegistry, hash } from '../dist/resource-registry.js';
 import { ResourcePayloads } from '../dist/resource-payloads.js';
 import { DocumentService } from '../dist/document-service.js';
-import { EBOOK_TEXT_BINDING_VERSION } from '../dist/ebook/ebook-image-cache.js';
-import { DEFAULT_RECOVERY_MODE, RECOVERY_POLICY_VERSION } from '../dist/recovery-policy.js';
+import { readingBuildFingerprint } from '../dist/module-digest.js';
+import { DEFAULT_RECOVERY_MODE } from '../dist/recovery-policy.js';
 
 const route = 'figures/1/image.png';
 async function png(color = '#123456') { return sharp({ create: { width: 3, height: 2, channels: 3, background: color } }).png().toBuffer(); }
@@ -18,8 +18,8 @@ async function registryFixture(t) {
   const registry = new ResourceRegistry(workspace, 16 << 20), image = await png(), sourceBytes = Buffer.from('immutable ebook source');
   const source = { sourcePath: 'book.epub', sourceIdentity: 'book', sourceHash: hash(sourceBytes), scope: 'test', world: 'image-cache' };
   let state = await registry.findOrCreate(hash('image-cache'), source, 'epub', {
-    version: EBOOK_TEXT_BINDING_VERSION, recoveryMode: DEFAULT_RECOVERY_MODE, recoveryPolicyVersion: RECOVERY_POLICY_VERSION,
-    selection: null, lineWidth: 4096, renderDpi: 0, officeInputPolicy: 'source-content-1', grid: {}, backend: 'test-fingerprint', intent: 'text',
+    version: await readingBuildFingerprint(), recoveryMode: DEFAULT_RECOVERY_MODE,
+    selection: null, lineWidth: 4096, renderDpi: 0, grid: {}, backend: 'test-fingerprint', intent: 'text',
   }, sourceBytes);
   state = await registry.assignAlias(state, async () => {});
   const original = await registry.putBytes(state, image, 'png');
@@ -44,7 +44,7 @@ test('ebook image binding reads hash-pinned header and selected recipe without l
     assert.deepEqual(selected.resources[route], state.resources[route]); assert.deepEqual(selected.source, state.source);
   } finally { ResourcePayloads.prototype.load = load; }
   const registration = JSON.parse(await readFile(join(directory, 'registry.json'))), original = await readFile(join(directory, registration.ebookImages));
-  await writeFile(join(directory, registration.ebookImages), original.toString().replace('ebook-image-bindings-v1', 'ebook-image-bindings-v2'));
+  await writeFile(join(directory, registration.ebookImages), original.toString().replace(state.mount, 'r_' + '0'.repeat(24)));
   await assert.rejects(registry.loadImage(state.alias, route), { code: 'DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH' });
 });
 

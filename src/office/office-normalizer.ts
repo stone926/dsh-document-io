@@ -173,9 +173,9 @@ export class OfficeNormalizer {
       await this.files.assertGeneration('normalize', expectedGeneration, signal);
       await assertOfficeFileSource(source, snapshot.version, 'normalize', signal);
       const normalizedSha256 = createHash('sha256').update(output).digest('hex');
-      const normalizerFingerprint = officeFingerprint([health.fingerprint, 'office-normalizer-4', this.archiveLimits, this.files.maxInputBytes, this.files.maxOutputBytes]);
+      const normalizerFingerprint = officeFingerprint([health.fingerprint, 'office-normalizer', this.archiveLimits, this.files.maxInputBytes, this.files.maxOutputBytes]);
       const warnings = ['Legacy import/export may change content, objects, formula caches, and layout.', 'Binary missingFonts does not establish font completeness.'];
-      const manifest: NormalizationManifest = { schema: 'normalized-office-2', sourceIdentity: sourceIdentity ?? null, sourceVersion: snapshot.version,
+      const manifest: NormalizationManifest = { sourceIdentity: sourceIdentity ?? null, sourceVersion: snapshot.version,
         sourceSha256: snapshot.hash, sourceFormat: format, normalizedFormat: target, normalizedSha256,
         normalizerFingerprint, engineBackend: health.backend, engineGeneration: health.generation, explicitRecalculation: false, missingFonts, warnings };
       await mkdir(directory, { mode: 0o700 });
@@ -186,7 +186,7 @@ export class OfficeNormalizer {
       aborted(signal);
       await rename(temporary, join(directory, 'manifest.json'));
       return { file, directory, format: target, hash: normalizedSha256, manifest,
-        fingerprint: officeFingerprint([snapshot.hash, format, target, normalizerFingerprint, manifest.schema]), warnings };
+        fingerprint: officeFingerprint([snapshot.hash, format, target, normalizerFingerprint]), warnings };
     } catch (error) {
       await rm(directory, { recursive: true, force: true });
       throw officeError(error, 'dsh-office-kit', 'normalize', signal);

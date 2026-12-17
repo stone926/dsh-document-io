@@ -19,8 +19,6 @@ import type { DocumentConfig } from '../service-types.js';
 import type { TableIR, TableCell } from '../grid-types.js';
 import { DocumentError } from '../errors.js';
 import { ebookWarningHasKnownLoss } from './ebook-warning-policy.js';
-
-export const EBOOK_SERIALIZER_VERSION = 'ebook-reading-v6';
 import { isEbook } from '../document-formats.js';
 export { detectEbookFormat } from './ebook-format.js';
 type Node = DefaultTreeAdapterMap['node'];
@@ -37,14 +35,14 @@ export interface EbookSection extends EbookSectionIssues { sourceHtml?: string; 
 export type EbookTable = TableIR & { nestedTables?: { self_ref: string; row: number; column: number }[]; parentTable?: { self_ref: string; row: number; column: number } };
 export type EbookTableCell = TableCell & { contentParts?: ({ text: string } | { table: string })[] };
 export interface EbookDocument {
-  schema: 'ebook-document-v1'; navigation?: EbookNavigationEntry[]; metadata: Record<string, unknown>; sections: EbookSection[];
+  navigation?: EbookNavigationEntry[]; metadata: Record<string, unknown>; sections: EbookSection[];
   linkTargets?: Record<string, { href?: string; attribute?: string; value?: string; sourceOffset?: number; reason?: string }>;
   texts: EbookBlock[]; tables: EbookTable[]; pictures: Record<string, unknown>[];
 }
 export interface EbookNavigationEntry { href: string; text: string; depth: number; sourceHref: string; target?: EbookTarget }
 export interface EbookParseResult {
   document: EbookDocument; view: string;
-  index: { serializerVersion: string; totalLines: number; blocks: { blockId: string; label: string; startLine: number; endLine: number; locations: EbookLocation[] }[]; rubyLines?: Record<number, RubyLineSpan[]> };
+  index: { totalLines: number; blocks: { blockId: string; label: string; startLine: number; endLine: number; locations: EbookLocation[] }[]; rubyLines?: Record<number, RubyLineSpan[]> };
   warnings: string[]; coverage: Record<string, unknown>;
 }
 function fail(message: string): never { throw new DocumentError('DOCUMENT_CORRUPT', message, { backend: 'node-ebook' }); }
@@ -395,7 +393,7 @@ export function sectionIssue(section: EbookSectionIssues, code: string, omittedE
 const EMPTY_NAV_DEPTH: ReadonlyMap<string, number> = new Map();
 
 class Builder {
-  readonly document: EbookDocument = { schema: 'ebook-document-v1', metadata: {}, sections: [], texts: [], tables: [], pictures: [] };
+  readonly document: EbookDocument = { metadata: {}, sections: [], texts: [], tables: [], pictures: [] };
   readonly warnings = new Set<string>(); readonly lines: string[] = [];
   readonly blocks: EbookParseResult['index']['blocks'] = [];
   readonly rubyLines: Record<number, RubyLineSpan[]> = {};
@@ -1028,7 +1026,7 @@ class Builder {
     const coverage = { processing: 'complete', unit: 'ebook-section', processedUnits: count, totalUnits: count, sourceCompleteness: 'not-verified', semanticQuality: hasKnownLoss ? 'known-loss' : 'not-verified', visualPixelsIncluded: false,
       ...(this.document.sections.some(section => section.spineOrdinal !== undefined) ? { originalSpineSections: this.document.sections.filter(section => section.spineOrdinal !== undefined).length, linkedResourceSections: this.document.sections.filter(section => section.supplemental).length } : {}),
       scope: 'EPUB package spine and actually linked manifest HTML resources, or MOBI/KF8 text sections; static HTML text and tables', limitations: ['Static type/class/id child/descendant CSS cascades preserve semantic styles; full CSS layout, conditional rules, pseudo-selectors and visibility are retained in source without rendering.', 'Fixed page numbers are not available.', 'External resources and active content are not fetched or executed.'] };
-    return { document: this.document, view: this.lines.length ? this.lines.join('\n') + '\n' : '', index: { serializerVersion: EBOOK_SERIALIZER_VERSION, totalLines: this.lineCount, blocks: this.blocks, ...(this.hasRubyLines ? { rubyLines: this.rubyLines } : {}) }, warnings: [...this.warnings], coverage };
+    return { document: this.document, view: this.lines.length ? this.lines.join('\n') + '\n' : '', index: { totalLines: this.lineCount, blocks: this.blocks, ...(this.hasRubyLines ? { rubyLines: this.rubyLines } : {}) }, warnings: [...this.warnings], coverage };
   }
 }
 

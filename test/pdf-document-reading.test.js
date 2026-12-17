@@ -122,7 +122,7 @@ test('PDF reading uses verified artifact ranges across a chunk boundary', async 
 
   const sidecar = await service.readResource({ ...args, resourceUri: root.root + '/meta/source-map.json', offset: 1500, limit: 2 });
   assert.equal(sidecar.lines.length, 2);
-  assert.equal(sidecar.totalLines, text.length + 7);
+  assert.equal(sidecar.totalLines, text.length + 6);
   assert.match(sidecar.lines[0].text, /^\s*\{"line":/);
 
   const stored = await registry.storedFile(state, state.journal.pdfSlice.artifact);

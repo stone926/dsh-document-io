@@ -142,7 +142,6 @@ export interface PptxSection {
 }
 
 export interface PptxStructure {
-  schema: 'presentation-structure-v1';
   pages: Record<string, PptxPage>;
   sections?: PptxSection[];
   texts: PptxText[];

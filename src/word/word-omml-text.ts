@@ -6,8 +6,6 @@ import { hasNonspace } from './word-text-space.js';
 import { attr, attrLocal } from './word-xml.js';
 import type { XmlNode } from './word-xml.js';
 
-export const WORD_OMML_TEXT_VERSION = 'omml-recursive-text-v4';
-
 const TRANSPARENT_MATH = new Set(['oMath', 'oMathPara', 'r', 'e', 'num', 'den', 'sub', 'sup', 'deg', 'lim', 'fName', 'mr']);
 const MATH_PROPERTIES = new Set(['mc', 'mathPr', ...OMML_PROPERTIES.keys()]);
 for (const properties of OMML_PROPERTIES.values()) for (const property of properties) MATH_PROPERTIES.add(property);
@@ -173,6 +171,6 @@ export function recursiveWordOmmlText(root: XmlNode) {
     limitations.add('Source equation has no visible content');
   }
   const sorted = [...limitations].sort();
-  return { text, limitations: sorted, provenance: { backend: 'omml-recursive-text', version: WORD_OMML_TEXT_VERSION,
+  return { text, limitations: sorted, provenance: { backend: 'omml-recursive-text',
     scope: 'single source OMML; linear structural approximation', limitations: sorted, typographyAndPlacement: 'not-reconstructed' } };
 }

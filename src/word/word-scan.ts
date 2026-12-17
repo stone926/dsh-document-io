@@ -15,7 +15,7 @@ import type { WordReadingRequest } from './word-reader-types.js';
 
 function validateWordGraph(value: unknown): asserts value is WordGraph {
   const graph = value as WordGraph;
-  if (!graph || graph.schemaVersion !== 'word-graph-v1' || !Array.isArray(graph.objects) || !Array.isArray(graph.stories) || !Array.isArray(graph.representations) || !Array.isArray(graph.issues)) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Invalid Word graph schema.');
+  if (!graph || !Array.isArray(graph.objects) || !Array.isArray(graph.stories) || !Array.isArray(graph.representations) || !Array.isArray(graph.issues)) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Invalid Word graph schema.');
   const ids = new Set(graph.objects.map(o => o.sourceId));
   const reps = new Set(graph.representations.map(r => r.id));
   const issues = new Set(graph.issues.map(i => i.id));
@@ -44,8 +44,8 @@ export interface WordScan {
 export interface WordScanTarget { registry: ResourceRegistry; state: ResourceState; reading: WordReadingRequest; evidence?: WordEvidenceRoute; headinglessLines?: number }
 
 async function collectBinary(service: DocumentService, directory: string, manifestPath: string | undefined) {
-  const manifest = JSON.parse((await readArtifact(directory, manifestPath, service.config.maxArtifactBytes)).toString()) as { schemaVersion: string; files: {path: string; bytes: number; sha256: string}[] };
-  if (manifest.schemaVersion !== 'word-manifest-v1' || !Array.isArray(manifest.files)) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Invalid Word artifact manifest.');
+  const manifest = JSON.parse((await readArtifact(directory, manifestPath, service.config.maxArtifactBytes)).toString()) as { files: {path: string; bytes: number; sha256: string}[] };
+  if (!manifest || !Array.isArray(manifest.files)) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Invalid Word artifact manifest.');
   const artifacts: Record<string, Buffer> = {};
   let total = 0;
   for (const file of manifest.files) {
@@ -200,7 +200,7 @@ async function prepareOriginalFields(service: DocumentService, snapshot: SourceS
     {signal,timeoutMs:service.config.totalTimeoutMs});
   const bytes=await readArtifact(directory,result.artifacts?.preparation,service.config.maxArtifactBytes);
   const {preparedPath:_preparedPath,normalizationPath:_normalizationPath,...metadata}=JSON.parse(bytes.toString()) as Record<string,unknown>;
-  if (metadata.schema!=='doc-field-bookmarks-v1' || result.sourceSha256!==snapshot.hash || metadata.originalSha256!==snapshot.hash || metadata.changed!==result.modified
+  if (result.sourceSha256!==snapshot.hash || metadata.originalSha256!==snapshot.hash || metadata.changed!==result.modified
       || !['prepared','unavailable','not-needed'].includes(String(metadata.status))) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL','Original field preparation metadata does not match its source.');
   const path=join(directory,result.artifacts!.preparation!);
   if (!result.modified) return {path,metadata,snapshot};

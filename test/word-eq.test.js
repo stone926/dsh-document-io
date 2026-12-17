@@ -39,13 +39,11 @@ test('EQ records the original text and the readability evidence for nested mathe
     diagnostics: [],
     provenance: {
       backend: 'word-eq-static-latex',
-      profile: 'word-eq-static-v2',
       activation: 'none',
       reference: 'https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/1ed1a602-444f-40a4-a056-47f49f911a0a',
       correctness: 'not-independently-verified',
       layout: 'not-reconstructed',
       readability: {
-        version: 'latex-readability-v4',
         inputSha256: '121c9b001bbc8e9a20422cdb500e8608ba939a14f47d4505488dfa11424fc4e0',
         changes: { 'remove-symbol-terminator': 2 },
         status: 'applied',

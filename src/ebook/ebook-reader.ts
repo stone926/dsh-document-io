@@ -17,7 +17,6 @@ import { hashDistModules } from '../module-digest.js';
 import { packageEntryIdentity, resolvedPackage } from '../package-identity.js';
 import { distUrl } from '../package-root.js';
 import { sharpInstallationIdentity } from '../image/sharp-installation.js';
-import { RECOVERY_POLICY_VERSION } from '../recovery-policy.js';
 import { ADOBE_GLYPH_LIST_FILE, ZAPF_DINGBATS_GLYPH_LIST_FILE } from '../font/font-pua.js';
 import { SYMBOL_MAPS_FILE } from '../font/symbol-maps.js';
 export { detectEbookFormat } from './ebook-format.js';
@@ -54,8 +53,8 @@ export async function ebookHealth(config: DocumentConfig): Promise<{ parseFinger
       implementationInFlight = undefined;
     }));
     const policy = Object.fromEntries(['maxInputBytes', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxXmlBytes', 'maxXmlDepth', 'maxXmlNodes', 'maxXmlTextChars', 'maxWorkbookObjects', 'maxRangeCells', 'maxArtifactBytes', 'maxViewBytes', 'readLimit', 'readMaxLineLength', 'maxImageBytes', 'maxImagePixels', 'maxImageDimension'].map(key => [key, config[key as keyof DocumentConfig] ?? null]));
-    return { parseFingerprint: `node-ebook-v5:${implementation.copy().update(JSON.stringify({
-      dependencies, sharp, policy, recoveryMode: config.recoveryMode, recoveryPolicyVersion: RECOVERY_POLICY_VERSION,
+    return { parseFingerprint: `node-ebook:${implementation.copy().update(JSON.stringify({
+      dependencies, sharp, policy, recoveryMode: config.recoveryMode,
     })).digest('hex')}` };
   } catch (error) {
     const exhausted = memoryFailure(error);

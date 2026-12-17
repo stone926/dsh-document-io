@@ -175,7 +175,7 @@ export class ArtifactCache<M = Record<string, unknown>> {
       bytes += value.length;
     }
     if (bytes > this.maxBytes) return;
-    const manifest = JSON.stringify({ protocolVersion: 3, complete: true, metadata, sizes });
+    const manifest = JSON.stringify({ complete: true, metadata, sizes });
     bytes += Buffer.byteLength(manifest);
     if (bytes > this.maxBytes) return;
     await mkdir(this.root, { recursive: true, mode: 0o700 });

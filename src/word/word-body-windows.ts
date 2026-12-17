@@ -123,7 +123,7 @@ export class WordBodyWindows {
     if (typeof revision !== 'string' || !/^[a-f0-9]{64}\.json$/.test(revision)) throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'Invalid Word body index identity.');
     const { registry } = this.word;
     const manifest = JSON.parse((await registry.bytes(state, revision)).toString('utf8')) as WordBodyManifest;
-    if (manifest.schema !== 'word-body-lines-v1' || manifest.key !== state.key || manifest.sourceHash !== state.source.sourceHash
+    if (!manifest || manifest.key !== state.key || manifest.sourceHash !== state.source.sourceHash
       || !Number.isSafeInteger(manifest.textBytes) || manifest.textBytes < 0 || manifest.index.total !== manifest.summary.totalLines) {
       throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'Word body index does not match its source or line count.');
     }

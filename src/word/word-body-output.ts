@@ -10,7 +10,6 @@ import { LARGE_WORD_PART_BYTES, type WordPackage } from './word-package.js';
 import type { WordBodyRequest, WordBodyResult } from './word-reader-types.js';
 
 export interface WordBodyManifest {
-  schema: 'word-body-lines-v1';
   sourceHash: string;
   key: string;
   textBytes: number;
@@ -48,7 +47,7 @@ export async function writeWordBody(pkg: WordPackage, request: WordBodyRequest, 
     if (last) save(last);
     const chunks = packs.finish();
     if (index.total !== summary.totalLines) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Word body line index is incomplete.');
-    const manifest: WordBodyManifest = { schema: 'word-body-lines-v1', sourceHash: request.source.sha256, key: request.key, index, textBytes, summary };
+    const manifest: WordBodyManifest = { sourceHash: request.source.sha256, key: request.key, index, textBytes, summary };
     let json = JSON.stringify(manifest);
     if (previews.size && Buffer.byteLength(json) + previewBytes <= options.limits.maxArtifactBytes) {
       const withPreviews = JSON.stringify({ ...manifest, previews: Object.fromEntries(previews) });

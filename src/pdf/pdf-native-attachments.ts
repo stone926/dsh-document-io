@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { detectEmbeddedDocumentPayload, isStandaloneBiffChart } from '../office/embedded-document-payload.js';
-import { EMBEDDED_OFFICE_DIRECTORY, EMBEDDED_OFFICE_MANIFEST, EMBEDDED_OFFICE_SCHEMA,
+import { EMBEDDED_OFFICE_DIRECTORY, EMBEDDED_OFFICE_MANIFEST,
   embeddedOfficeFilenameKey, isEmbeddedOfficeFilename, type EmbeddedOfficePlacement } from '../office/embedded-office-artifacts.js';
 import { DocumentError } from '../errors.js';
 import type { PDFRawStream } from './pdf-native-declaration-library.js';
@@ -85,7 +85,7 @@ export async function extractPdfAttachments(source: string, output: string, conf
       placement.uniqueOriginalFilename = true;
     }
   }
-  const manifest = Buffer.from(JSON.stringify({ schema: EMBEDDED_OFFICE_SCHEMA, documents, textFiles }));
+  const manifest = Buffer.from(JSON.stringify({ documents, textFiles }));
   if (manifest.length > config.maxArtifactBytes - storedBytes) throw tooLarge();
   await writeFile(join(output, EMBEDDED_OFFICE_MANIFEST), manifest, { flag: 'wx', mode: 0o600 });
   return { format: 'pdf', pageCount: declaration.pageCount, sourceSha256: digest(bytes),

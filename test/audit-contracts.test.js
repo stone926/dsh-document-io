@@ -47,11 +47,11 @@ test('bundle summaries use committed paths and discard reading bodies', () => {
 });
 
 test('smoke selectors are bounded and Office opt-in stays explicit', () => {
-  assert.deepEqual(auditSelection({ smoke: true }, 'pdf'), { readLimit: 80, maxContinuations: 1, imagePages: '1', exportPages: '1', officeInputPolicy: 'source-content-1' });
+  assert.deepEqual(auditSelection({ smoke: true }, 'pdf'), { readLimit: 80, maxContinuations: 1, imagePages: '1', exportPages: '1', officeInputPolicy: 'source-content' });
   assert.equal(auditSelection({ smoke: true }, 'docx').exportPages, undefined);
   assert.equal(auditSelection({}, 'pdf').imagePages, '1-');
   assert.equal(auditSelection({}, 'pdf').maxContinuations, 512);
-  assert.equal(auditSelection({}, 'docx').officeInputPolicy, 'source-content-1');
+  assert.equal(auditSelection({}, 'docx').officeInputPolicy, 'source-content');
 });
 
 test('audit bootstrap accepts compatibility ranges and verifies installed lock resolutions', async () => {

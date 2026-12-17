@@ -7,7 +7,6 @@ import type { DocumentConfig } from '../service-types.js';
 import { DocumentError, memoryFailure } from '../errors.js';
 
 export const EBOOK_SOURCES = 'ebook-sections.bin';
-const codec = 'ebook-blocks-v1';
 const sourceKeys = ['sourceHtml', 'styledContent', 'styles', 'stylesheets', 'ruby', 'characterRecovery'] as const;
 type Sources = Pick<EbookSection, typeof sourceKeys[number]>;
 type SourceSpan = [bytes: number, expanded: number];
@@ -140,7 +139,7 @@ export class EbookPacking {
   }
 
   index(index: Index) {
-    return { ...index, codec, sources: this.spans, stylePool: this.styles.values, blocks: this.rows };
+    return { ...index, sources: this.spans, stylePool: this.styles.values, blocks: this.rows };
   }
 
   document(book: EbookDocument) {
@@ -152,8 +151,8 @@ export class EbookPacking {
 }
 
 export function unpackEbook(book: EbookDocument, value: unknown, lines: string[], bytes: Buffer, config: DocumentConfig): void {
-  const index = value as Index & { codec?: string; sources?: SourceSpan[]; stylePool?: Style[] };
-  if (!Buffer.isBuffer(bytes) || index?.codec !== codec || !Array.isArray(index.sources) || index.sources.length !== book.sections.length
+  const index = value as Index & { sources?: SourceSpan[]; stylePool?: Style[] };
+  if (!Buffer.isBuffer(bytes) || !index || !Array.isArray(index.sources) || index.sources.length !== book.sections.length
     || !Array.isArray(book.texts) || book.texts.length || !Array.isArray(index.blocks)) invalid();
   if (!Array.isArray(index.stylePool)) invalid();
   const cache = new ChapterCache(index.stylePool);
@@ -185,7 +184,6 @@ export function unpackEbook(book: EbookDocument, value: unknown, lines: string[]
   }
   if (startLine !== lines.length + 1 || blocks.length !== rows.length || offset !== bytes.length) invalid();
   index.blocks = blocks;
-  delete index.codec;
   delete index.sources;
   delete index.stylePool;
 }

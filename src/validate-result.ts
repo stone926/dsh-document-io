@@ -42,7 +42,7 @@ function assertPngArtifact(bytes: Buffer | undefined, expectedWidth: unknown, ex
 }
 
 function validateEbookDocument(document: Record<string, unknown>, metadata: WorkerResult, artifacts: Record<string, Buffer>, config: DocumentConfig, format: string) {
-  requireProtocol(document.schema === 'ebook-document-v1' && Array.isArray(document.sections) && document.sections.length > 0);
+  requireProtocol(Array.isArray(document.sections) && document.sections.length > 0);
   requireProtocol(metadata.locationKind === 'ebook-section');
   requireProtocol(metadata.sectionCount === document.sections.length && metadata.processing === 'complete');
   requireProtocol(document.sections.every((section, index) => isProtocolObject(section) && typeof section.href === 'string' && section.href.length > 0 && section.order === index + 1));
@@ -86,7 +86,7 @@ export function validateResult(op: string, metadata: WorkerResult, artifacts: Re
     return {};
   }
   if (op === 'parse') {
-    requireProtocol(metadata.format === format && typeof metadata.parserFingerprint === 'string' && typeof metadata.serializerVersion === 'string');
+    requireProtocol(metadata.format === format && typeof metadata.parserFingerprint === 'string');
     requireProtocol(typeof metadata.locationKind === 'string' && isProtocolObject(metadata.coverage));
     if (format === 'pdf' && requestedPage !== undefined) requireProtocol(metadata.page === requestedPage && metadata.processing === 'complete');
     requireProtocol(['docx', 'xlsx'].includes(format) || isEbook(format) ? metadata.pageCount === null : Number.isSafeInteger(metadata.pageCount) && typeof metadata.pageCount === 'number' && metadata.pageCount > 0);

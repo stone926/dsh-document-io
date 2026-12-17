@@ -8,9 +8,6 @@ import { EqParser, EqUnsupported, eqFieldStart } from '../word/word-eq-parser.js
 import { convertEq } from '../word/word-eq.js';
 import { isWordSpace } from '../word/word-text-space.js';
 
-const PROFILE = 'original-doc-eq-display-v1';
-const HASH_VERSION = 'original-doc-eq-instruction-v1';
-export const DOC_EQ_HASH_ALGORITHM = 'sha256:canonical-json-utf8:' + HASH_VERSION;
 const SPECIFICATIONS = {
   fonts: 'https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/18b7d35b-ad29-4723-893b-82aa30c64ced',
   FFN: 'https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/ff407d64-3478-4b56-9b98-6dbcfc66a4ae',
@@ -31,7 +28,7 @@ function canonical(value: unknown): unknown {
 }
 
 export function docEqInstructionSha256(instruction: string, instructionRuns: readonly unknown[]): string {
-  return createHash('sha256').update(JSON.stringify(canonical({ version: HASH_VERSION, instruction, instructionRuns }))).digest('hex');
+  return createHash('sha256').update(JSON.stringify(canonical({ instruction, instructionRuns }))).digest('hex');
 }
 
 function glyph(character: EqCharacter): string {
@@ -227,14 +224,14 @@ export class DocEqFields {
       }
       if (states[0]![name]) excludedBy.push(name);
     }
-    const eqVisibilityEvidence: DocFieldViewProof = { policy: PROFILE, status: excludedBy.length ? 'excluded' : 'accepted',
+    const eqVisibilityEvidence: DocFieldViewProof = { status: excludedBy.length ? 'excluded' : 'accepted',
       currentViewVisibility: excludedBy.length ? 'excluded' : 'visible', excludedBy: excludedBy.sort(),
       basis: 'Complete original field instructions and controls; effective source styles, direct CHPX, font table and zero PCD.PRM.',
       normalizedCorrespondence: 'unknown', specifications: SPECIFICATIONS };
     const { fonts, defaults, meta } = context.fonts(), instructionSha256 = docEqInstructionSha256(instruction, runs);
     Object.assign(entry, { mappingStatus: 'mapped', instruction, instructionRuns: runs, instructionSha256,
-      instructionHashAlgorithm: DOC_EQ_HASH_ALGORITHM, eqVisibilityEvidence,
-      instructionEvidence: { policy: PROFILE, sourceCpRange: [begin, endCp + 1], instructionCpRange: [begin + 1, endCp],
+      eqVisibilityEvidence,
+      instructionEvidence: { sourceCpRange: [begin, endCp + 1], instructionCpRange: [begin + 1, endCp],
         characters: evidence, paragraph, fontTable: { ...meta, fonts, defaults },
         omittedNestedPrefixCps: [...omitted].sort((left, right) => left - right), nestedComposition: composition } });
     const syntax = convertEq(instruction, runs), diagnostics: NonNullable<DocFieldEntry['equation']>['diagnostics'] = [...syntax.diagnostics];
@@ -245,7 +242,7 @@ export class DocEqFields {
     const ready = syntax.status === 'converted' && !styledNestedPrefix && !unsafeComposition;
     entry.equation = { status: ready ? 'ready' : 'partial', sourceCoverage: ready ? 'accounted' : 'partial', diagnostics,
       ...(ready && { text: syntax.text }), provenance: { ...syntax.provenance, sourceKind: 'eq-instruction',
-        instructionSha256, instructionHashAlgorithm: DOC_EQ_HASH_ALGORITHM, sourceCpRange: [begin, endCp + 1], styleProfile: PROFILE } };
+        instructionSha256, sourceCpRange: [begin, endCp + 1] } };
     entry.provenance.identity = 'source-eq-field-structural-binding';
   }
 }

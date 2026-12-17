@@ -22,7 +22,7 @@ export async function originalOfficeMedia(owner: Pick<DocumentResources, 'config
   } else if (!slide && state.format === 'docx') {
     resource = (await owner.word.resource(bound, route)).resource;
   }
-  const item = resource?.type === 'text' && resource.representation === 'office-media-original-v1'
+  const item = resource?.type === 'text' && resource.representation === 'office-media-original'
     ? resource.raw as MediaPart | undefined : undefined;
   if (!item || item.extension !== extension || !item.part.toLowerCase().endsWith('.' + extension)) {
     fail('RESOURCE_NOT_FOUND', 'Select the exact audio or video resource from media/index.txt.');

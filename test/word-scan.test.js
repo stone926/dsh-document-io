@@ -11,7 +11,7 @@ import {binaryGraphBytes,fixtureWordReader} from './word-fixture-reader.js';
 
 const limits={lineWidth:2000,maxOutputBytes:1024*1024,maxTableRowBytes:64*1024,grid:{}};
 const legacyArtifact=`${'a'.repeat(64)}.json`;
-const emptyGraph=source=>({schemaVersion:'word-graph-v1',source,objects:[],stories:[],representations:[],issues:[]});
+const emptyGraph=source=>({schemaVersion:'word-graph',source,objects:[],stories:[],representations:[],issues:[]});
 
 function mount(directory,format,word){
  const stored=new Map(),state={mount:`r_${'0'.repeat(24)}`,format,word,recipe:{}};
@@ -42,7 +42,7 @@ async function binaryFixture(t,error){
    calls.push({op,args});assert.equal(op,'word_binary');assert.equal(args.source,file);
    const data=binaryGraphBytes({...emptyGraph({format:'doc',origin:'original-binary',sha256:hash(input),originalSha256:hash(input)}),coverage:{sourceCoverage:'partial'}});
    await writeFile(join(output,'word-graph.json'),data);
-   await writeFile(join(output,'manifest.json'),jsonBytes({schemaVersion:'word-manifest-v1',files:[{path:'word-graph.json',bytes:data.length,sha256:hash(data)}]}));
+   await writeFile(join(output,'manifest.json'),jsonBytes({schemaVersion:'word-manifest',files:[{path:'word-graph.json',bytes:data.length,sha256:hash(data)}]}));
    return{artifacts:{manifest:'manifest.json'}};
   }}};
  return{service,source,calls,mount:mount(directory,'doc',{legacyArtifact})};
@@ -95,7 +95,7 @@ async function preparedFixture(t,mode='prepared'){
    if(mode==='preparation-budget')throw new DocumentError('DOCUMENT_TOO_LARGE','Preparation budget');
    if(mode==='source-changed')throw new DocumentError('DOCUMENT_SOURCE_CHANGED','Must not retry');
    const changed=mode!=='not-needed';
-   const metadata={schema:'doc-field-bookmarks-v1',status:changed?'prepared':'not-needed',changed,originalSha256:hash(original),preparedSha256:hash(prepared),mapping:[],preparedPath:'internal/path',normalizationPath:'internal/input'};
+   const metadata={schema:'doc-field-bookmarks',status:changed?'prepared':'not-needed',changed,originalSha256:hash(original),preparedSha256:hash(prepared),mapping:[],preparedPath:'internal/path',normalizationPath:'internal/input'};
    await writeFile(join(args.outputDir,'preparation.json'),jsonBytes(metadata));
    if(changed)await writeFile(join(args.outputDir,'prepared.doc'),prepared);
    return{modified:changed,sourceSha256:hash(original),preparedSha256:mode==='wrong-prepared-hash'?'f'.repeat(64):hash(prepared),artifacts:{preparation:'preparation.json',...(changed?{source:'prepared.doc'}:{})}};

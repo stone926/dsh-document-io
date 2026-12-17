@@ -268,7 +268,7 @@ test('a truncated deck counts its source slides and reads only the recorded ones
 
 function tableGraph() {
   const graph = {
-    schemaVersion: 'word-graph-v1',
+    schemaVersion: 'word-graph',
     source: { format: 'docx', origin: 'original' },
     stories: [{ id: 'body', kind: 'body', route: 'body', rootIds: [] }],
     objects: [],
@@ -399,7 +399,7 @@ function binaryDocWorker() {
     const bytes = binaryGraphBytes(graph);
     await writeFile(join(data.outputDir, 'word-graph.json'), bytes);
     const files = [{ path: 'word-graph.json', bytes: bytes.length, sha256: hash(bytes) }];
-    await writeFile(join(data.outputDir, 'manifest.json'), jsonBytes({ schemaVersion: 'word-manifest-v1', files }));
+    await writeFile(join(data.outputDir, 'manifest.json'), jsonBytes({ schemaVersion: 'word-manifest', files }));
     return { artifacts: { manifest: 'manifest.json' } };
   };
   return worker;

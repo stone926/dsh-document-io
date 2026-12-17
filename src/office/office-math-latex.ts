@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isPuaCode, symbolMarker } from '../font/symbol-maps.js';
 
-export const LATEX_READABILITY_VERSION = 'latex-readability-v4';
-
 export const MATH_FUNCTIONS: ReadonlySet<string> = new Set('sin cos tan cot sec csc sinh cosh tanh coth arcsin arccos arctan log ln exp lim limsup liminf max min sup inf det gcd ker dim arg deg hom Pr'.split(' '));
 const mathSymbols = new Map(Object.entries({
   α: 'alpha', β: 'beta', γ: 'gamma', δ: 'delta', ε: 'varepsilon', ζ: 'zeta', η: 'eta', θ: 'theta', ι: 'iota', κ: 'kappa', λ: 'lambda', μ: 'mu', ν: 'nu', ξ: 'xi', π: 'pi', ρ: 'rho', σ: 'sigma', τ: 'tau', υ: 'upsilon', φ: 'varphi', χ: 'chi', ψ: 'psi', ω: 'omega',
@@ -175,7 +173,6 @@ type SkipReason = 'text-budget' | 'nesting-budget' | 'token-budget' | 'unbalance
   | 'unsupported-environment' | 'unfinished-escape' | 'unsupported-lexical-command' | 'unknown-command';
 
 export interface LatexReadability {
-  version: typeof LATEX_READABILITY_VERSION;
   inputSha256: string;
   changes: Changes;
   status: 'applied' | 'unchanged' | 'skipped';
@@ -405,7 +402,7 @@ function exceedsScalarBudget(text: string, limit: number): boolean {
 
 export function normalizeLatex(text: string): { text: string; provenance: LatexReadability } {
   const provenance: LatexReadability = {
-    version: LATEX_READABILITY_VERSION, inputSha256: createHash('sha256').update(text).digest('hex'), changes: {}, status: 'skipped',
+    inputSha256: createHash('sha256').update(text).digest('hex'), changes: {}, status: 'skipped',
   };
   try {
     if (exceedsScalarBudget(text, 1_000_000)) throw new LatexLexicalError('text-budget');

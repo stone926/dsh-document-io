@@ -4,7 +4,7 @@ import { withRecoveryMode } from './recovery-policy.js';
 import { mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { EbookPacking, EBOOK_SOURCES } from './ebook/ebook-packing.js';
-import { parseEbook, EBOOK_SERIALIZER_VERSION, sectionIssue } from './ebook/ebook-parser.js';
+import { parseEbook, sectionIssue } from './ebook/ebook-parser.js';
 import { DocumentError } from './errors.js';
 import type { DocumentConfig } from './service-types.js';
 import { extractEbookImages, normalizeEbookImage, type EbookImageManifest } from './ebook/ebook-images.js';
@@ -100,7 +100,7 @@ async function parse({ source, outputDir, format, config, fingerprint, resourceD
   const parsed = await parseEbook(source, format, config, resourceDir, packing);
   const { bytes: sourceBytes, archive } = parsed;
   await mkdir(outputDir, { recursive: true, mode: 0o700 });
-  const packageAssets: EbookImageManifest = { schema: 'ebook-images-v1', assets: [], files: [], issues: [], bytes: 0 };
+  const packageAssets: EbookImageManifest = { assets: [], files: [], issues: [], bytes: 0 };
   if (archive) await extractEbookPackage(archive, outputDir, packageAssets, config, parsed.document.metadata);
   const packageStyles = new Map<string, string>(), cssByFile = new Map<string, string>();
   for (const resource of packageAssets.resources ?? []) if (resource.mimeType === 'text/css') {
@@ -195,7 +195,7 @@ async function parse({ source, outputDir, format, config, fingerprint, resourceD
     new Set(['sections', 'texts', 'tables', 'pictures', 'navigation']),
   );
   parentPort!.postMessage({ ok: true, usedBytes: readerMemoryBytes(), result: { artifacts: { document: 'ebook.json', sources: EBOOK_SOURCES, view: 'view.txt', index: 'line-index.json', images: 'ebook-images.json' }, format, parserFingerprint: fingerprint,
-    serializerVersion: EBOOK_SERIALIZER_VERSION, totalLines: parsed.index.totalLines, pageCount: null, locationKind: 'ebook-section', processing: 'complete',
+    totalLines: parsed.index.totalLines, pageCount: null, locationKind: 'ebook-section', processing: 'complete',
     sectionCount: parsed.document.sections.length, sourceSha256: parsed.document.metadata.sourceSha256, coverage: parsed.coverage, warnings: parsed.warnings } });
 }
 function execute(config: DocumentConfig, operation: EbookWorkerOperation, work: () => Promise<void>) {

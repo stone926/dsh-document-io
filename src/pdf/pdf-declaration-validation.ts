@@ -4,7 +4,7 @@ import { alignedUnderDot, sameMarkScope, type MarkEvidence } from './pdf-native-
 import { winAnsiCharacter } from './pdf-native-truetype.js';
 import { type1MathGlyphText } from './pdf-native-type1-encoding.js';
 import { cffGlyphAdmission, cffGlyphText, type PdfCffGlyphEvidence } from './pdf-native-embedded-font.js';
-import { currentRecoveryMode, RECOVERY_POLICY_VERSION, type RecoveryMode } from '../recovery-policy.js';
+import { currentRecoveryMode, type RecoveryMode } from '../recovery-policy.js';
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -125,7 +125,7 @@ function restoreWrapHyphens(text: string, wrapHyphenOffsets: unknown): { restore
 }
 
 export function validPdfFontRecovery(value: unknown, mode: RecoveryMode): boolean {
-  return record(value) && value.mode === mode && value.policyVersion === RECOVERY_POLICY_VERSION && value.sourceLayer === 'original'
+  return record(value) && value.mode === mode && value.sourceLayer === 'original'
     && value.decision === 'accept' && (value.evidenceStatus === 'supported' || value.evidenceStatus === 'verified')
     && (value.derivation === 'normative-decoding' || value.derivation === 'conventional-mapping' || value.derivation === 'nominal-glyph-equivalence'
       || value.derivation === 'heuristic' && mode === 'heuristic');

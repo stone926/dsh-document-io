@@ -6,7 +6,7 @@ import { fail } from '../resource-projection-utils.js';
 import type { BoundResource, ResourceState, TextResource } from '../resource-types.js';
 import { loadVirtualJsonLines } from '../virtual-json-lines.js';
 import type { JsonLineWindow } from '../virtual-json-lines.js';
-import { publishWordEvidence, wordEvidenceIdentity, writeWordEvidence, WORD_EVIDENCE_SCHEMA } from './word-evidence-output.js';
+import { publishWordEvidence, wordEvidenceIdentity, writeWordEvidence } from './word-evidence-output.js';
 import type { WordEvidenceIndex } from './word-evidence-output.js';
 import type { WordResources } from './word-resources.js';
 import type { WordEvidenceRoute } from './word-types.js';
@@ -87,7 +87,7 @@ export class WordEvidenceWindows {
     let index: WordEvidenceIndex;
     try { index = JSON.parse(bytes.toString()); }
     catch { fail('RESOURCE_REPRODUCTION_MISMATCH', 'The Word evidence index is invalid JSON.'); }
-    if (!index || index.schema !== WORD_EVIDENCE_SCHEMA || index.identity !== saved.identity || index.sourceHash !== saved.state.source.sourceHash
+    if (!index || index.identity !== saved.identity || index.sourceHash !== saved.state.source.sourceHash
         || !index.lines || index.view?.type !== 'text' || typeof index.hasOriginalFields !== 'boolean') {
       fail('RESOURCE_REPRODUCTION_MISMATCH', 'The persisted Word evidence index belongs to a different view.');
     }

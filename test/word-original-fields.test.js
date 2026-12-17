@@ -17,7 +17,7 @@ function equationCase(body = `<w:p>${START}${MATH}<w:r><w:rPr><w:sz w:val="24"/>
     mappingStatus: 'mapped', currentViewAdmission: 'accepted', storagePath: 'ObjectPool/_71', locator: { kind: 'doc-binary-field', cpStart: 11, cpEnd: 23 },
     equation: { text: 'x+y=18,\\ 1\\leq x\\leq9', status: 'ready', sourceCoverage: 'accounted', diagnostics: [], provenance: { streamSha256: sha('b') } } };
   const legacy = { originalSha256: sha('a'), fieldEvidence: { entries: [field] } };
-  const preparation = { schema: 'doc-field-bookmarks-v1', status: 'prepared', originalSha256: sha('a'), preparedSha256: sha('c'),
+  const preparation = { schema: 'doc-field-bookmarks', status: 'prepared', originalSha256: sha('a'), preparedSha256: sha('c'),
     mapping: [{ name: NAME, beginCp: 11, endCpExclusive: 23, fieldSourceId: field.sourceId, streamSha256: sha('b'), storagePath: field.storagePath }] };
   return { bytes: docx(body), field, legacy, preparation };
 }

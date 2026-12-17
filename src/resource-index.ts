@@ -112,13 +112,12 @@ function blockSourceMapEntries(blocks: readonly LineBlock[] | undefined): Compac
 }
 
 export function buildCompactSourceMap(
-  serializerVersion: string,
   totalLines: number,
   blocks: readonly LineBlock[] | undefined,
 ): { raw: Record<string, unknown>; lines: string[] } {
   const entries = blockSourceMapEntries(blocks);
-  const raw = { serializerVersion, totalLines, entries, blocks: blocks ?? [] };
-  const lines = compactSourceMapLines({ serializerVersion, totalLines }, entries);
+  const raw = { totalLines, entries, blocks: blocks ?? [] };
+  const lines = compactSourceMapLines({ totalLines }, entries);
   return { raw, lines };
 }
 
@@ -244,7 +243,7 @@ export function buildWorkbookIndex(
     type: 'text',
     lines,
     selection: 'workbook index',
-    representation: 'workbook-index-v5',
+    representation: 'workbook-index',
     references,
     alerts: [],
     processedUnits: sheets.length,
@@ -366,7 +365,7 @@ export function buildPresentationIndex(
     type: 'text',
     lines,
     selection: 'presentation index',
-    representation: 'presentation-index-v5',
+    representation: 'presentation-index',
     references,
     alerts: [],
     processedUnits: totalSlides,
@@ -443,7 +442,7 @@ export function buildPdfIndex(
     type: 'text',
     lines,
     selection: 'PDF page index',
-    representation: 'pdf-index-v5',
+    representation: 'pdf-index',
     references,
     alerts: [],
     processedUnits: pageIndex.pageCount,

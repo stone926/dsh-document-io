@@ -112,7 +112,7 @@ export function wordGraph(text) {
     representationIds: ['r'],
   };
   return {
-    schemaVersion: 'word-graph-v1',
+    schemaVersion: 'word-graph',
     source: { format: 'docx', origin: 'original' },
     stories: [{ id: 'body', route: 'body', kind: 'body', rootIds: ['p'] }],
     objects: [paragraph, run],

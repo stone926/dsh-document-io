@@ -287,7 +287,7 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
       references: [],
       alerts: [],
       selection: `figure ${index + 1} metadata`,
-      representation: 'figure-metadata-v4',
+      representation: 'figure-metadata',
       processedUnits: 1,
       totalUnits: 1,
     }]);
@@ -339,7 +339,7 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
     sectionExtents.set(section.order, { start, end });
     if (selected.length) nonemptySections.add(section.order);
     const selectedIds = new Set(selected.map(block => block.blockId));
-    const sectionRaw: EbookDocument = { schema: raw.schema, metadata: raw.metadata, sections: [section],
+    const sectionRaw: EbookDocument = { metadata: raw.metadata, sections: [section],
       texts: textsBySection.get(section.order) ?? [],
       pictures: picturesBySection.get(section.order) ?? [], tables: [...selectedIds].flatMap(id => { const table = tablesByRef.get(id); return table ? [table] : []; }),
       ...(raw.linkTargets ? { linkTargets: Object.fromEntries(section.links.flatMap(link =>
@@ -360,9 +360,9 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
         }
       }
     }
-    resources.push([`sections/${section.order}/reading.txt`, { type: 'text', lines: selected.length ? view.lines.slice(start - 1, end) : ['[No static reading blocks. Source in section metadata]'], blocks: selected.map(block => ({ ...block, startLine: block.startLine - start + 1, endLine: block.endLine - start + 1 })), ...(sectionRubyLines ? { rubyLines: sectionRubyLines } : {}), references: [], alerts: view.alerts, raw: sectionRaw, selection: `${sectionLabel(section)}: ${section.title}`, representation: 'ebook-section-reading-v6', processedUnits: 1, totalUnits: 1, semanticQuality,
+    resources.push([`sections/${section.order}/reading.txt`, { type: 'text', lines: selected.length ? view.lines.slice(start - 1, end) : ['[No static reading blocks. Source in section metadata]'], blocks: selected.map(block => ({ ...block, startLine: block.startLine - start + 1, endLine: block.endLine - start + 1 })), ...(sectionRubyLines ? { rubyLines: sectionRubyLines } : {}), references: [], alerts: view.alerts, raw: sectionRaw, selection: `${sectionLabel(section)}: ${section.title}`, representation: 'ebook-section-reading', processedUnits: 1, totalUnits: 1, semanticQuality,
       ...(selected.length && !section.supplemental ? { units: singleUnit('section', section.order, totalUnits, end - start + 1, section.title) } : {}) }]);
-    resources.push([`meta/sections/${section.order}/report.json`, { type: 'text', lines: [], raw: section, references: [], alerts: [], selection: `${sectionLabel(section)} source evidence`, representation: 'ebook-section-source-v6', processedUnits: 1, totalUnits: 1 }]);
+    resources.push([`meta/sections/${section.order}/report.json`, { type: 'text', lines: [], raw: section, references: [], alerts: [], selection: `${sectionLabel(section)} source evidence`, representation: 'ebook-section-source', processedUnits: 1, totalUnits: 1 }]);
   }
   const annotateTarget = (target: import('./ebook-parser.js').EbookTarget | undefined) => {
     if (target?.kind !== 'internal' || target.position?.kind === 'omitted' || !target.section || !sectionStarts.has(target.section)) return;
@@ -458,7 +458,7 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
     alerts: [],
     raw: raw.navigation ?? [],
     selection: 'ebook navigation',
-    representation: 'ebook-navigation-v6',
+    representation: 'ebook-navigation',
     processedUnits: raw.sections.length,
     totalUnits: raw.sections.length,
   }]);
@@ -484,7 +484,7 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
         references: [],
         alerts: [],
         selection: `${sectionLabel(section)}: ${section.title} (all)`,
-        representation: 'ebook-section-reading-v6',
+        representation: 'ebook-section-reading',
         processedUnits: 1,
         totalUnits: 1,
       }]);
@@ -494,7 +494,7 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
         references: [],
         alerts: [],
         selection: `${sectionLabel(section)}: ${section.title} (hidden)`,
-        representation: 'ebook-section-reading-v6',
+        representation: 'ebook-section-reading',
         processedUnits: 1,
         totalUnits: 1,
       }]);

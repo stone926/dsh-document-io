@@ -167,7 +167,7 @@ async function initialize() {
       discoverPdfiumFallbackFaces(),
     ]);
     let fontPolicy: PdfiumFontPolicy = {
-      policy: 'platform-default+epdf-fallback-v1',
+      policy: 'platform-default+epdf-fallback',
       faces: discovered.faces.map(fontFaceIdentity),
       ...(discovered.symbolFallback && { symbolFallback: fontFaceIdentity(discovered.symbolFallback) }),
       missing: discovered.missing,
@@ -176,7 +176,7 @@ async function initialize() {
       const linuxPolicy = await initializeLinuxPdfium(module, discovered);
       fontPolicy = {
         ...linuxPolicy,
-        policy: 'linux-fontconfig+epdf-fallback-v1',
+        policy: 'linux-fontconfig+epdf-fallback',
         ...(discovered.symbolFallback && { symbolFallback: fontFaceIdentity(discovered.symbolFallback) }),
       };
     } else {
@@ -188,7 +188,7 @@ async function initialize() {
     const wasmFonts = module.kind === 'wasm' ? await installPdfiumWasmFonts(module, discovered) : undefined;
     if (wasmFonts) {
       fontPolicy = {
-        policy: `${wasmFonts.policy}+epdf-fallback-v1`,
+        policy: `${wasmFonts.policy}+epdf-fallback`,
         faces: wasmFonts.faces,
         ...(wasmFonts.symbolFallback && { symbolFallback: wasmFonts.symbolFallback }),
         registeredFallbacks,

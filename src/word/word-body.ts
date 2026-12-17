@@ -5,7 +5,7 @@ import { resourceUri } from '../resource-uri.js';
 import { wordAccounting } from './word-export.js';
 import { readWordBodyBatches, type WordBuildOptions } from './word-graph-build.js';
 import type { WordPackage } from './word-package.js';
-import { compareWordIssueGroups, projectWordReadingBatch, WORD_ALERT_LINE_RANGE_CAP, WORD_PROJECTION_VERSION } from './word-projector.js';
+import { compareWordIssueGroups, projectWordReadingBatch, WORD_ALERT_LINE_RANGE_CAP } from './word-projector.js';
 import type { WordReadingRequest } from './word-reader-types.js';
 import { wordImageOnlyAlert, wordReadingHasObjects, wordReadingHasText } from './word-reading-view.js';
 
@@ -170,6 +170,6 @@ export async function projectDocxBody(pkg: WordPackage, request: WordReadingRequ
   ];
   if (hasObjects && !hasText) alerts.unshift(wordImageOnlyAlert(uri));
   const references = completeReferences(bodyReferences, documentReferences, storyReferences);
-  return { totalLines, processedUnits: totalUnits, totalUnits, semanticQuality, representation: WORD_PROJECTION_VERSION,
+  return { totalLines, processedUnits: totalUnits, totalUnits, semanticQuality, representation: 'word-projection',
     references, alerts, accounting, blocks, ...(tableContexts.length ? { tableContexts } : {}), hasOriginalFields: false };
 }

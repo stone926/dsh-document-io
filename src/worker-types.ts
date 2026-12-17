@@ -48,7 +48,6 @@ export interface WorkerResult {
   selections?: import('./grid-types.js').Selection[];
   renderFingerprint?: string;
   parserFingerprint?: string;
-  serializerVersion?: string;
   format?: string;
   page?: number | null;
   pageCount?: number | null;
@@ -56,7 +55,6 @@ export interface WorkerResult {
   selectedSlides?: number[];
   pageKind?: string | null;
   locationKind?: string;
-  profile?: string;
   processing?: string;
   totalLines?: number;
   width?: number;
@@ -75,7 +73,6 @@ export interface WorkerResult {
   preparedSha256?: string;
   payloadBytes?: number;
   containerPreparation?: ContainerPreparation;
-  mappingVersion?: string;
   hiddenSlides?: number[];
   [key: string]: unknown;
 }

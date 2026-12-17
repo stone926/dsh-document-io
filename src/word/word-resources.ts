@@ -46,7 +46,7 @@ import { EXPORT_ORIGINAL, safeLines, split } from '../resource-projection-utils.
 
 function fail(code: string, message: string): never { throw new DocumentError(`DOCUMENT_${code}`, message); }
 const alert = (message: string): ResourceAlert => ({ code: 'WORD_VISUAL_LIMITATION', message, severity: 'warning' });
-const text = (lines: string[], raw?: unknown, alerts: ResourceAlert[] = []): TextResource => ({ type: 'text', lines, raw, references: [], alerts, sealed: true, processedUnits: 1, totalUnits: 1, representation: 'word-source-v1' });
+const text = (lines: string[], raw?: unknown, alerts: ResourceAlert[] = []): TextResource => ({ type: 'text', lines, raw, references: [], alerts, sealed: true, processedUnits: 1, totalUnits: 1, representation: 'word-source' });
 interface WordLeaf { state: ResourceState; resource: TextResource; verifiedGraph?: WordGraph; verifiedMetadata?: true }
 const printedReference = (label: string, kind: string, uri: string, line: number): ResourceReference =>
   ({ label, kind, status: 'available', uri, reason: null, inline: true, lines: [lineRange(line)] });
@@ -275,7 +275,7 @@ export class WordResources {
         const projections = current.word?.projections ?? {};
         if (scan.readingArtifact) projections['reading.txt'] = scan.readingArtifact;
         if (scan.indexArtifact) projections['index.txt'] = scan.indexArtifact;
-        current.word = { ...current.word, graphArtifact: scan.graphArtifact, generation: hash(jsonBytes([current.key,scan.graphArtifact,'word-v2'])), projections };
+        current.word = { ...current.word, graphArtifact: scan.graphArtifact, generation: hash(jsonBytes([current.key, scan.graphArtifact, 'word'])), projections };
         if (scan.evidence) (current.word.evidence ??= {})[scan.evidence.route] = { identity: scan.evidence.identity, artifact: scan.evidence.artifact };
         if (scan.metadataKnownLoss !== undefined) current.word.metadataQuality = { graphArtifact: scan.graphArtifact, knownLoss: scan.metadataKnownLoss };
         else delete current.word.metadataQuality;
@@ -456,7 +456,7 @@ export class WordResources {
         type: 'text',
         lines,
         selection: 'embedded Office documents',
-        representation: 'embedded-office-index-v1',
+        representation: 'embedded-office-index',
         references: [
           ...items.map((item, idx) => printedReference(`${item.format.toUpperCase()} document`, 'text', item.uri, idx + 1)),
         ],
@@ -788,7 +788,7 @@ export class WordResources {
       const pageAlerts = pdfPageAlerts(detail.alerts, page);
       const resource = text([wordLayoutPageIntro(page, native), ...body, `Image recovery: ${imageRoute}`],
         raw, [...alerts, ...warnings.map(alert), ...pageAlerts]);
-      resource.representation = native ? 'word-layout-native-text-v1' : 'word-layout-page-reading-v1';
+      resource.representation = native ? 'word-layout-native-text' : 'word-layout-page-reading';
       resource.selection = `rendered Word page ${page}`;
       resource.semanticQuality = diagnostics.semanticQuality;
       resource.references.push(printedReference(`Rendered page ${page}`, 'image', this.registry.uri(state.mount, imageRoute), resource.lines.length));
@@ -810,7 +810,7 @@ export class WordResources {
     }
     const dpi = bound.args.dpi ?? state.recipe.renderDpi;
     const binding = await this.service.officeHost.bind('renderImages', bound.args.signal);
-    const cacheKey = hash(JSON.stringify(['word-drawing-render-v2', ownerRoute, dpi, binding.generation, state.word?.graphArtifact ?? '']));
+    const cacheKey = hash(JSON.stringify(['word-drawing-render', ownerRoute, dpi, binding.generation, state.word?.graphArtifact ?? '']));
     let stored = state.word?.previews?.[cacheKey];
     let width = 0, height = 0, missingFonts: string[] = [];
     let pngBytes: Buffer;
@@ -878,7 +878,7 @@ export class WordResources {
       source: this.owner.sourceDto(state),
       mount: state.mount,
       resourceUri: this.registry.uri(state.mount, route),
-      representation: 'word-drawing-image-v1',
+      representation: 'word-drawing-image',
       selectionLabel: `rendered Word drawing ${ownerRoute}`,
       evidenceKind: 'isolated-drawing-render',
       label: { format: state.format, evidence: 'isolated drawing' },
@@ -960,7 +960,7 @@ export class WordResources {
       source: this.owner.sourceDto(state),
       mount: state.mount,
       resourceUri: this.registry.uri(state.mount, route!),
-      representation: 'word-layout-image-v1',
+      representation: 'word-layout-image',
       selectionLabel: `rendered Word page ${page}`,
       ...(layout.docFieldVisibilityPreparation && { docFieldVisibilityPreparation: layout.docFieldVisibilityPreparation }),
       evidenceKind: 'rendered-page',
@@ -1105,7 +1105,7 @@ export class WordResources {
         source,
         mount: state.mount,
         resourceUri: this.registry.uri(state.mount, entry.route),
-        representation: 'word-layout-image-v1',
+        representation: 'word-layout-image',
         selectionLabel: entry.selection,
         ...(layout.docFieldVisibilityPreparation ? { docFieldVisibilityPreparation: layout.docFieldVisibilityPreparation } : {}),
         evidenceKind: 'rendered-page',
@@ -1141,7 +1141,7 @@ export class WordResources {
       source: this.owner.sourceDto(state),
       mount: state.mount,
       resourceUri: this.registry.uri(state.mount, route),
-      representation: 'word-static-preview-v1',
+      representation: 'word-static-preview',
       evidenceKind: 'saved-preview',
       label: { format: state.format, evidence: 'saved preview' },
       selectionLabel: projected.selection,

@@ -43,7 +43,7 @@ export async function linkIsolatedPeers({ runtimeModules, pluginSource, target }
 export function auditSelection({ smoke = false, imagePages } = {}, format) {
   return { readLimit: smoke ? 80 : 40, maxContinuations: smoke ? 1 : 512,
     imagePages: imagePages ?? (smoke ? '1' : '1-'),
-    exportPages: smoke && format === 'pdf' ? '1' : undefined, officeInputPolicy: 'source-content-1' };
+    exportPages: smoke && format === 'pdf' ? '1' : undefined, officeInputPolicy: 'source-content' };
 }
 export function readSummary(value) {
   return { resourceUri: value.resourceUri, part: value.part, facts: value.facts,

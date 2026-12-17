@@ -34,7 +34,7 @@ export interface EbookAssetFile {
   sourceRange?: EbookImageSourceRange;
 }
 export interface EbookImageManifest {
-  schema: 'ebook-images-v1'; assets: EbookImageAsset[]; issues: EbookImageIssue[]; bytes: number;
+  assets: EbookImageAsset[]; issues: EbookImageIssue[]; bytes: number;
   files: EbookAssetFile[];
   resources?: { href: string; path: string; mimeType: string; originalPath?: string; sourceSha256?: string; sourceBytes?: number; decodedSha256?: string; decodedBytes?: number; obfuscationAlgorithm?: string; embeddingPermission?: string; fsType?: number; families?: string[] }[];
   packageEntries?: string[];
@@ -287,7 +287,7 @@ export async function extractEbookImages(options: ExtractEbookImagesOptions): Pr
     const { dataOffset: offset, compressedSize: length, method, size, crc } = entry;
     return { raw: archive.read(entry, maxBytes), range: { kind: 'epub', offset, length, method, size, crc } };
   };
-  const result: EbookImageManifest = { schema: 'ebook-images-v1', assets: [], issues: [], bytes: 0, files: [] };
+  const result: EbookImageManifest = { assets: [], issues: [], bytes: 0, files: [] };
   const cached = new Map<string, Omit<EbookImageAsset, keyof EbookImageReference>>();
   const resources = new Map<string, Omit<EbookImageAsset, keyof EbookImageReference>>();
   const rasterResources = new Map<string, { data: Buffer; dependency: EbookImageDependency }>();

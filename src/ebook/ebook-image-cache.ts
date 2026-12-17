@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { addressedName, storeAddressed } from '../addressed-files.js';
 import { readArtifact } from '../cache.js';
 import { aborted, DocumentError } from '../errors.js';
+import { readingBuildFingerprint } from '../module-digest.js';
 import { ResourcePayloads, resourceDigest, type PayloadLocator } from '../resource-payloads.js';
 import type { ImageResource, ResourceState } from '../resource-types.js';
 import { canonicalImageRoute, IMAGE_RESOURCE_LEAF_PATTERN, storedImageRoute } from '../resource-uri.js';
@@ -13,8 +14,7 @@ const encoded = (value: unknown) => Buffer.from(JSON.stringify(value));
 const mismatch = (message = 'Electronic book image evidence failed its content digest check.'): never => { throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', message); };
 const enoent = (error: unknown) => (error as { code?: string })?.code === 'ENOENT';
 const ebook = (format: string) => ['epub', 'azw3', 'mobi'].includes(format);
-export const EBOOK_TEXT_BINDING_VERSION = 'ebook-reading-v21';
-export const EBOOK_READING_REPRESENTATION = 'ebook-reading-v6';
+export const EBOOK_READING_REPRESENTATION = 'ebook-reading';
 const ebookImagePattern = new RegExp(String.raw`^figures/[1-9]\d*/${IMAGE_RESOURCE_LEAF_PATTERN}$`);
 export const ebookImageRoute = (route: string) => ebookImagePattern.test(canonicalImageRoute(route));
 function verifyEbookImageRecipe(recipe: ImageResource) {
@@ -50,8 +50,8 @@ async function readContent<T>(directory: string, name: string, suffix: string, m
   try { return JSON.parse(bytes.toString('utf8')) as T; } catch { return mismatch(); }
 }
 interface ImageBindings {
-  schema: 'ebook-image-bindings-v1'; payload: string;
-  header: Pick<ResourceState, 'version' | 'mount' | 'alias' | 'key' | 'source' | 'format' | 'recipe' | 'parserFingerprint' | 'sourcePageCount'>;
+  payload: string;
+  header: Pick<ResourceState, 'mount' | 'alias' | 'key' | 'source' | 'format' | 'recipe' | 'parserFingerprint' | 'sourcePageCount'>;
   images: Record<string, PayloadLocator>;
   texts: Record<string, PayloadLocator>;
 }
@@ -64,8 +64,8 @@ export async function writeEbookImageBindings(directory: string, state: Resource
     if (resource.type === 'text') texts[route] = pointer;
     else if (ebookImageRoute(route)) images[route] = pointer;
   }
-  const { version, mount, alias, key, source, format, recipe, parserFingerprint, sourcePageCount } = state;
-  return content(directory, { schema: 'ebook-image-bindings-v1', payload, header: { version, mount, alias, key, source, format, recipe, parserFingerprint, sourcePageCount }, images, texts } satisfies ImageBindings, 'ebook-image-bindings', maxBytes, signal);
+  const { mount, alias, key, source, format, recipe, parserFingerprint, sourcePageCount } = state;
+  return content(directory, { payload, header: { mount, alias, key, source, format, recipe, parserFingerprint, sourcePageCount }, images, texts } satisfies ImageBindings, 'ebook-image-bindings', maxBytes, signal);
 }
 function loadBinding(payloads: ResourcePayloads, locator?: PayloadLocator) {
   if (!locator || typeof locator !== 'object' || typeof locator.payload !== 'string' ||
@@ -76,10 +76,10 @@ function loadBinding(payloads: ResourcePayloads, locator?: PayloadLocator) {
 export async function readEbookTextBinding(directory: string, pointer: string, payload: string, mount: string, route: string, maxBytes: number, signal?: AbortSignal): Promise<ResourceState | undefined> {
   aborted(signal);
   const index = await readContent<ImageBindings>(directory, pointer, 'ebook-image-bindings', maxBytes);
-  if (!index || index.schema !== 'ebook-image-bindings-v1' || index.payload !== payload || index.header?.mount !== mount || index.header.version !== 6 || !ebook(index.header.format) || !index.header.source || !index.header.recipe || typeof index.header.recipe.version !== 'string') mismatch('Invalid electronic book text index.');
+  if (!index || index.payload !== payload || index.header?.mount !== mount || !ebook(index.header.format) || !index.header.source || !index.header.recipe || typeof index.header.recipe.version !== 'string') mismatch('Invalid electronic book text index.');
   const bound = { ...index.header, resources: {}, pages: {}, failures: {},
     journal: { lines: [], references: [], alerts: [], processedUnits: 0, totalUnits: null, sealed: false } };
-  if (index.header.recipe.version !== EBOOK_TEXT_BINDING_VERSION) return bound;
+  if (index.header.recipe.version !== await readingBuildFingerprint()) return bound;
   if (!index.texts || typeof index.texts !== 'object') mismatch('Invalid electronic book text index.');
   if (!Object.hasOwn(index.texts, route)) return;
   const payloads = new ResourcePayloads(directory, maxBytes, signal);
@@ -100,7 +100,7 @@ export async function readEbookTextBinding(directory: string, pointer: string, p
 export async function readEbookImageBinding(directory: string, pointer: string, payload: string, mount: string, route: string, maxBytes: number, signal?: AbortSignal): Promise<ResourceState> {
   aborted(signal);
   const index = await readContent<ImageBindings>(directory, pointer, 'ebook-image-bindings', maxBytes);
-  if (!index || index.schema !== 'ebook-image-bindings-v1' || index.payload !== payload || index.header?.mount !== mount || index.header.version !== 6 || !ebook(index.header.format) || !index.header.source || !index.header.recipe || !index.images || typeof index.images !== 'object') mismatch('Invalid electronic book image index.');
+  if (!index || index.payload !== payload || index.header?.mount !== mount || !ebook(index.header.format) || !index.header.source || !index.header.recipe || !index.images || typeof index.images !== 'object') mismatch('Invalid electronic book image index.');
   const pointerForRoute = index.images[storedImageRoute(index.images, canonicalImageRoute(route))];
   if (!pointerForRoute) throw new DocumentError('DOCUMENT_RESOURCE_NOT_FOUND', 'The image resource was not registered; use a returned reference.');
   const recipe = await loadBinding(new ResourcePayloads(directory, maxBytes, signal), pointerForRoute) as ImageResource;
@@ -108,7 +108,7 @@ export async function readEbookImageBinding(directory: string, pointer: string, 
   return { ...index.header, resources: { [route]: recipe }, pages: {}, failures: {}, journal: { lines: [], references: [], alerts: [], processedUnits: 0, totalUnits: null, sealed: false } };
 }
 interface ImageResult {
-  schema: 'ebook-image-result-v1'; key: string; recipeDigest: string; sourceHash: string; fingerprint: string;
+  key: string; recipeDigest: string; sourceHash: string; fingerprint: string;
   artifact: string; imageHash: string; width: number; height: number;
 }
 function resultKey(recipe: ImageResource, sourceHash: string, fingerprint: string) { verifyEbookImageRecipe(recipe); return sha(encoded([recipe.digest, sourceHash, fingerprint])); }
@@ -117,12 +117,12 @@ function validatePng(bytes: Buffer, recipe: ImageResource, imageHash: string, wi
 }
 export async function loadEbookImageResult(directory: string, recipe: ImageResource, sourceHash: string, fingerprint: string, maxBytes: number, signal?: AbortSignal): Promise<{ image: Buffer; artifact: string; imageHash: string } | undefined> {
   const key = resultKey(recipe, sourceHash, fingerprint); aborted(signal);
-  let pointer: { schema: string; key: string; result: string };
+  let pointer: { key: string; result: string };
   try { pointer = JSON.parse((await readArtifact(directory, `ebook-image-${key}.json`, 4096)).toString('utf8')); }
   catch (error) { if (enoent(error)) return; if (error instanceof DocumentError) throw error; return mismatch('Invalid electronic book image cache pointer.'); }
-  if (!pointer || pointer.schema !== 'ebook-image-cache-v1' || pointer.key !== key || typeof pointer.result !== 'string') mismatch('Electronic book image cache pointer has the wrong identity.');
+  if (!pointer || pointer.key !== key || typeof pointer.result !== 'string') mismatch('Electronic book image cache pointer has the wrong identity.');
   const result = await readContent<ImageResult>(directory, pointer.result, 'ebook-image-result', 4096);
-  if (!result || result.schema !== 'ebook-image-result-v1' || result.key !== key || result.recipeDigest !== recipe.digest || result.sourceHash !== sourceHash || result.fingerprint !== fingerprint || !/^[a-f0-9]{64}$/.test(result.imageHash) || result.artifact !== `${result.imageHash}.png`) mismatch('Electronic book image cache result has the wrong identity.');
+  if (!result || result.key !== key || result.recipeDigest !== recipe.digest || result.sourceHash !== sourceHash || result.fingerprint !== fingerprint || !/^[a-f0-9]{64}$/.test(result.imageHash) || result.artifact !== `${result.imageHash}.png`) mismatch('Electronic book image cache result has the wrong identity.');
   const image = await readArtifact(directory, result.artifact, maxBytes); validatePng(image, recipe, result.imageHash, result.width, result.height); aborted(signal);
   return { image, artifact: result.artifact, imageHash: result.imageHash };
 }
@@ -130,7 +130,7 @@ export async function publishEbookImageResult(directory: string, recipe: ImageRe
   const key = resultKey(recipe, sourceHash, fingerprint), imageHash = sha(image), width = recipe.metadata?.width ?? 0, height = recipe.metadata?.height ?? 0;
   validatePng(image, recipe, imageHash, width, height); await validateSource(); aborted(signal);
   const artifact = await addressed(directory, image, 'png', maxBytes, signal);
-  const result = await content(directory, { schema: 'ebook-image-result-v1', key, recipeDigest: recipe.digest!, sourceHash, fingerprint, artifact, imageHash, width, height } satisfies ImageResult, 'ebook-image-result', 4096, signal);
-  await immutable(directory, `ebook-image-${key}.json`, encoded({ schema: 'ebook-image-cache-v1', key, result }), 4096, signal, validateSource);
+  const result = await content(directory, { key, recipeDigest: recipe.digest!, sourceHash, fingerprint, artifact, imageHash, width, height } satisfies ImageResult, 'ebook-image-result', 4096, signal);
+  await immutable(directory, `ebook-image-${key}.json`, encoded({ key, result }), 4096, signal, validateSource);
   return { image, artifact, imageHash };
 }

@@ -6,7 +6,6 @@ import { readArtifact } from '../cache.js';
 export const MAX_EMBEDDED_OFFICE_DEPTH = DEFAULT_CONFIG.maxEmbeddedDepth;
 export const EMBEDDED_OFFICE_MANIFEST = 'embedded-documents.json';
 export const EMBEDDED_OFFICE_DIRECTORY = 'embedded-documents';
-export const EMBEDDED_OFFICE_SCHEMA = 'presentation-embedded-documents-v1';
 const EMBEDDED_OFFICE_FORMATS = ['pptx', 'ppt', 'docx', 'doc', 'xls', 'xlsx', 'pdf'] as const;
 export type EmbeddedOfficeFormat = typeof EMBEDDED_OFFICE_FORMATS[number];
 
@@ -80,10 +79,10 @@ export function isEmbeddedOfficePlacement(value: unknown, maxPartBytes = DEFAULT
 }
 
 export function parseEmbeddedOfficeManifest(bytes: Buffer, maxPartBytes = DEFAULT_CONFIG.maxInputBytes, maxEntries = DEFAULT_CONFIG.maxArchiveEntries): EmbeddedOfficePlacement[] {
-  let value: { schema?: unknown; documents?: unknown } | null;
+  let value: { documents?: unknown } | null;
   try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
   catch { return invalid(); }
-  if (!value || value.schema !== EMBEDDED_OFFICE_SCHEMA || !Array.isArray(value.documents) || value.documents.length > maxEntries) return invalid();
+  if (!value || !Array.isArray(value.documents) || value.documents.length > maxEntries) return invalid();
   const identities = new Set<string>();
   for (const item of value.documents) {
     if (!isEmbeddedOfficePlacement(item, maxPartBytes) || identities.has(item.sourceId)) return invalid();

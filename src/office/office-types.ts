@@ -5,7 +5,6 @@ export type OfficeSnapshot = Pick<SourceSnapshot, 'directory' | 'file' | 'hash' 
 export interface OfficeInspection {
   pageCount?: number | null;
   slideCount?: number | null;
-  mappingVersion?: string;
   warnings?: string[];
   preparedBytes?: Uint8Array;
   containerPreparation?: ContainerPreparation;
@@ -16,7 +15,7 @@ export type ValidateOfficeInput = (bytes: Uint8Array, format: string, signal?: A
 export interface OfficeReadResult { bytes: Uint8Array; version: string }
 export type OfficeSourceRead = (signal: AbortSignal, maxBytes: number) => Promise<OfficeReadResult>;
 export interface NormalizationManifest {
-  schema: string; sourceIdentity: string | null; sourceVersion: Source['version'];
+  sourceIdentity: string | null; sourceVersion: Source['version'];
   sourceSha256: string; sourceFormat: string; normalizedFormat: string; normalizedSha256: string;
   normalizerFingerprint: string; engineBackend?: string; engineGeneration: string;
   explicitRecalculation: boolean; missingFonts: string[]; warnings: string[];

@@ -1560,26 +1560,23 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
       assert.ok(result.value.directory.files.length);
       const manifest = JSON.parse(await readFile(result.value.evidence.manifestPath, 'utf8'));
       assert.equal(result.value.status, 'complete');
-      assert.equal(manifest.schemaVersion, 6);
+      assert.equal(manifest.schemaVersion, undefined);
       if (format === 'json') {
         const raw = JSON.parse(await readFile(result.value.directory.mainFile, 'utf8'));
         if (file.endsWith('.xlsx')) assert.ok(Array.isArray(raw.sheets));
         else if (file.endsWith('.pdf')) {
-          assert.equal(raw.schema, 'pdf-native-text-v1');
           assert.equal(raw.pageCount, 2);
           assert.deepEqual(raw.pages.map(page => page.page), [1, 2]);
           assert.match(raw.pages[0].text, /Document integration page one/);
           assert.match(raw.pages[1].text, /Document integration page two/);
         }
         else if (file.endsWith('.docx')) {
-          assert.equal(raw.schemaVersion, 'word-reading-v1');
           assert.equal(typeof raw.text, 'string');
           assert.ok(raw.text.length > 0);
           assert.ok(Array.isArray(raw.blocks) && raw.blocks.length > 0);
           assert.equal(raw.objects, undefined);
         }
         else {
-          assert.equal(raw.schema, 'presentation-structure-v1');
           assert.ok(raw.texts.length > 0);
         }
       }
@@ -1660,7 +1657,7 @@ test('explicit original export creates exact binary bytes while ordinary documen
     format: 'original', category: 'raw', main: 'archive.doc', defaultFileName: 'archive.doc',
     mainFiles: [{ name: 'archive.doc', data: bytes, encoding: 'binary' }], assetFiles: [], assetRecords: [], evidenceFiles: [],
     source: { displayPath: args.source.path, format: 'doc', mount: 'archive.doc', locationKind: 'structural' },
-    representation: 'original-source-bytes-v2', selection: 'original doc bytes',
+    representation: 'original-source-bytes', selection: 'original doc bytes',
     coverage: { selectedProcessingComplete: true, projectionComplete: true, assets: 'not-applicable', semanticQuality: 'not-verified' }, alerts: [],
   });
   const result = await h.call('export', { file_path: input, format: 'original', output: join(h.directory, 'source-export') });
@@ -1686,7 +1683,7 @@ test('explicit original export creates exact binary bytes while ordinary documen
   const plainTarget = await h.ctx.fs.resolve(plain), deletion = actor => h.ctx.waterfall('fs/delete-intent', plainTarget, actor, () => undefined);
   await assert.rejects(deletion({}), error => error.code !== 'DOCUMENT_TEXT_WRITE_FORBIDDEN' && /requires reading/.test(error.message));
   assert.deepEqual(await readFile(input), bytes);
-  const privateResult = await h.call('export', { file_path: input, format: 'original', output: join(h.directory, '.agents', 'docio', 'resources-v7', 'fake-bundle') });
+  const privateResult = await h.call('export', { file_path: input, format: 'original', output: join(h.directory, '.agents', 'docio', 'resources', 'fake-bundle') });
   assert.equal(privateResult.isError, true); assert.match(privateResult.error.message, /private document resources/);
   const originalTarget = await h.ctx.fs.resolve(input);
   h.backend.resolveResource = async () => ({ sourcePath: input, sourceIdentity: originalTarget.targetKey, format: 'doc' });
@@ -1696,7 +1693,7 @@ test('explicit original export creates exact binary bytes while ordinary documen
     return {
       format: 'original', category: 'raw', main: 'normalized.docx', defaultFileName: 'normalized.docx',
       mainFiles: [{ name: 'normalized.docx', data: normalized, encoding: 'binary' }], assetFiles: [], assetRecords: [], evidenceFiles: [],
-      source: { displayPath: input, format: 'doc', mount: 'archive.doc', locationKind: 'structural' }, representation: 'original-source-bytes-v2', selection: 'original.doc',
+      source: { displayPath: input, format: 'doc', mount: 'archive.doc', locationKind: 'structural' }, representation: 'original-source-bytes', selection: 'original.doc',
       coverage: { selectedProcessingComplete: true, projectionComplete: true, assets: 'not-applicable', semanticQuality: 'not-verified' }, alerts: [],
     };
   };
@@ -1717,7 +1714,7 @@ test('reading exports publish explicitly typed binary evidence without UTF-8 dec
         { name: 'embedded/body/objects/1/embedded-1.bin', data: bytes, encoding: 'binary' },
       ],
       source: { displayPath: args.source.path, format: 'docx', mount: 'embedded.docx', locationKind: 'structural' },
-      representation: 'word-source-v1', selection: 'document body',
+      representation: 'word-source', selection: 'document body',
       coverage: { selectedProcessingComplete: true, projectionComplete: true, assets: 'not-applicable', semanticQuality: 'not-verified' }, alerts: [],
     });
     const result = await h.call('export', { file_path: input, format, evidence: true });

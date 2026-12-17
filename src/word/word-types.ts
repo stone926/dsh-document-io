@@ -25,13 +25,13 @@ export interface WordIssue {
 }
 export interface WordGraph {
   media?: import('../image/media-containers.js').MediaPart[];
-  schemaVersion: 'word-graph-v1'; objects: WordObject[]; stories: WordStory[];
+  objects: WordObject[]; stories: WordStory[];
   representations: WordRepresentation[]; issues: WordIssue[];
   source?: Record<string, unknown>; inventory?: unknown; coverage?: Record<string, unknown>;
   [key: string]: unknown;
 }
 export interface WordMetadataHead {
-  schemaVersion: 'word-graph-v1'; source?: Record<string, unknown>; normalization?: unknown;
+  source?: Record<string, unknown>; normalization?: unknown;
   stories: readonly { rootIds: readonly unknown[]; [key: string]: unknown }[];
 }
 export interface WordSourceSpan {
@@ -42,7 +42,7 @@ export interface WordSourceSpan {
 export type WordEvidenceRoute = 'meta/ir.json' | 'meta/source-map.json';
 
 export interface WordSourceMap {
-  schemaVersion: 'word-projection-v1'; projection: string; characterUnit: 'unicode-scalar';
+  projection: string; characterUnit: 'unicode-scalar';
   spans: WordSourceSpan[];
   sources: { sourceId: string; route: string; locator: Record<string, unknown>; disposition: string;
     semantics?: { styleId?: string; headingLevel?: number; listLevel?: number; numbering?: Record<string, unknown> } }[];

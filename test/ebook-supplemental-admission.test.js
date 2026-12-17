@@ -4,7 +4,7 @@ import { validateResult } from '../dist/validate-result.js';
 import { DEFAULTS } from '../dist/document-service.js';
 
 function checked(sections, navigation = []) {
-  const document = { schema: 'ebook-document-v1', metadata: { title: 'Supplemental provenance' }, sections, navigation, pictures: [], tables: [], texts: [] };
+  const document = { schema: 'ebook-document', metadata: { title: 'Supplemental provenance' }, sections, navigation, pictures: [], tables: [], texts: [] };
   const artifacts = {
     'document.json': Buffer.from(JSON.stringify(document)),
     'view.txt': Buffer.from(sections.map(section => section.title).join('\n') + '\n'),

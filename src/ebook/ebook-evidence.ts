@@ -15,7 +15,6 @@ import type { ResourceRegistry } from '../resource-registry.js';
 import type { PublishedResource, ResourceState, TextResource } from '../resource-types.js';
 
 const SECTION_INDENT = 4;
-const EBOOK_SOURCE_MAP_SERIALIZER_VERSION = 'ebook-reading-v13';
 
 interface JsonEvidence {
   kind: 'json';
@@ -25,7 +24,6 @@ interface JsonEvidence {
 
 interface SectionEvidence {
   kind: 'section';
-  schema: EbookDocument['schema'];
   section: EvidenceRange;
   metadata: EvidenceRange;
   texts: EvidenceRange[];
@@ -140,7 +138,7 @@ function joinedRanges(ranges: Iterable<EvidenceRange>): EvidenceRange[] {
 
 function sectionEvidence(index: BookIndex, book: EbookDocument): SectionEvidence {
   return {
-    kind: 'section', schema: book.schema, section: index.range(book.sections[0]!), metadata: index.range(book.metadata),
+    kind: 'section', section: index.range(book.sections[0]!), metadata: index.range(book.metadata),
     texts: joinedRanges(book.texts.map(item => index.range(item))),
     pictures: joinedRanges(book.pictures.map(item => index.range(item))),
     tables: joinedRanges(book.tables.map(item => index.range(item))),
@@ -213,13 +211,13 @@ export async function freezeEbookEvidence(
       delete resource.raw;
     }
   }
-  const compact = buildCompactSourceMap(EBOOK_SOURCE_MAP_SERIALIZER_VERSION, root.lines.length, root.blocks);
+  const compact = buildCompactSourceMap(root.lines.length, root.blocks);
   const storedMap = await storeEvidence(registry, state, maxBytes, function* (writer) {
     for (const line of compact.lines) yield* writer.line(line);
   }, signal);
   resources.push(
-    ['meta/ir.json', view({ kind: 'json', ...data }, root.selection, 'extracted-ir-v4')],
-    ['meta/source-map.json', view({ kind: 'json', ...storedMap }, 'reading source map snapshot', 'source-map-v5')],
+    ['meta/ir.json', view({ kind: 'json', ...data }, root.selection, 'extracted-ir')],
+    ['meta/source-map.json', view({ kind: 'json', ...storedMap }, 'reading source map snapshot', 'source-map')],
   );
 }
 
@@ -250,7 +248,7 @@ export async function exportEbookEvidence(
   let size = 0;
   const append = (part: Buffer) => { size = checkedExportBytes(size + part.length, budget); parts.push(part); };
   const copy = async (range: EvidenceRange) => append(await reader.compact(range, budget - size));
-  append(Buffer.from(`{"schema":${JSON.stringify(evidence.schema)},"metadata":`));
+  append(Buffer.from('{"metadata":'));
   await copy(evidence.metadata);
   append(Buffer.from(',"sections":['));
   await copy(evidence.section);

@@ -2,7 +2,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 export type RecoveryMode = 'strict' | 'heuristic';
 export const DEFAULT_RECOVERY_MODE: RecoveryMode = 'strict';
-export const RECOVERY_POLICY_VERSION = 'character-recovery-v1';
 
 const recoveryMode = new AsyncLocalStorage<RecoveryMode>();
 
@@ -23,9 +22,8 @@ export interface RecoveryAssessment {
   evidenceStatus: 'verified' | 'supported' | 'ambiguous' | 'conflicting' | 'unresolved';
   decision: 'accept' | 'retain-source' | 'retain-unresolved';
   mode: RecoveryMode;
-  policyVersion: string;
 }
 
-export function recoveryAssessment(details: Omit<RecoveryAssessment, 'mode' | 'policyVersion'>): RecoveryAssessment {
-  return { ...details, mode: currentRecoveryMode(), policyVersion: RECOVERY_POLICY_VERSION };
+export function recoveryAssessment(details: Omit<RecoveryAssessment, 'mode'>): RecoveryAssessment {
+  return { ...details, mode: currentRecoveryMode() };
 }

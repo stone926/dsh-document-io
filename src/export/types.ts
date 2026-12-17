@@ -43,7 +43,6 @@ export interface ExportAssetRecord {
 }
 
 export interface ExportAssetsManifest {
-  schemaVersion: 6;
   items: ExportAssetRecord[];
 }
 
@@ -83,7 +82,6 @@ export interface ExportEvidenceSummary {
 
 export interface ExportResultBase {
   kind: 'docio-export';
-  schemaVersion: 6;
   status: 'complete' | 'partial-assets';
   source: SourceDto;
   format: ExportFormat;

@@ -1,13 +1,12 @@
 import { hash } from 'node:crypto';
 import type { CfbStream } from '../cfb/cfb-file.js';
 import { GDI_CHARSET_SYMBOL } from '../font/font-charset.js';
-import { createFontPuaResolver, FONT_PUA_ALGORITHM, FONT_PUA_MAX_BYTES } from '../font/font-pua.js';
+import { createFontPuaResolver, FONT_PUA_MAX_BYTES } from '../font/font-pua.js';
 import { readPptTextRuns, type PptTextRunEvidence } from './legacy-ppt-text-style.js';
 import type { PptChildren, PptLiveSlideReader, PptRecord, PptRecordRange, SlideIdentity } from './legacy-ppt.js';
 import { pptEmbeddedOpenType } from './pptx-fonts.js';
 import { canonicalSymbolFont, decodeSymbol, isPuaCode, symbolMarker, type EmbeddedSymbolSource } from '../font/symbol-maps.js';
 
-export const PPT_TEXT_EVIDENCE_VERSION = 'ppt-live-text-fonts-2';
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_EVIDENCE_BYTES = 32 * 1024 * 1024;
 const MAX_BODIES = 32_000;
@@ -69,7 +68,6 @@ export interface PptSlideTextEvidence extends SlideIdentity {
   bodies: PptTextBodyEvidence[];
 }
 export interface PptTextEvidence {
-  version: typeof PPT_TEXT_EVIDENCE_VERSION;
   stream: 'PowerPoint Document';
   document: RecordRange;
   sourceSha256: string;
@@ -111,7 +109,7 @@ export function decodeOriginalPptSymbol(font: PptFontEvidence, run: PptTextRunEv
 }
 
 export function summarizeOriginalPptTextEvidence(evidence: PptTextEvidence) {
-  const { slides, fonts, version, stream, document, sourceSha256, status, issues, liveSlideCount } = evidence;
+  const { slides, fonts, stream, document, sourceSha256, status, issues, liveSlideCount } = evidence;
   const byIndex = new Map(fonts.map(font => [font.index, font]));
   const findings = [];
   let findingCount = 0, textBodyCount = 0, explicitStyleBodyCount = 0;
@@ -150,7 +148,7 @@ export function summarizeOriginalPptTextEvidence(evidence: PptTextEvidence) {
     }
   }
   return {
-    version, stream, document, sourceSha256, status, issues, liveSlideCount, fonts,
+    stream, document, sourceSha256, status, issues, liveSlideCount, fonts,
     inspectedSlideCount: slides.length, textBodyCount, explicitStyleBodyCount,
     findingCount, omittedFindingCount: findingCount - findings.length, findings,
   };
@@ -394,8 +392,7 @@ export class PptTextEvidenceReader implements PptLiveSlideReader {
     this.fontBytes += size;
     const bytes = this.stream.read(atom.body, size), program = pptEmbeddedOpenType(bytes);
     const resolver = program && createFontPuaResolver(program);
-    if (resolver) programs.set(face, { resolver, fontFace: face, fontRecord: record, embeddedFontSha256: hash('sha256', bytes),
-      embeddedFontAlgorithm: FONT_PUA_ALGORITHM });
+    if (resolver) programs.set(face, { resolver, fontFace: face, fontRecord: record, embeddedFontSha256: hash('sha256', bytes) });
   }
 
   private font(atom: PptRecord, index: number): PptFontEvidence | undefined {

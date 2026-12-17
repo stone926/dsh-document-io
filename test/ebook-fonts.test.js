@@ -25,7 +25,7 @@ function fontFixture() {
   return bytes;
 }
 function obfuscate(source, key, limit) { return Buffer.from(source.map((byte, index) => index < limit ? byte ^ key[index % key.length] : byte)); }
-function inventory() { return { schema: 'ebook-images-v1', assets: [], issues: [], files: [], bytes: 0 }; }
+function inventory() { return { schema: 'ebook-images', assets: [], issues: [], files: [], bytes: 0 }; }
 const encryptedData = (algorithm, href) => `<EncryptedData><EncryptionMethod Algorithm="${algorithm}"/><CipherData><CipherReference URI="${href}"/></CipherData></EncryptedData>`;
 
 test('EPUB projects only the active packaged font and exports the same reading while retaining original XHTML', async t => {

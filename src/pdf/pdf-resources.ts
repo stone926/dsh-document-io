@@ -30,7 +30,7 @@ import { buildPdfContentLines, buildPdfTextView, pdfHiddenLinesInRange, pdfHidde
 import { buildPdfIndex, compactSourceMapLines, type CompactSourceMapEntry } from '../resource-index.js';
 import { PDF_VECTOR_NOTE_REASON } from './pdf-native-visual-coverage.js';
 
-const representation = 'pdf-document-text-v1';
+const representation = 'pdf-document-text';
 const PDF_DOCUMENT_SIDECARS: ReadonlyMap<string, string> = new Map([
   ['meta/source-map.json', 'source-map.json'],
   ['meta/ir.json', 'raw.json'],
@@ -53,7 +53,7 @@ const bytes = (lines: string[]) => Buffer.from(lines.join('\n') + (lines.length 
 const fail = (code: string, message: string): never => { throw new DocumentError(`DOCUMENT_${code}`, message, { stage: 'pdf-text' }); };
 interface PdfTextAlert { code: string; message: string; severity?: string; count?: number; params?: Record<string, string | number> }
 export interface PdfTextDiagnostics { semanticQuality: 'known-loss' | 'not-verified'; alerts: (PdfTextAlert & { page?: number })[]; pages: { page: number; semanticQuality: 'known-loss' | 'not-verified'; alerts: PdfTextAlert[] }[] }
-interface Raw { schema: string; pageCount: number; selection: unknown; pages: { page: number; text: string; diagnostics: unknown }[] }
+interface Raw { pageCount: number; selection: unknown; pages: { page: number; text: string; diagnostics: unknown }[] }
 interface PageIndex { structure?: PdfStructure; pageCount: number; totalLines: number; pages: PdfPageIndexEntry[] }
 interface SourceMapLine {
   line: number;
@@ -272,7 +272,6 @@ export class PdfResources {
         stored['page-index.json'] = await this.registry.putBytes(current, navigationBytes, 'json');
         const publicManifest = JSON.parse(artifact('manifest.json').toString());
         publicManifest.artifacts.pageIndex = publishedPageIndex(navigationBytes);
-        publicManifest.navigationPolicy = 'versioned-page-image-read-v1';
         stored['manifest.json'] = await this.registry.putBytes(current, jsonBytes(publicManifest), 'json');
       }
       const parsedMap = JSON.parse(artifact('source-map.json').toString('utf8')) as SourceMap;
@@ -306,7 +305,7 @@ export class PdfResources {
         const reference = (route: string, label: string, kind = 'data'): ResourceReference => ({ label, kind, status: 'available', uri: uri(route), reason: null, inline: false, scope: 'document' });
         const pageImage = (page: number, length: number): ResourceReference => ({ label: `Physical page ${page} image`, kind: 'image', status: 'available', uri: uri(`pages/${page}/${IMAGE_RESOURCE_LEAF}`), reason: null, inline: true, lines: [lineRange(1, Math.max(1, length))] });
         const sidecar = (route: string, filename: string, title: string) => this.registry.publish(state, route, {
-          type: 'text', lines: [], artifactText: stored[filename], representation: 'pdf-native-sidecar-v1', selection: title,
+          type: 'text', lines: [], artifactText: stored[filename], representation: 'pdf-native-sidecar', selection: title,
           references: [], alerts: [], processedUnits: 1, totalUnits: 1, sealed: true,
         });
         for (const item of index.pages) {
@@ -344,7 +343,7 @@ export class PdfResources {
             fail('PAGE_MAPPING_UNAVAILABLE', 'PDFium page numbering does not match the frozen native-text page index.');
           }
           for (const route of PDF_PAGE_SIDECARS) this.registry.publish(state, `meta/${prefix}${route}`, {
-            type: 'text', lines: [], selection: `physical PDF page ${item.page} ${route}`, representation: 'pdf-native-sidecar-v1', references: [], alerts: [], processedUnits: 1, totalUnits: 1,
+            type: 'text', lines: [], selection: `physical PDF page ${item.page} ${route}`, representation: 'pdf-native-sidecar', references: [], alerts: [], processedUnits: 1, totalUnits: 1,
           });
           state.pages[item.page] = `${prefix}reading.txt`;
         }
@@ -379,7 +378,7 @@ export class PdfResources {
           this.registry.publish(state, 'index.txt', buildPdfIndex(index, allReadingLines, diagnostic, uri, structure, docHidden));
           const issues = buildIssuesLedger(allAlerts);
           this.registry.publish(state, 'issues.txt', {
-            type: 'text', lines: issues.lines, selection: 'PDF issue ledger', representation: 'issues-v5',
+            type: 'text', lines: issues.lines, selection: 'PDF issue ledger', representation: 'issues',
             references: [], alerts: [], processedUnits: 1, totalUnits: 1, sealed: true,
           });
         }
@@ -487,7 +486,7 @@ export class PdfResources {
         ...(window && { lineWindow: { start: window.offset, total: endLine - startLine + 1, ...(context?.length ? { context } : {}) } }),
       };
     }
-    if (value.artifactText && value.representation === 'pdf-attachment-text-v1') {
+    if (value.artifactText && value.representation === 'pdf-attachment-text') {
       const text = (await this.registry.bytes(state, value.artifactText)).toString('utf8');
       const { lines } = safeLines(split(text), state.recipe.lineWidth);
       if (linesByteLength(lines) > this.owner.config.maxArtifactBytes) fail('TOO_LARGE', 'PDF attachment exceeds the reading budget.');
@@ -506,10 +505,10 @@ export class PdfResources {
         data.structure = JSON.parse((await this.registry.bytes(state, state.pdf.structure)).toString('utf8'));
       }
       if (route === 'meta/source-map.json') {
-        const map = data as SourceMap & { schema?: string; totalLines?: number };
+        const map = data as SourceMap & { totalLines?: number };
         const entries = map.lines.map(compactPdfEntry);
         const allLines = compactSourceMapLines(
-          { schema: map.schema ?? 'pdf-source-map-v1', totalLines: map.totalLines ?? map.lines.length },
+          { totalLines: map.totalLines ?? map.lines.length },
           entries,
         );
         if (!window) return { ...value, lines: allLines, raw: { ...map, entries } };
@@ -537,12 +536,12 @@ export class PdfResources {
         data = resourceReport(state, { alerts: pdfPageAlerts(detail.alerts, page) },
           { diagnostics: detail, coverage: { page, semanticQuality: detail.semanticQuality } });
       } else {
-        const map = await this.json(state, selection, 'source-map.json') as SourceMap & { schema?: string };
+        const map = await this.json(state, selection, 'source-map.json') as SourceMap;
         const entry = selection.pages.find(item => item.page === page)!;
         const pageLines = map.lines.slice(entry.startLine - 1, entry.endLine).map(line => ({ ...line, line: line.line - entry.startLine + 1 }));
         const entries = pageLines.map(compactPdfEntry);
         const allLines = compactSourceMapLines(
-          { schema: map.schema ?? 'pdf-source-map-v1', page, totalLines: entry.endLine - entry.startLine + 1 },
+          { page, totalLines: entry.endLine - entry.startLine + 1 },
           entries,
         );
         if (!window) return { ...value, lines: allLines, raw: { ...map, totalLines: entry.endLine - entry.startLine + 1, lines: pageLines, entries } };
@@ -717,7 +716,7 @@ export class PdfResources {
       if (resource.semanticQuality === 'known-loss') quality = 'known-loss';
     }
     const selection = { kind: args.pages === undefined && !pageRoute ? 'all' : 'pages', pages: selected };
-    const raw = { schema: 'pdf-native-text-v1', pageCount: state.sourcePageCount, selection, pages: rawPages };
+    const raw = { pageCount: state.sourcePageCount, selection, pages: rawPages };
     const reading = bytes(lines);
     let mainData: Buffer;
     if (format === 'text') {
@@ -768,8 +767,8 @@ export class PdfResources {
     const evidenceFiles: ExportFile[] = [];
     if (includeEvidence) {
       evidenceFiles.push(
-        { name: 'source-map.json', data: jsonBytes({ schema: 'pdf-source-map-v1', totalLines: lines.length, lines: mapLines }), encoding: 'utf8' },
-        { name: 'page-index.json', data: jsonBytes({ schema: 'pdf-page-index-v1', pageCount: state.sourcePageCount, totalLines: lines.length, pages: indexPages }), encoding: 'utf8' },
+        { name: 'source-map.json', data: jsonBytes({ totalLines: lines.length, lines: mapLines }), encoding: 'utf8' },
+        { name: 'page-index.json', data: jsonBytes({ pageCount: state.sourcePageCount, totalLines: lines.length, pages: indexPages }), encoding: 'utf8' },
         { name: 'diagnostics.json', data: jsonBytes({ semanticQuality: quality, pages: rawPages.map(item => ({ page: item.page, diagnostics: item.diagnostics })) }), encoding: 'utf8' },
       );
       if (format !== 'json') evidenceFiles.push({ name: 'raw.json', data: jsonBytes(raw), encoding: 'utf8' });

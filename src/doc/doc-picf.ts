@@ -168,7 +168,7 @@ export function decodeDocPicfPng(data: Buffer, offset: number, config: DocFieldC
   requireRange(blip.offset + 8, uidLength + 1, end);
   const png = verifyDocPicfPng(data, payloadStart, end, limits), payload = data.subarray(payloadStart, end);
   return { payload, sha256: createHash('sha256').update(payload).digest('hex'), width: png.width, height: png.height,
-    mediaType: 'image/png' as const, profile: 'picf-mm-shape-single-fbse-png-rgb8-v1', crop: docPicfCrop(data, children),
+    mediaType: 'image/png' as const, crop: docPicfCrop(data, children),
     ranges: { picf: docByteRange(offset, end), picfHeader: docByteRange(offset, offset + 68),
       officeArt: docByteRange(offset + 68, end), shape: docByteRange(shape.offset, shape.endExclusive),
       fbse: docByteRange(fbse.offset, end), blip: docByteRange(blip.offset, end), png: docByteRange(payloadStart, end) },

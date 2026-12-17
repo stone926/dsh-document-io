@@ -43,10 +43,10 @@ function validatePdfManifestAndArtifacts(
 ) {
   const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
   const pageCount = metadata.pageCount;
-  requireProtocol(metadata.format === 'pdf' && metadata.representation === 'pdf-document-text-v1' && metadata.sealed === true && metadata.processing === 'complete');
+  requireProtocol(metadata.format === 'pdf' && metadata.representation === 'pdf-document-text' && metadata.sealed === true && metadata.processing === 'complete');
   requireProtocol(typeof pageCount === 'number' && Number.isSafeInteger(pageCount) && pageCount > 0);
   requireProtocol(op === 'pdf_text_page' ? requestedPage !== undefined && metadata.page === requestedPage && requestedPage <= pageCount : requestedPage === undefined && pageCount <= config.maxDocumentPages);
-  requireProtocol(typeof metadata.parserFingerprint === 'string' && metadata.parserFingerprint.length > 0 && typeof metadata.serializerVersion === 'string');
+  requireProtocol(typeof metadata.parserFingerprint === 'string' && metadata.parserFingerprint.length > 0);
   requireProtocol(typeof metadata.sourceSha256 === 'string' && /^[a-f0-9]{64}$/.test(metadata.sourceSha256));
   const selection = metadata.selection;
   requireProtocol(object(selection));
@@ -67,7 +67,7 @@ function validatePdfManifestAndArtifacts(
   requireProtocol(artifacts['reading.txt']!.length <= config.maxArtifactBytes);
   requireProtocol(Object.values(artifacts).reduce((sum, bytes) => sum + bytes.length, 0) <= config.maxArtifactBytes);
   const manifest = parseJson(artifacts['manifest.json']);
-  requireProtocol(object(manifest) && manifest.schema === 'pdf-native-manifest-v1' && manifest.representation === metadata.representation && manifest.sealed === true && manifest.processing === 'complete');
+  requireProtocol(object(manifest) && manifest.representation === metadata.representation && manifest.sealed === true && manifest.processing === 'complete');
   requireProtocol(manifest.pageCount === pageCount && manifest.totalLines === lines.length && manifest.parserFingerprint === metadata.parserFingerprint && manifest.sourceSha256 === metadata.sourceSha256 && validSelection(manifest.selection));
   requireProtocol(object(manifest.projectionPolicy));
   const manifestPolicy = manifest.projectionPolicy;
@@ -87,11 +87,11 @@ function validatePdfManifestAndArtifacts(
   const raw = parseJson(artifacts['raw.json']);
   const sourceMap = parseJson(artifacts['source-map.json']);
   const diagnostics = parseJson(artifacts['diagnostics.json']);
-  requireProtocol(object(index) && index.schema === 'pdf-page-index-v1' && index.pageCount === pageCount && index.totalLines === lines.length && Array.isArray(index.pages) && index.pages.length === selected.length);
+  requireProtocol(object(index) && index.pageCount === pageCount && index.totalLines === lines.length && Array.isArray(index.pages) && index.pages.length === selected.length);
   requireProtocol(index.structure === undefined || validPdfStructure(index.structure, pageCount, config.maxArtifactBytes));
-  requireProtocol(object(raw) && raw.schema === 'pdf-native-text-v1' && raw.pageCount === pageCount && validSelection(raw.selection) && Array.isArray(raw.pages) && raw.pages.length === selected.length);
-  requireProtocol(object(sourceMap) && sourceMap.schema === 'pdf-source-map-v1' && sourceMap.totalLines === lines.length && Array.isArray(sourceMap.lines) && sourceMap.lines.length === lines.length);
-  requireProtocol(object(diagnostics) && diagnostics.schema === 'pdf-text-diagnostics-v1' && diagnostics.semanticQuality === metadata.coverage.semanticQuality && Array.isArray(diagnostics.pages) && diagnostics.pages.length === selected.length && Array.isArray(diagnostics.alerts));
+  requireProtocol(object(raw) && raw.pageCount === pageCount && validSelection(raw.selection) && Array.isArray(raw.pages) && raw.pages.length === selected.length);
+  requireProtocol(object(sourceMap) && sourceMap.totalLines === lines.length && Array.isArray(sourceMap.lines) && sourceMap.lines.length === lines.length);
+  requireProtocol(object(diagnostics) && diagnostics.semanticQuality === metadata.coverage.semanticQuality && Array.isArray(diagnostics.pages) && diagnostics.pages.length === selected.length && Array.isArray(diagnostics.alerts));
   return {
     selected,
     expectedPolicy,
@@ -669,9 +669,9 @@ function validatePuaEvidence(policy: unknown, rawText: string, rawDiagnostics: R
   requireProtocol(object(diagnostics.counts) && object(diagnostics.pua) && object(rawDiagnostics.pua));
   requireProtocol(rawDiagnostics.page === diagnostics.page && rawDiagnostics.semanticQuality === diagnostics.semanticQuality && canonicalJson(rawDiagnostics.counts) === canonicalJson(diagnostics.counts) && canonicalJson(rawDiagnostics.alerts) === canonicalJson(diagnostics.alerts));
   const counts = diagnostics.counts, audit = diagnostics.pua;
-  requireProtocol(audit.policy === expected.version && audit.mappingScope === expected.mappingScope && Array.isArray(audit.mappings) && audit.mappings.length <= expected.maxAuditCharacters);
+  requireProtocol(audit.mappingScope === expected.mappingScope && Array.isArray(audit.mappings) && audit.mappings.length <= expected.maxAuditCharacters);
   const rawAudit = rawDiagnostics.pua;
-  for (const key of ['policy', 'mappingScope', 'rawPrivateUseCharacters', 'decodedPrivateUseCharacters', 'unresolvedPrivateUseCharacters', 'reason']) requireProtocol(rawAudit[key] === audit[key]);
+  for (const key of ['mappingScope', 'rawPrivateUseCharacters', 'decodedPrivateUseCharacters', 'unresolvedPrivateUseCharacters', 'reason']) requireProtocol(rawAudit[key] === audit[key]);
   requireProtocol(Array.isArray(rawAudit.mappings) && rawAudit.mappings.length === audit.mappings.length);
   let total = 0, declarationIndex = 0;
   const protectedOffsets: number[] = [];

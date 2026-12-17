@@ -8,7 +8,7 @@ import { DocumentError } from '../errors.js';
 import { corruptLegacy, encryptedLegacy, rejectLegacy } from './legacy-office-errors.js';
 import { inspectPptRecords, PPT_COMPLETE_SLIDE_BUDGET, pptMappingUnavailable, readPptSlideMapping } from '../pptx/legacy-ppt.js';
 import { PptOleEvidenceReader, type OriginalPptOleNames, type OriginalPptOlePlacement } from '../pptx/legacy-ppt-ole.js';
-import { PPT_TEXT_EVIDENCE_VERSION, PptTextEvidenceReader, summarizeOriginalPptTextEvidence,
+import { PptTextEvidenceReader, summarizeOriginalPptTextEvidence,
   type PptTextEvidence } from '../pptx/legacy-ppt-text.js';
 import { inspectBiff } from '../xlsx/legacy-xls.js';
 import type { DocumentConfig, Selection } from '../service-types.js';
@@ -106,7 +106,7 @@ export function readOriginalPptTextEvidence(
     if (mapping.truncatedSlideCount && !selectedPages) reader.issues.add('slide-mapping-budget');
     if (selectedPages?.some(page => page > mapping.slideCount)) reader.issues.add('selected-slide-unavailable');
     return {
-      version: PPT_TEXT_EVIDENCE_VERSION, stream: 'PowerPoint Document', document: reader.documentRecord!,
+      stream: 'PowerPoint Document', document: reader.documentRecord!,
       sourceSha256: digestLegacyFile(source, config.maxInputBytes),
       status: reader.issues.size ? 'partial' : 'complete', issues: [...reader.issues].sort(),
       liveSlideCount: mapping.liveSlideCount, fonts: reader.fonts, slides: reader.slides,

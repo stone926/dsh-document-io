@@ -16,7 +16,7 @@ import { ownBytes, receivedBytes } from '../thread-bytes.js';
 import { isPngOf } from './word-preview.js';
 import type { WordBodyRequest, WordBodyResult, WordBuildRequest, WordBuildResult, WordBuiltFile, WordBuiltGraph, WordEvidenceRequest, WordEvidenceResult, WordStoredFile, WordPreviewRequest, WordReaderClient, WordXmlTarget } from './word-reader-types.js';
 import type { WordTask, WordWorkerConfig, WordWorkerInput, WordWorkerOutput } from '../word-worker.js';
-import { currentRecoveryMode, RECOVERY_POLICY_VERSION } from '../recovery-policy.js';
+import { currentRecoveryMode } from '../recovery-policy.js';
 
 const workerUrl = distUrl('word-worker.js');
 
@@ -86,7 +86,7 @@ export class WordReader implements WordReaderClient {
       sharpInstallationIdentity(),
     ]);
     aborted(signal);
-    return createHash('sha256').update(JSON.stringify({ implementation, unicode: process.versions.unicode, recoveryMode, recoveryPolicyVersion: RECOVERY_POLICY_VERSION,
+    return createHash('sha256').update(JSON.stringify({ implementation, unicode: process.versions.unicode, recoveryMode,
       settings: this.settings, sharp, windowsMetafile: windowsMetafileBackend ?? null, crossPlatformMetafile: crossPlatformMetafileBackend })).digest('hex');
   }
 

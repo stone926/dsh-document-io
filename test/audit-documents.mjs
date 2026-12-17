@@ -68,7 +68,7 @@ async function bootstrap() {
     const copied = join(fixture, 'plugin');
     await copyDevelopmentAudit(pluginSource, copied, ['audit-documents.mjs']);
     await linkIsolatedPeers({ runtimeModules: modules, pluginSource, target: copied });
-    console.log(JSON.stringify({ event: 'audit-start', input, output, smoke: values.smoke, officeInputPolicy: 'source-content-1' }));
+    console.log(JSON.stringify({ event: 'audit-start', input, output, smoke: values.smoke, officeInputPolicy: 'source-content' }));
     const childArgs = ['--mode', 'development', '--input', input, '--workspace', workspace, '--output', output,
       ...(values.only ? ['--only', values.only] : []), ...(values.selection ? ['--selection', resolve(values.selection)] : []),
       ...(values['image-pages'] ? ['--image-pages', values['image-pages']] : []),
@@ -155,7 +155,7 @@ async function run() {
   const runRecord = { codeFingerprint: fingerprint, mode: values.mode, releaseEvidence: false,
     ...(values.mode === 'installed' ? { tarballSha256: fingerprint } : {}), startedAt: new Date().toISOString(), smoke: values.smoke,
     boundaries: values.mode === 'installed' ? ['Public read/export tools with a simulated Host boot context.'] : ['Development modules and private worker inspection.'],
-    officeInputPolicy: 'source-content-1', imagePages: values['image-pages'] ?? (values.smoke ? '1' : '1-'), completed: false };
+    officeInputPolicy: 'source-content', imagePages: values['image-pages'] ?? (values.smoke ? '1' : '1-'), completed: false };
   report.runs.push(runRecord);
   const save = async () => { await writeFile(reportFile + '.partial', JSON.stringify(report, null, 2)); await rename(reportFile + '.partial', reportFile); };
   const attachmentsParent = join(tmpdir(), 'docio-audit-attachments');
@@ -202,7 +202,7 @@ async function run() {
       if (selectedNames && !selectedNames.some(name => relative(input, path).split(/[\\/]/).join('/') === name.split(/[\\/]/).join('/'))) continue;
       const before = await readFile(path);
       const sourceSha256 = digest(before);
-      const selection = auditSelection({ smoke: values.smoke, imagePages: values['image-pages'], officeInputPolicy: 'source-content-1' }, format);
+      const selection = auditSelection({ smoke: values.smoke, imagePages: values['image-pages'], officeInputPolicy: 'source-content' }, format);
       const record = { id, sourceName: relative(input, path), format, bytes: before.length, sourceSha256, codeFingerprint: fingerprint, mode: values.mode,
         smoke: values.smoke, selection, operations: {}, complete: false };
       const prior = report.documents.findIndex(item => item.sourceName === record.sourceName);

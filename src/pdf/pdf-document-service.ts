@@ -6,7 +6,7 @@ import { cachedArtifact, readArtifactsWithin } from '../cache.js';
 import { pdfStructurePolicy } from './pdf-native-policy.js';
 import { DocumentError, aborted, assertWorkerProtocol as protocol } from '../errors.js';
 import { validateResult } from '../validate-result.js';
-import { currentRecoveryMode, RECOVERY_POLICY_VERSION } from '../recovery-policy.js';
+import { currentRecoveryMode } from '../recovery-policy.js';
 import type { DocumentService } from '../document-service.js';
 
 function digest(value: string | Uint8Array): string {
@@ -40,7 +40,7 @@ function pdfPageFromDocument(document: DerivedArtifact, page: number, config: Do
       alerts: diagnostics.alerts.filter((entry: { page: number }) => entry.page === page), pages: [diagnostic] }),
   };
   const names: Record<string, string> = { view: 'reading.txt', raw: 'raw.json', pageIndex: 'page-index.json', sourceMap: 'source-map.json', diagnostics: 'diagnostics.json' };
-  artifacts['manifest.json'] = bytes({ schema: 'pdf-native-manifest-v1', ...metadata,
+  artifacts['manifest.json'] = bytes({ ...metadata,
     artifacts: Object.fromEntries(Object.entries(names).map(([role, path]) => [role, { path, bytes: artifacts[path]!.length, sha256: digest(artifacts[path]!) }])) });
   validateResult('pdf_text_page', metadata, artifacts, config, 'pdf', page);
   return { metadata, artifacts };
@@ -59,8 +59,8 @@ export async function derivePdfDocumentText(service: DocumentService, args: Serv
   try {
     const health = await service.pdfTextHealth(signal, recoveryMode);
     if (args.parserFingerprint && args.parserFingerprint !== health.pdfTextFingerprint) throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'The fixed PDF text backend changed; read the original source again.', { retryable: true });
-    const identity = { protocol: 3, representation: 'pdf-document-text-v1', security: service.securityIdentity(args.source),
-      recoveryMode, recoveryPolicyVersion: RECOVERY_POLICY_VERSION,
+    const identity = { representation: 'pdf-document-text', security: service.securityIdentity(args.source),
+      recoveryMode,
       source: snapshot.hash, backendFingerprint: health.pdfTextFingerprint, textPolicy: health.textPolicy,
       projectionPolicy: service.pdfTextProjectionPolicy(), selection: args.page === undefined ? { kind: 'all' } : { kind: 'pages', pages: [args.page] } };
     const key = fingerprint(identity);

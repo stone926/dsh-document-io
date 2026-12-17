@@ -8,7 +8,7 @@ export const MIN_LINE_WIDTH = 64;
 export const MIN_RENDER_DPI = 24;
 export const MAX_TOOL_RENDER_DPI = 600;
 export const MAX_RENDER_DPI = 2400;
-export const DEFAULT_RESOURCE_NAMESPACE = 'dsh-local-v4';
+export const DEFAULT_RESOURCE_NAMESPACE = 'dsh-local';
 export const DEFAULT_HOST_MAX_READ_IMAGES = 20;
 
 export function validToolDpi(value: unknown): value is number {

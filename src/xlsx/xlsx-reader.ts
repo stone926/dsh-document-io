@@ -9,18 +9,20 @@ import { SYMBOL_MAPS_FILE } from '../font/symbol-maps.js';
 import { NodeDocumentJobs } from '../node-document-jobs.js';
 import type { DocumentConfig } from '../service-types.js';
 import type { WorkerClient, WorkerOperation, WorkerRequestData, WorkerRequestOptions, WorkerResult } from '../worker-types.js';
-import { XLSX_PARSER_FINGERPRINT } from './xlsx-package.js';
-import { currentRecoveryMode, RECOVERY_POLICY_VERSION } from '../recovery-policy.js';
+import { createRequire } from 'node:module';
+import { currentRecoveryMode } from '../recovery-policy.js';
 
+const require = createRequire(import.meta.url);
 const workerUrl = distUrl('xlsx-worker.js');
 const limitKeys = ['maxInputBytes', 'maxArchiveEntries', 'maxUncompressedBytes', 'maxNestingDepth',
   'maxRangeCells', 'maxArtifactBytes', 'readMaxLineLength',
   'maxImageBytes', 'maxImagePixels', 'maxEmbeddedDepth'] as const;
 
 async function implementationDigest() {
-  const hash = createHash('sha256').update(XLSX_PARSER_FINGERPRINT);
+  const hash = createHash('sha256');
   await hashDistModules(hash, 'xlsx');
   hash.update(await readFile(SYMBOL_MAPS_FILE));
+  for (const name of ['saxes', 'fflate', 'iconv-lite']) hash.update(name).update(require(name + '/package.json').version);
   return hash.digest('hex');
 }
 
@@ -44,7 +46,7 @@ export class XlsxReader implements WorkerClient {
     const limits = Object.fromEntries(limitKeys.map(key => [key, this.config[key]]));
     const implementation = await (this.identity ??= implementationDigest().catch(error => { this.identity = undefined; throw error; }));
     const fingerprint = createHash('sha256').update(implementation)
-      .update(JSON.stringify({ limits, recoveryMode, recoveryPolicyVersion: RECOVERY_POLICY_VERSION })).digest('hex');
+      .update(JSON.stringify({ limits, recoveryMode })).digest('hex');
     if (op === 'health') return { workbookFingerprint: fingerprint, format: 'xlsx' };
     if (op !== 'parse' && op !== 'inspect' && op !== 'prepare_range' && op !== 'prepare_slide_pdf' && op !== 'workbook_inventory') {
       throw new TypeError('Unknown native workbook operation.');

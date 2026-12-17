@@ -44,7 +44,7 @@ function workerReportedError(reported: Record<string, unknown>, code: string, me
 function readResult(value: unknown): WorkerResult {
   if (!isRecord(value)) throw new Error('Invalid worker result');
   for (const key of ['pdfTextFingerprint', 'parseFingerprint', 'workbookFingerprint', 'renderFingerprint',
-    'parserFingerprint', 'serializerVersion', 'format', 'locationKind', 'profile', 'processing', 'renderer',
+    'parserFingerprint', 'format', 'locationKind', 'processing', 'renderer',
     'sourceSha256', 'preparedSha256']) {
     if (value[key] !== undefined && typeof value[key] !== 'string') throw new Error('Invalid worker result field');
   }
@@ -61,7 +61,6 @@ function readResult(value: unknown): WorkerResult {
 
 const MAX_MESSAGE_BYTES = 64 * 1024;
 const IDLE_MS = 120_000;
-export const WORKER_PROTOCOL_VERSION = 3;
 
 export function workerEnvironment(root: string) {
   const env: NodeJS.ProcessEnv = {};
@@ -150,7 +149,7 @@ export class WorkerSupervisor implements WorkerClient {
               await this.failCurrent(jobSignal.reason ?? abortError());
               return;
             }
-            const message = JSON.stringify({ ...data, id: item.id, protocolVersion: WORKER_PROTOCOL_VERSION, op });
+            const message = JSON.stringify({ ...data, id: item.id, op });
             if (Buffer.byteLength(message) > MAX_MESSAGE_BYTES) {
               throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker request exceeded protocol budget.');
             }
@@ -197,7 +196,7 @@ export class WorkerSupervisor implements WorkerClient {
           const message: unknown = JSON.parse(line);
           if (!isRecord(message)) throw new Error('Invalid worker response');
           const item = this.current;
-          if (!item || item.settling || message.id !== item.id || message.protocolVersion !== WORKER_PROTOCOL_VERSION || typeof message.ok !== 'boolean') {
+          if (!item || item.settling || message.id !== item.id || typeof message.ok !== 'boolean') {
             throw new Error('Invalid worker response');
           }
           if (!message.ok) {

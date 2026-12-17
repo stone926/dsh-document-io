@@ -35,8 +35,8 @@ export function slideFigureExportReferences(view: TextResource, uri: (route: str
 
 function selectedView(view: TextResource, raw: unknown): TextResource {
   return { lines: view.lines, blocks: view.blocks, references: view.references, alerts: view.alerts,
-    representation: 'source-slide-reading-v4',
-    ...(raw !== undefined && { raw: { schemaVersion: 4, representation: 'selected-slide-records', slides: raw } }),
+    representation: 'source-slide-reading',
+    ...(raw !== undefined && { raw: { representation: 'selected-slide-records', slides: raw } }),
   };
 }
 

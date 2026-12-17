@@ -201,7 +201,7 @@ test('direct text/Markdown/HTML/JSON export shares the native representation wit
   assert.match(html.mainFiles[0].data.toString(), /<pre>\[page 1\]/);
   const json = await service.exportResource({ ...input, exportFormat: 'json' });
   const raw = JSON.parse(json.mainFiles[0].data.toString());
-  assert.equal(raw.schema, 'pdf-native-text-v1');
+  assert.equal(raw.pageCount, 3);
   assert.deepEqual(raw.pages.map(page => page.text), ['one\n', '\n', 'three\n']);
   assert.equal(native.calls.filter(call => call.op === 'pdf_text_document').length, 1);
   assert.deepEqual(structural.calls, []);
@@ -484,7 +484,7 @@ function puaFixture() {
   const table = symbolFontTable('Symbol');
   const mapping = { sourceOffsetUtf16: 2, sourceLine: 1, sourceCodepoint: 'U+F0C5', decoded: '⊕', pageTextObjectId: 3,
     baseFont: 'ABCDEF+Symbol', embedded: false,
-    recovery: { mode: 'strict', policyVersion: puaPolicy.recoveryPolicyVersion, sourceLayer: 'original',
+    recovery: { mode: 'strict', sourceLayer: 'original',
       derivation: 'conventional-mapping', evidenceStatus: 'supported', decision: 'accept' },
     sourceFont: 'Symbol', canonicalFont: 'Symbol', mappedByte: 197, mapVersion: table.evidence.mapVersion, mapSha256: table.evidence.mapSha256,
     basis: table.evidence.source, encodingReduction: 'Symbol F000 byte-offset', mappingScope: puaPolicy.mappingScope, rule: 'declared-font-map' };

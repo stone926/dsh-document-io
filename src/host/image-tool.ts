@@ -226,7 +226,6 @@ export async function renderDocumentImage(
       ? new Set(images.map(item => item.label.sheet)).size : batch.unitTotal;
     const value: ImageReadResult = {
       kind: 'docio-image',
-      schemaVersion: 5,
       root: batch.root,
       source: batch.source,
       ...(batch.dpi !== undefined ? { dpi: batch.dpi } : {}),

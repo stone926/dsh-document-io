@@ -150,7 +150,7 @@ export async function workbookDetail(owner: WorkbookReadingResources, state: Res
   const value: TextResource = {
     type: 'text', lines, raw,
     selection: request.workbookAuditOnly ? 'workbook audit' : address ? 'cell ' + address : label(state.format, undefined, selection),
-    representation: request.workbookAuditOnly ? 'workbook-audit-v5' : address ? 'cell-audit-v4' : 'worksheet-audit-v5',
+    representation: request.workbookAuditOnly ? 'workbook-audit' : address ? 'cell-audit' : 'worksheet-audit',
     references: [], alerts: [],
     processedUnits: 1, totalUnits: 1,
   };

@@ -28,10 +28,8 @@ export type StaticImagePlan =
   | { status: 'too-large'; message: string }
   | { status: 'unavailable'; details: Record<string, unknown> };
 
-const WORD_METAFILE_POLICY = 'word-metafile-300dpi-min256-v1';
 const WORD_METAFILE_DPI = 300;
 const WORD_METAFILE_MIN_LONG_EDGE = 256;
-const WORD_STANDARD_WMF_POLICY = 'word-standard-wmf-window-1024-v3';
 const BUDGET_MESSAGE = 'Static image pixel or dimension budget exceeded.';
 
 class Unreadable extends Error {
@@ -79,7 +77,7 @@ function standardWmf(data: Buffer, limits: StaticImageLimits, backend: 'windows-
   const requested: [number, number] = [Math.max(1, roundHalfEven(extent[0] * 1024 / longest)), Math.max(1, roundHalfEven(extent[1] * 1024 / longest))];
   const size = fitBudget(requested, limits);
   return { width: size[0], height: size[1], extent, end, bounds, rasterization: {
-    policy: WORD_STANDARD_WMF_POLICY, backend, logicalBounds: bounds, windowPhases, requestedLongEdge: 1024,
+    backend, logicalBounds: bounds, windowPhases, requestedLongEdge: 1024,
     requestedWidth: requested[0], requestedHeight: requested[1], budgetLimited: size[0] !== requested[0] || size[1] !== requested[1],
     width: size[0], height: size[1], ignoredTrailingZeroPaddingBytes: padding } };
 }
@@ -120,7 +118,7 @@ function metafile(data: Buffer, limits: StaticImageLimits, backend: 'windows-gdi
   requested[longAxis] = Math.max(WORD_METAFILE_MIN_LONG_EDGE, requested[longAxis]!);
   const size = fitBudget(requested, limits);
   return { ...header, width: size[0], height: size[1], rasterization: {
-    policy: WORD_METAFILE_POLICY, backend, requestedDpi: WORD_METAFILE_DPI, minimumLongEdge: WORD_METAFILE_MIN_LONG_EDGE,
+    backend, requestedDpi: WORD_METAFILE_DPI, minimumLongEdge: WORD_METAFILE_MIN_LONG_EDGE,
     requestedWidth: requested[0], requestedHeight: requested[1], budgetLimited: size[0] !== requested[0] || size[1] !== requested[1],
     width: size[0], height: size[1], dpiX: size[0] / physical[0], dpiY: size[1] / physical[1],
     physicalWidthInches: physical[0], physicalHeightInches: physical[1] } };

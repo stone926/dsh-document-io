@@ -63,7 +63,7 @@ export async function produceOfficeConversion(
     format: targetFormat,
     category: 'convert',
     source: owner.sourceDto(state, bound.version),
-    representation: recalculate ? 'office-recalculated-export-v2' : 'office-converted-export-v2',
+    representation: recalculate ? 'office-recalculated-export' : 'office-converted-export',
     selection,
     defaultFileName: fileName,
     main: fileName,

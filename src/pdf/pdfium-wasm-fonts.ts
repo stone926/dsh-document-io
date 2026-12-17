@@ -95,7 +95,7 @@ export async function installPdfiumWasmFonts(
     throw error;
   }
   return {
-    policy: 'wasm-system-cjk-v2',
+    policy: 'wasm-system-cjk',
     faces: cjkFaces.map(fontFaceIdentity),
     ...(symbolFallback && { symbolFallback: fontFaceIdentity(symbolFallback) }),
     missing,

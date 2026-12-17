@@ -35,7 +35,7 @@ export async function produceRawExport(
         name: 'coverage.json',
         data: jsonBytes({
           scope: xml.selection,
-          representation: 'word-source-xml-v2',
+          representation: 'word-source-xml',
           semanticFidelity: 'not-proven',
           originalBytesPreserved: false,
         }),
@@ -46,7 +46,7 @@ export async function produceRawExport(
       format: 'xml',
       category: 'raw',
       source: owner.sourceDto(state, bound.version),
-      representation: 'word-source-xml-v2',
+      representation: 'word-source-xml',
       selection: xml.selection,
       defaultFileName: 'source.xml',
       main: 'source.xml',
@@ -80,7 +80,7 @@ export async function produceRawExport(
   checkedExportBytes(data.length, owner.config.maxArtifactBytes);
   const embeddedFilename = state.source.embedding?.filename;
   const fileName = original?.fileName ?? defaultMainFileName('original', source.path, state.format, requestedRoute, embeddedFilename);
-  const representation = payload ? 'word-object-payload-v1' : media ? 'office-media-original-v1' : 'original-source-bytes-v2';
+  const representation = payload ? 'word-object-payload' : media ? 'office-media-original' : 'original-source-bytes';
   const evidenceFiles: ExportFile[] = [];
   if (includeEvidence) {
     evidenceFiles.push({

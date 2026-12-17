@@ -29,8 +29,6 @@ import { attr, attributeRecord, decodeSpreadsheetText, isSpreadsheetNamespace, S
 import { hasZipSignature, XlsxZip } from './xlsx-zip.js';
 import { revealWorksheet } from './worksheet-reveal.js';
 
-export const XLSX_PARSER_FINGERPRINT = 'node-xlsx-sparse-opc-5-saxes-6.0.0';
-
 type DateSystem = '1900' | '1904';
 type Origin = 'source-file' | 'normalized-file';
 type SheetKind = 'worksheet' | 'chartsheet';
@@ -409,7 +407,7 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
   const { images: mediaImages, files: mediaImageFiles } = collectWorkbookMediaImages(archive, records, config);
   const source = valueOrigin === 'source-file';
   const book = {
-    schema: 'sparse-ooxml-node-1', format: 'xlsx', selection: chosen, dateSystem, calculationSettings, definedNames,
+    format: 'xlsx', selection: chosen, dateSystem, calculationSettings, definedNames,
     formulaPolicy: source ? 'stored expressions and cached results; no evaluation or recalculation'
       : 'stored expressions and cached results of normalized artifact; no explicit recalculation request; import/export may change caches',
     valueOrigin, sheets: records,

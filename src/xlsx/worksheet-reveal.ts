@@ -6,8 +6,6 @@ import { WorkbookBudget, xlsxCorrupt } from './xlsx-budget.js';
 import { attr, isSpreadsheetNamespace } from './xlsx-xml.js';
 import type { XlsxZip } from './xlsx-zip.js';
 
-export const WORKSHEET_REVEAL_SCHEMA = 'worksheet-range-reveal-1';
-
 interface RangeWorksheet { name: string; state: string; order: number; part: string }
 
 function editedName(token: XmlToken, local: string) {
@@ -134,6 +132,6 @@ export async function revealWorksheet(archive: XlsxZip, mainPart: string, sheet:
     }, signal);
     if (workbook) replacements.set(archive.physicalName(mainPart)!, workbook);
   }
-  return { replacements, preparation: { schema: WORKSHEET_REVEAL_SCHEMA, hiddenSheetRevealed,
+  return { replacements, preparation: { hiddenSheetRevealed,
     revealedRowRecords, revealedColumnSpans, defaultRowsHidden, defaultColumnsHidden, worksheetFilterRemoved } };
 }

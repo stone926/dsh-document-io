@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {encodeWordGraphStore,decodeWordGraphStore,writeWordGraphStore,wordGraphStoreLines,WORD_GRAPH_STORE} from '../dist/word/word-graph-store.js';
+import {encodeWordGraphStore,decodeWordGraphStore,writeWordGraphStore,wordGraphStoreLines} from '../dist/word/word-graph-store.js';
 import {hash} from '../dist/resource-registry.js';
 
 const MAX=64*1024*1024;
@@ -16,7 +16,7 @@ function edited(value,change){
 
 function graph(count=100){
  const style={fonts:{ascii:'Times New Roman',eastAsia:'ＭＳ 明朝'},size:22,language:{val:'ja-JP',eastAsia:'ja-JP'}};
- const result={schemaVersion:'word-graph-v1',source:{format:'docx',origin:'original'},stories:[{id:'body',route:'body',kind:'body',rootIds:[]}],objects:[],representations:[],issues:[],
+ const result={schemaVersion:'word-graph',source:{format:'docx',origin:'original'},stories:[{id:'body',route:'body',kind:'body',rootIds:[]}],objects:[],representations:[],issues:[],
   unknown:JSON.parse('{"__proto__":[0,1,2,3,4,5],"constructor":null}')};
  for(let index=0;index<count;index++){
   const identity=`source-${index}`;
@@ -39,7 +39,6 @@ test('a stored graph decodes to what JSON keeps of it, with its key order and un
  assert.ok(Object.hasOwn(decoded.unknown,'__proto__'));
  assert.ok(stored.length<Buffer.byteLength(JSON.stringify(original))*.35,'rows are stored by position against a template');
  const head=JSON.parse(stored.subarray(0,stored.indexOf(10)).toString());
- assert.equal(head.schema,WORD_GRAPH_STORE);
  assert.deepEqual(head.keys,Object.keys(original));
  assert.deepEqual(head.graph.stories[0].rootIds.slice(0,3),[0,1,2],'a story names its roots by position');
 });
@@ -111,15 +110,14 @@ test('writing a store to a file gives the stored bytes, their size and their dig
 });
 
 test('a graph without its row families is refused, and one without stories is stored',()=>{
- assert.throws(()=>encodeWordGraphStore({schemaVersion:'word-graph-v1',objects:{},stories:[],representations:[],issues:[]},MAX),{code:'DOCUMENT_WORKER_PROTOCOL'});
- assert.throws(()=>encodeWordGraphStore({schemaVersion:'word-graph-v1',stories:[],representations:[],issues:[]},MAX),{code:'DOCUMENT_WORKER_PROTOCOL'});
- assert.throws(()=>encodeWordGraphStore({schemaVersion:'word-graph-v1',objects:['row'],stories:[],representations:[],issues:[]},MAX),{code:'DOCUMENT_WORKER_PROTOCOL'});
- const bare={schemaVersion:'word-graph-v1',objects:[],representations:[],issues:[]};
+ assert.throws(()=>encodeWordGraphStore({schemaVersion:'word-graph',objects:{},stories:[],representations:[],issues:[]},MAX),{code:'DOCUMENT_WORKER_PROTOCOL'});
+ assert.throws(()=>encodeWordGraphStore({schemaVersion:'word-graph',stories:[],representations:[],issues:[]},MAX),{code:'DOCUMENT_WORKER_PROTOCOL'});
+ assert.throws(()=>encodeWordGraphStore({schemaVersion:'word-graph',objects:['row'],stories:[],representations:[],issues:[]},MAX),{code:'DOCUMENT_WORKER_PROTOCOL'});
+ const bare={schemaVersion:'word-graph',objects:[],representations:[],issues:[]};
  assert.deepEqual(roundTrip(bare),bare);
 });
 
 for(const [name,change] of Object.entries({
- 'another schema':lines=>{lines[0].schema='word-graph-rows-v0';},
  'a head without keys':lines=>{delete lines[0].keys;},
  'a key that is not a string':lines=>{lines[0].keys.push(7);},
  'an unknown line':lines=>{lines.push({rows:[]});},
@@ -140,7 +138,7 @@ for(const [name,change] of Object.entries({
 });
 
 test('bytes that are not a store are refused',()=>{
- for(const bytes of [Buffer.alloc(0),Buffer.from('\n\n'),Buffer.from('tampered graph'),Buffer.from('{"schemaVersion":"word-graph-v1","objects":[]}\n'),
+ for(const bytes of [Buffer.alloc(0),Buffer.from('\n\n'),Buffer.from('tampered graph'),Buffer.from('{"schemaVersion":"word-graph","objects":[]}\n'),
   Buffer.concat([encodeWordGraphStore(graph(2),MAX),Buffer.from('{"objects":[')])]){
   assert.throws(()=>decodeWordGraphStore(bytes),{code:'DOCUMENT_WORKER_PROTOCOL'});
  }

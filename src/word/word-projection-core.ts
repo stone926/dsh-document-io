@@ -12,7 +12,6 @@ import { officeImageCrop } from '../office/office-image-crop.js';
 import { wordFigureKey, wordObjectImageRoute } from './word-image-routes.js';
 import type { WordGraph, WordObject, WordRepresentation, WordIssue, WordPreviewPlan, WordProjectionOptions, WordSourceMap, WordSourceSpan, WordStory } from './word-types.js';
 
-export const WORD_PROJECTION_VERSION = 'word-projection-v1';
 export const WORD_VIEW_MAX_LINES = Number.MAX_SAFE_INTEGER;
 export const DEFAULT_MAX_BYTES = DEFAULT_CONFIG.maxArtifactBytes;
 export const WORD_ALERT_LINE_RANGE_CAP = 64;
@@ -244,7 +243,7 @@ export function singlePlainWordLine(text: string, width: number): string | undef
 }
 
 export function buildContext(graph: WordGraph, options: WordProjectionOptions): Context {
-  if (!graph || graph.schemaVersion !== 'word-graph-v1' || !Array.isArray(graph.objects) || !Array.isArray(graph.stories) || !Array.isArray(graph.representations) || !Array.isArray(graph.issues)) fail('Expected word-graph-v1.');
+  if (!graph || !Array.isArray(graph.objects) || !Array.isArray(graph.stories) || !Array.isArray(graph.representations) || !Array.isArray(graph.issues)) fail('Expected a Word graph.');
   if (!options || typeof options.uri !== 'function') throw new TypeError('Word projection requires a registry URI callback.');
   const width = options.lineWidth ?? 120, maxLines = options.maxLines ?? WORD_VIEW_MAX_LINES, maxBytes = options.maxOutputBytes ?? DEFAULT_MAX_BYTES;
   if (![width, maxLines, maxBytes, options.maxObjects ?? 1000000].every(integer) || width < 20) throw new TypeError('Invalid Word projection limits.');

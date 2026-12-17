@@ -33,7 +33,7 @@ import { freezeEbookBody } from './ebook/ebook-body-storage.js';
 import { freezeEbookEvidence } from './ebook/ebook-evidence.js';
 import { alert, asText, EXPORT_ORIGINAL, fail, label, positive } from './resource-projection-utils.js';
 import {
-  backendIdentity, bindResource, READING_VERSION, resolveResource,
+  backendIdentity, bindResource, resolveResource,
   pageImageIndex, slideReadingIndex, sourceDto, worksheetImageSelection,
 } from './resource-binding.js';
 import {
@@ -51,7 +51,6 @@ import { materializeReadingText, projectReading, projectSlideReading } from './r
 import { readingSummary, windowCandidate } from './resource-window.js';
 import { portableResource, type PortableImageAsset } from './portable-export.js';
 import { prepareDocumentExport } from './export/index.js';
-import { WORKSHEET_REVEAL_SCHEMA } from './xlsx/worksheet-reveal.js';
 import { displayEmbeddedOfficeLinks, prepareEmbeddedOfficeReferences, type EmbeddedOfficeReference } from './office/embedded-office-resources.js';
 import { publishPresentationEvidence } from './pptx/presentation-evidence.js';
 import { worksheetRangeSegment } from './selection.js';
@@ -100,7 +99,7 @@ function imageAlerts(metadata?: ImageMetadata) {
       { unit: { kind: 'slide', index: metadata.page }, source: `slides/${metadata.page}` }));
   }
   const preparation = metadata?.worksheetRenderPreparation;
-  if (preparation?.schema === WORKSHEET_REVEAL_SCHEMA) {
+  if (preparation) {
     const { hiddenSheetRevealed, revealedRowRecords: rows, revealedColumnSpans: columns,
       defaultRowsHidden, defaultColumnsHidden, worksheetFilterRemoved } = preparation;
     if (hiddenSheetRevealed || rows || columns || defaultRowsHidden || defaultColumnsHidden || worksheetFilterRemoved) {
@@ -187,7 +186,7 @@ export class DocumentResources {
         if (current.resources[route]) return current;
         this.recordPresentationIdentity(current, parsed);
         await storePresentationPictures(this.registry, current, images, sharedSignal);
-        await publishPresentationEvidence(this.registry, current, projection.view, 'source-slide-reading-v4', page, sharedSignal);
+        await publishPresentationEvidence(this.registry, current, projection.view, page, sharedSignal);
         for (const [path, resource] of projection.resources) {
           const upgradable = path.endsWith('/record.json') || path.includes('/tables/');
           this.registry.publish(current, path, resource, upgradable);
@@ -271,7 +270,7 @@ export class DocumentResources {
           compatibility: projection.compatibilityAudit, embedded: projection.embeddedRecords };
         if (workbook) projection.view.reportSections = sections;
         const compactMap = ebook || presentation ? undefined
-          : buildCompactSourceMap(READING_VERSION, projection.view.lines.length, projection.view.blocks);
+          : buildCompactSourceMap(projection.view.lines.length, projection.view.blocks);
         if (workbook) {
           this.registry.publish(current, 'index.txt', withBusinessResources(buildWorkbookIndex(
             current.format,
@@ -298,7 +297,7 @@ export class DocumentResources {
           await freezeEbookBody(this.registry, current, projection.view, projection.resources, sharedSignal);
         }
         if (workbook) await freezeWorkbook(this, current, projection.view, sharedSignal);
-        if (presentation) await publishPresentationEvidence(this.registry, current, projection.view, READING_VERSION, undefined, sharedSignal);
+        if (presentation) await publishPresentationEvidence(this.registry, current, projection.view, undefined, sharedSignal);
         for (const [path, resource] of projection.resources) {
           if (presentation && current.resources[path] && /^(?:meta\/)?slides\//.test(path)) continue;
           this.registry.publish(current, path, resource);
@@ -316,7 +315,7 @@ export class DocumentResources {
             rawArtifact: mapArtifact,
             artifactText: mapArtifact,
             selection: 'reading source map snapshot',
-            representation: 'source-map-v5',
+            representation: 'source-map',
             references: [],
             alerts: [],
             processedUnits: 1,
@@ -327,7 +326,7 @@ export class DocumentResources {
             type: 'text',
             lines: workbookEvidence ? [] : Array.from(jsonLines(projectedRaw)),
             selection: projection.view.selection,
-            representation: 'extracted-ir-v4',
+            representation: 'extracted-ir',
             ...(workbookEvidence ? { workbookEvidence: { ...workbookEvidence, text: true } } : { raw: projectedRaw }),
             references: [],
             alerts: [],
@@ -341,7 +340,7 @@ export class DocumentResources {
             type: 'text',
             lines: issues.lines,
             selection: 'document issue ledger',
-            representation: 'issues-v5',
+            representation: 'issues',
             references: [],
             alerts: [],
             processedUnits: 1,
@@ -356,7 +355,7 @@ export class DocumentResources {
             rawArtifact: diagArtifact,
             artifactText: diagArtifact,
             selection: 'document diagnostics snapshot',
-            representation: 'diagnostics-v5',
+            representation: 'diagnostics',
             references: [],
             alerts: [],
             processedUnits: 1,
@@ -512,7 +511,7 @@ export class DocumentResources {
         type: 'text',
         lines: [`Original ${state.format.toUpperCase()} source bytes. ${EXPORT_ORIGINAL}`],
         selection: `original ${state.format} bytes`,
-        representation: 'original-source-handle-v5',
+        representation: 'original-source-handle',
         references: [],
         alerts: [],
         processedUnits: 1,
@@ -793,7 +792,7 @@ export class DocumentResources {
         source: this.sourceDto(state),
         mount: state.mount,
         selectionLabel: state.resources[route]!.selection,
-        representation: 'page-image-v4',
+        representation: 'page-image',
         alerts: imageAlerts(entry.rendered),
       };
       const finalized = await this.finalizeImageItem(rawItem, { ...bound, state }, args);
@@ -844,7 +843,7 @@ export class DocumentResources {
       this.registry.verify(recipe);
       if (isWorkbook(state.format) && (recipe.selectionArgs?.range || recipe.metadata?.selection?.range
         || recipe.metadata?.pageKind === 'worksheet-range')) {
-        if (recipe.artifact && recipe.metadata?.worksheetRenderPreparation?.schema !== WORKSHEET_REVEAL_SCHEMA) {
+        if (recipe.artifact && !recipe.metadata?.worksheetRenderPreparation) {
           const selection = recipe.selectionArgs ?? recipe.metadata?.selection;
           if (!selection?.sheet || !selection.range) fail('RESOURCE_EXPIRED', 'Select the original worksheet and range to render this image again.');
           recipe = { type: 'image', selection: recipe.selection, selectionArgs: selection };
@@ -891,7 +890,7 @@ export class DocumentResources {
           source: this.sourceDto(state),
           mount: state.mount,
           selectionLabel: sourceRecipe.selection,
-          representation: 'page-image-v4',
+          representation: 'page-image',
           alerts: originalType ? [] : imageAlerts(sourceRecipe.metadata),
         };
       }
@@ -919,7 +918,7 @@ export class DocumentResources {
             source: this.sourceDto(state),
             mount: state.mount,
             selectionLabel: recipe.selection,
-            representation: 'page-image-v4',
+            representation: 'page-image',
             alerts: imageAlerts(metadata),
           };
         }
@@ -987,7 +986,7 @@ export class DocumentResources {
       source: this.sourceDto(state),
       mount: state.mount,
       selectionLabel: state.resources[route!]!.selection,
-      representation: 'page-image-v4',
+      representation: 'page-image',
       alerts: imageAlerts(rendered),
     };
   }

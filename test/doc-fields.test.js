@@ -163,7 +163,7 @@ test('EQ uses native font and source style positions to preserve scripts and sym
   assert.equal(entry.currentViewAdmission, 'accepted');
   assert.equal(entry.instruction, ' EQ \\F(v0,α) ');
   assert.equal(entry.equation.text, '\\frac{v_0}{\\alpha}');
-  assert.equal(entry.instructionSha256, '5d6a52973ae153c7b27a6d8ed77a9a0d4be25ff588bcc65c9daacb38c30724f8');
+  assert.equal(entry.instructionSha256, 'a2fe3872148f716b15c3c2f9b47640037079f10a40b973db35ab99fda2c1ff8d');
   assert.equal(entry.instructionSha256, docEqInstructionSha256(entry.instruction, entry.instructionRuns));
   assert.equal(entry.instructionRuns[subscriptCp - 1].style.vertAlign, 'subscript');
   assert.equal(entry.instructionEvidence.characters.find(character => character.cp === symbolCp).symbol.font.name, 'Symbol');

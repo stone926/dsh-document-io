@@ -473,5 +473,5 @@ test('Word reading, review and form navigation retain business values and isolat
   const allContent = await read('all/reading.txt');
   assert.match(allContent, /Old price/);
   assert.match(allContent, /New price/);
-  assert.equal(JSON.parse(await read('meta/report.json')).schema, 'docio-report-v1');
+  assert.equal(JSON.parse(await read('meta/report.json')).source.format, 'docx');
 });

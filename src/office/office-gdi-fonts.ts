@@ -198,15 +198,15 @@ function gdi32Api(): Gdi32Api | undefined {
 }
 
 const registeredPrivateFonts = new Map<string, { path: string; sha256: string }>();
-let environmentDigest = 'windows-gdi-default-v1';
+let environmentDigest = 'windows-gdi-default';
 
 function recomputeEnvironmentDigest(): void {
   if (!registeredPrivateFonts.size) {
-    environmentDigest = 'windows-gdi-default-v1';
+    environmentDigest = 'windows-gdi-default';
     return;
   }
   const items = [...registeredPrivateFonts.values()].map(item => item.sha256).sort();
-  environmentDigest = 'windows-gdi-v1-' + createHash('sha256').update(items.join(',')).digest('hex').slice(0, 16);
+  environmentDigest = 'windows-gdi-' + createHash('sha256').update(items.join(',')).digest('hex').slice(0, 16);
 }
 
 export function currentWindowsFontEnvironmentDigest(): string {

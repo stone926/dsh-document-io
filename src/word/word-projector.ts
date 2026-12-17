@@ -27,7 +27,7 @@ import {
   alert, buildContext, content, conversionReasons, DEFAULT_MAX_BYTES, escapeWordText, excluded, fail,
   fieldContainsSource, isAdmittedWordRepresentation, isFormulaIssue, newFlow, nontext, paragraphSemantics, previewAsset,
   reading, record, ref, reps, rootIds, scopeIds, singlePlainWordLine, visualOnly, WORD_ALERT_LINE_RANGE_CAP,
-  WORD_PROJECTION_VERSION, WORD_VIEW_MAX_LINES, wordParagraphSemantics, wordRunDecorations, wordRunScript,
+  WORD_VIEW_MAX_LINES, wordParagraphSemantics, wordRunDecorations, wordRunScript,
   type Context, type Flow, type UriResolver, type WordProjectedDocument,
 } from './word-projection-core.js';
 import { projectWordBlocks, projectWordDocument, projectWordTable, visibleSourceIds, wordTableEvidence } from './word-projection-model.js';
@@ -37,7 +37,7 @@ import { htmlWithReferences, renderWordHtml, renderWordHtmlBlocks, renderWordMar
 export type { WordGraph, WordObject, WordRepresentation, WordProjectionOptions, WordProjection } from './word-types.js';
 export {
   escapeWordText, isAdmittedWordRepresentation, singlePlainWordLine,
-  WORD_ALERT_LINE_RANGE_CAP, WORD_PROJECTION_VERSION, WORD_VIEW_MAX_LINES,
+  WORD_ALERT_LINE_RANGE_CAP, WORD_VIEW_MAX_LINES,
   wordParagraphSemantics, wordRunDecorations, wordRunScript,
 };
 
@@ -50,7 +50,7 @@ function sourceMapSource(object: WordObject): WordSourceMap['sources'][number] {
 }
 
 function sourceMapValue<Spans, Sources, Generated = WordSourceMap['generated']>(projection: string, spans: Spans, sources: Sources, generated: Generated) {
-  return { schemaVersion: WORD_PROJECTION_VERSION, projection, characterUnit: 'unicode-scalar', spans, sources, generated } as const;
+  return { projection, characterUnit: 'unicode-scalar', spans, sources, generated } as const;
 }
 
 function sourceMap(ctx: Context, flow: Flow, projection: string): WordSourceMap {
@@ -72,7 +72,6 @@ function formatWordSourceMapSpan(span: WordSourceSpan): Record<string, unknown> 
 }
 
 function* compactWordSourceMapLines(map: {
-  schemaVersion: string;
   projection: string;
   characterUnit: string;
   spans: readonly Record<string, unknown>[];
@@ -81,7 +80,6 @@ function* compactWordSourceMapLines(map: {
 }): Generator<string> {
   const esc = (line: string) => escapeLine(line, { keepTab: true, embedded: true });
   yield esc('{');
-  yield esc(`  "schemaVersion": ${JSON.stringify(map.schemaVersion)},`);
   yield esc(`  "projection": ${JSON.stringify(map.projection)},`);
   yield esc(`  "characterUnit": ${JSON.stringify(map.characterUnit)},`);
   const emitArray = function* (key: string, items: readonly unknown[], trailingComma: boolean) {
@@ -201,7 +199,7 @@ function textResource(lines: string[], ctx: Context, raw?: unknown, blocks?: Lin
     semanticQuality: known ? 'known-loss' : 'not-verified', ...(blocks ? { blocks } : {}),
     ...(tableContexts?.length ? { tableContexts } : {}),
     ...(raw !== undefined ? { raw } : {}),
-    sealed: true, representation: WORD_PROJECTION_VERSION,
+    sealed: true, representation: 'word-projection',
   };
 }
 
@@ -258,12 +256,12 @@ function jsonResource(raw: unknown, ctx: Context): TextResource {
 
 export function projectWordMetadata(head: WordMetadataHead, options: WordProjectionOptions, knownLoss: boolean): TextResource {
   const raw = {
-    schemaVersion: head.schemaVersion, source: head.source, stories: head.stories.map(({ rootIds: roots, ...story }) => ({ ...story, rootCount: roots.length })),
-    normalization: head.normalization, projectionVersion: WORD_PROJECTION_VERSION,
+    source: head.source, stories: head.stories.map(({ rootIds: roots, ...story }) => ({ ...story, rootCount: roots.length })),
+    normalization: head.normalization,
   };
   return {
     type: 'text', lines: boundedJsonLines(raw, options.maxLines ?? WORD_VIEW_MAX_LINES, options.maxOutputBytes ?? DEFAULT_MAX_BYTES, true),
-    raw, references: [], alerts: [], semanticQuality: knownLoss ? 'known-loss' : 'not-verified', sealed: true, representation: WORD_PROJECTION_VERSION,
+    raw, references: [], alerts: [], semanticQuality: knownLoss ? 'known-loss' : 'not-verified', sealed: true, representation: 'word-projection',
   };
 }
 
@@ -426,7 +424,7 @@ function dataFor(object: WordObject, ctx: Context) {
   }
   return {
     ...(singleWordPayload(object.attributes.embeddedSources) && { payload: { route: wordEvidencePath(object.route, 'payload.bin'), format: 'original' } }),
-    schemaVersion: 'word-object-v1', object, representations: reps(object, ctx), issues: ctx.graph.issues.filter(issue => (issue.sourceId ?? issue.ownerId) === object.sourceId || object.issueIds.includes(issue.id)),
+    object, representations: reps(object, ctx), issues: ctx.graph.issues.filter(issue => (issue.sourceId ?? issue.ownerId) === object.sourceId || object.issueIds.includes(issue.id)),
     ...(object.kind === 'table' ? { table: wordTableEvidence(object, ctx) } : {}),
     readingImpact: readingImpact(object, ctx), ...(visualOnly(object, ctx) ? { textReadingBoundary: { kind: 'visual-only', visualPixelsIncluded: false, savedPreviewAvailable: !!previewAsset(object, ctx), contentSemantics: 'not-inferred' } } : {}), recovery: recoveryRoutes(object, ctx),
     children: object.childIds.map(id => ({ sourceId: id, route: ctx.objects.get(id)!.route })),
@@ -799,7 +797,6 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
   if (route === 'meta/report.json') {
     const summary = issueSummary(ctx);
     return jsonResource({
-      schemaVersion: WORD_PROJECTION_VERSION,
       provenance: projectWordMetadata(ctx.graph, ctx.options, textKnownLoss(ctx)).raw,
       summary,
       issues: ctx.graph.issues,
@@ -1107,7 +1104,7 @@ export function exportWordGraph(graph: WordGraph, scope?: string): WordGraph {
       coverage: projectWordCoverage(graph, { uri: route => route }),
     };
   }
-  const base: WordGraph = { schemaVersion: graph.schemaVersion, source: graph.source, stories: [], objects: [], representations: [], issues: [], inventory: { scope: 'selected-objects', packageInventoryIncluded: false }, coverage: { scope, unit: 'source-object', count: selected.length } };
+  const base: WordGraph = { source: graph.source, stories: [], objects: [], representations: [], issues: [], inventory: { scope: 'selected-objects', packageInventoryIncluded: false }, coverage: { scope, unit: 'source-object', count: selected.length } };
   const projectedParents = new Map(selected.map(object => [object.sourceId, fieldScopeParents.get(object.sourceId) ?? (object.parentId && ids.has(object.parentId) ? object.parentId : null)]));
   const projectedChildren = new Map(selected.map(object => [object.sourceId, object.childIds.filter(id => ids.has(id) && projectedParents.get(id) === object.sourceId)]));
   for (const object of selected) {

@@ -1,6 +1,6 @@
 import { hash } from 'node:crypto';
 import { DocumentError, isSourceFailure } from '../errors.js';
-import { createFontPuaResolver, FONT_PUA_ALGORITHM, FONT_PUA_MAX_BYTES } from '../font/font-pua.js';
+import { createFontPuaResolver, FONT_PUA_MAX_BYTES } from '../font/font-pua.js';
 import { recoveryAssessment } from '../recovery-policy.js';
 import { decodeSymbol, isPuaCode, symbolCode } from '../font/symbol-maps.js';
 import type { EmbeddedSymbolSource } from '../font/symbol-maps.js';
@@ -122,7 +122,7 @@ export class WordEmbeddedFonts {
       }
       const resolver = createFontPuaResolver(data);
       if (resolver) {
-        const source = { resolver, fontTablePart: this.table, fontPart: face.part, embeddedFontSha256, embeddedFontAlgorithm: FONT_PUA_ALGORITHM };
+        const source = { resolver, fontTablePart: this.table, fontPart: face.part, embeddedFontSha256 };
         this.loaded.set(identity, source);
         return source;
       }

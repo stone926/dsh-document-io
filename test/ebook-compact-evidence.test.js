@@ -60,7 +60,6 @@ test('public compact ebook evidence preserves complete windows, frozen line widt
     assert.equal(exported.representation, state.resources[route].representation);
     const evidence = JSON.parse(exported.mainFiles.find(file => file.name === exported.main).data.toString('utf8'));
     if (route === 'meta/source-map.json') {
-      assert.equal(evidence.serializerVersion, 'ebook-reading-v13');
       assert.equal(evidence.totalLines, root.totalLines);
       assert.ok(evidence.entries.some(entry => entry.section === 2 && entry.href === 'OPS/two.xhtml'));
       assert.ok(evidence.entries.every(entry => entry.lines[0] >= 1 && entry.lines[1] <= root.totalLines));
@@ -102,7 +101,7 @@ test('ebook JSON windows use bounded byte chunks and reproduce the complete comp
   assert.deepEqual(await exportEbookEvidence(registry, state, leaves['sections/1/reading.txt'].ebookEvidence, undefined, sectionBytes.length), sectionBytes);
   await assert.rejects(exportEbookEvidence(registry, state, leaves['sections/1/reading.txt'].ebookEvidence, undefined, sectionBytes.length - 1), { code: 'DOCUMENT_TOO_LARGE' });
   assert.deepEqual(chapter, {
-    schema: raw.schema, metadata: raw.metadata, sections: [raw.sections[0]],
+    metadata: raw.metadata, sections: [raw.sections[0]],
     texts: raw.texts.filter(item => item.locations.some(location => location.section === 1)),
     pictures: [], tables: [],
     ...(raw.linkTargets ? { linkTargets: Object.fromEntries(raw.sections[0].links.flatMap(link => raw.linkTargets[link.href] ? [[link.href, raw.linkTargets[link.href]]] : [])) } : {}),
@@ -114,7 +113,6 @@ test('ebook JSON windows use bounded byte chunks and reproduce the complete comp
     const rawExpected = route === 'meta/source-map.json'
       ? [
         '{',
-        `  "serializerVersion": ${JSON.stringify(parsed.serializerVersion)},`,
         `  "totalLines": ${parsed.totalLines},`,
         '  "entries": [',
         ...parsed.entries.map((entry, idx) => `    ${JSON.stringify(entry)}${idx + 1 < parsed.entries.length ? ',' : ''}`),

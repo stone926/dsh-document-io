@@ -178,10 +178,10 @@ test('single-file and directory exports enforce three-layer separation, clean bo
   assert.ok(evFiles.includes('assets.json'));
   assert.ok(evFiles.includes('source-map.json'));
   const assetsManifest = JSON.parse(await readFile(join(h.directory, 'audit/spec-ev/assets.json'), 'utf8'));
-  assert.equal(assetsManifest.schemaVersion, 6);
+  assert.equal(assetsManifest.schemaVersion, undefined);
   assert.equal(assetsManifest.items[0].relativePath, 'image-001.png');
   const manifest = JSON.parse(await readFile(join(h.directory, 'audit/spec-ev/manifest.json'), 'utf8'));
-  assert.equal(manifest.schemaVersion, 6);
+  assert.equal(manifest.schemaVersion, undefined);
   assert.equal(manifest.delivery, 'file');
   assert.equal(manifest.main, separated.value.file.path);
   assert.equal(manifest.files[0].relativePath, 'spec.md');
@@ -390,7 +390,7 @@ test('pure text exports succeed on non-LocalFileSystem remote providers while bi
     format: 'markdown',
     category: 'extract',
     source: { displayPath: 'doc.docx', format: 'docx', mount: 'doc.docx', locationKind: 'structural' },
-    representation: 'word-source-v1',
+    representation: 'word-source',
     selection: 'reading.txt',
     defaultFileName: 'doc.md',
     main: 'doc.md',
@@ -420,7 +420,7 @@ test('pure text exports succeed on non-LocalFileSystem remote providers while bi
   assert.equal(fileResult.delivery, 'file');
   assert.equal(store.get(resolve(workspace, 'notes.md')), '# Remote Markdown\n');
   const remoteManifest = JSON.parse(store.get(resolve(workspace, 'notes-ev', 'manifest.json')));
-  assert.equal(remoteManifest.schemaVersion, 6);
+  assert.equal(remoteManifest.schemaVersion, undefined);
   assert.equal(remoteManifest.files[0].relativePath, 'notes.md');
   assert.equal(remoteManifest.alerts.length, 1);
 

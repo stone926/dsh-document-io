@@ -16,7 +16,7 @@ const limits = { lineWidth: 2000, maxOutputBytes: 1024 * 1024, maxTableRowBytes:
 const uri = route => `docio://fixture.docx/${route}`;
 
 function graph(lines = ['first', 'second'], source = { format: 'docx', origin: 'original', sha256: 'a'.repeat(64) }) {
-  const value = { schemaVersion: 'word-graph-v1', source, stories: [{ id: 'body', route: 'body', kind: 'body', rootIds: [] }], objects: [], representations: [], issues: [], inventory: {}, coverage: {} };
+  const value = { schemaVersion: 'word-graph', source, stories: [{ id: 'body', route: 'body', kind: 'body', rootIds: [] }], objects: [], representations: [], issues: [], inventory: {}, coverage: {} };
   for (const [index, text] of lines.entries()) {
     const paragraph = `p${index}`, run = `t${index}`;
     value.stories[0].rootIds.push(paragraph);

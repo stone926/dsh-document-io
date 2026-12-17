@@ -13,14 +13,14 @@ export function wordOriginalFieldBindings(graph: WordGraph, scope: string) {
   const bindings = graph.objects.flatMap(object => {
     const proof = pick(object.attributes.normalizedFieldBinding, ['status', 'method', 'bookmarkName', 'bookmarkId', 'startNodePath', 'endNodePath',
       'originalSha256', 'preparedSha256', 'normalizedSha256', 'streamSha256', 'sourceKind', 'instructionSha256', 'pictureSha256', 'picLocation']);
-    if (proof.status !== 'bound' || proof.method !== 'original-field-bookmark-v1') return [];
+    if (proof.status !== 'bound' || proof.method !== 'original-field-bookmark') return [];
     const originalField = pick(object.attributes.originalField, ['sourceId']);
     const binding = object.attributes.normalizedFieldBinding as Record<string, unknown>;
     return [{sourceId: object.sourceId, route: object.route, fieldSourceId: originalField.sourceId, ...proof,
       normalizedLocator: pick(binding.normalizedLocator, ['kind', 'origin', 'part', 'nodePath']),
       originalFieldLocator: pick(binding.originalFieldLocator, ['kind', 'stream', 'cpStart', 'cpEnd', 'beginCp', 'separatorCp', 'endCp', 'resultCpStart', 'resultCpEnd', 'sourceSha256'])}];
   });
-  return bindings.length ? {schemaVersion: 'original-field-bindings-v1', scope, bindings,
+  return bindings.length ? { scope, bindings,
     semanticFidelity: 'Source-position bookmark correspondence; content interpretation and overall document fidelity are not independently verified.'} : undefined;
 }
 
@@ -97,7 +97,7 @@ export function compactWordSourceMap(map: WordSourceMap) {
     }
     emit();
   }
-  return { schemaVersion: 'word-source-map-v2', projection: map.projection,
+  return { projection: map.projection,
     characterUnit: map.characterUnit, sources, spanColumns:['source','startLine','endLine','startChar','endChar','precision','generated'], spans, generated: map.generated };
 }
 
@@ -120,7 +120,7 @@ export function wordReadingJson(portable: WordPortableProjection, scope: string)
     semantics: semantics.get(object.sourceId),
     lines: ranges.get(object.sourceId) ?? null,
   }));
-  return { schemaVersion: 'word-reading-v1', scope, text: portable.text, blocks,
+  return { scope, text: portable.text, blocks,
     sourceMap: 'source-map.json', issues: 'issues.json', coverage: 'coverage.json',
     semantics: 'Source text and generated fallback markers; semantic fidelity is not independently verified.' };
 }

@@ -25,7 +25,7 @@ export async function producePdfPages(owner: ExtractOwner, bound: BoundResource,
     const main = defaultMainFileName('pdf', source.path, 'pdf');
     return {
       format: 'pdf', category: 'convert', source: owner.sourceDto(state, bound.version),
-      representation: 'pdf-page-selection-v1', selection: 'physical PDF pages ' + selected.join(','),
+      representation: 'pdf-page-selection', selection: 'physical PDF pages ' + selected.join(','),
       defaultFileName: main, main, pageCount: selected.length,
       mainFiles: [{ name: main, data, encoding: 'binary' }], assetFiles: [], assetRecords: [], evidenceFiles: [],
       alerts: [alert('PDF_PAGE_SELECTION', 'Copied physical pages. Document bookmarks, form behavior, signatures and cross-page links may change.', 'info')],

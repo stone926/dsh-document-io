@@ -7,7 +7,7 @@ import { WordResources } from '../dist/word/word-resources.js';
 
 const options = {uri: route => `docio://coverage.docx/${route}`};
 function graph() {
-  return {schemaVersion:'word-graph-v1', stories:[{id:'body',kind:'body',route:'body',rootIds:[]}], objects:[], representations:[], issues:[],
+  return {schemaVersion:'word-graph', stories:[{id:'body',kind:'body',route:'body',rootIds:[]}], objects:[], representations:[], issues:[],
     coverage:{responsibilityCount:999, dispositions:{represented:999}, unexplainedPartCount:2}};
 }
 function object(g, id, kind, attributes = {}, storyId = 'body', parentId = null) {

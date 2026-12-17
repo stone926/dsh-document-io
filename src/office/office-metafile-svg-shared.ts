@@ -305,7 +305,7 @@ export class SvgFontResolver {
     if (unsupportedRecords > 0) {
       warnings.push(`Cross-platform metafile renderer skipped ${unsupportedRecords} unsupported drawing record(s).`);
     }
-    const envDigest = 'metafile-svg-v1-' + createHash('sha256').update([...this.usedFaces].sort().join('\n')).digest('hex').slice(0, 16);
+    const envDigest = 'metafile-svg-' + createHash('sha256').update([...this.usedFaces].sort().join('\n')).digest('hex').slice(0, 16);
     return {
       backend: 'metafile-svg',
       fontEnvironmentDigest: envDigest,

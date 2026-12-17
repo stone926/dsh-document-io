@@ -362,7 +362,6 @@ function buildExportReceipt(
   const status: 'complete' | 'partial-assets' = prepared.coverage.assets === 'partial' ? 'partial-assets' : 'complete';
   const base = {
     kind: 'docio-export' as const,
-    schemaVersion: 6 as const,
     status,
     source: prepared.source,
     format: prepared.format,
@@ -497,7 +496,7 @@ export async function publishExport(
     }
   }
 
-  const privateFolders = ['cache', 'resources', 'resources-v5', 'resources-v6', RESOURCE_NAMESPACE];
+  const privateFolders = ['cache', RESOURCE_NAMESPACE];
   const privateRoots = await Promise.all(
     privateFolders.map(folder => ctx.fs.resolve(join(workspace, '.agents', 'docio', folder), { cwd, signal })),
   );

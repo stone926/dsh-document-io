@@ -5,7 +5,6 @@ import type { DocumentService } from '../document-service.js';
 import { DocumentError } from '../errors.js';
 import type { ParseMetadata, Selection, Source, SourceSnapshot } from '../service-types.js';
 import type { WorkerResult } from '../worker-types.js';
-import { WORKSHEET_REVEAL_SCHEMA } from './worksheet-reveal.js';
 
 type RangePreparation = Pick<DocumentService, 'config' | 'workbookWorker' | 'inspectWorker' | 'normalize' | 'prepareLegacySnapshot' | 'preparationWarnings'>;
 
@@ -29,13 +28,13 @@ function verification(inspection: WorkerResult, snapshot: SourceSnapshot, import
   const value = inspection.worksheetRenderPreparation;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return invalidPreparation();
   const preparation = value as Record<string, unknown>;
-  const { schema, hiddenSheetRevealed, revealedRowRecords, revealedColumnSpans, defaultRowsHidden, defaultColumnsHidden, worksheetFilterRemoved } = preparation;
-  if (schema !== WORKSHEET_REVEAL_SCHEMA || hiddenSheetRevealed !== (imported.state !== 'visible') ||
+  const { hiddenSheetRevealed, revealedRowRecords, revealedColumnSpans, defaultRowsHidden, defaultColumnsHidden, worksheetFilterRemoved } = preparation;
+  if (hiddenSheetRevealed !== (imported.state !== 'visible') ||
     typeof revealedRowRecords !== 'number' || !Number.isSafeInteger(revealedRowRecords) || revealedRowRecords < 0 ||
     typeof revealedColumnSpans !== 'number' || !Number.isSafeInteger(revealedColumnSpans) || revealedColumnSpans < 0 ||
     typeof defaultRowsHidden !== 'boolean' || typeof defaultColumnsHidden !== 'boolean' || typeof worksheetFilterRemoved !== 'boolean' ||
     inspection.sourceSha256 !== snapshot.hash) return invalidPreparation();
-  return { schema, hiddenSheetRevealed, revealedRowRecords, revealedColumnSpans, defaultRowsHidden, defaultColumnsHidden, worksheetFilterRemoved };
+  return { hiddenSheetRevealed, revealedRowRecords, revealedColumnSpans, defaultRowsHidden, defaultColumnsHidden, worksheetFilterRemoved };
 }
 
 export async function prepareWorksheetRaster(service: RangePreparation, source: Source, snapshot: SourceSnapshot, format: string,

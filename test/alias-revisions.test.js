@@ -129,7 +129,6 @@ test('a PDF image, its caption and its exported pixels stay tied to the same num
   assert.deepEqual(evidence.image, original.image);
   const [caption] = docioImageContent({
     kind: 'docio-image',
-    schemaVersion: 5,
     root: original.source.versionRoot,
     source: original.source,
     images: [{

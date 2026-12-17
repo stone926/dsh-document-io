@@ -729,7 +729,7 @@ test('oversized presentation evidence uses bounded payload files and keeps its c
   const raw = { texts: Array.from({ length: 30 }, (_, index) => ({ text: `${index}: ${'长'.repeat(45)}` })) };
   const view = { type: 'text', lines: ['[Slide 1]'], raw, references: [], alerts: [] };
   const published = await registry.locked(state.mount, async current => {
-    await publishPresentationEvidence(registry, current, view, 'test', undefined);
+    await publishPresentationEvidence(registry, current, view, undefined);
     return current;
   });
   assert.match(published.resources['meta/ir.json'].presentationEvidence.artifact, /\.payload$/u);
@@ -758,7 +758,7 @@ test('packed presentation evidence remains readable after restarting with a smal
   const published = await registry.locked(state.mount, async current => {
     for (const slide of [undefined, 1]) {
       const body = structuredClone(view);
-      await publishPresentationEvidence(registry, current, body, 'test', slide);
+      await publishPresentationEvidence(registry, current, body, slide);
       registry.publish(current, slide ? 'slides/1/reading.txt' : 'reading.txt', body);
     }
     current.journal.lines = view.lines;

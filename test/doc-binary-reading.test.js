@@ -258,7 +258,7 @@ test('original cached picture publication checks identity and records its origin
     picture: { status: 'ready', mediaType: 'image/png', width: 2, height: 1, byteLength: png.length, sha256: hash(png),
       payloadBase64: png.toString('base64'), provenance: { stream: 'Data', displayRole: { status: 'verified', role: 'primary-display-pib' } } },
   };
-  const graph = { schemaVersion: 'word-graph-v1', representations: [], objects: [], stories: [], issues: [] };
+  const graph = { schemaVersion: 'word-graph', representations: [], objects: [], stories: [], issues: [] };
   const object = { sourceId: 'picture', representationIds: [], attributes: {}, locator: {} };
   await assert.rejects(publishDocFieldPicture(graph, object, { ...field, currentViewAdmission: 'excluded' }, {}));
   await assert.rejects(publishDocFieldPicture(graph, object, { ...field, picture: { ...field.picture, sha256: '0'.repeat(64) } }, {}));

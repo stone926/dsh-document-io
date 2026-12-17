@@ -13,7 +13,6 @@ import type { XmlNode } from '../word/word-xml.js';
 
 export { OMML_NAMESPACES, OMML_PROPERTIES, OMML_SLOTS, OMML_WORD_PROPERTIES } from './office-math-omml-properties.js';
 
-export const OMML_LATEX_VERSION = 'omml-latex-v8';
 export const OMML_MAX_DEPTH = 128;
 const MAX_SOURCE_BYTES = 1_000_000;
 
@@ -95,7 +94,6 @@ export interface OmmlConversion {
   sourceCoverage: 'accounted' | 'partial';
   provenance: {
     backend: 'omml-latex';
-    version: typeof OMML_LATEX_VERSION;
     readability: LatexReadability;
     scope: string;
     latexRequirements: string[];
@@ -256,7 +254,7 @@ class OmmlRenderer {
       text: readable.text, diagnostics, limitations, sourceCoverage: diagnostics.length ? 'partial' : 'accounted',
       ...(columnRows && { columnRows }),
       provenance: {
-        backend: 'omml-latex', version: OMML_LATEX_VERSION, readability: readable.provenance,
+        backend: 'omml-latex', readability: readable.provenance,
         scope: 'single source OMML structural conversion',
         latexRequirements: ['amsmath', 'amssymb', 'unicode-math', 'Unicode TeX engine with a Unicode math font and source-language text fonts'],
         typographyAndPlacement: 'not-exactly-reconstructed', symbolMappings: this.symbolMappings, symbolUnmapped: this.symbolUnmapped,

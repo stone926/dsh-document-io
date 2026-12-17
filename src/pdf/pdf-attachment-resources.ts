@@ -84,9 +84,9 @@ export async function ensurePdfAttachments(owner: DocumentResources, bound: Boun
       const common = { type: 'text' as const, selection: 'PDF attachments', processedUnits: 1, totalUnits: 1, alerts };
       for (const file of parsed?.texts.values() ?? []) {
         registry.publish(current, file.route, { ...common, lines: [], references: [], artifactText: file.artifact,
-          selection: 'PDF text attachment ' + file.ordinal, representation: 'pdf-attachment-text-v1' });
+          selection: 'PDF text attachment ' + file.ordinal, representation: 'pdf-attachment-text' });
       }
-      registry.publish(current, INDEX, { ...common, lines, references, raw: records, itemCount: records.length, representation: 'embedded-office-index-v1' });
+      registry.publish(current, INDEX, { ...common, lines, references, raw: records, itemCount: records.length, representation: 'embedded-office-index' });
       return current;
     }, signal);
   }, bound.args.signal);

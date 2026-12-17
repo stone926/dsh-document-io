@@ -6,7 +6,7 @@ import { identifyOfficePackage, readOfficeXml } from '../xlsx/xlsx-opc.js';
 import { editOfficeXml, officeOpenTag } from './office-xml-edits.js';
 import { attr, type XlsxXmlTag } from '../xlsx/xlsx-xml.js';
 import { XlsxZip } from '../xlsx/xlsx-zip.js';
-import { hiddenSlide, PPTX_MAPPING_VERSION, readSlideDirectory } from '../pptx/pptx-package.js';
+import { hiddenSlide, readSlideDirectory } from '../pptx/pptx-package.js';
 
 export async function inspectOfficeImageInput(bytes: Buffer, format: 'docx' | 'pptx', config: DocumentConfig, pageLimit = true, reveal = false): Promise<{ metadata: WorkerResult; prepared?: Buffer }> {
   const archive = await XlsxZip.open(bytes, config);
@@ -36,7 +36,7 @@ export async function inspectOfficeImageInput(bytes: Buffer, format: 'docx' | 'p
   }
   const truncated = liveSlideCount - slides.length;
   const metadata = { format, slideCount: slides.length, pageCount: slides.length, locationKind: 'slide', liveSlideCount,
-    truncatedSlideCount: truncated, pageMapping: truncated ? 'truncated' : 'source-order-verified', mappingVersion: PPTX_MAPPING_VERSION,
+    truncatedSlideCount: truncated, pageMapping: truncated ? 'truncated' : 'source-order-verified',
     hiddenSlides, warnings: truncated ? [`Source slide order was inspected for the first ${slides.length} of ${liveSlideCount} slides.`] : [] };
   return { metadata, prepared: edits.size ? await archive.replace(edits, config) : undefined };
 }

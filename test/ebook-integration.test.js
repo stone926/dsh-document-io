@@ -21,7 +21,7 @@ test('selected Kindle chapter HTML retains its verified aid destination instead 
   const href = 'kindle:pos:fid:0001:off:0000';
   const section = { id: 'one', href: 'kindle:section:0', title: 'One', order: 1, sourceHtml: `<a href="${href}">Jump</a><p aid="ExactCase">Target</p>`, blocks: ['a', 'b'], anchors: [], formulas: [],
     links: [{ href, text: 'Jump', blockId: 'a', target: { kind: 'internal', section: 1, blockId: 'b' } }] };
-  const raw = { schema: 'ebook-document-v1', metadata: {}, sections: [section], texts: [], pictures: [], tables: [], linkTargets: { [href]: { href: section.href, attribute: 'aid', value: 'ExactCase' } } };
+  const raw = { schema: 'ebook-document', metadata: {}, sections: [section], texts: [], pictures: [], tables: [], linkTargets: { [href]: { href: section.href, attribute: 'aid', value: 'ExactCase' } } };
   const view = { type: 'text', lines: ['Jump', 'Target'], blocks: ['a', 'b'].map((blockId, i) => ({ blockId, startLine: i + 1, endLine: i + 1, locations: [{ section: 1 }] })), references: [], alerts: [] };
   const projected = projectEbookResources(raw, view, [], route => `docio://book/${route}`).find(([route]) => route === 'sections/1/reading.txt')[1];
   const output = await buildEbookHtmlExport(projected.raw, undefined, {}, DEFAULTS);

@@ -47,6 +47,6 @@ export function fieldReading(selection: string, entries: Iterable<string | Field
     lines.push('[No ' + selection + ' extracted]');
     blocks.push({ generated: true, startLine: 1, endLine: 1 });
   }
-  return { type: 'text', representation: 'document-fields-v1', selection, lines, blocks, itemCount,
+  return { type: 'text', representation: 'document-fields', selection, lines, blocks, itemCount,
     references: [], alerts, processedUnits: 1, totalUnits: 1, sealed: true };
 }

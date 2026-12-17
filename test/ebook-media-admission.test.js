@@ -17,7 +17,7 @@ async function invalidMedia(t) {
     'book.opf': Buffer.from('<package><manifest><item href="damaged.mp4" media-type="video/mp4"/></manifest></package>'),
     'damaged.mp4': original,
   }));
-  const manifest = { schema: 'ebook-images-v1', assets: [], issues: [], files: [], bytes: 0 };
+  const manifest = { schema: 'ebook-images', assets: [], issues: [], files: [], bytes: 0 };
   await extractEbookPackage(new EbookArchive(bytes, DEFAULTS), directory, manifest, DEFAULTS, { packagePath: 'book.opf' });
   const admit = value => loadEbookAssets(Buffer.from(JSON.stringify(value)), name => readFile(join(directory, name)), DEFAULTS);
   return { original, manifest, admit };

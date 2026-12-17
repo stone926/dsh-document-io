@@ -67,7 +67,7 @@ dsh plugin --profile <profile-name> add <tarball>
     workerMemoryLimitMb: 0         # Worker V8 堆内存 MiB（0 表示按产物预算自动推导）
 ```
 
-工作区数据隔离存放在当前会话工作区的 `.agents/docio/` 下：`cache/` 存放临时作业与 LRU 缓存，`resources-v7/` 存放已登记别名、版本快照与冻结资源叶，`export/` 存放默认导出目录包。
+工作区数据隔离存放在当前会话工作区的 `.agents/docio/` 下：`cache/` 存放临时作业与 LRU 缓存，`resources/` 存放已登记别名、版本快照与冻结资源叶，`export/` 存放默认导出目录包。
 
 ## 使用示例
 

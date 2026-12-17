@@ -8,9 +8,8 @@ import { PptxArtifacts } from './pptx-artifacts.js';
 import { PptxEmbeddedWords } from './pptx-embedded-word.js';
 import { PptxOleDocuments } from './pptx-ole-documents.js';
 import { PptxOleMath } from './pptx-ole-math.js';
-import { PPTX_MAPPING_VERSION, PptxPackage } from './pptx-package.js';
+import { PptxPackage } from './pptx-package.js';
 import { PptxPictures } from './pptx-pictures.js';
-import { PPTX_SERIALIZER_VERSION } from './pptx-serializer.js';
 import { PptxSlideReader } from './pptx-slide-reader.js';
 import { fillPptxTableCells } from './pptx-table-fill.js';
 import type { DocumentConfig } from '../service-types.js';
@@ -113,13 +112,13 @@ export async function parsePresentation(source: string, outputDir: string, confi
     if (embeddedManifest) output.names.embeddedDocuments = embeddedManifest;
     pkg.check();
     return { artifacts: output.names, format: 'pptx', pageCount, slideCount: pageCount, liveSlideCount, truncatedSlideCount,
-      mappingVersion: PPTX_MAPPING_VERSION, pageMapping: truncatedSlideCount ? 'truncated' : 'source-order-verified', hiddenSlides,
+      pageMapping: truncatedSlideCount ? 'truncated' : 'source-order-verified', hiddenSlides,
       ...(selection && { selectedSlides: pages }),
       page: selection && pages.length === 1 ? pages[0] : null, pageKind: selection && pages.length === 1 ? 'slide' : null, locationKind: 'slide',
-      profile: selection ? 'presentation-slide-selection-v1' : 'whole-document-1', processing: 'complete', totalLines: output.totalLines,
+      processing: 'complete', totalLines: output.totalLines,
       coverage: { body: 'parser-success', furniture: reader.layers.has('furniture') ? 'extracted' : 'not-extracted',
         notes: reader.layers.has('notes') ? 'extracted' : 'not-extracted', visualObjects: 'placeholders', quality: 'unknown' },
-      warnings: [...reader.warnings].sort(), parserFingerprint: fingerprint, serializerVersion: PPTX_SERIALIZER_VERSION,
+      warnings: [...reader.warnings].sort(), parserFingerprint: fingerprint,
     };
   } finally {
     pictures.dispose();

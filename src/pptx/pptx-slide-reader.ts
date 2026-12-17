@@ -846,7 +846,7 @@ export class PptxSlideReader {
       });
       if (media.length) record.media = media;
     }
-    const structure: PptxStructure = { schema: 'presentation-structure-v1', pages: { [page]: record }, texts: [], tables: [], pictures: [] };
+    const structure: PptxStructure = { pages: { [page]: record }, texts: [], tables: [], pictures: [] };
     const slide: Slide = { page, slideNumber: page + this.pkg.directory.firstSlideNumber - 1,
       part, relationships, embeddedWords, styles, theme, bullets: new PptxSymbolAudit(this.compatibility.audit),
       links: new Map(), furniture: [], equationPreviews: new Map(), paragraphPreviews: 0, structure };

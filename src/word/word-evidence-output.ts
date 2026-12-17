@@ -14,10 +14,7 @@ import type { WordBuiltFile, WordEvidenceResult, WordReadingRequest } from './wo
 import { addWordSourceAlerts, hasOriginalFieldEquations } from './word-reading-view.js';
 import type { WordEvidenceRoute, WordGraph } from './word-types.js';
 
-export const WORD_EVIDENCE_SCHEMA = 'word-evidence-window-v3';
-
 export interface WordEvidenceIndex {
-  schema: typeof WORD_EVIDENCE_SCHEMA;
   identity: string;
   sourceHash: string;
   lines: VirtualJsonLines;
@@ -26,7 +23,7 @@ export interface WordEvidenceIndex {
 }
 
 export function wordEvidenceIdentity(graphArtifact: string, route: WordEvidenceRoute, { alias, limits }: WordReadingRequest): string {
-  return createHash('sha256').update(JSON.stringify([WORD_EVIDENCE_SCHEMA, alias, graphArtifact, route, limits])).digest('hex');
+  return createHash('sha256').update(JSON.stringify([alias, graphArtifact, route, limits])).digest('hex');
 }
 
 export async function writeWordEvidence(graph: WordGraph, graphArtifact: string, route: WordEvidenceRoute,
@@ -40,7 +37,7 @@ export async function writeWordEvidence(graph: WordGraph, graphArtifact: string,
     const view = projection.summary();
     view.references = view.references.filter(reference => reference.scope === 'document');
     addWordSourceAlerts(view, graph, reading.format, route, options.uri);
-    const index: WordEvidenceIndex = { schema: WORD_EVIDENCE_SCHEMA, identity: wordEvidenceIdentity(graphArtifact, route, reading),
+    const index: WordEvidenceIndex = { identity: wordEvidenceIdentity(graphArtifact, route, reading),
       sourceHash: String(reading.format === 'doc' ? graph.source?.originalSha256 : graph.source?.sha256),
       lines, view, hasOriginalFields: hasOriginalFieldEquations(graph) };
     const bytes = Buffer.from(JSON.stringify(index));

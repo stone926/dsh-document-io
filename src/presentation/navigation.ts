@@ -298,7 +298,7 @@ export async function planNavigation(
     const more = stopped || shown.length < lines.length;
     const to = more ? shown.at(-1)!.number : totalLines;
     return {
-      ...navigation, schemaVersion: 5, resourceUri, root, route, source, facts, totalLines,
+      ...navigation, resourceUri, root, route, source, facts, totalLines,
       ...(sourceChanged && { sourceChanged }),
       ...(versionHistoryHelp && { versionHistoryHelp }),
       ...(frozen.sheetReorderedNote && { sheetReorderedNote: frozen.sheetReorderedNote }),

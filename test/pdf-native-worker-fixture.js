@@ -38,17 +38,17 @@ export function pdfNativeFixture({ texts = ['one\n', 'two\n', 'three\n'], page, 
   }
   const semanticQuality = diagnosticsPages.some(item => item.semanticQuality === 'known-loss') ? 'known-loss' : 'not-verified';
   const coverage = { processedUnits: selected.length, totalUnits: selected.length, processing: 'complete', semanticQuality };
-  const metadata = { format: 'pdf', representation: 'pdf-document-text-v1', sealed: true, processing: 'complete', sourceSha256,
+  const metadata = { format: 'pdf', representation: 'pdf-document-text', sealed: true, processing: 'complete', sourceSha256,
     parserFingerprint: fingerprint, serializerVersion: health.serializerVersion, pageCount, page: page ?? null, selection,
     totalLines: lines.length, coverage, projectionPolicy: health.projectionPolicy, warnings: [], locationKind: 'physical-page' };
   const json = value => Buffer.from(JSON.stringify(value));
   const artifacts = { 'reading.txt': Buffer.from(`${lines.join('\n')}\n`),
-    'raw.json': json({ schema: 'pdf-native-text-v1', pageCount, selection, pages: rawPages }),
-    'page-index.json': json({ schema: 'pdf-page-index-v1', pageCount, totalLines: lines.length, pages }),
-    'source-map.json': json({ schema: 'pdf-source-map-v1', totalLines: lines.length, lines: mappings }),
-    'diagnostics.json': json({ schema: 'pdf-text-diagnostics-v1', semanticQuality, counts: {}, alerts: diagnosticsPages.flatMap(item => item.alerts.map(alert => ({ ...alert, page: item.page }))), pages: diagnosticsPages }) };
+    'raw.json': json({ schema: 'pdf-native-text', pageCount, selection, pages: rawPages }),
+    'page-index.json': json({ schema: 'pdf-page-index', pageCount, totalLines: lines.length, pages }),
+    'source-map.json': json({ schema: 'pdf-source-map', totalLines: lines.length, lines: mappings }),
+    'diagnostics.json': json({ schema: 'pdf-text-diagnostics', semanticQuality, counts: {}, alerts: diagnosticsPages.flatMap(item => item.alerts.map(alert => ({ ...alert, page: item.page }))), pages: diagnosticsPages }) };
   const names = { view: 'reading.txt', raw: 'raw.json', pageIndex: 'page-index.json', sourceMap: 'source-map.json', diagnostics: 'diagnostics.json' };
-  artifacts['manifest.json'] = json({ schema: 'pdf-native-manifest-v1', ...metadata,
+  artifacts['manifest.json'] = json({ schema: 'pdf-native-manifest', ...metadata,
     artifacts: Object.fromEntries(Object.entries(names).map(([key, path]) => [key, { path, bytes: artifacts[path].length, sha256: hash(artifacts[path]) }])) });
   return { metadata, artifacts };
 }

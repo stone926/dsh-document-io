@@ -361,7 +361,7 @@ test('nested textbox list markers appear once around their own source text and t
   assert.match(out.markdown,/INNER_BEFORE[\s\S]*\| INNER_TABLE \|[\s\S]*INNER_AFTER/);
 });
 function fixture() {
-  return { schemaVersion: 'word-graph-v1', source: { format: 'docx' }, objects: [], stories: [{ id: 'body', kind: 'body', route: 'body', rootIds: [] }], representations: [], issues: [], coverage: {}, futureGraphField: { preserved: true } };
+  return { schemaVersion: 'word-graph', source: { format: 'docx' }, objects: [], stories: [{ id: 'body', kind: 'body', route: 'body', rootIds: [] }], representations: [], issues: [], coverage: {}, futureGraphField: { preserved: true } };
 }
 function object(graph, id, kind, parent = null, attrs = {}, route = `body/${kind === 'picture' ? 'figures' : `${kind}s`}/${id}`) {
   const node = { sourceId: id, kind, storyId: 'body', parentId: parent, route, locator: { kind: 'ooxml', part: 'word/document.xml', nodePath: [graph.objects.length] }, childIds: [], representationIds: [], issueIds: [], attributes: attrs };

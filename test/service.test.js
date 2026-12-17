@@ -192,7 +192,7 @@ test('artifact containment rejects traversal, oversized data and symlink escapes
 
 test('cache bounds eviction and discards oversize entries without deleting attachments', async t => {
   const directory = await temporary(t);
-  const cache = new ArtifactCache(directory, 350);
+  const cache = new ArtifactCache(directory, 320);
   await cache.put('a'.repeat(64), { stable: true }, { 'view.txt': Buffer.alloc(100) });
   assert.ok(await cache.get('a'.repeat(64)));
   await cache.put('b'.repeat(64), { stable: true }, { 'view.txt': Buffer.alloc(100) });

@@ -38,14 +38,13 @@ import { pdfiumRuntime, pdfTextStage } from './pdfium-engine-runtime.js';
 import { SYMBOL_MAPS_FILE } from '../font/symbol-maps.js';
 import { ADOBE_GLYPH_LIST_FILE, ZAPF_DINGBATS_GLYPH_LIST_FILE } from '../font/font-pua.js';
 import { TEX_MATH_GLYPH_LIST_FILE } from './pdf-native-type1-encoding.js';
-import { currentRecoveryMode, RECOVERY_POLICY_VERSION, type RecoveryMode } from '../recovery-policy.js';
+import { currentRecoveryMode, type RecoveryMode } from '../recovery-policy.js';
 
 export type { PdfNativeConfig } from './pdf-native-policy.js';
 
-const representation = 'pdf-document-text-v1';
+const representation = 'pdf-document-text';
 const pdfTextError = (code: string, message: string) => new DocumentError(`DOCUMENT_${code}`, message, { stage: 'pdf-text' });
 const outputBatchCharacters = 32 * 1024;
-const TEXT_SCHEMA = 'pdf-native-text-v1';
 const bufferSha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 async function implementationDigest() {
@@ -72,9 +71,9 @@ export async function nativePdfHealth(config: PdfNativeConfig = {}) {
     implementation = undefined;
     throw error;
   })]);
-  const textPolicy = { version: TEXT_SCHEMA, extractor: 'pdfium', method: 'FPDFText_GetText', sort: false,
-    recoveryMode: currentRecoveryMode(), recoveryPolicyVersion: RECOVERY_POLICY_VERSION,
-    structures: pdfStructurePolicy(config), declarations: 'pdf-source-declarations-v1', rasterRegions: 'bounded soft-mask geometry near native text',
+  const textPolicy = { extractor: 'pdfium', method: 'FPDFText_GetText', sort: false,
+    recoveryMode: currentRecoveryMode(),
+    structures: pdfStructurePolicy(config), rasterRegions: 'bounded soft-mask geometry near native text',
     vectorRegions: 'bounded page-space path geometry and diagram topology',
     missingRangeGlyphs: 'recover indexed Unicode or mark unknown', clip: 'page and graphics-state bounds, including rotated pages',
     order: 'evidenced-framed-panels-horizontal-flow-numbered-list-printed-line-numbers-form-labels-or-native-body-with-evidenced-marginal-lines', puaPolicy: pdfPuaPolicy(),
@@ -83,7 +82,7 @@ export async function nativePdfHealth(config: PdfNativeConfig = {}) {
   const fingerprint = createHash('sha256').update(JSON.stringify({ versions, runtime: { platform: process.platform, machine: process.arch,
     fontPolicy: runtime.fontPolicy },
     code, textPolicy, projectionPolicy })).digest('hex');
-  return { versions, pdfTextFingerprint: fingerprint, parseFingerprint: fingerprint, serializerVersion: projectionPolicy.version,
+  return { versions, pdfTextFingerprint: fingerprint, parseFingerprint: fingerprint,
     textPolicy, projectionPolicy, backend: 'pdf-text', representation };
 }
 
@@ -441,10 +440,10 @@ export async function extractNativePdf(source: string, outputDir: string, config
     const maxPdfPageImages = config.maxPdfPageImages ?? Number.MAX_SAFE_INTEGER;
     const selection = page === undefined ? { kind: 'all' } : { kind: 'pages', pages: [page] };
     files = await PdfNativeArtifacts.create(outputDir, maxArtifactBytes, maxViewBytes);
-    const rawPrefix = JSON.stringify({ schema: TEXT_SCHEMA, pageCount, selection }).slice(0, -1);
+    const rawPrefix = JSON.stringify({ pageCount, selection }).slice(0, -1);
     await files.append(names.raw, `${rawPrefix},"pages":[`);
-    await files.append(names.sourceMap, '{"schema":"pdf-source-map-v1","lines":[');
-    await files.append(names.diagnostics, '{"schema":"pdf-text-diagnostics-v1","pages":[');
+    await files.append(names.sourceMap, '{"lines":[');
+    await files.append(names.diagnostics, '{"pages":[');
 
     const entries: PageIndexEntry[] = [];
     const alerts: (PdfDiagnosticAlert & { page: number })[] = [];
@@ -590,14 +589,14 @@ export async function extractNativePdf(source: string, outputDir: string, config
     await files.append(names.sourceMap, `],"totalLines":${totalLines}}`);
     const summary = JSON.stringify({ semanticQuality, counts, alerts }).slice(1);
     await files.append(names.diagnostics, `],${summary}`);
-    await files.append(names.pageIndex, JSON.stringify({ schema: 'pdf-page-index-v1', pageCount, totalLines, selection, pages: entries, structure }));
+    await files.append(names.pageIndex, JSON.stringify({ pageCount, totalLines, selection, pages: entries, structure }));
 
     const metadata = { format: 'pdf', representation, sealed: true, processing: 'complete', sourceSha256,
-      parserFingerprint: backend.pdfTextFingerprint, pdfTextFingerprint: backend.pdfTextFingerprint, serializerVersion: backend.serializerVersion,
+      parserFingerprint: backend.pdfTextFingerprint, pdfTextFingerprint: backend.pdfTextFingerprint,
       pageCount, page: page ?? null, selection, totalLines, warnings: [] as string[], locationKind: 'physical-page',
       projectionPolicy: backend.projectionPolicy, textPolicy: backend.textPolicy,
       coverage: { processedUnits: entries.length, totalUnits: entries.length, processing: 'complete', semanticQuality } };
-    await files.append(names.manifest, JSON.stringify({ schema: 'pdf-native-manifest-v1', ...metadata, artifacts: files.inventory() }));
+    await files.append(names.manifest, JSON.stringify({ ...metadata, artifacts: files.inventory() }));
     await files.publish();
     return { ...metadata, artifacts: names };
   } catch (error) {

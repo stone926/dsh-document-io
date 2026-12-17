@@ -17,7 +17,7 @@ import { boundedTasks, FILE_TASKS } from './bounded-tasks.js';
 
 import { DecodedStates } from './decoded-states.js';
 export { parseResourceUri } from './resource-uri.js';
-export const RESOURCE_NAMESPACE = 'resources-v7';
+export const RESOURCE_NAMESPACE = 'resources';
 const NAMESPACE_PARTS = ['.agents', 'docio', RESOURCE_NAMESPACE] as const;
 interface AliasRecord {
   alias: string;
@@ -47,7 +47,7 @@ export interface ListedAliasVersion extends AliasVersion {
   unitKind?: 'page' | 'slide' | 'sheet' | 'section';
 }
 type ReadChangeNotice = 'change' | 'history-help';
-interface ResourceRegistration { version: number; mount: string; payload: string; ebookImages?: string }
+interface ResourceRegistration { mount: string; payload: string; ebookImages?: string }
 interface LockOwner { pid: number; token: string }
 const errorCode = (error: unknown): unknown => error && typeof error === 'object' && 'code' in error ? error.code : undefined;
 const isStoredTextArtifact = (name: string) => name.endsWith('.json') || name.endsWith('.lines');
@@ -117,7 +117,7 @@ async function writeRegistryState(directory: string, state: ResourceState, maxBy
   if (isEbook(state.format)) for (const resource of Object.values(state.resources)) locators.set(resource, undefined);
   const payload = await new ResourcePayloads(directory, maxBytes, signal, locators).save(state);
   const ebookImages = await writeEbookImageBindings(directory, state, payload, maxBytes, signal, locators);
-  const bytes = jsonBytes({ version: 6, mount: state.mount, payload, ...(ebookImages ? { ebookImages } : {}) });
+  const bytes = jsonBytes({ mount: state.mount, payload, ...(ebookImages ? { ebookImages } : {}) });
   if (bytes.length > maxBytes) throw registryTooLarge('registry-budget-exceeded');
   const staging = join(directory, `.registry-${randomBytes(8).toString('hex')}.json`);
   try {
@@ -151,10 +151,10 @@ export class ResourceRegistry {
     aborted(signal);
     if (await this.aliasMount(alias) !== known.mount) return;
     const bytes = await readArtifact(await this.directory(known.mount), 'registry.json', this.maxBytes);
-    let record: { version?: number; mount?: string; payload?: string } | null;
+    let record: { mount?: string; payload?: string } | null;
     try { record = JSON.parse(bytes.toString('utf8')); } catch { return; }
     aborted(signal);
-    return record?.version === 6 && record.mount === known.mount && record.payload === known.payload ? { ...known.source } : undefined;
+    return record?.mount === known.mount && record.payload === known.payload ? { ...known.source } : undefined;
   }
   constructor(
     workspace: string,
@@ -362,7 +362,7 @@ export class ResourceRegistry {
     const bytes = await readArtifact(directory, 'registry.json', this.maxBytes);
     let record: ResourceRegistration;
     try { record = JSON.parse(bytes.toString('utf8')); } catch { throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Resource registration is corrupt.'); }
-    if (!record || record.version !== 6 || record.mount !== mount || typeof record.payload !== 'string') throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Invalid resource registration.');
+    if (!record || record.mount !== mount || typeof record.payload !== 'string') throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Invalid resource registration.');
     return { directory, record };
   }
   private async loadRegistered(directory: string, { mount, payload }: ResourceRegistration, signal?: AbortSignal): Promise<ResourceState> {
@@ -379,7 +379,7 @@ export class ResourceRegistry {
   }
   private async decode(directory: string, mount: string, payload: string, signal?: AbortSignal): Promise<ResourceState> {
     const state = await new ResourcePayloads(directory, this.maxBytes, signal).load(payload) as ResourceState;
-    if (!state || state.mount !== mount || state.version !== 6 || !state.resources || !state.source || !Array.isArray(state.journal?.lines) || typeof state.key !== 'string') throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Invalid resource registration.');
+    if (!state || state.mount !== mount || !state.resources || !state.source || !Array.isArray(state.journal?.lines) || typeof state.key !== 'string') throw new DocumentError('DOCUMENT_STORAGE_UNAVAILABLE', 'Invalid resource registration.');
     if (!(state.format === 'pdf' && state.journal.pdfSlice) && state.journal.digest && state.journal.digest !== journalDigest(state.journal.lines)) throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'Published reading prefix does not match its recorded digest.');
     return state;
   }
@@ -426,7 +426,7 @@ export class ResourceRegistry {
     const mount = `r_${randomBytes(12).toString('hex')}`;
     const directory = join(this.root, mount);
     await mkdir(directory, { mode: 0o700 });
-    const state: ResourceState = { version: 6, mount, key, source, format, recipe, resources: {}, pages: {}, journal: { lines: [], blocks: [], references: [], alerts: [], processedUnits: 0, totalUnits: null, sealed: false }, failures: {} };
+    const state: ResourceState = { mount, key, source, format, recipe, resources: {}, pages: {}, journal: { lines: [], blocks: [], references: [], alerts: [], processedUnits: 0, totalUnits: null, sealed: false }, failures: {} };
     try {
       const target = join(directory, 'source.bin');
       let writtenBytes = 0;

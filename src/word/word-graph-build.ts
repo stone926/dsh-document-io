@@ -471,7 +471,6 @@ function finishGraph(pkg: Pick<WordPackage, 'main' | 'parts' | 'relationships'>,
     ...(builder.metadata.length && { metadata: builder.metadata }),
   } : undefined;
   return {
-    schemaVersion: 'word-graph-v1',
     source: { format: 'docx', origin: builder.origin, sha256: sourceSha256, mainPart: pkg.main,
       ...(original && { originalFormat: 'doc', originalSha256: original.legacy.originalSha256 }) },
     stories: builder.stories as unknown as WordStory[],

@@ -27,7 +27,7 @@ class BinaryBody {
     const { sha256 } = source;
     const parts = legacy.streams.map(stream => ({ name: stream.path, bytes: stream.bytes, parseStatus: 'inventoried',
       disposition: 'binary-evidence', referencedBy: [], storyIds: [] }));
-    this.graph = { schemaVersion: 'word-graph-v1', source: { format: 'doc', originalFormat: 'doc', origin: 'original-binary',
+    this.graph = { source: { format: 'doc', originalFormat: 'doc', origin: 'original-binary',
       sha256, originalSha256: sha256, mainPart: 'WordDocument' }, stories: [this.story], objects: [], representations: [], issues: [],
       inventory: { parts, relationships: [], branches: [], complete: true }, coverage: {}, legacy };
   }

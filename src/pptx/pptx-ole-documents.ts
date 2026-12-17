@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { hasCfbSignature, openCfb } from '../cfb/cfb-file.js';
 import { detectEmbeddedDocumentPayload, isStandaloneBiffChart, type DetectedEmbeddedPayload, type DetectedStandaloneBiffChart } from '../office/embedded-document-payload.js';
-import { EMBEDDED_OFFICE_DIRECTORY, EMBEDDED_OFFICE_MANIFEST, EMBEDDED_OFFICE_SCHEMA, MAX_EMBEDDED_OFFICE_DEPTH,
+import { EMBEDDED_OFFICE_DIRECTORY, EMBEDDED_OFFICE_MANIFEST, MAX_EMBEDDED_OFFICE_DEPTH,
   embeddedOfficeFilenameKey, isEmbeddedOfficeFilename, isEmbeddedOfficePlacement,
   type EmbeddedOfficeNameOccurrence, type EmbeddedOfficePlacement } from '../office/embedded-office-artifacts.js';
 import { DocumentError, isSourceFailure, memoryFailure } from '../errors.js';
@@ -17,7 +17,7 @@ import type { DocumentConfig } from '../service-types.js';
 import type { XlsxRelationship } from '../xlsx/xlsx-opc.js';
 import type { XlsxZip } from '../xlsx/xlsx-zip.js';
 
-const MANIFEST_OVERHEAD = Buffer.byteLength(JSON.stringify({ schema: EMBEDDED_OFFICE_SCHEMA, documents: [] }));
+const MANIFEST_OVERHEAD = Buffer.byteLength(JSON.stringify({ documents: [] }));
 
 type Payload = DetectedEmbeddedPayload;
 type StoredPayload = Omit<EmbeddedOfficePlacement, 'page' | 'sourceId' | 'sourceObject' | 'relationshipId' | 'hostTitle'>;
@@ -180,7 +180,7 @@ export class PptxOleDocuments {
     const expanded = names.reduce((total, name) => total + archive.size(name)!, 0);
     if (this.addressBytes + expanded > this.limits.maxUncompressedBytes) return;
     this.addressBytes += expanded;
-    const digest = createHash('sha256').update('ooxml-members-v1\n');
+    const digest = createHash('sha256').update('ooxml-members\n');
     try {
       for (const name of names) {
         const member = createHash('sha256');
@@ -259,7 +259,7 @@ export class PptxOleDocuments {
         }
       }
     }
-    await writeFile(join(this.outputDir, EMBEDDED_OFFICE_MANIFEST), JSON.stringify({ schema: EMBEDDED_OFFICE_SCHEMA, documents: this.documents }),
+    await writeFile(join(this.outputDir, EMBEDDED_OFFICE_MANIFEST), JSON.stringify({ documents: this.documents }),
       { flag: 'wx', mode: 0o600, signal: this.signal });
     return EMBEDDED_OFFICE_MANIFEST;
   }

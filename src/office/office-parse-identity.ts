@@ -8,7 +8,7 @@ import { windowsMetafileBackend } from './office-gdiplus.js';
 import { crossPlatformMetafileBackend } from './office-metafile-svg.js';
 import { sharpInstallationIdentity } from '../image/sharp-installation.js';
 import type { DocumentConfig } from '../service-types.js';
-import { currentRecoveryMode, RECOVERY_POLICY_VERSION } from '../recovery-policy.js';
+import { currentRecoveryMode } from '../recovery-policy.js';
 
 const require = createRequire(import.meta.url);
 const semanticKeys = ['maxInputBytes', 'maxDocumentPages', 'maxImagePixels', 'maxImageBytes', 'maxArtifactBytes',
@@ -33,6 +33,6 @@ async function digestModules(): Promise<string> {
 }
 export async function officeParseFingerprint(config: Partial<DocumentConfig>, recoveryMode = currentRecoveryMode(config.recoveryMode)): Promise<string> {
   const code = await (implementation ??= digestModules().catch(error => { implementation = undefined; throw error; }));
-  const policy = { config: officeParseConfig(config), recoveryMode, recoveryPolicyVersion: RECOVERY_POLICY_VERSION };
+  const policy = { config: officeParseConfig(config), recoveryMode };
   return createHash('sha256').update(code).update(JSON.stringify(policy)).digest('hex');
 }

@@ -77,7 +77,7 @@ export class OfficePdfAdapter {
     const backend = 'dsh-office-kit';
     const binding = await this.host.bind('convert', signal);
     if (typeof source.version !== 'string') throw new DocumentError('DOCUMENT_SOURCE_CHANGED', 'Office source must have a verifiable version.', { stage: 'inspect', reason: 'source-changed', retryable: true });
-    const identity = JSON.stringify(['dsh-document-io-office-4', 'source-content-1', sourceSlides ? 'source-slides-1' : 'print', this.namespace, source.scope ?? null, source.world ?? null, source.identity]);
+    const identity = JSON.stringify(['dsh-document-io-office', 'source-content', sourceSlides ? 'source-slides' : 'print', this.namespace, source.scope ?? null, source.world ?? null, source.identity]);
     const metadataKey = officeFingerprint([identity, source.version, binding.generation, format]);
     aborted(signal);
     let entry = this.inspections.get(metadataKey);

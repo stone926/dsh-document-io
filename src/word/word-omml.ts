@@ -1,4 +1,4 @@
-import { OMML_LATEX_VERSION, OmmlSourceError, renderOmml } from '../office/office-math-omml.js';
+import { OmmlSourceError, renderOmml } from '../office/office-math-omml.js';
 import type { OmmlConversion } from '../office/office-math-omml.js';
 import type { WordContext, WordStyle } from './word-context.js';
 import type { BuildObject } from './word-graph-builder.js';
@@ -64,7 +64,7 @@ export function applyWordOmml({ object, omml }: { object: BuildObject; omml: Wor
     for (const [code, entries] of byCode) {
       objectIssue(extra, object, code, 'OMML LaTeX reading contains explicit source limitations.', { details: { diagnostics: entries } });
     }
-    attributes.mathProfile = { version: OMML_LATEX_VERSION, diagnostics, layoutNotes: provenance.layoutNotes };
+    attributes.mathProfile = { diagnostics, layoutNotes: provenance.layoutNotes };
     if (attributes.knownError) {
       reason = 'MATH_KNOWN_ERROR';
       objectIssue(extra, object, reason, 'Source equation is marked with a known mathematical error.', { knownLoss: true });

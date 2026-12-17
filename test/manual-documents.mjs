@@ -285,7 +285,7 @@ async function run() {
     }
     const imageCases = selected.filter(item => item.imageRefs?.length);
     const crossDocumentImages = imageCases.length === 2 ? imageCases[0].imageRefs.map(image => ({ page: image.page, differentBetweenSamples: image.hash !== imageCases[1].imageRefs.find(other => other.page === image.page)?.hash })) : [];
-    console.log(JSON.stringify({ event: 'report', dshVersion: runtimeManifest.version, supportedCount: cases.length, unsupportedCounts, officeInputPolicy: 'source-content-1', maxInputBytes: service.config.maxInputBytes, maxDocumentPages: service.config.maxDocumentPages, liveExternalModel: false, actualWebUi: false, durationMs: Math.round(performance.now() - started), crossDocumentImages, documents: cases.map(item => item.metrics) }));
+    console.log(JSON.stringify({ event: 'report', dshVersion: runtimeManifest.version, supportedCount: cases.length, unsupportedCounts, officeInputPolicy: 'source-content', maxInputBytes: service.config.maxInputBytes, maxDocumentPages: service.config.maxDocumentPages, liveExternalModel: false, actualWebUi: false, durationMs: Math.round(performance.now() - started), crossDocumentImages, documents: cases.map(item => item.metrics) }));
   } finally {
     await services.close(); await ctx.fiber.dispose();
     await removePrivate(privateRoot, 'dsh-document-manual-data-');

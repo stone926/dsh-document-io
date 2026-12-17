@@ -41,7 +41,6 @@ const BOUNDARIES = [
 ];
 
 export interface DocBookmarkPreparation extends Record<string, unknown> {
-  schema: 'doc-field-bookmarks-v1';
   status: 'unavailable' | 'not-needed' | 'prepared';
   changed: boolean;
   originalSha256: string | null;
@@ -170,7 +169,7 @@ export async function prepareDocBookmarks(
   source: string, outputFile: string, suppliedFields: unknown, config: DocBookmarkConfig = {}, expectedHash?: unknown,
 ): Promise<DocBookmarkPreparation> {
   const result: DocBookmarkPreparation = {
-    schema: 'doc-field-bookmarks-v1', status: 'unavailable', changed: false, originalSha256: null, preparedSha256: null,
+    status: 'unavailable', changed: false, originalSha256: null, preparedSha256: null,
     preparedPath: null, normalizationPath: source, mapping: [], diagnostics: [], knownLosses: [], candidateAccounting: null,
     specifications: SPECIFICATIONS, boundaries: BOUNDARIES,
   };

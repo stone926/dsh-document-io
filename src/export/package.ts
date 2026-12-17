@@ -39,7 +39,6 @@ export function buildEvidenceManifest(input: {
 }): Buffer {
   const { prepared, delivery, outputPath, mainFiles, assetDirectory, assetFiles, evidenceFiles } = input;
   const manifest = {
-    schemaVersion: 6,
     status: prepared.coverage.assets === 'partial' ? 'partial-assets' : 'complete',
     publication: 'manifest-commit',
     delivery,

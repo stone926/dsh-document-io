@@ -9,7 +9,6 @@ import { isPuaCode } from './symbol-maps.js';
 
 export { ADOBE_GLYPH_LIST_FILE, ZAPF_DINGBATS_GLYPH_LIST_FILE, glyphNameToUnicode, isFontPuaTarget } from './font-glyph-names.js';
 
-export const FONT_PUA_ALGORITHM = 'embedded-sfnt-v3';
 export const FONT_PUA_MAX_BYTES = 16 * 1024 ** 2;
 const MAX_CMAP_BYTES = 2 * 1024 ** 2;
 const MAX_POST_BYTES = 2 * 1024 ** 2;

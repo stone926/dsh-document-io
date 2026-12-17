@@ -18,7 +18,6 @@ interface GridMerge extends Rectangle { anchor: string; range: string; raw: impo
 interface ProjectedSheet { name: string; id: string; index: number; sheet?: WorksheetIR; table?: TableIR; box: Rectangle | null;
   records: Map<string, GridRecord>; merges: GridMerge[]; auditCells: (WorkbookCell | TableCell)[]; expanded: boolean; deferredAfter?: number }
 
-const CELL_RECORDS_VERSION = 'source-cell-records-v1';
 export const GRID_DEFAULTS = Object.freeze({
   maxCellCharacters: DEFAULT_CONFIG.readMaxLineLength,
   maxViewBytes: DEFAULT_CONFIG.maxArtifactBytes,
@@ -901,8 +900,8 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
   if (followerCount) warnings.push(`Stored merged follower content remains in cell audit; ${followerCount} stored values are omitted from the reading.`);
   return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', sheets: projected, unreadSheets, hasFormulas, embeddedLines,
     ...(selectionDetails.length ? { selectionDetails: selectionDetails.join('; ') } : {}),
-    index: { serializerVersion: CELL_RECORDS_VERSION, totalLines: lines.length, blocks },
-    serializerVersion: CELL_RECORDS_VERSION, warnings, coverage: { ...raw.coverage, projection: 'worksheet-cell-records',
+    index: { totalLines: lines.length, blocks },
+    warnings, coverage: { ...raw.coverage, projection: 'worksheet-cell-records',
       displayEscaping: true, ...(deferred.length ? { selectedCellBudget: 'leading-records-retained; remaining stored rows deferred' } : {}),
       ...(trimmed.length ? { normalizedExtent: 'trailing style-only blank records excluded from the content extent' } : {}),
       missingCells: 'implicit-blank-unless-annotated', cacheFreshness: 'unverified',
@@ -970,8 +969,8 @@ export function projectTable(table: TableIR, options: GridOptions = {}) {
   }
   return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', format, warnings,
     preview: { lines: lines.slice(0, previewEnd), shownRows, rows, columns },
-    index: { serializerVersion: CELL_RECORDS_VERSION, totalLines: lines.length, blocks },
-    serializerVersion: CELL_RECORDS_VERSION, tableRows: attribution, cuts,
+    index: { totalLines: lines.length, blocks },
+    tableRows: attribution, cuts,
     coverage: { ...contract, ...headerCoverage, projection: `table-${format}`, displayEscaping: true,
       source: 'document-table-IR', recognitionAccuracy: 'unverified',
       merges: repaired ? 'anchor-spans-repaired' : sheet.merges.length ? 'anchor-spans' : 'none',
@@ -1060,7 +1059,7 @@ export function exportDelimited(raw: WorkbookIR | TableIR, delimiter = ',', opti
       chunks.push(line);
     }
   }
-  const metadata = { schema: 'delimited-semantics-1', delimiter, encoding: 'utf-8', lineEnding: 'CRLF',
+  const metadata = { delimiter, encoding: 'utf-8', lineEnding: 'CRLF',
     sourceKind: workbook ? 'workbook' : 'document-table', selection: resolved.selection,
     sheet: workbook ? sheet.name : undefined, table: workbook ? undefined : sheet.name,
     sourceRange: box ? rangeName(box, workbook) : null, dateSystem: raw.dateSystem, valueOrigin: raw.valueOrigin,

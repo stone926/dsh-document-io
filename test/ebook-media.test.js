@@ -18,7 +18,7 @@ const config = { maxInputBytes: 16 << 20, maxArtifactBytes: 16 << 20, maxXmlByte
 function mp4() { const value = Buffer.alloc(128); value.writeUInt32BE(24); value.write('ftypisom', 4); value.write('isommp42', 16); value.writeUInt32BE(104, 24); value.write('mdat', 28); return value; }
 function mp3() { return Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x64]), Buffer.alloc(2048)]); }
 function wav() { const value = Buffer.alloc(76); value.write('RIFF'); value.writeUInt32LE(68, 4); value.write('WAVEfmt ', 8); value.writeUInt32LE(16, 16); value.writeUInt16LE(1, 20); value.writeUInt16LE(1, 22); value.writeUInt32LE(8000, 24); value.writeUInt32LE(16000, 28); value.writeUInt16LE(2, 32); value.writeUInt16LE(16, 34); value.write('data', 36); value.writeUInt32LE(32, 40); return value; }
-function inventory() { return { schema: 'ebook-images-v1', assets: [], issues: [], files: [], bytes: 0 }; }
+function inventory() { return { schema: 'ebook-images', assets: [], issues: [], files: [], bytes: 0 }; }
 async function directory(t) { const path = await mkdtemp(join(tmpdir(), 'ebook-media-')); t.after(() => rm(path, { recursive: true, force: true })); return path; }
 
 test('public EPUB export retains audio above image limits and video poster pixels', async t => {

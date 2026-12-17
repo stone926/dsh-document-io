@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { OMML_LATEX_VERSION, parseOmml } from '../dist/office/office-math-omml.js';
+import { parseOmml } from '../dist/office/office-math-omml.js';
 import { applyWordOmml, interpretWordOmml } from '../dist/word/word-omml.js';
-import { recursiveWordOmmlText, WORD_OMML_TEXT_VERSION } from '../dist/word/word-omml-text.js';
+import { recursiveWordOmmlText } from '../dist/word/word-omml-text.js';
 import { projectWordReading } from '../dist/word/word-projector.js';
 import { readXmlTree, XmlBudget } from '../dist/word/word-xml.js';
 import { M, R, W, build, objectsOf } from './word-docx-fixture.js';
@@ -40,9 +40,9 @@ test('Word OMML keeps distinct source and admitted LaTeX representations', async
   const latex = textByRole(object, 'reading'), source = textByRole(object, 'source-text');
   assert.deepEqual([latex.kind, latex.text, latex.admission, latex.sourceCoverage, latex.correctness],
     ['latex', 'x', 'accepted', 'accounted', 'not-independently-verified']);
-  assert.deepEqual([source.kind, source.text, source.sourceCoverage, source.provenance.version],
-    ['text', 'x', 'accounted', WORD_OMML_TEXT_VERSION]);
-  assert.deepEqual(object.attributes.mathProfile, { version: OMML_LATEX_VERSION, diagnostics: [], layoutNotes: [] });
+  assert.deepEqual([source.kind, source.text, source.sourceCoverage, source.provenance.backend],
+    ['text', 'x', 'accounted', 'omml-recursive-text']);
+  assert.deepEqual(object.attributes.mathProfile, { diagnostics: [], layoutNotes: [] });
 });
 
 test('Word OMML reads the source text and keeps a rejected candidate for a known error', async () => {

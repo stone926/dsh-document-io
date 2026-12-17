@@ -110,7 +110,6 @@ export interface DocFieldLocator extends Record<string, unknown> {
 }
 
 export interface DocFieldViewProof extends Record<string, unknown> {
-  policy: string;
   status: 'accepted' | 'excluded';
   currentViewVisibility: 'visible' | 'excluded';
 }
@@ -139,7 +138,6 @@ export interface DocFieldEntry extends Record<string, unknown> {
   instruction?: string;
   instructionRuns?: DocInstructionRun[];
   instructionSha256?: string;
-  instructionHashAlgorithm?: string;
   instructionEvidence?: Record<string, unknown>;
   eqVisibilityEvidence?: DocFieldViewProof;
   visibilityEvidence?: Record<string, unknown>;

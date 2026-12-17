@@ -498,7 +498,7 @@ test('export converts Office documents, recalculates workbooks, validates output
 
   const recalcXlsx = await h.call('export', { file_path: 'budget.xlsx', format: 'xlsx', recalculate: true, output: 'budget-recalc.xlsx' });
   assert.equal(recalcXlsx.isError, false, JSON.stringify(recalcXlsx.error));
-  assert.equal(recalcXlsx.value.representation, 'office-recalculated-export-v2');
+  assert.equal(recalcXlsx.value.representation, 'office-recalculated-export');
   assert.equal(recalcXlsx.value.recalculated, true);
   assert.deepEqual(await readFile(recalcXlsx.value.file.path), recalculatedXlsx);
 

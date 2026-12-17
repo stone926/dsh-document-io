@@ -37,7 +37,7 @@ const place=object=>JSON.stringify(object.locator);
 function graph(value='A ⊆ B') {
  const p={sourceId:'p',kind:'paragraph',storyId:'body',parentId:null,route:'body/paragraphs/1',locator:{kind:'ooxml',part:'word/document.xml',nodePath:[0,0]},childIds:['t'],attributes:{},representationIds:[],issueIds:[]};
  const t={...p,sourceId:'t',kind:'text',parentId:'p',route:'body/texts/1',childIds:[],attributes:{text:value,disposition:'represented'},representationIds:['r']};
- return {schemaVersion:'word-graph-v1',source:{format:'docx',origin:'original'},stories:[{id:'body',route:'body',kind:'body',rootIds:['p']}],objects:[p,t],representations:[{id:'r',sourceId:'t',kind:'text',text:value,status:'ready',admission:'accepted'}],issues:[],inventory:{},coverage:{responsibilityCount:1}};
+ return {schemaVersion:'word-graph',source:{format:'docx',origin:'original'},stories:[{id:'body',route:'body',kind:'body',rootIds:['p']}],objects:[p,t],representations:[{id:'r',sourceId:'t',kind:'text',text:value,status:'ready',admission:'accepted'}],issues:[],inventory:{},coverage:{responsibilityCount:1}};
 }
 function source(name='a #%.docx') {
  let value='first', content='A ⊆ B\nsecond\nthird';
@@ -161,7 +161,7 @@ test('original DOC body and field resources work independently of Office normali
    native.objects[1].kind='object';native.representations[0].kind='latex';native.representations[0].text='1\\leq x_i\\leq9';
    native.legacy={objects:[],fieldEvidence:fields};const data=binaryGraphBytes(native);
    await writeFile(join(args.outputDir,'word-graph.json'),data);
-   await writeFile(join(args.outputDir,'manifest.json'),jsonBytes({schemaVersion:'word-manifest-v1',files:[{path:'word-graph.json',bytes:data.length,sha256:hash(data)}]}));
+   await writeFile(join(args.outputDir,'manifest.json'),jsonBytes({schemaVersion:'word-manifest',files:[{path:'word-graph.json',bytes:data.length,sha256:hash(data)}]}));
    return{artifacts:{manifest:'manifest.json'}};
   }
   return previous(op,args);
@@ -241,7 +241,7 @@ async function setupNativePicture(t,mutate=()=>{}) {
   for(const [path,data] of Object.entries(artifacts)) {
    const target=join(args.outputDir,path);await mkdir(join(target,'..'),{recursive:true});await writeFile(target,data);
   }
-  await writeFile(join(args.outputDir,'manifest.json'),jsonBytes({schemaVersion:'word-manifest-v1',files:Object.entries(artifacts).map(([path,data])=>({path,bytes:data.length,sha256:hash(data)}))}));
+  await writeFile(join(args.outputDir,'manifest.json'),jsonBytes({schemaVersion:'word-manifest',files:Object.entries(artifacts).map(([path,data])=>({path,bytes:data.length,sha256:hash(data)}))}));
   return{artifacts:{manifest:'manifest.json'}};
  };
  context.service.normalize=async()=>assert.fail('Native previews must not invoke Office normalization');
@@ -796,10 +796,10 @@ test('ordinary Word JSON has direct reading text and an indexed source map and r
  });
  const out=await service.exportResource({source:input,format:'docx',exportFormat:'json',includeEvidence:true});
  const data=JSON.parse(out.mainFiles[0].data);
- assert.equal(data.schemaVersion,'word-reading-v1');assert.match(data.text,/A ⊆ B/);assert.equal(data.objects,undefined);
+ assert.equal(data.scope,'reading.txt');assert.match(data.text,/A ⊆ B/);assert.equal(data.objects,undefined);
  assert.ok(out.mainFiles[0].data.length<3000);
  const map=JSON.parse(out.evidenceFiles.find(f=>f.name==='source-map.json').data);
- assert.equal(map.schemaVersion,'word-source-map-v2');assert.equal(map.spanColumns[0],'source');assert.ok(map.spans.every(span=>Number.isInteger(span[0])&&span.length===7));
+ assert.equal(map.projection,'reading.txt');assert.equal(map.spanColumns[0],'source');assert.ok(map.spans.every(span=>Number.isInteger(span[0])&&span.length===7));
  assert.ok(map.sources.some(item=>item.sourceId==='t'&&item.locator.part==='word/document.xml'));
  assert.ok(!out.evidenceFiles.some(file=>file.name.endsWith('.xml')));assert.ok(!calls.includes('word_source_xml'));
 });
@@ -961,7 +961,7 @@ test('rendered Word PNG export uses unified page naming and audit evidence when 
    source: service.resources.sourceDto(bound.state, bound.version),
    mount: bound.state.mount, evidenceKind: 'rendered-page',
    label: { format: 'docx', unitKind: 'page', index: page, total: 2, evidence: 'rendered page' },
-   representation: 'word-layout-image-v2', alerts: [],
+   representation: 'word-layout-image', alerts: [],
   })),
   root: service.resources.registry.uri(bound.state.mount, ''),
   source: service.resources.sourceDto(bound.state, bound.version),
@@ -971,7 +971,7 @@ test('rendered Word PNG export uses unified page naming and audit evidence when 
  assert.equal(out.main,null);
  assert.deepEqual(out.mainFiles.map(f=>f.name),['page-0001.png','page-0002.png']);
  assert.equal(out.selection,'pages 1,2');
- assert.equal(out.representation,'word-layout-image-v2');
+ assert.equal(out.representation,'word-layout-image');
  assert.equal(JSON.parse(out.evidenceFiles.find(f=>f.name==='coverage.json').data).objectToPageMapping,'unknown');
 });
 
@@ -1077,7 +1077,7 @@ test('DOC layout exposes conversion preparation from the frozen PDF', async t =>
  const {service,worker}=await setup(t,undefined,fixtureOffice);
  const input=source('prepared.doc'), {bytes}=docCachedPictureFixture({picture:docPicfPngFixture()});
  input.set('doc',bytes);
- const preparation={schema:'doc-field-visibility-1',sourceSha256:hash(bytes),preparedSha256:'f'.repeat(64),recordCount:2};
+ const preparation={schema:'doc-field-visibility',sourceSha256:hash(bytes),preparedSha256:'f'.repeat(64),recordCount:2};
  let conversions=0;
  service.officePdf.convert=async()=>{
   conversions++;
@@ -1311,7 +1311,7 @@ test('original DOC storage math travels in separate portable evidence without en
 
 test('portable original field bindings retain scoped bookmark proof without private preparation paths',async t=>{
  const {service}=await setup(t),input=source();
- const proof={status:'bound',method:'original-field-bookmark-v1',bookmarkName:'dshEq_first',bookmarkId:'7',
+ const proof={status:'bound',method:'original-field-bookmark',bookmarkName:'dshEq_first',bookmarkId:'7',
   startNodePath:[0,1],endNodePath:[0,3],originalSha256:'a'.repeat(64),preparedSha256:'b'.repeat(64),normalizedSha256:'c'.repeat(64),streamSha256:'d'.repeat(64),
   normalizedLocator:{kind:'ooxml',origin:'normalized',part:'word/document.xml',nodePath:[0,2],privatePath:'private-normalized-location'},
   originalFieldLocator:{kind:'doc-binary-field',stream:'WordDocument',cpStart:10,cpEnd:20,sourceSha256:'a'.repeat(64),privatePath:'private-original-location'},

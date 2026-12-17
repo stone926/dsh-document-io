@@ -102,7 +102,7 @@ export class OfficeRangeRenderer {
       'DOCUMENT_BACKEND_CHANGED', 'The shared DSH Office Kit service changed during worksheet rendering. Retry the request.',
       { backend, stage, reason: 'backend-changed', retryable: true });
     const health = { backend, generation: binding.generation,
-      fingerprint: officeFingerprint([binding.fingerprint, 'office-range-6']) };
+      fingerprint: officeFingerprint([binding.fingerprint, 'office-range']) };
     return { host, binding, health };
   }
 

@@ -30,7 +30,7 @@ export function legacyFieldResource(inventory: LegacyFieldInventory | undefined,
     for (const ref of references.slice(from)) (ref.lines??=[]).push(lineRange(startLine,endLine));
   };
   const result = (lines: string[], raw: unknown, selectedScope: string): TextResource => ({type:'text',lines:lines.map(clean),raw,references,alerts,
-    selection:selectedScope,sealed:true,processedUnits:1,totalUnits:1,representation:'original-doc-field-evidence-v1',semanticQuality:'not-verified'});
+    selection:selectedScope,sealed:true,processedUnits:1,totalUnits:1,representation:'original-doc-field-evidence',semanticQuality:'not-verified'});
   const caption = (field: LegacyFieldEvidence) => `${field.route}: CP ${field.beginCp}–${field.endCp ?? '?'}; ${field.sourceKind==='eq-instruction'?'instruction':'storage'} mapping=${field.mappingStatus}; current-view visibility=${field.currentViewVisibility ?? 'unknown'}; admission=${field.currentViewAdmission ?? 'not-established'}`;
   const formula = (field: LegacyFieldEvidence, latexOnly = false) => {
     const equation=field.equation;

@@ -63,7 +63,7 @@ test('a native allocation failure retires the worker before processing the queue
   const server = new URL('../dist/node-worker-server.js', import.meta.url).href;
   const script = "import { serveWorker } from " + JSON.stringify(server) +
     "; await serveWorker('Office', async () => { throw new Error('reading failed', {cause: Object.assign(new Error('allocation'), {code:'ENOMEM'})}); });";
-  const frames = ['first', 'second'].map(id => JSON.stringify({ id, protocolVersion: 3, op: 'inspect' })).join('\n') + '\n';
+  const frames = ['first', 'second'].map(id => JSON.stringify({ id, protocolVersion: 1, op: 'inspect' })).join('\n') + '\n';
   const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     env: { ...process.env, DSH_DOCUMENT_WORKER_ROOT: root }, input: frames, encoding: 'utf8', timeout: 10000, windowsHide: true,
   });

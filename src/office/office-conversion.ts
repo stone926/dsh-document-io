@@ -20,7 +20,7 @@ import { officeError } from './office-errors.js';
 import { officeFingerprint as fingerprint } from './office-host.js';
 import { validateNormalizedOffice, validateOpenDocument } from './office-normalizer.js';
 import type { OfficeConversionResult } from './office-export.js';
-import { DOC_FIELD_VISIBILITY_PREPARATION, type Source, type SourceSnapshot } from '../service-types.js';
+import type { Source, SourceSnapshot } from '../service-types.js';
 import { recalculateWorkbookFile } from '../xlsx/workbook-recalculator.js';
 
 const PDF_HEADER = Buffer.from('%PDF-');
@@ -171,15 +171,12 @@ export async function convertOfficeDocument(
       };
     }
 
-    const inputPolicy = format === 'doc' ? DOC_FIELD_VISIBILITY_PREPARATION : 'source-content-1';
     const key = fingerprint({
-      protocol: 1,
       op: 'convert-file',
       security: service.securityIdentity(source),
       source: snapshot.hash,
       format,
       targetFormat,
-      inputPolicy,
       health,
       maxArchiveEntries: service.config.maxArchiveEntries,
       maxUncompressedBytes: service.config.maxUncompressedBytes,

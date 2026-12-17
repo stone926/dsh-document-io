@@ -43,8 +43,8 @@
 
 `read_image` 接受 `pages`、`range`（与 `read` 同语法，支持字符串、数组与 `"*"`，并与 `pages` 互斥）和 `dpi`（24–600 整数）；可渲染的单元主文字叶在 `read_image` 中解析到同版本兄弟 `image.png`。`export` 接受 `pages`、单个工作表/区域 `range` 字符串（与 `pages` 互斥）和 `dpi`（仅 `png`）。
 
-- `read` 的输入由 [read-arguments.schema.json](../../src/contracts/read-arguments.schema.json) 描述。普通文本、有限或不连续行集合、多叶、动态工作表选区、正则、字段过滤及前后文走 `schemaVersion: 6` 的 `docio-view` 分组合同（[view/contract.ts](../../src/view/contract.ts)）。每组含可独立读取的 `file_path`、`totalLines`、`lines` 和 `notes`。可选 `part` 记录单元种类、编号、总数、标签及选区。视图级 `notes` 保存当前窗口跨组共享的注记。搜索结果保存规范化的 `find` 参数，标题标明正则增强和工作簿字段。`window.next` 为完整参数对象或 `null`。单组结果投影到宿主阅读卡片，普通文件保留语言提示。
-- `read` / `read_image` 的紧凑单叶和图片结果包含 `schemaVersion: 5` 的 `docio-text`、`docio-search`、`docio-outline` 或 `docio-image`（含不带尾斜线的 `root`、`images[]` 数组、可选 `explore` 文档级入口、`documentDisclosure: "compact"`、`sheetReorderedNote` 及可选 `dpi`/`unitTotal`），由 `contracts.ts` 在执行返回前、渲染前和元数据投影时校验结构与字段不变量；`export` 返回值为 `schemaVersion: 6` 的 `docio-export`（按 `delivery: "file" | "directory"` 区分单文件与目录交付，按需附 `assets` 与 `evidence` 摘要）。参数说明集中在 `presentation/guidance.ts`。
+- `read` 的输入由 [read-arguments.schema.json](../../src/contracts/read-arguments.schema.json) 描述。普通文本、有限或不连续行集合、多叶、动态工作表选区、正则、字段过滤及前后文走 `docio-view` 分组合同（[view/contract.ts](../../src/view/contract.ts)）。每组含可独立读取的 `file_path`、`totalLines`、`lines` 和 `notes`。可选 `part` 记录单元种类、编号、总数、标签及选区。视图级 `notes` 保存当前窗口跨组共享的注记。搜索结果保存规范化的 `find` 参数，标题标明正则增强和工作簿字段。`window.next` 为完整参数对象或 `null`。单组结果投影到宿主阅读卡片，普通文件保留语言提示。
+- `read` / `read_image` 的紧凑单叶和图片结果包含 `docio-text`、`docio-search`、`docio-outline` 或 `docio-image`（含不带尾斜线的 `root`、`images[]` 数组、可选 `explore` 文档级入口、`documentDisclosure: "compact"`、`sheetReorderedNote` 及可选 `dpi`/`unitTotal`），由 `contracts.ts` 在执行返回前、渲染前和元数据投影时校验结构与字段不变量；`export` 返回值为 `docio-export`（按 `delivery: "file" | "directory"` 区分单文件与目录交付，按需附 `assets` 与 `evidence` 摘要）。参数说明集中在 `presentation/guidance.ts`。
 - [read-card.ts](../../src/presentation/read-card.ts) 将 `docio-view` 的各组投影为 DSH 阅读卡片的 `offset`、`lines` 和 `totalLines`。组内行号加上前面各组的总行数，保留稀疏选区的间隔。多组首行按需补页、幻灯片或工作表选区标记。`meta.docio.groups` 和交付模型的文本保留每组的局部行号。
 - [client/index.ts](../../src/client/index.ts) 在 `tool.call.images` 声明存续期间注册 `tool.call.toolview` 的 `read` 项。原生文本行使用卡片元数据，回放仅有分组数据的记录时按同一规则还原窗口。成功且含图片块的记录在展示副本中使用 `read_image` 调用名，由原生图片行校验附件，通过 `conversation.images.content` 和会话提供的加载器展示。会话记录保持原调用名。
 - 文本结果的 `documentDisclosure` 可取 `compact` 或 `conversion-seen`。前者缩短已披露的整篇信息，后者仅省略已交付的转换来源提示。`facts.converted` 记录转换格式。默认通读的 `docio-text` 可附带 `repetitions`，结构化行与卡片数据保留展开内容。
@@ -59,7 +59,7 @@
 
 - 普通文本经服务注册表取得 `workingDirectory` 服务并使用其 `ensure` 解析会话目录；未挂载该服务时回退到会话头记录的工程目录。经 `ctx.fs.resolve` 解析目标后，每次读取调用一次 `ctx.fs.stat` 检查文件类型并按大小选择读取方式。缺失时发出 `fs/observed` 的 `absent` 事件。读取与结果校验成功后，使用这次查询的版本发出 `present` 事件，供宿主编辑与写入策略使用。
 
-- `host/source.ts` 通过 `ctx.fs.resolve/stat/readByteRange` 构造有界只读 `Source`，提供 1 字节内容鉴权探针 `authorizeContent`（读取第 1 字节并复核 `stat` 版本与大小），`targetKey`、执行世界标识（优先取宿主 `ctx.fs` 命名空间，默认 `dsh-local-v4`）与会话 `scope`（PDF）共同标识来源；OfficeKit 输出归属 `outputOwner` 在挂载 `subagents` 服务时通过 `subagents.rootOf()` 解析根会话 ID，无服务或 `UNAUTHORIZED` 时回退调用会话 ID。
+- `host/source.ts` 通过 `ctx.fs.resolve/stat/readByteRange` 构造有界只读 `Source`，提供 1 字节内容鉴权探针 `authorizeContent`（读取第 1 字节并复核 `stat` 版本与大小），`targetKey`、执行世界标识（优先取宿主 `ctx.fs` 命名空间，默认 `dsh-local`）与会话 `scope`（PDF）共同标识来源；OfficeKit 输出归属 `outputOwner` 在挂载 `subagents` 服务时通过 `subagents.rootOf()` 解析根会话 ID，无服务或 `UNAUTHORIZED` 时回退调用会话 ID。
 - 源字节变化后，各会话按自身已见版本独立判断并在首次看到新当前版本时于 `<content>` 首行输出变更提示（首次提示时附 `/versions` 用法一行），由文本、搜索、大纲和图像读取经 `finalizeContent` 确认交付后记录已见版本并消费；`/versions` 列表、显式 `/versions/N` 历史读取、导出、被拦截/改写响应与失败调用不消费。
 - 所有文档调用异常统一经 `host/errors.ts` 的 `toHostError` 归一为 `HostDocumentError`（单行且 `<= 600` 码点，详细诊断在 `diagnosticDTO` 中）或宿主原生 `FsError`。
 

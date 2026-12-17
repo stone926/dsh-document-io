@@ -3,7 +3,6 @@ import { DocumentError } from '../errors.js';
 import { Interner } from '../value-interner.js';
 import type { WordGraph, WordMetadataHead } from './word-types.js';
 
-export const WORD_GRAPH_STORE = 'word-graph-rows-v1';
 export const WORD_GRAPH_SUFFIX = 'jsonl';
 
 type Row = Record<string, unknown>;
@@ -262,7 +261,7 @@ export function* wordGraphStoreLines(graph: WordGraph): Generator<string> {
       if (!Array.isArray(value)) invalid();
     } else head[key] = key === 'stories' ? encoder.stories(value) : value;
   }
-  yield JSON.stringify({ schema: WORD_GRAPH_STORE, keys, graph: head });
+  yield JSON.stringify({ keys, graph: head });
   for (const family of ROW_FAMILIES) {
     const rows = graph[family] as unknown[] | undefined;
     if (!rows) continue;
@@ -321,11 +320,11 @@ export async function readWordMetadataHead(verify: (observe: (chunk: Buffer) => 
   if (!ended) return invalid();
   let head: unknown;
   try { head = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return invalid(); }
-  if (!isRecord(head) || head.schema !== WORD_GRAPH_STORE || !isRecord(head.graph)) return invalid();
+  if (!isRecord(head) || !Array.isArray(head.keys) || !isRecord(head.graph)) return invalid();
   const value = head.graph;
-  if (value.schemaVersion !== 'word-graph-v1' || !isRecord(value.source) || !Array.isArray(value.stories)
+  if (!isRecord(value.source) || !Array.isArray(value.stories)
       || !value.stories.every(story => isRecord(story) && Array.isArray(story.rootIds))) return invalid();
-  return { schemaVersion: value.schemaVersion, source: value.source, stories: value.stories, normalization: value.normalization };
+  return { source: value.source, stories: value.stories, normalization: value.normalization };
 }
 
 export function decodeWordGraphStore(bytes: Buffer): WordGraph {
@@ -379,7 +378,7 @@ function decode(bytes: Buffer): WordGraph {
     start = end + 1;
     if (!isRecord(line)) continue;
     if (!head) {
-      if (line.schema !== WORD_GRAPH_STORE || !Array.isArray(line.keys) || !isRecord(line.graph)) invalid();
+      if (!Array.isArray(line.keys) || !isRecord(line.graph)) invalid();
       head = line;
     } else if (isRecord(line.define)) {
       const define = line.define as Definitions;

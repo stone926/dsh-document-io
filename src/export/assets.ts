@@ -128,7 +128,6 @@ export class ExportAssetCollector {
 
 export function buildAssetsManifest(records: readonly ExportAssetRecord[]): ExportAssetsManifest {
   return {
-    schemaVersion: 6,
     items: [...records],
   };
 }

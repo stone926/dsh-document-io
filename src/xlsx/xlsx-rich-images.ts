@@ -14,7 +14,6 @@ import type { ImageMediaType } from '../image/image-delivery.js';
 
 export const WORKBOOK_IMAGES_MANIFEST = 'workbook-images.json';
 export const WORKBOOK_IMAGES_DIRECTORY = 'workbook-images';
-export const WORKBOOK_IMAGES_SCHEMA = 'workbook-media-images-v1';
 
 export interface RichCellImageRef {
   target: string;
@@ -262,8 +261,8 @@ export function workbookImageArtifactKey(entry: Pick<WorkbookMediaImageEntry, 'f
 }
 
 export function parseWorkbookImagesManifest(bytes: Buffer): WorkbookMediaImageEntry[] {
-  const parsed = JSON.parse(bytes.toString('utf8')) as { schema?: unknown; images?: unknown } | null;
-  if (!parsed || parsed.schema !== WORKBOOK_IMAGES_SCHEMA || !Array.isArray(parsed.images)) {
+  const parsed = JSON.parse(bytes.toString('utf8')) as { images?: unknown } | null;
+  if (!parsed || !Array.isArray(parsed.images)) {
     throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Invalid workbook image manifest.', { stage: 'parse' });
   }
   return parsed.images as WorkbookMediaImageEntry[];

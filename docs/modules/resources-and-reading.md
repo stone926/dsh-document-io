@@ -16,12 +16,12 @@
 - 每个公开别名维护递增整数版本并指向对应的私有 mount：
   - 首次观察到来源字节变化前，单叶响应的展示地址可保持未版本化别名；变化之后默认返回锁定版本号的地址（`docio://<alias>/versions/<N>/<route>`）。
   - `docio://<alias>/versions` 分页列出已提交版本（含状态、触发原因、观测时间、字节大小、短 SHA-256、单元计数与版本根 URI），仅做来源权限探测与索引读取，不触发解析。
-- 绑定状态包含阅读配方（`ReadingRecipe`：`version`、行宽、`renderDpi`、`officeInputPolicy`、`grid`、后端指纹及 Office 代次）。恢复模式和字符规则版本也属于配方。从原路径或当前别名访问时，模式切换登记下一版。旧版入口按冻结的配方派生内容，窗口从首次阅读起便返回带版本号的续读地址。
+- 绑定状态包含阅读配方（`ReadingRecipe`：`version` 为构建产物指纹、行宽、`renderDpi`、恢复模式、`grid`、后端指纹及 Office 代次）。从原路径或当前别名访问时，模式切换登记下一版。旧版入口按冻结的配方派生内容，窗口从首次阅读起便返回带版本号的续读地址。
 - PPTX、Word 与 XLSX 中的嵌入 Office/PDF 文档（支持 `pptx`、`ppt`、`docx`、`doc`、`xls`、`xlsx`、`pdf`，含 `Ole10Native`、`Package` 与 CFB `CONTENTS` 流解包）挂载在 `<parent>/embedded/<name>`，递归深度受 `maxEmbeddedDepth`（默认 `4`）控制，在 `parseResourceUri` 与提取层共享校验，访问时重新授权最外层来源。嵌入别名按 `L1 原文件名 → L2 包内文档标题 → L3 宿主对象非默认标题 → L4 非默认工作表名` 依次选取，无有效语义名时使用首次内容的 6 位短指纹；挂载前做大小写不敏感重名检测，不重名直接挂载，重名追加自增序号（`-2`、`-3`），并在注册表持久化 `identity → alias` 指针，同一嵌入件后续内容变化时沿用原挂载别名递增版本号而不重命名。
 - `parseResourceUri` 将合法 URI 归类为三级节点（Level A 文档/版本/嵌入/基线根、Level B 结构单元/对象容器、Level C 终端叶），折叠路由段多余连续斜线，并对 `<mount>` 中的未编码空格与括号执行幂等重编码匹配；图像叶多 DPI 变体按 `dpi` 保存在 `ImageResource.variants` 中，公开路由统一为规范 `<base>/image.png`。
 - `docio://<mount>[/embedded/<child>…][/versions/<N>][/<sourceBasis>][/<contentBasis>]/<route>` 中的版本号绑定最近的挂载。`sourceBasis` 可为 `recalculated` 或 `binary`，`contentBasis` 可为 `hidden` 或 `all`（反序写法在解析时自动规范化为 `<sourceBasis>/<contentBasis>`）。`versions/<N>/embedded/<child>` 进入子挂载时重新确定版本，子路径可显式指定版本号。`embedded` 和 `media` 默认选择 `index.txt`。单元与基线根默认选择 `reading.txt`，图像视图选择 `image.png`。表格与图表默认选择 `grid.txt`，公式选择 `latex.txt`。
 - 文档存在隐藏内容（如 Word 隐藏文字/绘图/删除修订、PPT 隐藏幻灯片/隐藏形状/遮挡形状、Excel 隐藏表/隐藏行列/筛选行/隐藏绘图、PDF 非扫描页 `Tr=3|7` 不可见文字/OCG 关闭图层/隐藏表单与注释、Ebook 静态隐藏块与非线性章节）时，默认 `visible` 阅读首屏输出 `(Hidden: … — pass content="hidden" or content="all")`，默认搜索 0 命中时提示改用 `content="hidden"` 或 `content="all"`。PDF 扫描页 OCR 层与被正文引用的 EPUB3 弹窗脚注保留在 `visible` 视图中。
-- 持久化注册表目录（`.agents/docio/resources-v7`）由 `ResourceRegistry` 按 `cacheMaxBytes`（默认 `2 GiB`，`0` 关闭）执行增量 LRU 回收：超出容量时跳过加锁及当前受保护的 mount 并淘汰最久未使用的 `r_<hex>` 目录（保留 `id-*`/`claim-*` 语义别名指针），后续访问已淘汰来源的原路径时自动重建新 mount。
+- 持久化注册表目录（`.agents/docio/resources`）由 `ResourceRegistry` 按 `cacheMaxBytes`（默认 `2 GiB`，`0` 关闭）执行增量 LRU 回收：超出容量时跳过加锁及当前受保护的 mount 并淘汰最久未使用的 `r_<hex>` 目录（保留 `id-*`/`claim-*` 语义别名指针），后续访问已淘汰来源的原路径时自动重建新 mount。
 
 ## 文本查询的执行
 
@@ -76,7 +76,7 @@
 - PDF 链接的 URI 字节串兼容带字节序标记的 Unicode、无标记的有效 UTF-8 与 PDFDocEncoding。PDF 目录的 `Names/EmbeddedFiles`、关联文件 `AF` 与页面 `FileAttachment` 提供附件清单。访问 `embedded/index.txt` 或 `meta/report.json` 时，[pdf-attachment-resources.ts](../../src/pdf/pdf-attachment-resources.ts) 在 `maxEmbeddedDepth` 内按需取出文件流，校验长度和摘要，复用嵌入文档挂载与命名逻辑。文件名以 `UF` 优先，原名可用且后缀符合内容格式时参与地址生成。清单为每个支持的 Office 或 PDF 子文档列出版本化 URI。
 - XML、JSON、TXT、CSV、TSV 附件以 `embedded/<N>/reading.txt` 提供原文。解码采用严格 UTF-8 或带字节序标记的 UTF-16，统一换行，原始字节总量受 `maxArtifactBytes` 约束。达到嵌套深度上限时清单显示名称和限制信息。页面内位图的 `pages/<N>/figures/index.txt` 列出源像素尺寸和图片路径，`meta/pages/<N>/figures/<K>/record.json` 记录尺寸与裁剪边界。
 - 在源位置连续、同字体且属于同一绘制指令的普通文本行中，4 个及以上未决码合并为包含全部十六进制码的标记，逐码证据仍在源映射和诊断中。
-- 原 PDF 整篇读取在单个任务中完成全部物理页并校验后一次发布 `pdf-document-text-v1`；并行度取可用 CPU 数、`pdfMaxWorkers`（默认 6）与总页数按 60 页分片向下取整的最小值，至少为 1。并行度大于 1 时，`pdf/pdf-native-extraction.ts` 通过 `worker_threads` 复用 `pdf-worker.js` 将连续页区间分发至并行分块并按物理页序流式拼接（输出与单线程逐字节一致）。指定 `page` 仅提取该页（可复用已缓存全文）。每页以生成的 `[page n]` 开头，与物理页图一一对应。
+- 原 PDF 整篇读取在单个任务中完成全部物理页并校验后一次发布 `pdf-document-text`；并行度取可用 CPU 数、`pdfMaxWorkers`（默认 6）与总页数按 60 页分片向下取整的最小值，至少为 1。并行度大于 1 时，`pdf/pdf-native-extraction.ts` 通过 `worker_threads` 复用 `pdf-worker.js` 将连续页区间分发至并行分块并按物理页序流式拼接（输出与单线程逐字节一致）。指定 `page` 仅提取该页（可复用已缓存全文）。每页以生成的 `[page n]` 开头，与物理页图一一对应。
 - PDF 图形对象中的多张位图和连续文字由 [pdfium-engine-clip.ts](../../src/pdf/pdfium-engine-clip.ts) 和 [pdf-native-visual-coverage.ts](../../src/pdf/pdf-native-visual-coverage.ts) 按同一 Form XObject 的直接成员定位。组合图文字以页图路径和结束标记划定范围。[pdf-native-figure-labels.ts](../../src/pdf/pdf-native-figure-labels.ts) 依据基线和字形位置排列横排标签，配对分开绘制的上下标。等号、分数线、上下对齐的整数与同基线字母共同确定形如 `x = (1/3) T` 的读值。来源映射记录各标签的原始行、UTF-16 区间、边界框和分数线位置。[pdf-native-figure-validation.ts](../../src/pdf/pdf-native-figure-validation.ts) 在结果校验时按原文重建读值并核对整个图内文字范围。
 - [pdf-native-line-numbers.ts](../../src/pdf/pdf-native-line-numbers.ts) 按共享基线、等宽字体、连续编号和稳定行距识别单独绘制的程序行号列。编号和内容按垂直顺序投影，空行保留其编号。可测得字符间距时按列位置补空格。来源映射以 `mergedSourceLines`、`mergedJoiners` 和分段声明范围记录合并证据，以 `bboxUnit` 记录坐标单位。
 - [pdf-native-inline-graphics.ts](../../src/pdf/pdf-native-inline-graphics.ts) 根据相邻水平字形间隙中的成组填充轮廓生成 `[graphic]` 标记。来源映射的 `inlineStyles` 记录插入位置和图形边界，`PDF_INLINE_GRAPHICS` 提供页图定位。
@@ -101,4 +101,4 @@
 
 `index.txt` 依次列出 `[Summary]`、`[Units]` 与 `[Sub-resources]`。PDF 与演示稿的索引、大纲在单元内优先取标题，缺少标题时取首条可读正文，正文候选中完整文字的优先级高于孤立字符。纯图页的大纲在可用 `read_image` 时提供 `read_image(pages="...")`，否则显示 `[visual-only page]`。`issues.txt` 的 `[Actionable Gaps]` 按影响和问题代码分组，列出位置、查看参数与代表性说明，`[Summary]` 汇总计数，`[Machine Evidence]` 指向报告及源映射。`Explore` 最多显示四项，包含已列出的账本时省略重复诊断入口。
 
-[resource-report.ts](../../src/resource-report.ts) 生成 `docio-report-v1`，含 `source`、`coverage` 与 `issues`，并按来源附加 `provenance`、`diagnostics`、`compatibility`、`workbook`、`layout` 或 `embedded`。`recalculated/` 与 `binary/` 基线出现在 `meta/` 之前。
+[resource-report.ts](../../src/resource-report.ts) 生成文档报告，含 `source`、`coverage` 与 `issues`，并按来源附加 `provenance`、`diagnostics`、`compatibility`、`workbook`、`layout` 或 `embedded`。`recalculated/` 与 `binary/` 基线出现在 `meta/` 之前。

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import sharp from 'sharp';
 import { zipSync, strToU8 } from 'fflate';
-import { parseEbook, EBOOK_SERIALIZER_VERSION } from '../dist/ebook/ebook-parser.js';
+import { parseEbook } from '../dist/ebook/ebook-parser.js';
 import { DEFAULTS, DocumentService } from '../dist/document-service.js';
 import { validateResult } from '../dist/validate-result.js';
 
@@ -32,7 +32,7 @@ async function parsed(t, bytes = book(), config = {}) {
 }
 function checked(parsed) {
   const artifacts = { 'document.json': Buffer.from(JSON.stringify(parsed.document)), 'view.txt': Buffer.from(parsed.view), 'line-index.json': Buffer.from(JSON.stringify(parsed.index)) };
-  const metadata = { format: 'epub', parserFingerprint: 'linked-test', serializerVersion: EBOOK_SERIALIZER_VERSION, locationKind: 'ebook-section', pageCount: null, sectionCount: parsed.document.sections.length, processing: 'complete', totalLines: parsed.index.totalLines, coverage: parsed.coverage, warnings: parsed.warnings };
+  const metadata = { format: 'epub', parserFingerprint: 'linked-test', locationKind: 'ebook-section', pageCount: null, sectionCount: parsed.document.sections.length, processing: 'complete', totalLines: parsed.index.totalLines, coverage: parsed.coverage, warnings: parsed.warnings };
   return () => validateResult('parse', metadata, artifacts, DEFAULTS, 'epub');
 }
 

@@ -8,10 +8,6 @@
           "type": "string",
           "const": "docio-text"
         },
-        "schemaVersion": {
-          "type": "integer",
-          "const": 5
-        },
         "resourceUri": {
           "type": "string"
         },
@@ -637,7 +633,6 @@
       },
       "required": [
         "kind",
-        "schemaVersion",
         "resourceUri",
         "root",
         "route",
@@ -659,10 +654,6 @@
         "kind": {
           "const": "docio-image",
           "type": "string"
-        },
-        "schemaVersion": {
-          "type": "integer",
-          "const": 5
         },
         "root": {
           "type": "string"
@@ -1084,7 +1075,6 @@
       },
       "required": [
         "kind",
-        "schemaVersion",
         "root",
         "source",
         "images",
@@ -1098,10 +1088,6 @@
         "kind": {
           "type": "string",
           "const": "docio-search"
-        },
-        "schemaVersion": {
-          "type": "integer",
-          "const": 5
         },
         "resourceUri": {
           "type": "string"
@@ -1624,7 +1610,6 @@
       },
       "required": [
         "kind",
-        "schemaVersion",
         "resourceUri",
         "root",
         "route",
@@ -1646,10 +1631,6 @@
         "kind": {
           "type": "string",
           "const": "docio-outline"
-        },
-        "schemaVersion": {
-          "type": "integer",
-          "const": 5
         },
         "resourceUri": {
           "type": "string"
@@ -2169,7 +2150,6 @@
       },
       "required": [
         "kind",
-        "schemaVersion",
         "resourceUri",
         "root",
         "route",

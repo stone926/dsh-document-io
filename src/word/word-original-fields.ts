@@ -25,7 +25,7 @@ export interface OriginalDocument {
   limits?: Partial<OriginalFieldLimits>;
 }
 
-const METHOD = 'original-field-bookmark-v1';
+const METHOD = 'original-field-bookmark';
 const BOOKMARK_NAME = /^dsh(?:Eq|Pic)_[a-f0-9]{24}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 const BOOKMARK_ID = /^(?:0|[1-9][0-9]*)$/;
@@ -347,7 +347,7 @@ export async function restoreOriginalFields(pkg: WordPackage, builder: WordGraph
   };
 
   const mappings = 'mapping' in preparation ? preparation.mapping : [];
-  if (preparation.schema !== 'doc-field-bookmarks-v1' || preparation.status !== 'prepared' || preparation.originalSha256 !== legacy.originalSha256) {
+  if (preparation.status !== 'prepared' || preparation.originalSha256 !== legacy.originalSha256) {
     if (stated(mappings)) reject({}, 'preparation-source-mismatch');
     return { report, bound };
   }

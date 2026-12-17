@@ -1,6 +1,5 @@
 import { docReadingLimits } from './doc/doc-reading-limits.js';
 import type { ServiceArgs, Source, SourceSnapshot } from './service-types.js';
-import { DOC_FIELD_VISIBILITY_PREPARATION } from './service-types.js';
 import type { ResourceState, ResourceSource, ReadingRecipe, BoundResource } from './resource-types.js';
 import { readFile, rm } from 'node:fs/promises';
 import { parseResourceUri, hash, jsonBytes } from './resource-registry.js';
@@ -8,19 +7,16 @@ import { DocumentError, aborted } from './errors.js';
 import { normalizeSelection } from './selection.js';
 import { ebookHealth } from './ebook/ebook-reader.js';
 import { isEbook, isPresentation, isWord, isWorkbook } from './document-formats.js';
-import { ebookImageRoute, EBOOK_TEXT_BINDING_VERSION } from './ebook/ebook-image-cache.js';
+import { ebookImageRoute } from './ebook/ebook-image-cache.js';
 import { fail } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { RECALCULATED_WORKBOOK, parseWorksheetRoute } from './xlsx/workbook-routes.js';
 import { embeddedOfficeSource } from './office/embedded-office-resources.js';
 import { IMAGE_RESOURCE_LEAF_PATTERN, isEmbeddedResourceMount, isImageResourceRoute, isPrivateResourceMount, resourceUri, VERSION_HISTORY_ROUTE, type ParsedResourceUri } from './resource-uri.js';
 import type { Selection } from './grid-types.js';
-import { currentRecoveryMode, RECOVERY_POLICY_VERSION, withRecoveryMode } from './recovery-policy.js';
+import { currentRecoveryMode, withRecoveryMode } from './recovery-policy.js';
+import { readingBuildFingerprint } from './module-digest.js';
 
-export const READING_VERSION = 'reading-v5.5.0-native';
-const WORD_READING_VERSION = 'word-source-graph-v42';
-const readingVersion = (format: string) => format === 'pdf' ? 'pdf-document-text-v9' : isWord(format) ? WORD_READING_VERSION : isWorkbook(format) ? 'workbook-node-v10' : isPresentation(format) ? 'presentation-node-v18' : isEbook(format) ? EBOOK_TEXT_BINDING_VERSION : READING_VERSION;
-const officeInputPolicy = (format: string) => format === 'doc' ? DOC_FIELD_VISIBILITY_PREPARATION : 'source-content-1';
 const usesSharedRoutes = (format: string) => format === 'pdf' || isWorkbook(format) || isPresentation(format);
 
 const locationKind = (format: string) => format === 'pdf' ? 'pdf-page' : isEbook(format) ? 'ebook-section' : isWorkbook(format) ? 'worksheet' : isPresentation(format) ? 'slide' : 'structural';
@@ -156,13 +152,15 @@ async function currentRevision(owner: ResourceBinding, args: ServiceArgs, source
     );
   }
   const sharedRoutes = usesSharedRoutes(format);
-  const backend = args.intent === 'image' && sharedRoutes ? null : await owner.backendIdentity(format, args.signal);
+  const [backend, recipeVersion] = await Promise.all([
+    args.intent === 'image' && sharedRoutes ? Promise.resolve(null) : owner.backendIdentity(format, args.signal),
+    readingBuildFingerprint(),
+  ]);
   const recipe: ReadingRecipe = {
-    version: readingVersion(format), selection: sharedRoutes ? null : selection ?? null,
-    recoveryMode: currentRecoveryMode(owner.config.recoveryMode), recoveryPolicyVersion: RECOVERY_POLICY_VERSION,
+    version: recipeVersion, selection: sharedRoutes ? null : selection ?? null,
+    recoveryMode: currentRecoveryMode(owner.config.recoveryMode),
     lineWidth: owner.config.readMaxLineLength,
     renderDpi: format === 'pdf' ? 0 : owner.config.renderDpi,
-    officeInputPolicy: format === 'pdf' ? '' : officeInputPolicy(format),
     grid: {}, backend, intent: 'text',
   };
   if (isWord(format)) {
@@ -313,14 +311,11 @@ async function bindInRecoveryMode(owner: ResourceBinding, args: ServiceArgs, sel
         selected = undefined;
       } else {
         if (!embedded) archived = state.source.sourceHash !== snapshot.hash;
-        const officeInputChanged = args.format !== 'pdf' && state.recipe.officeInputPolicy !== officeInputPolicy(args.format);
-        const recipeChanged = state.recipe.version !== readingVersion(args.format);
-        const recoveryChanged = state.recipe.recoveryMode !== currentRecoveryMode()
-          || state.recipe.recoveryPolicyVersion !== RECOVERY_POLICY_VERSION;
-        if (officeInputChanged || recipeChanged) {
-          if (!refresh) fail('RESOURCE_RECIPE_CHANGED', officeInputChanged
-            ? 'The frozen Office representation uses an older input policy. Read the native path to establish a new representation.'
-            : 'The frozen reading encoding differs from this deployment. Read the native path to establish a new representation.');
+        const recipeChanged = state.recipe.version !== await readingBuildFingerprint();
+        const recoveryChanged = state.recipe.recoveryMode !== currentRecoveryMode();
+        if (recipeChanged) {
+          if (!refresh) fail('RESOURCE_RECIPE_CHANGED',
+            'The frozen reading encoding differs from this deployment. Read the native path to establish a new representation.');
           selected = undefined;
         }
         if (followsAlias && recoveryChanged) {

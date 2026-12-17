@@ -7,7 +7,6 @@ import { cachedArtifact, readArtifact } from './cache.js';
 import { DocumentError, aborted, assertWorkerProtocol as protocol } from './errors.js';
 import { validateResult } from './validate-result.js';
 import { prepareWorksheetRaster } from './xlsx/worksheet-range-input.js';
-import { WORKSHEET_REVEAL_SCHEMA } from './xlsx/worksheet-reveal.js';
 import { sourceSlideMap, slideMappingError } from './office/office-slide-map.js';
 import { paintOfficeSlide, paintOfficeSlides } from './office/office-slide-renderer.js';
 import { normalizeSelection } from './selection.js';
@@ -126,7 +125,7 @@ async function renderOfficeSlide(service: DocumentService, args: ServiceArgs, fo
     maxDimension: config.maxImageDimension, maxBytes: config.maxImageBytes };
   const binding = await service.officeHost.bind('renderImages', signal);
   const snapshot = await service.snapshot(source, format, signal);
-  const renderFingerprint = fingerprint(['office-direct-slide-1', binding.fingerprint, limits]);
+  const renderFingerprint = fingerprint(['office-direct-slide', binding.fingerprint, limits]);
   const key = fingerprint({ purpose: renderFingerprint, security: service.securityIdentity(source), source: snapshot.hash, format, page });
   let owned = false;
   try {
@@ -209,7 +208,6 @@ export async function renderPdfPages(service: DocumentService, args: ServiceArgs
       throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker did not report a backend fingerprint.');
     }
     const pageCacheKey = (page: number) => fingerprint({
-      protocol: 2,
       security: service.securityIdentity(source),
       source: snapshot.hash,
       op: 'render_page',
@@ -239,7 +237,6 @@ export async function renderPdfPages(service: DocumentService, args: ServiceArgs
     }
     if (isOpenPages(pagesToRender) || pagesToRender.length > 0) {
       const batchKey = fingerprint({
-        protocol: 2,
         security: service.securityIdentity(source),
         source: snapshot.hash,
         op: 'render_pages',
@@ -361,7 +358,7 @@ async function renderOfficeSlides(service: DocumentService, args: ServiceArgs & 
   };
   const binding = await service.officeHost.bind('renderImages', signal);
   const snapshot = await service.snapshot(source, format, signal);
-  const renderFingerprint = fingerprint(['office-direct-slide-1', binding.fingerprint, {
+  const renderFingerprint = fingerprint(['office-direct-slide', binding.fingerprint, {
     dpi: limits.dpi,
     maxPixels: limits.maxPixels,
     maxDimension: limits.maxDimension,
@@ -523,9 +520,7 @@ export async function renderWorksheetAreas(service: DocumentService, args: Servi
   try {
     const health = await service.rangeRenderer.health(signal);
     const key = fingerprint({
-      protocol: 4,
-      op: selection?.sheet ? WORKSHEET_REVEAL_SCHEMA : 'worksheet-areas-all-1',
-      inputPolicy: 'source-content-1',
+      op: selection?.sheet ? 'worksheet-range-reveal' : 'worksheet-areas-all',
       security: service.securityIdentity(args.source),
       source: snapshot.hash,
       format: args.format,
@@ -646,7 +641,7 @@ export async function renderRange(service: DocumentService, args: ServiceArgs): 
   let owned = false;
   try {
     const health = await service.rangeRenderer.health(signal);
-    const key = fingerprint({ protocol: 3, op: WORKSHEET_REVEAL_SCHEMA, inputPolicy: 'source-content-1', security: service.securityIdentity(args.source), source: snapshot.hash, format: args.format,
+    const key = fingerprint({ op: 'worksheet-range-reveal', security: service.securityIdentity(args.source), source: snapshot.hash, format: args.format,
       selection, renderer: health.fingerprint, generation: health.generation, dpi: args.dpi ?? service.config.renderDpi, imageLimits: args.imageLimits ?? {},
       maxImageBytes: service.config.maxImageBytes, maxImagePixels: service.config.maxImagePixels });
     const pending = service.flights.run(key, async sharedSignal => {

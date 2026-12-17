@@ -1,6 +1,5 @@
 import type { PageSelection } from './view/pages.js';
 import type { DocumentConfig, PartialDocumentConfig, Source, SourceSnapshot, ServiceArgs, ServiceDependencies, ParseMetadata, DerivedArtifact, RenderResult, RenderBatchResult, ContainerPreparation, PageRenderResult } from './service-types.js';
-import { DOC_FIELD_VISIBILITY_PREPARATION } from './service-types.js';
 import type { WorkerClient, WorkerResult } from './worker-types.js';
 import { OfficeHost, officeFingerprint as fingerprint } from './office/office-host.js';
 import { assertOfficeFileSource, HostOfficeFiles } from './office/host-office-files.js';
@@ -41,7 +40,7 @@ import { PDF_PHYSICAL_MAX_DIMENSION } from './pdf/pdf-native-policy.js';
 import { keepDecodedStructure } from './decoded-structure.js';
 import { loadEmbeddedOfficeArtifacts } from './office/embedded-office-artifacts.js';
 import { loadWorkbookImageArtifacts } from './xlsx/xlsx-rich-images.js';
-import { currentRecoveryMode, RECOVERY_POLICY_VERSION } from './recovery-policy.js';
+import { currentRecoveryMode } from './recovery-policy.js';
 import { pageImageConfig, renderedImage, renderOffice as renderOfficeImpl, renderPdfPages as renderPdfPagesImpl, renderOfficePages as renderOfficePagesImpl, renderWorksheetAreas as renderWorksheetAreasImpl, renderRange as renderRangeImpl } from './document-render-service.js';
 import { derivePdfDocumentText as derivePdfDocumentTextImpl } from './pdf/pdf-document-service.js';
 
@@ -371,7 +370,7 @@ export class DocumentService {
     if (await hashArtifact(snapshot.directory, originalName, this.config.maxInputBytes, () => aborted(signal)) !== snapshot.hash) throw invalid();
     const artifactName = result.artifacts?.source;
     protocol(typeof artifactName === 'string' && typeof result.preparedSha256 === 'string');
-    const preparation = { schema: 'cfb-tail-padding-1', paddingBytes: result.paddingBytes, sourceSha256: snapshot.hash, preparedSha256: result.preparedSha256 };
+    const preparation = { paddingBytes: result.paddingBytes, sourceSha256: snapshot.hash, preparedSha256: result.preparedSha256 };
     return { ...snapshot, file: join(outputDir, artifactName), hash: result.preparedSha256, containerPreparation: preparation };
   }
 
@@ -398,7 +397,7 @@ export class DocumentService {
     const digest = await hashArtifact(outputDir, artifactName, this.config.maxInputBytes, () => aborted(signal));
     protocol(digest === preparedSha256);
     return { ...prepared, file: join(outputDir, artifactName), hash: preparedSha256, docFieldVisibilityPreparation: {
-      schema: DOC_FIELD_VISIBILITY_PREPARATION, sourceSha256, preparedSha256, recordCount,
+      sourceSha256, preparedSha256, recordCount,
     } };
   }
 
@@ -447,8 +446,7 @@ export class DocumentService {
       await assertOfficeFileSource(source, snapshot.version, 'normalize', activeSignal);
       await this.officeFiles.assertGeneration('normalize', health.generation, activeSignal);
     };
-    const key = fingerprint({ protocol: 2, op: 'normalize', inputPolicy: format === 'doc' ? DOC_FIELD_VISIBILITY_PREPARATION
-      : format === 'xls' ? 'biff-chart-sheets-1' : 'native-cfb-1',
+    const key = fingerprint({ op: 'normalize',
       security: this.securityIdentity(source), source: snapshot.hash, format, health });
     const expected = LEGACY[format];
     const destination = expected && join(snapshot.directory, `normalized.${expected}`);
@@ -538,7 +536,7 @@ export class DocumentService {
 
   async pdfTextHealth(signal?: AbortSignal, recoveryMode = currentRecoveryMode(this.config.recoveryMode)): Promise<WorkerResult> {
     const worker = this.pdfTextWorker;
-    const policy = fingerprint([this.pdfTextProjectionPolicy(), pdfStructurePolicy(this.config), recoveryMode, RECOVERY_POLICY_VERSION]);
+    const policy = fingerprint([this.pdfTextProjectionPolicy(), pdfStructurePolicy(this.config), recoveryMode]);
     const generation = worker.generation ?? 0;
     const previous = this.nativeHealth.get(recoveryMode);
     if (previous?.generation === generation && previous.policy === policy) return previous.result;
@@ -627,15 +625,15 @@ export class DocumentService {
     try {
       const jobConfig = op === 'render_page' ? pageImageConfig(this.config, args) : { ...this.config, recoveryMode };
       const semanticOptions = op === 'parse'
-        ? { recoveryMode, recoveryPolicyVersion: RECOVERY_POLICY_VERSION,
-          ...(isWorkbook(format) ? { workbookSchema: 1, selection, allWorksheets } : {}), readMaxLineLength: jobConfig.readMaxLineLength,
+        ? { recoveryMode,
+          ...(isWorkbook(format) ? { selection, allWorksheets } : {}), readMaxLineLength: jobConfig.readMaxLineLength,
           ...(isPresentation(format) ? { ...(slidePages && { slidePages }), embeddedDepth: source.embedding?.depth ?? 0,
             maxEmbeddedDepth: jobConfig.maxEmbeddedDepth,
             maxDocumentPages: jobConfig.maxDocumentPages, maxArtifactBytes: jobConfig.maxArtifactBytes,
             maxImageBytes: jobConfig.maxImageBytes, maxImagePixels: jobConfig.maxImagePixels } : {}) }
         : { renderDpi: jobConfig.renderDpi, maxImageBytes: jobConfig.maxImageBytes, maxImagePixels: jobConfig.maxImagePixels };
       const normalization = op === 'parse' && LEGACY[format] ? await this.officeFiles.health('normalize', signal) : undefined;
-      const identity = { protocol: 2, security: this.securityIdentity(source), source: snapshot.hash, op, format, page: page ?? null, options: semanticOptions,
+      const identity = { security: this.securityIdentity(source), source: snapshot.hash, op, format, page: page ?? null, options: semanticOptions,
         ...(args.crop ? { crop: args.crop } : {}),
         ...(normalization && { officeGeneration: normalization.generation }),
         ...(args.expectedPageCount !== undefined && { expectedPageCount: args.expectedPageCount }),

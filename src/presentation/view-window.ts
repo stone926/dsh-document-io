@@ -197,7 +197,7 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
       notes.push(`(Note: Hidden content exists (${hiddenHint}) — retry with content="hidden" or content="all")`);
     }
     return {
-      kind: 'docio-view', schemaVersion: 6, path, ...(source && { source }), ...options.notice,
+      kind: 'docio-view', path, ...(source && { source }), ...options.notice,
       mode: operation.kind, ...(resume.find && { find: resume.find }),
       ...(notes.length && { notes }),
       groups, window: { stop: next === pending ? stop : 'cap', next: next ? resume.next(next) : null },

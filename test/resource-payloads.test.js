@@ -152,7 +152,7 @@ test('registry failures retain the committed pointer and subsequent writes and r
   const mount = await registry.directory(state.mount), pointer = join(mount, 'registry.json');
   const committed = await readFile(pointer);
   assert.ok(committed.length < 1024);
-  assert.deepEqual(Object.keys(JSON.parse(committed)), ['version', 'mount', 'payload']);
+  assert.deepEqual(Object.keys(JSON.parse(committed)), ['mount', 'payload']);
   await assert.rejects(registry.locked(state.mount, current => {
     current.journal.lines.push('uncommitted');
     current.failures['oversized-key'.repeat(1000)] = { message: 'cannot fit an index entry' };

@@ -34,7 +34,7 @@ function graphOf(total) {
       locator: { ...locator, nodePath: [...locator.nodePath, 0] }, childIds: [], attributes: { text, disposition: 'represented' }, representationIds: [rep], issueIds: [] });
     representations.push({ id: rep, sourceId: span, kind: 'text', text, status: 'ready', admission: 'accepted' });
   }
-  return { schemaVersion: 'word-graph-v1', source: { format: 'docx', origin: 'original', sha256: hash(payload) },
+  return { schemaVersion: 'word-graph', source: { format: 'docx', origin: 'original', sha256: hash(payload) },
     stories: [body], objects, representations, issues: [], coverage: {} };
 }
 

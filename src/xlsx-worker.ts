@@ -4,8 +4,8 @@ import { withRecoveryMode, type RecoveryMode } from './recovery-policy.js';
 import { createHash } from 'node:crypto';
 import { readFile, open, stat, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { EMBEDDED_OFFICE_DIRECTORY, EMBEDDED_OFFICE_MANIFEST, EMBEDDED_OFFICE_SCHEMA } from './office/embedded-office-artifacts.js';
-import { WORKBOOK_IMAGES_DIRECTORY, WORKBOOK_IMAGES_MANIFEST, WORKBOOK_IMAGES_SCHEMA } from './xlsx/xlsx-rich-images.js';
+import { EMBEDDED_OFFICE_DIRECTORY, EMBEDDED_OFFICE_MANIFEST } from './office/embedded-office-artifacts.js';
+import { WORKBOOK_IMAGES_DIRECTORY, WORKBOOK_IMAGES_MANIFEST } from './xlsx/xlsx-rich-images.js';
 import { readXlsxWorkbook, inspectXlsx, inspectXlsxInventory, prepareXlsxRange } from './xlsx/xlsx-package.js';
 import { inspectOfficeImageInput } from './office/office-image-inspection.js';
 import type { WorkbookIR, WorksheetIR, Selection } from './grid-types.js';
@@ -100,7 +100,7 @@ async function run(task: Task): Promise<WorkerResult> {
     }
     await writeFile(
       join(task.outputDir, EMBEDDED_OFFICE_MANIFEST),
-      JSON.stringify({ schema: EMBEDDED_OFFICE_SCHEMA, documents: embeddedDocuments }),
+      JSON.stringify({ documents: embeddedDocuments }),
       { flag: 'wx', mode: 0o600 },
     );
     embeddedManifest = EMBEDDED_OFFICE_MANIFEST;
@@ -113,13 +113,13 @@ async function run(task: Task): Promise<WorkerResult> {
     }
     await writeFile(
       join(task.outputDir, WORKBOOK_IMAGES_MANIFEST),
-      JSON.stringify({ schema: WORKBOOK_IMAGES_SCHEMA, images: mediaImages }),
+      JSON.stringify({ images: mediaImages }),
       { flag: 'wx', mode: 0o600 },
     );
     imagesManifest = WORKBOOK_IMAGES_MANIFEST;
   }
   return { format: 'xlsx', pageCount: null, locationKind: 'worksheet-cell', selection: book.selection ?? {},
-    coverage: book.coverage ?? {}, warnings, parserFingerprint: task.fingerprint, serializerVersion: 'xlsx-ir-node-1',
+    coverage: book.coverage ?? {}, warnings, parserFingerprint: task.fingerprint,
     artifacts: {
       document: 'workbook.json',
       ...(embeddedManifest ? { embeddedDocuments: embeddedManifest } : {}),

@@ -49,8 +49,7 @@ export interface TextUnits { kind: UnitKind; total: number; spans: UnitSpan[] }
 export interface ReadingRecipe {
   version: string; selection: Selection | null; lineWidth: number;
   recoveryMode?: import('./recovery-policy.js').RecoveryMode;
-  recoveryPolicyVersion?: string;
-  renderDpi: number; officeInputPolicy: string;
+  renderDpi: number;
   officeGeneration?: string | null;
   normalizationGeneration?: string | null;
   grid: GridOptions; backend: string | null; intent: string;
@@ -102,7 +101,6 @@ export interface PdfTextSelection {
 export interface Crop { coordOrigin: 'BOTTOMLEFT'; l: number; t: number; r: number; b: number }
 export type WorksheetVisibility = 'visible' | 'hidden' | 'veryHidden';
 export interface WorksheetRenderPreparation {
-  schema: string;
   hiddenSheetRevealed: boolean;
   revealedRowRecords: number;
   revealedColumnSpans: number;
@@ -141,7 +139,7 @@ export interface ResourceFailure { unit: number | string; code: string; message:
   configuration?: string }
 export interface Journal extends TextResource { processedUnits: number; totalUnits: number | null; sealed: boolean; blocked?: { code: string; message: string } }
 export interface ResourceState {
-  version: 6; mount: string; alias?: string; key: string; source: ResourceSource; format: string; recipe: ReadingRecipe;
+  mount: string; alias?: string; key: string; source: ResourceSource; format: string; recipe: ReadingRecipe;
   resources: Record<string, PublishedResource>; pages: Record<string, string>; journal: Journal;
   failures: Record<string, ResourceFailure>;
   parserFingerprint?: string; sourcePageCount?: number | null;
@@ -215,7 +213,6 @@ export interface ImageReadItem {
 }
 export interface ImageReadResult extends SourceChangeNotice {
   kind: 'docio-image';
-  schemaVersion: 5;
   root: string;
   source: SourceDto;
   dpi?: number;

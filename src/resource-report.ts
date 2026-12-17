@@ -15,7 +15,6 @@ export interface ReportSections {
 export function resourceReport(state: ResourceState, view: Pick<TextResource, 'alerts' | 'coverage'>, sections: ReportSections = {}) {
   const { provenance = buildProvenancePayload(state), coverage = view.coverage ?? {}, issues = view.alerts, ...optional } = sections;
   return {
-    schema: 'docio-report-v1',
     source: { format: state.format, sha256: state.source.sourceHash },
     ...(provenance !== undefined && { provenance }),
     coverage, issues, ...optional,

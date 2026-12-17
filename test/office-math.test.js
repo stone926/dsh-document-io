@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { LATEX_READABILITY_VERSION, latexText, mathFence, normalizeLatex, rootIndex, scriptBase } from '../dist/office/office-math-latex.js';
+import { latexText, mathFence, normalizeLatex, rootIndex, scriptBase } from '../dist/office/office-math-latex.js';
 import { convertOmml, OMML_MAX_DEPTH, OMML_NAMESPACES, OmmlSourceError, renderOmml } from '../dist/office/office-math-omml.js';
 import { readXmlTree, serializeXmlFragment, XmlBudget, xmlFragmentExceedsByteLimit } from '../dist/word/word-xml.js';
 
@@ -28,7 +28,6 @@ test('LaTeX cleanup preserves style and script binding, and records the changes'
   const result = normalizeLatex(source);
   assert.equal(result.text, expected);
   assert.deepEqual(result.provenance, {
-    version: LATEX_READABILITY_VERSION,
     inputSha256: createHash('sha256').update(source).digest('hex'),
     changes: {
       'merge-mathrm': 1, 'merge-text': 1, 'remove-single-script-braces': 3,

@@ -132,7 +132,6 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
     );
     const bare = {
       kind: 'docio-text' as const,
-      schemaVersion: 5 as const,
       root, route, resourceUri, source, facts, offset, totalLines,
       ...(candidate.sourceChanged && { sourceChanged: candidate.sourceChanged }),
       ...(candidate.versionHistoryHelp && { versionHistoryHelp: candidate.versionHistoryHelp }),

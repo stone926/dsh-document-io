@@ -122,5 +122,5 @@ export function standaloneSlidePictureCount(raw: ExtractedStructure, page?: numb
 }
 
 export function sourceSlideRecord(raw: ExtractedStructure, objects: SlideObjects, page: number) {
-  return { schemaVersion: 4, representation: 'source-slide-records', slide: page, sourcePage: raw.pages?.[page], records: objects.records(raw, page) };
+  return { representation: 'source-slide-records', slide: page, sourcePage: raw.pages?.[page], records: objects.records(raw, page) };
 }

@@ -1,4 +1,5 @@
 import type { Hash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { glob, readFile } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -15,7 +16,7 @@ const officeContainers = [
   'pptx/legacy-*', 'xlsx/legacy-*', 'mermaid-projection', 'zip-inflate', 'xml-feed', 'opc-paths',
 ];
 const wordAndOffice = [
-  ...officeContainers, ...images, 'word-worker', 'office-worker', 'word/word-*', 'doc/doc-*',
+  ...officeContainers, ...images, 'recovery-policy', 'word-worker', 'office-worker', 'word/word-*', 'doc/doc-*',
   'font/{font-*,symbol-maps}', 'office/office-{math-*,image-*,static-*,bitmap,gdiplus,gdi-fonts,metafile*}',
 ];
 const pdfium = [
@@ -33,7 +34,7 @@ const modules = {
     'cell-records', 'config', 'digest-file',
   ],
   xlsx: [
-    ...officeContainers, 'xlsx-worker', 'xlsx/xlsx-*', 'pptx/pptx-ole-native', 'font/{font-pua-policy,symbol-maps}',
+    ...officeContainers, 'recovery-policy', 'xlsx-worker', 'xlsx/xlsx-*', 'pptx/pptx-ole-native', 'font/{font-pua-policy,symbol-maps}',
   ],
   ebook: [
     ...images, 'document-formats', 'value-interner', 'recovery-policy',
@@ -42,11 +43,42 @@ const modules = {
     'font/font-{sfnt,cmap,pua,pua-policy,pua-diagnostics,glyph-names,post}', 'font/symbol-maps',
   ],
   pdfText: [
-    ...pdfium, 'pdf/pdf-structure', 'pdf/pdfium-figure', 'pdf/pdf-native-*',
+    ...pdfium, 'recovery-policy', 'pdf/pdf-structure', 'pdf/pdfium-figure', 'pdf/pdf-native-*',
     'font/font-{pua,pua-*,post,glyph-names}', 'font/unicode-text',
   ],
   pdfRaster: [...pdfium, 'pdf/pdfium-{raster,raster-*}', 'image/sharp-runtime'],
 };
+
+const buildFingerprints = new Map<string, Promise<string>>();
+
+async function computeBuildFingerprint(root: string): Promise<string> {
+  const hash = createHash('sha256');
+  const candidates = new Set<string>();
+  for await (const file of glob(['**/*.js', 'assets/*.json'], { cwd: root })) {
+    const normalized = file.split(sep).join('/');
+    if (normalized === 'client.js') continue;
+    candidates.add(normalized);
+  }
+  const ordered = [...candidates].sort();
+  for (let at = 0; at < ordered.length; at += 12) {
+    const batch = ordered.slice(at, at + 12);
+    const buffers = await Promise.all(batch.map(relative => readFile(pathToFileURL(join(root, relative)))));
+    batch.forEach((relative, index) => hash.update(`${relative}\0`).update(buffers[index]!));
+  }
+  return hash.digest('hex');
+}
+
+export function readingBuildFingerprint(root = distRoot): Promise<string> {
+  let pending = buildFingerprints.get(root);
+  if (!pending) {
+    pending = computeBuildFingerprint(root).catch(error => {
+      buildFingerprints.delete(root);
+      throw error;
+    });
+    buildFingerprints.set(root, pending);
+  }
+  return pending;
+}
 
 export async function hashDistModules(hash: Hash, backend: keyof typeof modules, root = distRoot): Promise<void> {
   // Ebook health requires a readable worker even when there are no separate modules.

@@ -9,9 +9,9 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 function section(order, sourceHtml, overrides = {}) {
   return { id: `c${order}`, href: `OPS/Text/c${order}.xhtml`, title: `Chapter ${order}`, order, sourceHtml, blocks: [], anchors: [], links: [], formulas: [], stylesheets: [], ...overrides };
 }
-function book(sections) { return { schema: 'ebook-document-v1', metadata: { title: 'Offline book', sourceSha256: 'source-book-sha' }, sections, texts: [], pictures: [], tables: [] }; }
+function book(sections) { return { schema: 'ebook-document', metadata: { title: 'Offline book', sourceSha256: 'source-book-sha' }, sections, texts: [], pictures: [], tables: [] }; }
 function file(result, name) { const found = result.files.find(item => item.name === name); assert.ok(found, name); return found.bytes.toString('utf8'); }
-function manifest(assets = [], resources = []) { return { schema: 'ebook-images-v1', assets, resources, files: [], issues: [], bytes: 0 }; }
+function manifest(assets = [], resources = []) { return { schema: 'ebook-images', assets, resources, files: [], issues: [], bytes: 0 }; }
 async function png() { return sharp({ create: { width: 2, height: 3, channels: 4, background: '#123456' } }).png().toBuffer(); }
 function imageAsset(raw, overrides = {}) { return { key: 'ebook:/pictures/0', section: 1, href: 'OPS/Text/c1.xhtml', source: '../Images/glyph.png', alt: '', sourceSha256: hash(raw), sourceMimeType: 'image/png', originalPath: 'glyph.original.png', originalBytes: raw.length, ...overrides }; }
 

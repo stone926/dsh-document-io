@@ -67,7 +67,7 @@ A profile patch can also supply these settings.
     workerMemoryLimitMb: 0         # 0 = automatic from artifact budgets
 ```
 
-Workspace storage is isolated under `.agents/docio/` inside the calling session workspace (`cache/` for temporary jobs and LRU cache, `resources-v7/` for registered mounts and version snapshots, `export/` for default export bundles).
+Workspace storage is isolated under `.agents/docio/` inside the calling session workspace (`cache/` for temporary jobs and LRU cache, `resources/` for registered mounts and version snapshots, `export/` for default export bundles).
 
 ## Usage Examples
 

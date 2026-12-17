@@ -5,7 +5,6 @@ import { chineseInlineOrder, type InlineSourceRanges } from './pdf-native-inline
 import { pdfPanelReading, type PdfPanelReading } from './pdf-native-panels.js';
 import { isPdfWhitespace, type PdfOffsetRange } from './pdf-native-source.js';
 
-const VERSION = 'page-block-layout-v6';
 const MAX_LAYOUT_LINES = 200_000;
 const NOTES = /^\s*(?:收稿日期|作者简介|基金项目|通讯作者|Received\s*:|Accepted\s*:)/iu;
 const DOI = /^\s*DOI\s*:/iu;
@@ -29,7 +28,7 @@ export interface PdfLayout {
   smallContours?: Bounds[];
   figureFrames?: ReadonlyMap<number, Bounds>;
 }
-export interface PdfLayoutAudit { version: string; order: string; admitted: boolean; separatedLines?: number; tableRows?: number; panelCount?: number; boundary: string; reason?: string }
+export interface PdfLayoutAudit { order: string; admitted: boolean; separatedLines?: number; tableRows?: number; panelCount?: number; boundary: string; reason?: string }
 
 function withBounds(line: SourceLine, bounds: Bounds, size: number) {
   const bbox = line.bbox;
@@ -43,7 +42,7 @@ function hasBounds(line: SourceLine): line is SourceLine & { bbox: Bounds } {
 
 export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], characters: PdfiumPage['characters'] | undefined,
   declarationLines?: ReadonlyMap<number, PdfOffsetRange>): { layout?: PdfLayout; audit: PdfLayoutAudit } {
-  const fallback = (reason: string): { audit: PdfLayoutAudit } => ({ audit: { version: VERSION, order: 'native-source-lines', admitted: false, reason,
+  const fallback = (reason: string): { audit: PdfLayoutAudit } => ({ audit: { order: 'native-source-lines', admitted: false, reason,
     boundary: 'Native content order retained; page furniture, columns and figure/caption relationships are unverified.' } });
   if (page.rotation) return fallback('rotated-page-geometry-unverified');
   if (!characters) return fallback('character-text-does-not-exactly-match-native-text');
@@ -129,10 +128,10 @@ export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], cha
   }
   const layout = { order: ordered.map(line => line.sourceLine), lines: locations, panels, figureFrames, smallContours: page.smallContours, ...(!panels && printed && { printedRows: printed.pairs }) };
   if (panels) return { layout,
-    audit: { version: VERSION, order: 'framed-panels-row-major', admitted: true, panelCount: panels.frames.length,
+    audit: { order: 'framed-panels-row-major', admitted: true, panelCount: panels.frames.length,
       boundary: 'Independent drawn frames establish panel reading order. Glyph positions separate native line fragments. Repeated footers follow the content of their panel.' } };
   return { layout,
-    audit: { version: VERSION, order: flow ? 'horizontal-flow-then-marginal-lines' : numbered ? 'numbered-list-then-marginal-lines'
+    audit: { order: flow ? 'horizontal-flow-then-marginal-lines' : numbered ? 'numbered-list-then-marginal-lines'
       : printed ? 'printed-line-numbers-in-vertical-order' : scoring ? 'body-and-aligned-scoring-form' : form ? 'body-and-aligned-form-labels'
         : 'native-body-then-marginal-lines', admitted: true, separatedLines: separated.length,
       boundary: `${flow ? 'A single horizontal flow follows vertical row order.' : numbered ? 'Aligned list numbers and labels follow vertical row order.'

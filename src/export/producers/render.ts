@@ -82,7 +82,7 @@ export async function producePngRender(
   let payloadBytes = 0;
   let dpi: number | undefined = args.dpi;
   let selection = requestedRoute ?? label(state.format, undefined, args.selection ?? state.recipe.selection);
-  let representation = 'rendered-images-v5';
+  let representation = 'rendered-images';
 
   if (singleImageLeaf) {
     const rendered = await owner.render(imageArgs);
@@ -99,7 +99,7 @@ export async function producePngRender(
     dpi = rendered.dpi ?? dpi;
     selection = rendered.selectionLabel ?? selection;
     if (isWord(state.format)) {
-      representation = requestedRoute?.startsWith('layout/') ? 'word-layout-image-v2' : 'word-static-preview-v2';
+      representation = requestedRoute?.startsWith('layout/') ? 'word-layout-image' : 'word-static-preview';
     }
   } else {
     const batch = await owner.renderBatch(imageArgs);
@@ -130,7 +130,7 @@ export async function producePngRender(
       selection = units.length ? `${unitLabel} ${units.join(',')}` : `${mainFiles.length} rendered image(s)`;
     }
     if (isWord(state.format)) {
-      representation = 'word-layout-image-v2';
+      representation = 'word-layout-image';
     }
   }
 

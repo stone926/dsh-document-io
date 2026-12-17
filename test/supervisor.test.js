@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { setImmediate as nextTurn, setTimeout as delay } from 'node:timers/promises';
 import { DEFAULTS } from '../dist/document-service.js';
 import { PdfWorker } from '../dist/pdf/pdf-worker-client.js';
-import { WorkerSupervisor, WORKER_PROTOCOL_VERSION } from '../dist/worker-supervisor.js';
+import { WorkerSupervisor } from '../dist/worker-supervisor.js';
 
 const fixture = `
 import { createInterface } from 'node:readline';
@@ -88,7 +88,6 @@ test('PDF workers select the Desktop bundled Node only when hosted by Electron',
 
 test('timeout terminates owned worker and descendant; next request starts a fresh worker', async t => {
   const { directory, supervisor } = await setup(t);
-  assert.equal(WORKER_PROTOCOL_VERSION, 3);
   const initialGeneration = supervisor.generation;
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const request = supervisor.request('hang', {}, { timeoutMs: 1000 });

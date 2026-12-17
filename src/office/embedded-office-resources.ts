@@ -43,7 +43,7 @@ export async function displayEmbeddedOfficeLinks(
         const index = number - first;
         const line = lines[index]!;
         if ((line.startsWith('[embedded ') && (line.includes(` ${original}]`) || line.includes(` ${original}; `)))
-          || (resource.representation === 'embedded-office-index-v1' && (line.endsWith(` ${original}`) || line.includes(` ${original} (`)))) {
+          || (resource.representation === 'embedded-office-index' && (line.endsWith(` ${original}`) || line.includes(` ${original} (`)))) {
           lines[index] = line.replace(original, uri);
         }
       }

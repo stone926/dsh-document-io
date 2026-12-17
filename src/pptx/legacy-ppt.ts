@@ -2,7 +2,6 @@ import type { CfbStream } from '../cfb/cfb-file.js';
 import { cfbBudget } from '../cfb/cfb-source.js';
 import { corruptLegacy, encryptedLegacy, rejectLegacy } from '../office/legacy-office-errors.js';
 
-const PPT_MAPPING_VERSION = 'ppt-live-persist-1';
 export const PPT_COMPLETE_SLIDE_BUDGET = 100_000;
 const MAX_RECORDS = 1_000_000;
 const PACKAGE_ATOM = 0x0428;
@@ -66,7 +65,6 @@ export interface PptSlideMapping {
   hiddenSlides: number[];
   liveSlideCount: number;
   truncatedSlideCount: number;
-  mappingVersion: string;
   pageMapping: 'truncated' | 'source-order-verified';
   sourceSlideOrder?: SlideIdentity[];
   knownLosses?: { code: string; knownLoss: true; severity: 'warning'; message: string; details: Record<string, number> }[];
@@ -215,7 +213,7 @@ export function readPptSlideMapping(
   const truncatedSlideCount = liveSlideCount - slideCount;
   const result: PptSlideMapping = {
     slideCount, pageCount: slideCount, hiddenSlides, liveSlideCount, truncatedSlideCount,
-    mappingVersion: PPT_MAPPING_VERSION, pageMapping: truncatedSlideCount ? 'truncated' : 'source-order-verified',
+    pageMapping: truncatedSlideCount ? 'truncated' : 'source-order-verified',
   };
   if (includeOrder) result.sourceSlideOrder = sourceSlideOrder;
   if (truncatedSlideCount) {

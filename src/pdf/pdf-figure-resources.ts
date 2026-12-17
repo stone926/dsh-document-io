@@ -23,7 +23,7 @@ export function figureIndex(page: PdfPageIndexEntry, uri: (path: string) => stri
     references.push({ ...ref(uri(path), 'PDF image ' + (i + 1), 'image'), lines: [lineRange(lines.length)] });
   }
   return { type: 'text', selection: 'PDF page ' + page.page + ' images', lines, references, alerts: [],
-    representation: 'pdf-figure-index-v1', processedUnits: 1, totalUnits: 1 };
+    representation: 'pdf-figure-index', processedUnits: 1, totalUnits: 1 };
 }
 
 export function pdfFigurePage(route: string) {
@@ -49,7 +49,7 @@ export async function ensurePdfFigure(pdf: PdfResources, bound: BoundResource, r
   if (route.endsWith('/record.json')) {
     return registry.locked(state.mount, current => {
       if (!current.resources[route]) registry.publish(current, route, {
-        type: 'text', selection: 'PDF figure metadata', representation: 'pdf-figure-metadata-v1',
+        type: 'text', selection: 'PDF figure metadata', representation: 'pdf-figure-metadata',
         lines: JSON.stringify(metadata, null, 2).split('\n'), raw: metadata, references: [], alerts: [], processedUnits: 1, totalUnits: 1,
       });
       return current;

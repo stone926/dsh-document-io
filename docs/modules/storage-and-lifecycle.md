@@ -16,7 +16,7 @@
 | 目录（相对工作区） | 用途 | 卸载清理 |
 | --- | --- | --- |
 | `.agents/docio/cache/host-<pid>-<random>/` | 私有输入快照、作业暂存目录、本进程解析/渲染 LRU 缓存 | 卸载时移除自身目录 |
-| `.agents/docio/resources-v7/` | 公开别名索引、版本记录、私有 mount、源快照与内容寻址资源 | 持久保留 |
+| `.agents/docio/resources/` | 公开别名索引、版本记录、私有 mount、源快照与内容寻址资源 | 持久保留 |
 | `.agents/docio/export/` | 默认导出目录包 | 持久保留 |
 
 模型图像附件由宿主 `ctx.attachments` 持久化。

@@ -16,7 +16,7 @@ async function legacyMount(t, format) {
   const service=new DocumentService({}, {workspace, officeWorker: worker});
   t.after(async()=>{await service.close();await rm(workspace,{recursive:true,force:true});});
   const args={source,format}, initial=await service.resources.bind(args), registry=service.resources.registry;
-  const recipe={...initial.state.recipe};delete recipe.officeInputPolicy;
+  const recipe={...initial.state.recipe, version:'older-reading-build'};
   const {scope,...wordSource}=initial.state.source;
   const key=hash(jsonBytes({source:format==='docx'?wordSource:initial.state.source,recipe}));
   let state=await registry.findOrCreate(key,initial.state.source,format,recipe,bytes);
@@ -29,7 +29,7 @@ test('old Word image aliases refresh their mount and preserve the selected page 
   const route='layout/pages/2/image.png',uri=registry.uri(state.mount,route);
   const fresh=await service.resources.bind({...args,resourceUri:uri,intent:'image'});
   assert.notEqual(fresh.state.mount,state.mount);
-  assert.equal(fresh.state.recipe.officeInputPolicy,'source-content-1');
+  assert.notEqual(fresh.state.recipe.version,'older-reading-build');
   assert.equal(fresh.args.resourceUri,registry.uri(fresh.state.mount,route));
   assert.equal(fresh.state.word?.layout,undefined);
 });

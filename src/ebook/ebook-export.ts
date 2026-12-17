@@ -461,7 +461,6 @@ export async function buildEbookHtmlExport(raw: EbookDocument, manifest: EbookIm
   const linked = raw.sections.filter(section => section.supplemental);
   add('index.html', Buffer.from(`<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${escape(csp)}"><title>${escape(title)}</title></head><body><h1>${escape(title)}</h1>${contents ? `<nav aria-label="Contents">${contents}</nav><h2>Sections</h2>` : ''}${chapterList(raw.sections.filter(section => !section.supplemental))}${linked.length ? `<h2>Linked resources</h2>${chapterList(linked)}` : ''}</body></html>`));
   result.chaptersEvidence = {
-    schema: 'ebook-html-export-v2',
     sourceSha256: raw.metadata.sourceSha256,
     chapters: chapterEvidence,
     issues: result.issues,

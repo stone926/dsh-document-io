@@ -21,13 +21,13 @@ export function viewSchema({ source, part }: { source: unknown; part?: unknown }
   const group = object({ file_path: string, totalLines: integer, part, outside: { type: 'boolean', const: true }, notes: list(string), lines: list(line) },
     ['file_path', 'totalLines', 'notes', 'lines']);
   return object({
-    kind: { ...string, const: 'docio-view' }, schemaVersion: { ...integer, const: 6 },
+    kind: { ...string, const: 'docio-view' },
     path: string, source, sourceChanged: { type: 'boolean', const: true }, versionHistoryHelp: { type: 'boolean', const: true },
     mode: { ...string, enum: ['text', 'outline', 'literal', 'regex'] }, find: argumentsSchema.properties.find,
     notes: list(string), groups: list(group),
     window: object({ stop: { ...string, enum: ['end', 'limit', 'window', 'cap'] },
       next: { oneOf: [argumentsSchema, { type: 'null' }] } }),
-  }, ['kind', 'schemaVersion', 'path', 'mode', 'groups', 'window']) as JsonSchemaNode;
+  }, ['kind', 'path', 'mode', 'groups', 'window']) as JsonSchemaNode;
 }
 
 function requireValue(condition: unknown): asserts condition {

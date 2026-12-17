@@ -288,7 +288,6 @@ test('directory export receipt avoids repeating the long directory prefix while 
   const manifestPath = join(evidenceDir, 'manifest.json');
   const rendered = renderExportText({
     kind: 'docio-export',
-    schemaVersion: 6,
     format: 'html',
     category: 'extract',
     delivery: 'directory',

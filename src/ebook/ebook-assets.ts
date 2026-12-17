@@ -15,7 +15,7 @@ export async function loadEbookAssets(manifestBytes: Buffer, read: (name: string
   const fail = (): never => { throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Invalid electronic book image artifact inventory.'); };
   let manifest: EbookImageManifest;
   try { manifest = JSON.parse(manifestBytes.toString('utf8')); } catch { return fail(); }
-  if (manifest.schema !== 'ebook-images-v1' || !Array.isArray(manifest.assets) || !Array.isArray(manifest.issues) || !Array.isArray(manifest.files) || manifest.assets.length > (config.maxArchiveEntries ?? DEFAULT_CONFIG.maxArchiveEntries)) fail();
+  if (!manifest || !Array.isArray(manifest.assets) || !Array.isArray(manifest.issues) || !Array.isArray(manifest.files) || manifest.assets.length > (config.maxArchiveEntries ?? DEFAULT_CONFIG.maxArchiveEntries)) fail();
   const files: Record<string, Buffer> = { 'ebook-images.json': manifestBytes };
   const verified = new Map<string, { sha: string; size: number }>();
   let total = 0;

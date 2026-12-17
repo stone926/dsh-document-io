@@ -4,7 +4,7 @@ import type { CfbFile } from '../cfb/cfb-file.js';
 import type { DocTextPieces } from './doc-binary-pieces.js';
 import { declineBookmark } from './doc-bookmark-types.js';
 import type { DocBookmarkCandidateAccounting, DocBookmarkConfig, DocBookmarkDiagnostic, DocBookmarkMarker } from './doc-bookmark-types.js';
-import { DOC_EQ_HASH_ALGORITHM, docEqInstructionSha256 } from './doc-eq.js';
+import { docEqInstructionSha256 } from './doc-eq.js';
 import { bookmarkEquationReading } from './doc-field-equation.js';
 import { DEFAULT_MAX_BINARY_FIELDS, readDocFields } from './doc-fields.js';
 import { docUpperBound } from './doc-fields-structures.js';
@@ -86,7 +86,7 @@ function verifiedPicture(field: SourceField, current: DocFieldEntry, config: Doc
 function eqDigest(field: SourceField, current: DocFieldEntry | undefined): string {
   const digest = field.instructionSha256;
   if (current?.sourceKind !== 'eq-instruction' || current.depth !== 0 || current.separatorCp !== null || field.separatorCp != null
-      || current.endCp !== field.endCp || !isBookmarkHash(digest) || field.instructionHashAlgorithm !== DOC_EQ_HASH_ALGORITHM
+      || current.endCp !== field.endCp || !isBookmarkHash(digest)
       || current.instructionSha256 !== digest || typeof field.instruction !== 'string' || !Array.isArray(field.instructionRuns)
       || docEqInstructionSha256(field.instruction, field.instructionRuns) !== digest) {
     declineBookmark('DOC_BOOKMARK_EQ_MISMATCH', 'EQ instruction identity does not match independently verified source bytes.', { beginCp: field.beginCp });

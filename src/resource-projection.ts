@@ -292,7 +292,7 @@ function publishEmbeddedInventory(
       const unitLabel = isWorkbook(format) ? `Sheet ${item.page}` : `Slide ${item.page}`;
       return `${unitLabel} object ${item.ordinal} (${item.format.toUpperCase()}) ${item.uri}${suffix}`;
     }),
-    itemCount: embedded.length, selection: 'embedded Office documents', representation: 'embedded-office-index-v1',
+    itemCount: embedded.length, selection: 'embedded Office documents', representation: 'embedded-office-index',
     references: [...embedded.map((item, index) => ({ ...ref(item.uri, `${item.format.toUpperCase()} document`, 'text'), lines: [lineRange(index + 1)] }))],
     alerts: [], processedUnits: 1, totalUnits: 1 }]);
   references.push({ ...ref(uri(directory + '/index.txt'), 'Embedded Office documents', 'data'),
@@ -468,11 +468,11 @@ function projectTableEntry(params: {
     tableReferences.push({ ...ref(uri(base + '/reading.txt'), 'Slide text with positioned formulas'), inline: false, lines: gridLines });
     gridAlerts = gridAlerts.map(item => item.params?.positionedFormulaOverlay ? { ...item, lines: gridLines } : item);
   }
-  resources.push([route, { type: 'text', lines: [...grid.lines, ...children.map(child => child.line)], blocks: grid.index.blocks, tableFormat: grid.format, selection: `table ${id}`, representation: 'table-cell-records-v1', raw: tableEvidence, references: tableReferences, alerts: gridAlerts, processedUnits: 1, totalUnits: 1 }]);
+  resources.push([route, { type: 'text', lines: [...grid.lines, ...children.map(child => child.line)], blocks: grid.index.blocks, tableFormat: grid.format, selection: `table ${id}`, representation: 'table-cell-records', raw: tableEvidence, references: tableReferences, alerts: gridAlerts, processedUnits: 1, totalUnits: 1 }]);
   const evidence = book ? { lines: [] } : evidenceText(tableDataView);
-  resources.push([dataRoute, { type: 'text', ...evidence, selection: `table ${id} data`, representation: 'table-ir-v4', raw: tableDataView, references: previews, alerts: [], processedUnits: 1, totalUnits: 1 }]);
+  resources.push([dataRoute, { type: 'text', ...evidence, selection: `table ${id} data`, representation: 'table-ir', raw: tableDataView, references: previews, alerts: [], processedUnits: 1, totalUnits: 1 }]);
   const html = tableHtml(table, raw.tables);
-  resources.push([`meta/${directory}/table.html`, { type: 'text', lines: split(html), selection: `table ${id} HTML`, representation: 'table-html-v4', raw: tableEvidence,
+  resources.push([`meta/${directory}/table.html`, { type: 'text', lines: split(html), selection: `table ${id} HTML`, representation: 'table-html', raw: tableEvidence,
     references: previewIndex ? [{ ...previewIndex, inline: false, role: 'evidence' }, ...previews] : [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
   const showLegend = grid.format === 'records' && !recordsLegendShown;
   if (showLegend) recordsLegendShown = true;
@@ -674,7 +674,7 @@ function finalizePresentationProjection(
       type: 'text',
       lines: noteLines,
       selection: `slide ${slideNo} speaker notes`,
-      representation: 'slide-notes-v5',
+      representation: 'slide-notes',
       references: [],
       alerts: [],
       processedUnits: 1,
@@ -776,7 +776,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         ...(picture?.title && { title: picture.title }), provenance: picture?.prov ?? [],
         ...(prepared?.sourceImage && { sourceImage: prepared.sourceImage }),
         evidence: imageRoute ? 'embedded-asset' : 'unavailable', ...(imageRoute && { mimeType }), ...(reason ? { limitation: reason } : {}) };
-      resources.push([metaRoute, { type: 'text', ...evidenceText(meta), raw: meta, selection: 'figure ' + id + ' provenance', representation: 'figure-metadata-v4', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
+      resources.push([metaRoute, { type: 'text', ...evidenceText(meta), raw: meta, selection: 'figure ' + id + ' provenance', representation: 'figure-metadata', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
       return { id, imageRoute, metaRoute, reason };
     };
     let recordsLegendShown = false;
@@ -903,7 +903,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
   if (linesByteLength(lines) > owner.config.maxArtifactBytes) fail('TOO_LARGE', 'Reading projection exceeds its budget.');
   const selection = label(state.format, undefined, state.recipe.selection);
   if (wrapped.unsplittable.length) alerts.push(alert('PROVENANCE_WRAPPED', `A wrapped source line splits ${wrapped.unsplittable.length} resource URI(s) across lines; those references are no longer resolvable from the text and the complete source structure remains available through the recorded data resources.`, 'warning', { count: wrapped.unsplittable.length }));
-  const view: TextResource = { type: 'text', lines, blocks, selection, representation: isWorkbook(state.format) ? 'worksheet-cell-records-v1' : 'structural-reading-v4', ...(workbookCoverage ? { coverage: workbookCoverage } : {}),
+  const view: TextResource = { type: 'text', lines, blocks, selection, representation: isWorkbook(state.format) ? 'worksheet-cell-records' : 'structural-reading', ...(workbookCoverage ? { coverage: workbookCoverage } : {}),
     ...(workbookSheetFacts ? { workbookSheets: workbookSheetFacts } : {}),
     ...(workbookUnreadSheets?.length ? { unreadSheets: workbookUnreadSheets } : {}),
     ...(rubyLines ? { rubyLines } : {}),
@@ -987,7 +987,7 @@ export function projectSlideReading(owner: Pick<DocumentResources, 'config' | 'r
   const selectedAlerts = slideLeafAlerts(original.alerts, copied, selectedBlocks, slideUnit);
   const base = `slides/${page}`;
   const selectedRaw = sourceSlideRecord(raw, slideObjects, page);
-  const view: TextResource = { type: 'text', lines: selectedLines, raw: selectedRaw, representation: 'source-slide-reading-v4',
+  const view: TextResource = { type: 'text', lines: selectedLines, raw: selectedRaw, representation: 'source-slide-reading',
     references: selectedReferences, alerts: selectedAlerts, blocks: selectedBlocks, selection: label(state.format, page),
     units: singleUnit('slide', page, original.units?.total ?? max, selectedLines.length), processedUnits: 1, totalUnits: 1,
     sourceAccounting: extractionAccounting(selectedAlerts,
@@ -1007,7 +1007,7 @@ export function projectSlideReading(owner: Pick<DocumentResources, 'config' | 'r
       type: 'text',
       lines: noteLines,
       selection: `slide ${page} speaker notes`,
-      representation: 'slide-notes-v5',
+      representation: 'slide-notes',
       references: [],
       alerts: [],
       processedUnits: 1,
@@ -1028,7 +1028,7 @@ export function projectSlideReading(owner: Pick<DocumentResources, 'config' | 'r
       embedded: projection.embeddedRecords, compatibility: projection.compatibilityAudit,
     }),
     selection: view.selection,
-    representation: 'diagnostics-v5',
+    representation: 'diagnostics',
     references: [],
     alerts: [],
     processedUnits: 1,
@@ -1058,7 +1058,7 @@ export async function materializeReadingText(
   const loaded = new Map<string, Buffer>();
   const bytes = async (name: string) => { let value = loaded.get(name); if (!value) { value = await owner.registry.bytes(state, name); loaded.set(name, value); } return value; };
   let decoded: unknown;
-  if (resource.artifactText && resource.representation === 'source-map-v5') {
+  if (resource.artifactText && resource.representation === 'source-map') {
     const text = (await bytes(resource.artifactText)).toString('utf8');
     output.lines = split(text);
     if (raw && resource.rawArtifact) output.raw = JSON.parse(text);

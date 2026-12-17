@@ -9,7 +9,7 @@ import { collectEbookCssReferences, ebookCssUrls } from '../dist/ebook/ebook-css
 import { extractEbookImages } from '../dist/ebook/ebook-images.js';
 
 function document(sheets, { href = 'OPS/Text/chapter.xhtml', inline = [] } = {}) {
-  return { schema: 'ebook-document-v1', metadata: {}, texts: [], tables: [], pictures: [], sections: [{ href, order: 1, stylesheets: sheets.map(([href, source]) => ({ href, source })), styledContent: inline.map(style => ({ attributes: { style } })) }] };
+  return { schema: 'ebook-document', metadata: {}, texts: [], tables: [], pictures: [], sections: [{ href, order: 1, stylesheets: sheets.map(([href, source]) => ({ href, source })), styledContent: inline.map(style => ({ attributes: { style } })) }] };
 }
 
 test('CSS image origins decode linked stylesheet URIs once and preserve resource URI encoding for downstream resolution', () => {

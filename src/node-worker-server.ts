@@ -2,7 +2,6 @@ import { realpath } from 'node:fs/promises';
 import { dirname, basename, isAbsolute, join, relative, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DocumentError, memoryFailure, MEMORY_EXHAUSTED } from './errors.js';
-import { WORKER_PROTOCOL_VERSION } from './worker-supervisor.js';
 import { withRecoveryMode, type RecoveryMode } from './recovery-policy.js';
 
 export async function ownedPath(root: string, path: string | undefined, allowMissing: boolean): Promise<string> {
@@ -16,7 +15,7 @@ export async function ownedPath(root: string, path: string | undefined, allowMis
   return canonical;
 }
 
-export interface WorkerFrame { id: string; protocolVersion: number; op: string; recoveryMode?: RecoveryMode }
+export interface WorkerFrame { id: string; op: string; recoveryMode?: RecoveryMode }
 export async function serveWorker<Request extends WorkerFrame>(name: string, run: (task: Request, root: string) => Promise<unknown>) {
   const root = await realpath(process.env.DSH_DOCUMENT_WORKER_ROOT!);
   const protocolError = () => new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Invalid ' + name + ' worker request.', { stage: 'ipc' });
@@ -26,14 +25,14 @@ export async function serveWorker<Request extends WorkerFrame>(name: string, run
       if (Buffer.byteLength(line) > 65536) throw protocolError();
       const task = JSON.parse(line) as Request;
       id = task.id;
-      if (!id || task.protocolVersion !== WORKER_PROTOCOL_VERSION) throw protocolError();
+      if (!id) throw protocolError();
       if (task.recoveryMode !== undefined && task.recoveryMode !== 'strict' && task.recoveryMode !== 'heuristic') throw protocolError();
       const result = await withRecoveryMode(task.recoveryMode ?? 'strict', () => run(task, root));
-      process.stdout.write(JSON.stringify({ id, protocolVersion: WORKER_PROTOCOL_VERSION, ok: true, result }) + '\n');
+      process.stdout.write(JSON.stringify({ id, ok: true, result }) + '\n');
     } catch (error) {
       const failure = memoryFailure(error) ?? (error instanceof DocumentError ? error
         : new DocumentError('DOCUMENT_OPERATION_FAILED', name + ' worker operation failed.', { stage: 'document' }));
-      process.stdout.write(JSON.stringify({ id, protocolVersion: WORKER_PROTOCOL_VERSION, ok: false,
+      process.stdout.write(JSON.stringify({ id, ok: false,
         retireWorker: failure.reason === MEMORY_EXHAUSTED,
         error: { ...failure.details, stage: failure.stage, retryable: failure.retryable, code: failure.code, message: failure.message } }) + '\n');
       if (failure.reason === MEMORY_EXHAUSTED) return;

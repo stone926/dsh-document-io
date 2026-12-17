@@ -6,7 +6,6 @@ import { DOC_EXCLUDE, docDefaultViewFlags, docStylePrls, docViewFlag } from './d
 import type { DocViewFlags } from './doc-styles-properties.js';
 import { DocStylesheet } from './doc-styles-sheet.js';
 
-const POLICY = 'current-content-saved-results-v2';
 const SPECIFICATIONS = {
   propertyOrder: 'https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/d8b66123-1a3d-4e06-94c5-5ab16e9b6417',
   propertyDefaults: 'https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/9ac56e29-8488-4b0a-a009-86a26e2f175e',
@@ -203,7 +202,7 @@ export class DocFieldStyles {
       throw visibilityError('MIXED', 'Field result has mixed visibility or revision boundaries; substitution is not admitted.');
     }
     const excluded = excludedStates.has(true);
-    return { policy: POLICY, status: excluded ? 'excluded' : 'accepted', currentViewVisibility: excluded ? 'excluded' : 'visible',
+    return { status: excluded ? 'excluded' : 'accepted', currentViewVisibility: excluded ? 'excluded' : 'visible',
       savedResultFlags: { raw: endFlags, resultsDirty: Boolean(endFlags! & 4), resultsEdited: Boolean(endFlags! & 8), locked: Boolean(endFlags! & 0x10),
         interpretation: 'Saved source result; editing and recalculation flags do not establish freshness or trigger evaluation.' },
       paragraph, directCharacterRuns: spans, excludedBy: [...excludedBy].sort(),
@@ -248,7 +247,7 @@ export function applyDocFieldVisibility(document: Buffer, table: Buffer, parsed:
       const detail = { code: error.code, message: error.message, details: error.details, beginCp: entry.beginCp };
       entry.currentViewVisibility = 'unknown';
       entry.currentViewAdmission = 'not-established';
-      entry.visibilityEvidence = { policy: POLICY, status: 'unknown', diagnostics: [detail], normalizedCorrespondence: 'unknown',
+      entry.visibilityEvidence = { status: 'unknown', diagnostics: [detail], normalizedCorrespondence: 'unknown',
         specifications: SPECIFICATIONS };
       issues.push(detail);
     }

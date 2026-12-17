@@ -16,7 +16,7 @@ import { readWorkbookEvidence, storeWorkbookEvidence, type SharedSheetFiles } fr
 import { gridCoverageAlert } from '../reading-semantics.js';
 import { takeDecodedStructure } from '../decoded-structure.js';
 import { lineRange, type LineExtent } from '../reading-facts.js';
-import { followsDocumentAlias, READING_VERSION } from '../resource-binding.js';
+import { followsDocumentAlias } from '../resource-binding.js';
 import { RECALCULATED_WORKBOOK, workbookAuditRoute, parseWorksheetRoute,
   worksheetDirectory, worksheetReadingRoute } from './workbook-routes.js';
 import { buildCompactSourceMap, buildWorkbookIndex } from '../resource-index.js';
@@ -83,7 +83,7 @@ export async function publishWorkbookMediaImages(
       lines: JSON.stringify(meta, null, 2).split('\n'),
       raw: meta,
       selection: `sheet ${item.sheetIndex} figure ${item.figureId} provenance`,
-      representation: 'figure-metadata-v4',
+      representation: 'figure-metadata',
       references: [],
       alerts: [],
       processedUnits: 1,
@@ -285,7 +285,7 @@ export async function workbookContentResource(
     blocks: grid.index.blocks,
     workbookSheets: grid.sheets,
     selection: `${state.format.toUpperCase()} workbook (${content})`,
-    representation: recalc ? 'recalculated-worksheet-cell-records-v1' : 'worksheet-cell-records-v1',
+    representation: recalc ? 'recalculated-worksheet-cell-records' : 'worksheet-cell-records',
     references: [],
     alerts,
     ...(spans.length ? { units: { kind: 'sheet', total: mergedSheets.length, spans } } : {}),
@@ -351,7 +351,7 @@ function worksheetProjection(
     type: 'text', lines: grid.lines, blocks: grid.index.blocks, workbookSheets: grid.sheets,
     ...(grid.unreadSheets.length ? { unreadSheets: grid.unreadSheets } : {}),
     selection: label(state.format, undefined, selection), coverage: grid.coverage,
-    representation: (book.recalculation ? 'recalculated-' : '') + 'worksheet-cell-records-v1', references, alerts,
+    representation: (book.recalculation ? 'recalculated-' : '') + 'worksheet-cell-records', references, alerts,
     units: { kind: 'sheet', total: book.sheets.length, spans: [
       { unit: sheet.index, label: sheet.name, startLine: sheet.startLine, endLine: sheet.endLine },
     ] }, processedUnits: 1, totalUnits: 1,
@@ -399,12 +399,12 @@ async function freezeWorksheet(owner: WorkbookReadingResources, state: ResourceS
   const meta = worksheetDirectory(index, selection.range, prefix + 'meta/');
   owner.registry.publish(state, route, reading);
   owner.registry.publish(state, directory + 'grid.txt', grid);
-  owner.registry.publish(state, meta + 'ir.json', worksheetSidecar(reading, 'extracted-ir-v4', [], {
+  owner.registry.publish(state, meta + 'ir.json', worksheetSidecar(reading, 'extracted-ir', [], {
     workbookEvidence: { ...evidence, text: true },
   }));
-  const compactMap = buildCompactSourceMap(READING_VERSION, reading.lines.length, reading.blocks);
+  const compactMap = buildCompactSourceMap(reading.lines.length, reading.blocks);
   const mapArtifact = await owner.registry.putBytes(state, Buffer.from(compactMap.lines.join('\n') + '\n'), 'json');
-  owner.registry.publish(state, meta + 'source-map.json', worksheetSidecar(reading, 'source-map-v5', [], {
+  owner.registry.publish(state, meta + 'source-map.json', worksheetSidecar(reading, 'source-map', [], {
     selection: 'reading source map snapshot', rawArtifact: mapArtifact, artifactText: mapArtifact,
   }));
 }
@@ -587,16 +587,16 @@ async function publishRecalculation(owner: WorkbookRecalculationResources, bound
       current.format, raw, view.workbookSheets, view.lines.length, uri, RECALCULATED_WORKBOOK, false, Number.MAX_SAFE_INTEGER,
     ));
     const issues = buildIssuesLedger(view.alerts, RECALCULATED_WORKBOOK, view.unreadSheets);
-    owner.registry.publish(current, `${RECALCULATED_WORKBOOK}issues.txt`, worksheetSidecar(view, 'issues-v5', issues.lines, {
+    owner.registry.publish(current, `${RECALCULATED_WORKBOOK}issues.txt`, worksheetSidecar(view, 'issues', issues.lines, {
       selection: 'recalculated workbook issues',
     }));
-    const compactMap = buildCompactSourceMap(READING_VERSION, view.lines.length, view.blocks);
+    const compactMap = buildCompactSourceMap(view.lines.length, view.blocks);
     const mapArtifact = await owner.registry.putBytes(current, Buffer.from(compactMap.lines.join('\n') + '\n'), 'json');
-    owner.registry.publish(current, `${RECALCULATED_WORKBOOK}meta/source-map.json`, worksheetSidecar(view, 'source-map-v5', [], {
+    owner.registry.publish(current, `${RECALCULATED_WORKBOOK}meta/source-map.json`, worksheetSidecar(view, 'source-map', [], {
       selection: 'recalculated source map', rawArtifact: mapArtifact, artifactText: mapArtifact,
     }));
     if (view.workbookEvidence) {
-      owner.registry.publish(current, `${RECALCULATED_WORKBOOK}meta/ir.json`, worksheetSidecar(view, 'extracted-ir-v4', [], {
+      owner.registry.publish(current, `${RECALCULATED_WORKBOOK}meta/ir.json`, worksheetSidecar(view, 'extracted-ir', [], {
         workbookEvidence: { ...view.workbookEvidence, text: true },
       }));
     }

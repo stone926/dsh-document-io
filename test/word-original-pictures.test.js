@@ -20,7 +20,7 @@ function fixture({ retained = false, extra = '', media = Buffer.alloc(0), separa
       provenance: { stream: 'Data', picLocation: 100, displayRole: { status: 'verified', role: 'primary-display-pib' } } } };
   const mapping = { name, sourceKind: 'cached-picture', fieldSourceId: 'f', beginCp: 11, endCpExclusive: 23, pictureSha256: digest, picLocation: 100 };
   return { bytes, field, mapping, original: { legacy: { originalSha256, fieldEvidence: { entries: [field] } },
-    preparation: { schema: 'doc-field-bookmarks-v1', status: 'prepared', originalSha256, preparedSha256: 'b'.repeat(64), mapping: [mapping] } } };
+    preparation: { schema: 'doc-field-bookmarks', status: 'prepared', originalSha256, preparedSha256: 'b'.repeat(64), mapping: [mapping] } } };
 }
 for (const retained of [false, true]) test(`归一化的零字节媒体由唯一原始字段恢复，保留完整 QUOTE 域：${retained}`, async () => {
   const { bytes, original } = fixture({ retained }), originalGraph = await buildGraph(bytes, { origin: 'normalized' });

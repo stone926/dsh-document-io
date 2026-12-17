@@ -10,7 +10,7 @@ import {renderText} from '../dist/presentation/text.js';
 import {fixtureWordReader} from './word-fixture-reader.js';
 
 function graph() {
-  return {schemaVersion:'word-graph-v1',stories:[{id:'body',kind:'body',route:'body',rootIds:[]}],objects:[],representations:[],issues:[],coverage:{}};
+  return {schemaVersion:'word-graph',stories:[{id:'body',kind:'body',route:'body',rootIds:[]}],objects:[],representations:[],issues:[],coverage:{}};
 }
 function object(g,id,kind,parent,attributes={},route=`body/${kind}s/${g.objects.length+1}`) {
   const o={sourceId:id,kind,storyId:'body',parentId:parent,route,locator:{kind:'ooxml',part:'word/document.xml',nodePath:[0,g.objects.length]},childIds:[],attributes,representationIds:[],issueIds:[]};
@@ -93,7 +93,7 @@ test('selected export omits outside source text from inventory and sidecars',asy
   const allFiles=[...exported.mainFiles,...exported.evidenceFiles];
   assert.equal(allFiles.map(f=>f.data.toString()).join('\n').includes('SECRET_'),false);
   assert.ok(!calls.includes('word_source_xml'),'XML of objects outside the selection is not read');
-  const raw=JSON.parse(exported.mainFiles.find(f=>f.name===exported.main).data.toString());assert.equal(raw.schemaVersion,'word-object-v1');assert.deepEqual(raw.reading,['PUBLIC']);
+  const raw=JSON.parse(exported.mainFiles.find(f=>f.name===exported.main).data.toString());assert.equal(raw.object.sourceId,'public');assert.deepEqual(raw.reading,['PUBLIC']);
 });
 
 test('one admitted latex resource export cannot copy other objects issue source text',async t=>{

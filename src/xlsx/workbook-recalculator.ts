@@ -50,7 +50,6 @@ export async function recalculateWorkbookFile(
   try {
     const health = await service.officeFiles.health('recalculate', activeSignal);
     const key = fingerprint({
-      protocol: 1,
       op: 'recalculate-file',
       security: service.securityIdentity(source),
       source: snapshot.hash,

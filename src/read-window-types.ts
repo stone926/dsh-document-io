@@ -98,7 +98,6 @@ export interface WindowCandidate extends ReadingAddress {
 
 export interface DocioTextValue extends ReadingAddress {
   kind: 'docio-text';
-  schemaVersion: 5;
   repetitions?: ReadingRepetition[];
   offset: number;
   lines: ReadingLine[];
@@ -121,7 +120,6 @@ export interface NavigationUnit extends AlertUnit {
 }
 
 interface NavigationResult extends ReadingAddress {
-  schemaVersion: 5;
   scanned: { from: number; to: number };
   lines: (ReadingLine & { unit?: NavigationUnit })[];
   notes: ReadingNote[];

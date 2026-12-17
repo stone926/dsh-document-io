@@ -147,7 +147,7 @@ export function parseAxmathContents(data: Buffer): DecodedEquation {
   if (r.failureStart !== undefined) r.ranges.push(equationRange(data, r.failureStart));
   const readable = normalizeLatex(text), partial = r.diagnostics.length > 0;
   return { text: readable.text, diagnostics: r.diagnostics, sourceCoverage: partial ? 'partial' : 'accounted',
-    provenance: { backend: 'axmath-static-latex', version: 'axmath-static-latex-v2', format: 'AxMath Contents observed CArchive grammar',
+    provenance: { backend: 'axmath-static-latex', format: 'AxMath Contents observed CArchive grammar',
       readability: readable.provenance, bytes: data.length, sha256: equationHash(data), consumedBytes: r.pos, headerBytes, records: r.records, metadata: r.metadata,
       storedDimensions: dimensions, mathematicalContent: partial ? 'partial' : 'decoded', sourceFullyParsed: r.pos === data.length && r.failureStart === undefined,
       uninterpretedRanges: r.ranges, fallbackRequired: partial, mathematicalEquivalence: 'not-independently-verified',

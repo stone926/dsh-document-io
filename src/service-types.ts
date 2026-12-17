@@ -21,10 +21,9 @@ export interface Source {
   stat(signal?: AbortSignal): Promise<SourceInfo | undefined | null>;
   open(signal?: AbortSignal, maxBytes?: number): AsyncIterable<Uint8Array> | Promise<AsyncIterable<Uint8Array>>;
 }
-export interface ContainerPreparation { schema: string; paddingBytes: number; sourceSha256: string; preparedSha256: string }
-export const DOC_FIELD_VISIBILITY_PREPARATION = 'doc-field-visibility-1';
+export interface ContainerPreparation { paddingBytes: number; sourceSha256: string; preparedSha256: string }
 export interface DocFieldVisibilityPreparation {
-  schema: typeof DOC_FIELD_VISIBILITY_PREPARATION; sourceSha256: string; preparedSha256: string; recordCount: number;
+  sourceSha256: string; preparedSha256: string; recordCount: number;
 }
 export interface SourceSnapshot { file: string; directory: string; hash: string; cfb?: boolean; outputDir?: string; version?: string; containerPreparation?: ContainerPreparation;
   docFieldVisibilityPreparation?: DocFieldVisibilityPreparation }

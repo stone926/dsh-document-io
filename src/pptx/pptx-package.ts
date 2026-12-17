@@ -16,7 +16,6 @@ const RELATIONSHIP_NAMESPACES = new Set([
   'http://schemas.microsoft.com/office/2007/relationships',
 ]);
 const MAX_SLIDE_DIRECTORY_OBJECTS = 100_000;
-export const PPTX_MAPPING_VERSION = 'pptx-source-order-1';
 
 const parseDiagnostic = { stage: 'parse', backend: 'native-pptx' };
 export const pptxFailures = {

@@ -3,7 +3,7 @@ import { mkdtemp, open, rm, rmdir, writeFile } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pptxFailures } from './pptx-package.js';
-import { PPTX_SERIALIZER_VERSION, slideView, viewLines } from './pptx-serializer.js';
+import { slideView, viewLines } from './pptx-serializer.js';
 import type { PptxItem, PptxPage, PptxSection, PptxStructure } from './pptx-types.js';
 import type { DocumentConfig } from '../service-types.js';
 
@@ -89,8 +89,8 @@ export class PptxArtifacts {
     const scratch = await mkdtemp(join(outputDir, '.pptx-'));
     const artifacts = new PptxArtifacts(outputDir, scratch, config);
     try {
-      await artifacts.doc.add('{"schema":"presentation-structure-v1","texts":[');
-      await artifacts.index.add('{"serializerVersion":' + JSON.stringify(PPTX_SERIALIZER_VERSION) + ',"blocks":[');
+      await artifacts.doc.add('{"texts":[');
+      await artifacts.index.add('{"blocks":[');
       return artifacts;
     } catch (error) {
       await artifacts.close();

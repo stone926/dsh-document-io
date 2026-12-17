@@ -68,7 +68,7 @@ test('evidence compaction copies only changed paths and shares unchanged parsed 
   assert.deepEqual(rewritten.records[1].embedded, { part: 'ole.bin', encoding: 'bundle-file', sha256, bytes: payload.length, relativePath: 'evidence/embedded.bin' });
 });
 
-for (const schemaVersion of ['word-source-map-v2', 'word-reading-v1']) test(`${schemaVersion} extension evidence shares its embedded bytes and keeps its other fields`, () => {
+for (const schemaVersion of ['word-source-map', 'word-reading']) test(`${schemaVersion} extension evidence shares its embedded bytes and keeps its other fields`, () => {
   const source = '<unknown>' + '扩展'.repeat(3000) + '</unknown>';
   const value = { schemaVersion, extensions: { unknown: [{ customXml: source, embedded: embedded({ unknownMetadata: { preserved: [true, null, 7] } }) }] } };
   const files = [{ name: 'meta/ir.json', data: jsonBytes(value) }, { name: 'evidence/embedded.bin', data: payload, encoding: 'binary' }];

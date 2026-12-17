@@ -55,7 +55,7 @@ test('composite PDF labels use the containing form, preserve captions and publis
       assert.ok(body.includes('Caption outside the illustration.'));
       const hit = await host.call('read', { file_path, pages: '1', find: { text: '(1/3) T' } });
       assert.match(hit.content[0].text, /6: x = \(1\/3\) T/);
-      const map = await host.call('read', { file_path: page.value.root + '/meta/pages/1/source-map.json', lines: '11-11' });
+      const map = await host.call('read', { file_path: page.value.root + '/meta/pages/1/source-map.json', lines: '10-10' });
       assert.match(map.content[0].text, /"fractionBar":\[/);
       assert.match(map.content[0].text, /"spans":\[\[3,0,3\],\[4,0,1\],\[5,0,1\],\[6,0,1\]\]/);
     } else {

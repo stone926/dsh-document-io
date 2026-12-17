@@ -8,10 +8,6 @@
           "const": "docio-export",
           "type": "string"
         },
-        "schemaVersion": {
-          "type": "integer",
-          "const": 6
-        },
         "status": {
           "type": "string",
           "enum": [
@@ -400,7 +396,6 @@
       },
       "required": [
         "kind",
-        "schemaVersion",
         "status",
         "delivery",
         "source",
@@ -420,10 +415,6 @@
         "kind": {
           "const": "docio-export",
           "type": "string"
-        },
-        "schemaVersion": {
-          "type": "integer",
-          "const": 6
         },
         "status": {
           "type": "string",
@@ -844,7 +835,6 @@
       },
       "required": [
         "kind",
-        "schemaVersion",
         "status",
         "delivery",
         "source",

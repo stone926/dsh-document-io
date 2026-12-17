@@ -23,8 +23,8 @@ function dependency(bytes, source, reference = 'same.png') {
 }
 async function exportBook(sections, assets, sourceBytes) {
   const artifacts = Object.fromEntries(sourceBytes.map(([record, bytes]) => [record.originalPath, bytes]));
-  return buildEbookHtmlExport({ schema: 'ebook-document-v1', metadata: { title: 'Resource bases' }, sections, pictures: [], texts: [], tables: [] },
-    { schema: 'ebook-images-v1', assets, resources: [], files: [], issues: [], bytes: 0 }, artifacts, config);
+  return buildEbookHtmlExport({ schema: 'ebook-document', metadata: { title: 'Resource bases' }, sections, pictures: [], texts: [], tables: [] },
+    { schema: 'ebook-images', assets, resources: [], files: [], issues: [], bytes: 0 }, artifacts, config);
 }
 function chapter(result, order = 1) {
   return result.files.find(file => file.name === `chapters/${String(order).padStart(5, '0')}.html`).bytes.toString('utf8');
@@ -105,10 +105,10 @@ test('identical SVG bytes with different relative dependencies produce distinct 
 test('canonical package and SVG dependency filenames keep literal percent escapes distinct from spaces', async () => {
   const red = await raster('red'), blue = await raster('blue');
   const chapterSource = section(1, 'OPS/c.xhtml', '<img id="literal" src="a%2520b.png"><img id="space" src="a%20b.png">');
-  const raw = { schema: 'ebook-document-v1', metadata: {}, sections: [chapterSource], pictures: [], texts: [], tables: [] };
+  const raw = { schema: 'ebook-document', metadata: {}, sections: [chapterSource], pictures: [], texts: [], tables: [] };
   const resources = [[red, 'OPS/a%20b.png'], [blue, 'OPS/a b.png']].map(([bytes, href]) => ({ href, path: `${hash(bytes)}.original.png`, mimeType: 'image/png' }));
   const artifacts = Object.fromEntries(resources.map((resource, i) => [resource.path, [red, blue][i]]));
-  const manifest = { schema: 'ebook-images-v1', assets: [], resources, files: [], issues: [], bytes: 0 };
+  const manifest = { schema: 'ebook-images', assets: [], resources, files: [], issues: [], bytes: 0 };
   const packageResult = await buildEbookHtmlExport(raw, manifest, artifacts, config);
   assert.deepEqual(imageFile(packageResult, imagePath(chapter(packageResult), 'literal')), red);
   assert.deepEqual(imageFile(packageResult, imagePath(chapter(packageResult), 'space')), blue);

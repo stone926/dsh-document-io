@@ -13,9 +13,9 @@
 
 - [worker-termination.ts](../../src/worker-termination.ts) 负责进程终止与退出确认。POSIX 子进程独立成组，停止时向整组发送 `SIGKILL`，等待主进程退出，再用信号 0 探测进程组。探测返回 `EPERM` 时继续等待，`ESRCH` 确认进程组消失。发送 `SIGKILL` 时的权限错误会触发清理失败。Windows 按启动配置终止单个进程或调用 `taskkill /T /F` 终止进程树。退出确认的时限为 10 秒。清理失败时监督器记录 `DOCUMENT_PROCESS_CLEANUP_FAILED`，关闭队列并拒绝等待中的请求。
 - Office 与 PDFium 各自运行在受 `WorkerSupervisor` 管理的独立串行 Node 子进程中，与 [reader-thread.ts](../../src/reader-thread.ts) 共用 [node-document-jobs.ts](../../src/node-document-jobs.ts) 的 `NodeDocumentJobs` 串行队列与 `IdleTimer` 空闲回收控制器；队列长度受 `maxQueuedJobs` 约束，堆内存由 `resolveWorkerHeapMb` 控制；Electron 桌面宿主经 `DSH_PRIMARY_RUNTIME` 启动独立 Node。
-- 通信采用 `protocolVersion=3` JSONL（单帧上限 `64 KiB`）；大体积元数据、IR、图片与输入经私有作业目录文件传递（超 60 KiB 的 Office 应答通过临时 JSON 产物传递后删除）。
+- 通信采用 JSONL 协议（单帧上限 `64 KiB`）；大体积元数据、IR、图片与输入经私有作业目录文件传递（超 60 KiB 的 Office 应答通过临时 JSON 产物传递后删除）。
 - [reader-thread.ts](../../src/reader-thread.ts) 管理各工作区 Word、工作簿和电子书解析线程的空闲复用。成功返回后 V8 已用堆与外部内存之和低于 `workerIdleMemoryMb`（默认 64 MiB）时，线程最多保留 `workerIdleMs`（默认 2000 毫秒）。任一配置为零、请求失败、取消、工作区释放或电子书解析指纹变化时回收线程。电子书图像处理使用单独线程。
-- 文本任务传递已绑定的字符恢复模式，PDF 全文提取的分页线程沿用同一模式。Word、XLSX 和电子书线程在处理各自任务时使用对应的模式。文本后端指纹纳入模式、规则版本与所用映射资源。
+- 文本任务传递已绑定的字符恢复模式，PDF 全文提取的分页线程沿用同一模式。Word、XLSX 和电子书线程在处理各自任务时使用对应的模式。文本后端指纹纳入模式与所用映射资源。
 - PDFium 文本与渲染两条调度队列在空闲时可互借进程；开始非 PDF 解析、Word 线程或旧 Office 归一化时主动释放空闲 PDF 进程。
 - [ooxml-media.ts](../../src/office/ooxml-media.ts) 根据 DOCX 包内关系和 PPTX 的幻灯片关系登记内部音视频部件。`office/office-media-resources.ts` 在 `media/index.txt` 中按部件合并重复引用，列出源文件名、长度、涉及的幻灯片与原件地址。演示稿单页阅读同时提供 `slides/<N>/media/index.txt`。
 - PPTX 批注记录保留作者、创建时间和正文。正文为空而带有作者或日期的记录参与批注字段检索，幻灯片阅读按有文字的批注生成正文行。

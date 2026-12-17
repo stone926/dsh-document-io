@@ -130,7 +130,7 @@ async function resolveExtractResource(
         recalculated: recalculate ? true : undefined,
         slideImages: undefined,
         selection: contentResult.resource.selection ?? label(state.format, undefined, args.selection ?? state.recipe.selection),
-        representation: contentResult.resource.representation ?? 'worksheet-cell-records-v1',
+        representation: contentResult.resource.representation ?? 'worksheet-cell-records',
       };
     }
     if (recalculate) {
@@ -184,7 +184,7 @@ async function resolveExtractResource(
 
   let slideImages: ReadonlyMap<string, Buffer> | undefined;
   let selection = resource?.selection ?? label(state.format, undefined, args.selection ?? state.recipe.selection);
-  const representation = (resource && 'representation' in resource ? resource.representation : undefined) ?? 'page-local-reading-v4';
+  const representation = (resource && 'representation' in resource ? resource.representation : undefined) ?? 'page-local-reading';
 
   if (args.pages !== undefined) {
     if (!isPresentation(state.format)) {
@@ -240,7 +240,7 @@ async function materializeExtractResource(
     else if (resource.jsonText) frozenJson = jsonBytes(resource.raw);
   }
   if (!frozenJson) {
-    const ebookRawOnly = ebookEvidence && (ebookSourceHtml || delimited || (format !== 'text' && resource.representation === 'table-ir-v4'));
+    const ebookRawOnly = ebookEvidence && (ebookSourceHtml || delimited || (format !== 'text' && resource.representation === 'table-ir'));
     if (ebookRawOnly) {
       resource = { ...resource, raw: await readEbookRaw(owner.registry, state, ebookEvidence, signal) };
     } else {
@@ -372,7 +372,7 @@ async function exportEbookHtml(params: {
   for (const issue of issues.values()) {
     alerts.push(alert(issue.code, `${issue.message} Source: ${issue.source}; ${issue.sections.size} section(s).`));
   }
-  return { main: output.main, representation: 'ebook-source-html-v5', assetsCoverage };
+  return { main: output.main, representation: 'ebook-source-html', assetsCoverage };
 }
 
 async function exportPortableDocument(params: {
@@ -446,7 +446,7 @@ async function exportPortableDocument(params: {
   const title = safeExportStem(state.source.embedding?.filename ?? activeBound.source.path);
   const content = format === 'html' ? wrapHtmlDocument(body, title) : body;
   mainFiles.push({ name: defaultName, data: Buffer.from(content, 'utf8'), encoding: 'utf8' });
-  return { representation: 'portable-structure-v5', assetsCoverage };
+  return { representation: 'portable-structure', assetsCoverage };
 }
 
 export async function produceContentExtract(
@@ -571,7 +571,7 @@ export async function produceContentExtract(
     if (includeEvidence) {
       evidenceFiles.push({ name: 'semantics.json', data: output.semanticsBytes ?? jsonBytes(output.metadata), encoding: 'utf8' });
     }
-    representation = 'delimited-stored-values-v4';
+    representation = 'delimited-stored-values';
     alerts.push(alert('SPREADSHEET_FORMULAS', 'Source expressions are preserved. Spreadsheet software may interpret text beginning with formula characters.'));
   } else if (format === 'text' || format === 'json') {
     assetsCoverage = await exportTextOrJson({

@@ -47,8 +47,8 @@ export function publishDocBinaryGraph(directory: string, limit: number, graph: W
   const graphFile = writeDocJson(directory, 'word-graph.json', graph, limit,
     () => { throw new DocArtifactBudgetError('Word graph exceeds its artifact budget.'); });
   const manifest = 'manifest.json';
-  writeDocJson(directory, manifest, { schemaVersion: 'word-manifest-v1', files: [graphFile] }, limit,
+  writeDocJson(directory, manifest, { files: [graphFile] }, limit,
     () => { throw new DocArtifactBudgetError('Word artifact manifest exceeds its byte budget.'); });
-  return { format: 'doc', serializerVersion: 'word-projector-v1', artifacts: { manifest },
+  return { format: 'doc', artifacts: { manifest },
     warnings: [], processing: 'complete', pageCount: null };
 }

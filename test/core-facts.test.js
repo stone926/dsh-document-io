@@ -290,7 +290,7 @@ function presentationFixture() {
   const data = { num_rows: 2, num_cols: 2, table_cells: cells };
   const table = { self_ref: '#/tables/0', prov: [{ page_no: 2 }], data };
   const raw = {
-    schema: 'presentation-structure-v1',
+    schema: 'presentation-structure',
     pages: { 1: {}, 2: {}, 3: {}, 4: {} },
     tables: [table],
     texts: [{ self_ref: '#/texts/0', text: 'Opening text', prov: [{ page_no: 1 }] }],

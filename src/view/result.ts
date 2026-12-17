@@ -15,7 +15,6 @@ export interface ViewGroup {
 
 export interface ViewResult extends SourceChangeNotice {
   kind: 'docio-view';
-  schemaVersion: 6;
   path: string;
   source?: SourceDto;
   mode: Operation['kind'];

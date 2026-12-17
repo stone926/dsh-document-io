@@ -1,6 +1,6 @@
 import { hash } from 'node:crypto';
 import { DocumentError, isSourceFailure } from '../errors.js';
-import { createFontPuaResolver, FONT_PUA_ALGORITHM, FONT_PUA_MAX_BYTES } from '../font/font-pua.js';
+import { createFontPuaResolver, FONT_PUA_MAX_BYTES } from '../font/font-pua.js';
 import { pptxRelationshipKind, type PptxPackage } from './pptx-package.js';
 import { P, R, children, get, qattr } from './pptx-xml.js';
 import { recoveryAssessment } from '../recovery-policy.js';
@@ -100,8 +100,7 @@ export class PptxEmbeddedFonts {
       const program = face.contentType === EOT ? pptEmbeddedOpenType(bytes) : bytes;
       const resolver = program && createFontPuaResolver(program);
       if (!resolver) return;
-      const source = { resolver, fontTablePart: this.part, fontPart: face.part, embeddedFontSha256: hash('sha256', bytes),
-        embeddedFontAlgorithm: FONT_PUA_ALGORITHM };
+      const source = { resolver, fontTablePart: this.part, fontPart: face.part, embeddedFontSha256: hash('sha256', bytes) };
       this.loaded.set(face.part, source);
       return source;
     } catch (error) {

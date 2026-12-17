@@ -5,7 +5,6 @@ import { eqDisplaced, eqScript, renderEq } from './word-eq-render.js';
 import type { EqStyles } from './word-eq-render.js';
 import { isWordSpace, stripWordSpace } from './word-text-space.js';
 
-const PROFILE = 'word-eq-static-v2';
 const REFERENCE = 'https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/1ed1a602-444f-40a4-a056-47f49f911a0a';
 const CHARACTER_LIMIT = 65_536;
 const UNRESOLVED_CHARACTER = /[\p{Co}\p{Cc}\p{Cs}\p{Cf}]/u;
@@ -14,7 +13,6 @@ type EqRun = Record<string, unknown>;
 type EqDiagnostic = { code: string; message: string; offset: number };
 type EqProvenance = {
   backend: 'word-eq-static-latex';
-  profile: typeof PROFILE;
   activation: 'none';
   reference: typeof REFERENCE;
   correctness: 'not-independently-verified';
@@ -69,7 +67,7 @@ function validateStructuralStyle(source: readonly string[], styles: EqStyles, no
 }
 
 export function convertEq(instruction: string, runs?: readonly EqRun[] | null): EqConversion {
-  const provenance: EqProvenance = { backend: 'word-eq-static-latex', profile: PROFILE, activation: 'none', reference: REFERENCE,
+  const provenance: EqProvenance = { backend: 'word-eq-static-latex', activation: 'none', reference: REFERENCE,
     correctness: 'not-independently-verified', layout: 'not-reconstructed' };
   const evidence: EqEvidence = { sourceText: stripWordSpace(instruction), diagnostics: [], provenance };
   try {
