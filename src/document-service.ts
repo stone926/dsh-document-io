@@ -25,7 +25,7 @@ import { DocumentResources } from './document-resources.js';
 import { InputSnapshots } from './input-snapshots.js';
 import { ReaderThread } from './reader-thread.js';
 import { EBOOK_SOURCES } from './ebook/ebook-packing.js';
-import { ebookHealth, readEbook, renderEbookImage, detectEbookFormat } from './ebook/ebook-reader.js';
+import { ebookHealth, readEbook, detectEbookFormat, runImageWorker, type ImageRequest } from './ebook/ebook-reader.js';
 import { isDocumentFormat, isEbook, isPresentation, isWorkbook, type OfficeConversionExportFormat, type OfficeFormat } from './document-formats.js';
 import { loadEbookAssets, ebookAssetByteLimit } from './ebook/ebook-assets.js';
 import { createReadStream } from 'node:fs';
@@ -555,13 +555,16 @@ export class DocumentService {
     return derivePdfDocumentTextImpl(this, args);
   }
 
-  async renderEbookAsset(image: Buffer, dependencies: Record<string, Buffer>, signal?: AbortSignal) {
+  private imageJob(input: ImageRequest, signal?: AbortSignal) {
     const combined = this.combinedSignal(signal);
-    return this.ebookJobs.run(() => renderEbookImage(image, dependencies, this.config, combined), combined);
+    return this.ebookJobs.run(() => runImageWorker(input, this.config, combined), combined);
   }
-  async encodeAttachmentImage(image: Buffer, mediaType: import('@deepseek-ai/dsh-attachment').ImageMediaType, signal?: AbortSignal) {
-    const combined = this.combinedSignal(signal);
-    return this.ebookJobs.run(() => renderEbookImage(image, {}, this.config, combined, mediaType), combined);
+  renderEbookAsset(image: Buffer, dependencies: Record<string, Buffer>, signal?: AbortSignal) {
+    return this.imageJob({ image, dependencies }, signal);
+  }
+  encodeAttachmentImage(image: Buffer | import('./image/overview.js').OverviewRequest,
+    targetMediaType: import('@deepseek-ai/dsh-attachment').ImageMediaType, signal?: AbortSignal) {
+    return this.imageJob(Buffer.isBuffer(image) ? { image, targetMediaType } : { overview: image, targetMediaType }, signal);
   }
   async workbookInventory(source: Source, format: string, expectedHash: string, parserFingerprint?: string,
     signal?: AbortSignal, worksheetProbe?: import('./view/worksheet-reference.js').WorksheetProbe) {

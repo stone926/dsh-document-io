@@ -14,6 +14,7 @@ import type { ImageReadItem, ImageReadResult, ResourceRenderBatchResult } from '
 import { assertDocioInvariants, assertDocioRead } from '../contracts.js';
 import { presentationMeta } from '../presentation/meta.js';
 import { imageExtension } from '../image/image-delivery.js';
+import { imageOverview } from './image-overview.js';
 import { resultNotes } from '../presentation/notes.js';
 import { docioImageContent } from '../presentation/image.js';
 import { IMAGE_PARAMETER_DESCRIPTIONS, imageToolDescription } from '../presentation/guidance.js';
@@ -102,6 +103,7 @@ export async function renderDocumentImage(
   const isExplicitVersion = request.parsedResource?.version !== undefined;
   const recoveryMode = service.config?.recoveryMode ?? caps.recoveryMode;
   const path = args.file_path;
+  const isPtcChild = exec.parent !== undefined;
   const format = documentFormat(path);
   const operation = deadline(exec, caps.totalTimeoutMs);
   let sourcePath: string | undefined;
@@ -177,11 +179,8 @@ export async function renderDocumentImage(
     }
     assertResourceVersion(path, batch.source);
     await assertSourceVersion(source, operation.signal);
-    operation.stage('attach');
     let totalBytes = 0;
-    const attachmentInputs: SaveImageAttachment[] = [];
-    for (let index = 0; index < batch.items.length; index++) {
-      const rendered = batch.items[index]!;
+    for (const rendered of batch.items) {
       const mediaType = rendered.mimeType ?? 'image/png';
       if (!limits.mediaTypes.includes(mediaType)) {
         throw new HostDocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'The attachment service does not accept the rendered image format.');
@@ -194,18 +193,27 @@ export async function renderDocumentImage(
       if (totalBytes > effectiveMaxTotalBytes) {
         throw new HostDocumentError('DOCUMENT_TOO_LARGE', 'Rendered images exceed the per-message byte budget; select fewer pages, a smaller range, or lower dpi.');
       }
+    }
+    const overview = isPtcChild && batch.items.length > 1
+      ? await imageOverview(service.forWorkspace(workspace), batch, limits, effectiveMaxSingleBytes, operation.signal)
+      : undefined;
+    const imagesToSave = overview ? [overview.item] : batch.items;
+    operation.stage('attach');
+    operation.signal.throwIfAborted();
+    const attachmentInputs: SaveImageAttachment[] = imagesToSave.map((rendered, index) => {
+      const mediaType = rendered.mimeType ?? 'image/png';
       const selectionName = (rendered.selectionLabel ?? `page-${rendered.page ?? index + 1}`).replace(/[\\/]/g, '-');
-      attachmentInputs.push({
+      return {
         data: rendered.image,
         mediaType,
         name: `${basename(source.path)}.${selectionName}.${imageExtension(mediaType)}`,
-      });
-    }
+      };
+    });
     const refs = await saveAttachmentBatch(attachments, attachmentInputs);
-    if (refs.length !== batch.items.length) {
+    if (refs.length !== imagesToSave.length) {
       throw new HostDocumentError('DOCUMENT_WORKER_PROTOCOL', 'Attachment service returned an unexpected image count');
     }
-    const images: ImageReadItem[] = batch.items.map((rendered, index) => {
+    const images: ImageReadItem[] = imagesToSave.map((rendered, index) => {
       const ref = refs[index]!;
       return {
         resourceUri: rendered.resourceUri,
@@ -228,12 +236,11 @@ export async function renderDocumentImage(
       kind: 'docio-image',
       root: batch.root,
       source: batch.source,
-      ...(batch.dpi !== undefined ? { dpi: batch.dpi } : {}),
+      ...(overview ? { panels: overview.panels } : batch.dpi !== undefined && { dpi: batch.dpi }),
       ...(unitTotal !== undefined ? { unitTotal } : {}),
       images,
       notes: resultNotes(batch.alerts, batch.source.format),
     };
-    const isPtcChild = exec.parent !== undefined;
     const disclosureAgent = isPtcChild ? undefined : exec.agent;
     const deferConsume = exec.token !== undefined && !isPtcChild;
     let onConsumeChange: (() => void) | undefined;

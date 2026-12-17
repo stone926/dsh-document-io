@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { formatFilter, parseFilter, type Context, type Filter, type Find } from './find.js';
 import type { AdapterCaps } from '../config.js';
 import { DocumentError } from '../errors.js';
-import type { ContentMode } from '../resource-uri.js';
+import { readingContinuationUri, type ContentMode } from '../resource-uri.js';
 import { parseReferences, formatReference, type WorksheetReference } from './worksheet-reference.js';
 import { formatIntervals, pageNumbers, parseIntervals, type Interval } from './intervals.js';
 
@@ -36,6 +36,28 @@ export interface WindowRequest {
   defaultReading?: boolean;
   limit?: number;
   resume?: string;
+}
+
+export interface ReadWindow<Next extends TextQuery = TextQuery> {
+  stop: 'end' | 'window' | 'limit' | 'cap';
+  next: Next | null;
+}
+
+export interface ResourceNext extends Pick<TextQuery, 'file_path' | 'limit'> {
+  lines: string;
+  view?: 'outline';
+  find?: string;
+}
+
+// A fixed leaf already binds the selection, content layer and calculation mode.
+export function resourceWindow(
+  resource: Parameters<typeof readingContinuationUri>[0], stop: ReadWindow['stop'], last: number,
+  limit?: number, filter?: Pick<ResourceNext, 'view' | 'find'>,
+): ReadWindow<ResourceNext> {
+  return { stop, next: stop === 'end' ? null : {
+    file_path: readingContinuationUri(resource), ...filter, lines: (last + 1) + '-',
+    ...(limit !== undefined && { limit }),
+  } };
 }
 
 function invalid(message: string): never {

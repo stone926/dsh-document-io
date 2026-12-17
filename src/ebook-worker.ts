@@ -15,6 +15,7 @@ import { EBOOK_OMITTED_CONTENT, ebookScriptOnly, ebookWarningHasKnownLoss } from
 import { failurePayload, type EbookWorkerOperation } from './ebook/ebook-worker-failure.js';
 import { withSharpOperation } from './image/sharp-runtime.js';
 import { encodeAttachmentImage } from './image/attachment-image-encoder.js';
+import { composeOverview } from './image/overview.js';
 
 const JSON_FLUSH_BYTES = 64 * 1024;
 
@@ -76,7 +77,9 @@ async function writeJsonStreamed(
 
 async function render(workerData: typeof imageInput) {
   if (workerData.targetMediaType) {
-    const result = await encodeAttachmentImage(Buffer.from(workerData.image), workerData.targetMediaType, workerData.config);
+    const result = workerData.overview
+      ? await composeOverview(workerData.overview, workerData.targetMediaType)
+      : await encodeAttachmentImage(Buffer.from(workerData.image), workerData.targetMediaType, workerData.config);
     parentPort!.postMessage({ ok: true, result });
     return;
   }

@@ -8,6 +8,7 @@ import type { AdapterCaps } from '../config.js';
 import type { AdapterRuntime } from './adapter-runtime.js';
 import { assertDocioInvariants, assertDocioRead } from '../contracts.js';
 import { READ_PARAMETER_DESCRIPTIONS, readLimitDescription, READ_TOOL_DESCRIPTION, SYSTEM_PROMPT_GUIDANCE } from '../presentation/guidance.js';
+import { groupLines } from '../view/result.js';
 import { readCardWindow } from '../presentation/read-card.js';
 import { presentationMeta } from '../presentation/meta.js';
 import { renderNavigation } from '../presentation/navigation.js';
@@ -32,7 +33,6 @@ import { renderView } from '../presentation/view.js';
 
 interface ReadTool {
   ctx: Context;
-  original: ToolDefinition;
   service: WorkspaceServices;
   protectedTargets: Set<string>;
   caps: AdapterCaps;
@@ -40,12 +40,7 @@ interface ReadTool {
   disclosure?: SessionDisclosureTracker;
 }
 
-function isDocioValue(value: unknown): boolean {
-  return isRecord(value) && typeof value.kind === 'string' && value.kind.startsWith('docio-');
-}
-
-function renderValue(original: ToolDefinition, args: unknown, value: JsonValue): ContentBlock[] {
-  if (!isDocioValue(value)) return original.output.render(args, value);
+function renderValue(value: unknown): ContentBlock[] {
   try {
     const read = assertDocioRead(value);
     if (read.kind === 'docio-image') throw new TypeError('read returned an unexpected image result.');
@@ -138,7 +133,7 @@ async function readText(
       const pending = pendingReading(value, usedDisclosure, disclosureAgent, onConsumeChange);
       if (exec.token) tool.disclosure.registerPending(exec.token, pending);
       else tool.disclosure.commitDelivered(undefined, exec.callId, exec.parent, false,
-        renderValue(tool.original, args, value as unknown as JsonValue), pending);
+        renderValue(value), pending);
     }
     tool.protectedTargets.add(target.targetKey);
     ctx.emit('fs/observed', target, { kind: 'present', version: source.version as FsVersion }, operation.exec);
@@ -203,7 +198,7 @@ export function createReadDefinition(
   canUseImageTool?: (exec: ToolRunContext) => boolean,
   disclosure?: SessionDisclosureTracker,
 ): ToolDefinition {
-  const tool = { ctx, original, protectedTargets, canUseImageTool, disclosure };
+  const tool = { ctx, protectedTargets, canUseImageTool, disclosure };
   const parameters = readParameters(runtime.caps.readLimit);
   return {
     ...original,
@@ -220,32 +215,21 @@ export function createReadDefinition(
       return original.isConcurrencySafe({ file_path: args.file_path });
     },
     output: {
-      ...original.output,
-      schema: { oneOf: [original.output.schema, ...readTextSchema.oneOf] },
-      render: (args, value) => renderValue(original, args, value),
+      schema: readTextSchema,
+      render: (_args, value) => renderValue(value),
       presentationMeta: (args, value) => {
-        if (isDocioValue(value)) {
-          const read = assertDocioInvariants(value as unknown as TextResult);
-          if (read.kind !== 'docio-view') return presentationMeta(read);
-          const flat = { path: read.path, ...readCardWindow(read.groups) };
-          const meta = !read.source && original.output.presentationMeta?.(args, flat);
-          return {
-            ...(isRecord(meta) ? meta : flat),
-            docio: { kind: read.kind, mode: read.mode, groups: read.groups, window: read.window },
-          } as unknown as JsonValue;
-        }
-        return original.output.presentationMeta?.(args, value) ?? null;
+        const read = assertDocioInvariants(value as unknown as TextResult);
+        if (read.kind !== 'docio-view') return presentationMeta(read);
+        const groups = groupLines(read);
+        const flat = { path: read.path, ...readCardWindow(groups) };
+        const meta = !read.source && original.output.presentationMeta?.(args, flat);
+        return {
+          ...(isRecord(meta) ? meta : flat),
+          docio: { kind: read.kind, mode: read.mode, groups, window: read.window },
+        } as unknown as JsonValue;
       },
     },
     presentCall: input => presentDocumentReadCall(input, original),
-    presentResult: (args, result) => {
-      if (isRecord(result.meta) && isRecord(result.meta.docio)) {
-        const kind = result.meta.docio.kind;
-        return kind === 'docio-text' || kind === 'docio-search' || kind === 'docio-outline' || kind === 'docio-view'
-          ? original.presentResult?.(args, result) : undefined;
-      }
-      return original.presentResult?.(args, result);
-    },
     execute: runtime.bind(({ service, caps }, input, exec) => executeRead({ ...tool, service, caps }, input, exec)),
     finalizeContent: (exec, result) => {
       tool.disclosure?.commitDelivered(exec.token, exec.callId, exec.parent, result.isError, result.content);

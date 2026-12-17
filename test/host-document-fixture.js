@@ -14,6 +14,7 @@ import { apply as applyNativeRegistry } from '@deepseek-ai/dsh-tool-registry-nat
 import { apply as applyFs, Config as FsConfig } from '@deepseek-ai/dsh-tool-fs';
 import { apply as applyEditor } from '@deepseek-ai/dsh-tool-str-replace-editor';
 import { ToolRuntime } from '@deepseek-ai/dsh-tools';
+import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline';
 import { DocumentSchema } from '../dist/index.js';
 import { mountAdapters } from '../dist/host/mount.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
@@ -172,7 +173,17 @@ export async function hostHarness(t, { config = {}, attachmentConfig = {}, provi
     });
     return batch.results[0].result;
   };
-  return { ctx, fs, directory, attachments, agent, call, service };
+  // Model-direct ToolRuntime.execute intentionally doesn't accept parent calls.
+  const nested = new ToolExecutionPipeline(ctx, { get: name => ctx.tools.get(name, agent) });
+  const programCall = async (name, args) => {
+    const prepared = await nested.prepare({
+      name, arguments: args, agent, callId: `program:ptc:${++id}`, rootCallId: 'program',
+      parent: { token: {}, host: undefined }, signal: new AbortController().signal,
+    });
+    const outcome = prepared.kind === 'dispatch' ? await nested.dispatch(prepared.exec) : prepared;
+    return nested.complete(prepared.exec, outcome);
+  };
+  return { ctx, fs, directory, attachments, agent, call, programCall, service };
 }
 
 export async function sessionHostHarness(t, { configOverrides = {}, attachmentConfig = {}, prefix = 'docio-session-', logged = false } = {}) {

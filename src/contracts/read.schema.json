@@ -8,6 +8,13 @@
           "type": "string",
           "const": "docio-text"
         },
+        "mode": {
+          "type": "string",
+          "const": "text"
+        },
+        "path": {
+          "type": "string"
+        },
         "resourceUri": {
           "type": "string"
         },
@@ -173,11 +180,21 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "startLine": { "type": "integer" },
-              "endLine": { "type": "integer" },
-              "originalLine": { "type": "integer" }
+              "startLine": {
+                "type": "integer"
+              },
+              "endLine": {
+                "type": "integer"
+              },
+              "originalLine": {
+                "type": "integer"
+              }
             },
-            "required": ["startLine", "endLine", "originalLine"]
+            "required": [
+              "startLine",
+              "endLine",
+              "originalLine"
+            ]
           }
         },
         "totalLines": {
@@ -194,11 +211,16 @@
               },
               "text": {
                 "type": "string"
+              },
+              "role": {
+                "type": "string",
+                "const": "body"
               }
             },
             "required": [
               "number",
-              "text"
+              "text",
+              "role"
             ]
           }
         },
@@ -279,6 +301,9 @@
                     },
                     "lines": {
                       "type": "string"
+                    },
+                    "limit": {
+                      "type": "integer"
                     }
                   },
                   "required": [
@@ -390,7 +415,11 @@
                   },
                   "visibility": {
                     "type": "string",
-                    "enum": ["visible", "hidden", "veryHidden"]
+                    "enum": [
+                      "visible",
+                      "hidden",
+                      "veryHidden"
+                    ]
                   },
                   "defaultRowsHidden": {
                     "type": "boolean"
@@ -509,10 +538,18 @@
                   "imageHidden": {
                     "type": "boolean"
                   },
-                  "minPercent": { "type": "integer" },
-                  "maxPercent": { "type": "integer" },
-                  "imageLimit": { "type": "integer" },
-                  "moreImages": { "type": "boolean" },
+                  "minPercent": {
+                    "type": "integer"
+                  },
+                  "maxPercent": {
+                    "type": "integer"
+                  },
+                  "imageLimit": {
+                    "type": "integer"
+                  },
+                  "moreImages": {
+                    "type": "boolean"
+                  },
                   "unseenPages": {
                     "type": "string"
                   }
@@ -633,6 +670,8 @@
       },
       "required": [
         "kind",
+        "mode",
+        "path",
         "resourceUri",
         "root",
         "route",
@@ -825,7 +864,8 @@
                       "saved preview",
                       "page crop",
                       "worksheet range",
-                      "printed page"
+                      "printed page",
+                      "overview"
                     ]
                   }
                 },
@@ -935,7 +975,11 @@
                   },
                   "visibility": {
                     "type": "string",
-                    "enum": ["visible", "hidden", "veryHidden"]
+                    "enum": [
+                      "visible",
+                      "hidden",
+                      "veryHidden"
+                    ]
                   },
                   "defaultRowsHidden": {
                     "type": "boolean"
@@ -1054,10 +1098,18 @@
                   "imageHidden": {
                     "type": "boolean"
                   },
-                  "minPercent": { "type": "integer" },
-                  "maxPercent": { "type": "integer" },
-                  "imageLimit": { "type": "integer" },
-                  "moreImages": { "type": "boolean" },
+                  "minPercent": {
+                    "type": "integer"
+                  },
+                  "maxPercent": {
+                    "type": "integer"
+                  },
+                  "imageLimit": {
+                    "type": "integer"
+                  },
+                  "moreImages": {
+                    "type": "boolean"
+                  },
                   "unseenPages": {
                     "type": "string"
                   }
@@ -1069,6 +1121,25 @@
               "code",
               "severity",
               "scope"
+            ]
+          }
+        },
+        "panels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "resourceUri": {
+                "type": "string"
+              },
+              "caption": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "resourceUri",
+              "caption"
             ]
           }
         }
@@ -1079,1088 +1150,6 @@
         "source",
         "images",
         "notes"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "docio-search"
-        },
-        "resourceUri": {
-          "type": "string"
-        },
-        "root": {
-          "type": "string"
-        },
-        "route": {
-          "type": "string"
-        },
-        "source": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "displayPath": {
-              "type": "string"
-            },
-            "format": {
-              "type": "string"
-            },
-            "mount": {
-              "type": "string"
-            },
-            "version": {
-              "type": "integer"
-            },
-            "versionRoot": {
-              "type": "string"
-            },
-            "locationKind": {
-              "type": "string",
-              "enum": [
-                "pdf-page",
-                "slide",
-                "structural",
-                "ebook-section",
-                "worksheet",
-                "rendered-page",
-                "resource"
-              ]
-            }
-          },
-          "required": [
-            "displayPath",
-            "format",
-            "mount",
-            "locationKind"
-          ]
-        },
-        "sourceChanged": {
-          "type": "boolean",
-          "const": true
-        },
-        "versionHistoryHelp": {
-          "type": "boolean",
-          "const": true
-        },
-        "sheetReorderedNote": {
-          "type": "string"
-        },
-        "documentDisclosure": {
-          "type": "string",
-          "enum": [
-            "compact",
-            "conversion-seen"
-          ]
-        },
-        "part": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "type": "string",
-              "enum": [
-                "page",
-                "slide",
-                "sheet",
-                "section"
-              ]
-            },
-            "index": {
-              "type": "integer"
-            },
-            "total": {
-              "type": "integer"
-            },
-            "label": {
-              "type": "string"
-            },
-            "range": {
-              "type": "string"
-            },
-            "visibility": {
-              "type": "string",
-              "enum": [
-                "hidden",
-                "veryHidden"
-              ]
-            }
-          },
-          "required": [
-            "kind",
-            "index"
-          ]
-        },
-        "facts": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "quality": {
-              "type": "string",
-              "enum": [
-                "known-loss",
-                "not-verified"
-              ]
-            },
-            "converted": {
-              "type": "string",
-              "enum": [
-                "docx",
-                "pptx",
-                "xlsx"
-              ]
-            },
-            "recalculated": {
-              "type": "boolean",
-              "const": true
-            },
-            "visualOnlyObjectCount": {
-              "type": "integer"
-            },
-            "uniqueVisualObjectCount": {
-              "type": "integer"
-            },
-            "drawingsNotExtracted": {
-              "type": "integer"
-            },
-            "pagesWithoutText": {
-              "type": "integer"
-            },
-            "unitTotal": {
-              "type": "integer"
-            },
-            "hiddenSummary": {
-              "type": "string"
-            },
-            "documentNotesAtStart": {
-              "type": "integer"
-            },
-            "indexHint": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "quality"
-          ]
-        },
-        "totalLines": {
-          "type": "integer"
-        },
-        "pattern": {
-          "type": "string"
-        },
-        "scanned": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "from": {
-              "type": "integer"
-            },
-            "to": {
-              "type": "integer"
-            }
-          },
-          "required": [
-            "from",
-            "to"
-          ]
-        },
-        "lines": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "number": {
-                "type": "integer"
-              },
-              "text": {
-                "type": "string"
-              },
-              "unit": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "page",
-                      "slide",
-                      "sheet",
-                      "section"
-                    ]
-                  },
-                  "index": {
-                    "type": "integer"
-                  },
-                  "label": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "index"
-                ]
-              }
-            },
-            "required": [
-              "number",
-              "text"
-            ]
-          }
-        },
-        "notes": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "code": {
-                "type": "string"
-              },
-              "severity": {
-                "type": "string"
-              },
-              "scope": {
-                "type": "string",
-                "enum": [
-                  "document",
-                  "unit"
-                ]
-              },
-              "unit": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "page",
-                      "slide",
-                      "sheet",
-                      "section"
-                    ]
-                  },
-                  "index": {
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "index"
-                ]
-              },
-              "units": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "page",
-                      "slide",
-                      "sheet",
-                      "section"
-                    ]
-                  },
-                  "indices": {
-                    "type": "array",
-                    "items": {
-                      "type": "integer"
-                    }
-                  }
-                },
-                "required": [
-                  "kind",
-                  "indices"
-                ]
-              },
-              "impact": {
-                "type": "string",
-                "enum": [
-                  "blocking",
-                  "degraded",
-                  "deferred-visual",
-                  "none"
-                ]
-              },
-              "count": {
-                "type": "integer"
-              },
-              "params": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "rows": {
-                    "type": "integer"
-                  },
-                  "columns": {
-                    "type": "integer"
-                  },
-                  "slide": {
-                    "type": "integer"
-                  },
-                  "visibility": {
-                    "type": "string",
-                    "enum": ["visible", "hidden", "veryHidden"]
-                  },
-                  "defaultRowsHidden": {
-                    "type": "boolean"
-                  },
-                  "defaultColumnsHidden": {
-                    "type": "boolean"
-                  },
-                  "worksheetFilterRemoved": {
-                    "type": "boolean"
-                  },
-                  "sourceSlides": {
-                    "type": "integer"
-                  },
-                  "recordedSlides": {
-                    "type": "integer"
-                  },
-                  "omittedSlides": {
-                    "type": "integer"
-                  },
-                  "partialMath": {
-                    "type": "integer"
-                  },
-                  "alternateContent": {
-                    "type": "integer"
-                  },
-                  "officeMath": {
-                    "type": "integer"
-                  },
-                  "groupedTables": {
-                    "type": "integer"
-                  },
-                  "panels": {
-                    "type": "integer"
-                  },
-                  "discarded": {
-                    "type": "integer"
-                  },
-                  "paddingBytes": {
-                    "type": "integer"
-                  },
-                  "boundFields": {
-                    "type": "integer"
-                  },
-                  "total": {
-                    "type": "integer"
-                  },
-                  "firstPage": {
-                    "type": "integer"
-                  },
-                  "lastPage": {
-                    "type": "integer"
-                  },
-                  "declaredFormat": {
-                    "type": "string"
-                  },
-                  "detectedFormat": {
-                    "type": "string"
-                  },
-                  "selected": {
-                    "type": "string"
-                  },
-                  "alternatives": {
-                    "type": "string"
-                  },
-                  "elements": {
-                    "type": "string"
-                  },
-                  "pages": {
-                    "type": "string"
-                  },
-                  "ranges": {
-                    "type": "string"
-                  },
-                  "route": {
-                    "type": "string"
-                  },
-                  "scriptOnly": {
-                    "type": "boolean"
-                  },
-                  "pageTotal": {
-                    "type": "integer"
-                  },
-                  "characters": {
-                    "type": "integer"
-                  },
-                  "condition": {
-                    "type": "string"
-                  },
-                  "sheet": {
-                    "type": "string"
-                  },
-                  "scanned": {
-                    "type": "integer"
-                  },
-                  "unread": {
-                    "type": "integer"
-                  },
-                  "percent": {
-                    "type": "integer"
-                  },
-                  "fonts": {
-                    "type": "string"
-                  },
-                  "recalculated": {
-                    "type": "boolean"
-                  },
-                  "converted": {
-                    "type": "boolean"
-                  },
-                  "details": {
-                    "type": "string"
-                  },
-                  "imageVisible": {
-                    "type": "boolean"
-                  },
-                  "imageHidden": {
-                    "type": "boolean"
-                  },
-                  "minPercent": { "type": "integer" },
-                  "maxPercent": { "type": "integer" },
-                  "imageLimit": { "type": "integer" },
-                  "moreImages": { "type": "boolean" },
-                  "unseenPages": {
-                    "type": "string"
-                  }
-                },
-                "required": []
-              }
-            },
-            "required": [
-              "code",
-              "severity",
-              "scope"
-            ]
-          }
-        },
-        "omitted": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "notes": {
-              "type": "integer"
-            },
-            "related": {
-              "type": "integer",
-              "const": 0
-            },
-            "diagnostics": {
-              "type": "integer"
-            },
-            "diagnosticsRoute": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "notes",
-            "related",
-            "diagnostics"
-          ]
-        },
-        "more": {
-          "oneOf": [
-            {
-              "type": "null"
-            },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "lines": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "lines"
-              ]
-            }
-          ]
-        },
-        "explore": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "route": {
-                "type": "string"
-              },
-              "summary": {
-                "type": "string"
-              },
-              "uri": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "route",
-              "summary",
-              "uri"
-            ]
-          }
-        }
-      },
-      "required": [
-        "kind",
-        "resourceUri",
-        "root",
-        "route",
-        "source",
-        "facts",
-        "totalLines",
-        "pattern",
-        "scanned",
-        "lines",
-        "notes",
-        "omitted",
-        "more"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "docio-outline"
-        },
-        "resourceUri": {
-          "type": "string"
-        },
-        "root": {
-          "type": "string"
-        },
-        "route": {
-          "type": "string"
-        },
-        "source": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "displayPath": {
-              "type": "string"
-            },
-            "format": {
-              "type": "string"
-            },
-            "mount": {
-              "type": "string"
-            },
-            "version": {
-              "type": "integer"
-            },
-            "versionRoot": {
-              "type": "string"
-            },
-            "locationKind": {
-              "type": "string",
-              "enum": [
-                "pdf-page",
-                "slide",
-                "structural",
-                "ebook-section",
-                "worksheet",
-                "rendered-page",
-                "resource"
-              ]
-            }
-          },
-          "required": [
-            "displayPath",
-            "format",
-            "mount",
-            "locationKind"
-          ]
-        },
-        "sourceChanged": {
-          "type": "boolean",
-          "const": true
-        },
-        "versionHistoryHelp": {
-          "type": "boolean",
-          "const": true
-        },
-        "sheetReorderedNote": {
-          "type": "string"
-        },
-        "documentDisclosure": {
-          "type": "string",
-          "enum": [
-            "compact",
-            "conversion-seen"
-          ]
-        },
-        "part": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "type": "string",
-              "enum": [
-                "page",
-                "slide",
-                "sheet",
-                "section"
-              ]
-            },
-            "index": {
-              "type": "integer"
-            },
-            "total": {
-              "type": "integer"
-            },
-            "label": {
-              "type": "string"
-            },
-            "range": {
-              "type": "string"
-            },
-            "visibility": {
-              "type": "string",
-              "enum": [
-                "hidden",
-                "veryHidden"
-              ]
-            }
-          },
-          "required": [
-            "kind",
-            "index"
-          ]
-        },
-        "facts": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "quality": {
-              "type": "string",
-              "enum": [
-                "known-loss",
-                "not-verified"
-              ]
-            },
-            "converted": {
-              "type": "string",
-              "enum": [
-                "docx",
-                "pptx",
-                "xlsx"
-              ]
-            },
-            "recalculated": {
-              "type": "boolean",
-              "const": true
-            },
-            "visualOnlyObjectCount": {
-              "type": "integer"
-            },
-            "uniqueVisualObjectCount": {
-              "type": "integer"
-            },
-            "drawingsNotExtracted": {
-              "type": "integer"
-            },
-            "pagesWithoutText": {
-              "type": "integer"
-            },
-            "unitTotal": {
-              "type": "integer"
-            },
-            "hiddenSummary": {
-              "type": "string"
-            },
-            "documentNotesAtStart": {
-              "type": "integer"
-            },
-            "indexHint": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "quality"
-          ]
-        },
-        "totalLines": {
-          "type": "integer"
-        },
-        "scanned": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "from": {
-              "type": "integer"
-            },
-            "to": {
-              "type": "integer"
-            }
-          },
-          "required": [
-            "from",
-            "to"
-          ]
-        },
-        "lines": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "number": {
-                "type": "integer"
-              },
-              "text": {
-                "type": "string"
-              },
-              "unit": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "page",
-                      "slide",
-                      "sheet",
-                      "section"
-                    ]
-                  },
-                  "index": {
-                    "type": "integer"
-                  },
-                  "label": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "index"
-                ]
-              }
-            },
-            "required": [
-              "number",
-              "text"
-            ]
-          }
-        },
-        "notes": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "code": {
-                "type": "string"
-              },
-              "severity": {
-                "type": "string"
-              },
-              "scope": {
-                "type": "string",
-                "enum": [
-                  "document",
-                  "unit"
-                ]
-              },
-              "unit": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "page",
-                      "slide",
-                      "sheet",
-                      "section"
-                    ]
-                  },
-                  "index": {
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "index"
-                ]
-              },
-              "units": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "page",
-                      "slide",
-                      "sheet",
-                      "section"
-                    ]
-                  },
-                  "indices": {
-                    "type": "array",
-                    "items": {
-                      "type": "integer"
-                    }
-                  }
-                },
-                "required": [
-                  "kind",
-                  "indices"
-                ]
-              },
-              "impact": {
-                "type": "string",
-                "enum": [
-                  "blocking",
-                  "degraded",
-                  "deferred-visual",
-                  "none"
-                ]
-              },
-              "count": {
-                "type": "integer"
-              },
-              "params": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "rows": {
-                    "type": "integer"
-                  },
-                  "columns": {
-                    "type": "integer"
-                  },
-                  "slide": {
-                    "type": "integer"
-                  },
-                  "visibility": {
-                    "type": "string",
-                    "enum": ["visible", "hidden", "veryHidden"]
-                  },
-                  "defaultRowsHidden": {
-                    "type": "boolean"
-                  },
-                  "defaultColumnsHidden": {
-                    "type": "boolean"
-                  },
-                  "worksheetFilterRemoved": {
-                    "type": "boolean"
-                  },
-                  "sourceSlides": {
-                    "type": "integer"
-                  },
-                  "recordedSlides": {
-                    "type": "integer"
-                  },
-                  "omittedSlides": {
-                    "type": "integer"
-                  },
-                  "partialMath": {
-                    "type": "integer"
-                  },
-                  "alternateContent": {
-                    "type": "integer"
-                  },
-                  "officeMath": {
-                    "type": "integer"
-                  },
-                  "groupedTables": {
-                    "type": "integer"
-                  },
-                  "panels": {
-                    "type": "integer"
-                  },
-                  "discarded": {
-                    "type": "integer"
-                  },
-                  "paddingBytes": {
-                    "type": "integer"
-                  },
-                  "boundFields": {
-                    "type": "integer"
-                  },
-                  "total": {
-                    "type": "integer"
-                  },
-                  "firstPage": {
-                    "type": "integer"
-                  },
-                  "lastPage": {
-                    "type": "integer"
-                  },
-                  "declaredFormat": {
-                    "type": "string"
-                  },
-                  "detectedFormat": {
-                    "type": "string"
-                  },
-                  "selected": {
-                    "type": "string"
-                  },
-                  "alternatives": {
-                    "type": "string"
-                  },
-                  "elements": {
-                    "type": "string"
-                  },
-                  "pages": {
-                    "type": "string"
-                  },
-                  "ranges": {
-                    "type": "string"
-                  },
-                  "route": {
-                    "type": "string"
-                  },
-                  "scriptOnly": {
-                    "type": "boolean"
-                  },
-                  "pageTotal": {
-                    "type": "integer"
-                  },
-                  "characters": {
-                    "type": "integer"
-                  },
-                  "condition": {
-                    "type": "string"
-                  },
-                  "sheet": {
-                    "type": "string"
-                  },
-                  "scanned": {
-                    "type": "integer"
-                  },
-                  "unread": {
-                    "type": "integer"
-                  },
-                  "percent": {
-                    "type": "integer"
-                  },
-                  "fonts": {
-                    "type": "string"
-                  },
-                  "recalculated": {
-                    "type": "boolean"
-                  },
-                  "converted": {
-                    "type": "boolean"
-                  },
-                  "details": {
-                    "type": "string"
-                  },
-                  "imageVisible": {
-                    "type": "boolean"
-                  },
-                  "imageHidden": {
-                    "type": "boolean"
-                  },
-                  "minPercent": { "type": "integer" },
-                  "maxPercent": { "type": "integer" },
-                  "imageLimit": { "type": "integer" },
-                  "moreImages": { "type": "boolean" },
-                  "unseenPages": {
-                    "type": "string"
-                  }
-                },
-                "required": []
-              }
-            },
-            "required": [
-              "code",
-              "severity",
-              "scope"
-            ]
-          }
-        },
-        "omitted": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "notes": {
-              "type": "integer"
-            },
-            "related": {
-              "type": "integer",
-              "const": 0
-            },
-            "diagnostics": {
-              "type": "integer"
-            },
-            "diagnosticsRoute": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "notes",
-            "related",
-            "diagnostics"
-          ]
-        },
-        "more": {
-          "oneOf": [
-            {
-              "type": "null"
-            },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "lines": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "lines"
-              ]
-            }
-          ]
-        },
-        "explore": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "route": {
-                "type": "string"
-              },
-              "summary": {
-                "type": "string"
-              },
-              "uri": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "route",
-              "summary",
-              "uri"
-            ]
-          }
-        }
-      },
-      "required": [
-        "kind",
-        "resourceUri",
-        "root",
-        "route",
-        "source",
-        "facts",
-        "totalLines",
-        "scanned",
-        "lines",
-        "notes",
-        "omitted",
-        "more"
       ]
     }
   ]

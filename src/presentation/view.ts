@@ -4,7 +4,7 @@ import { sourceChangeNotes } from './header.js';
 import { nextHint } from './footer.js';
 import { viewAddress } from './view-address.js';
 import { diagnosticHint } from './disclosed.js';
-import type { ViewGroup, ViewResult } from '../view/result.js';
+import { groupLines, type ViewGroup, type ViewResult } from '../view/result.js';
 import { formatIntervals, intervalsOf } from '../view/intervals.js';
 import { selectionCell } from '../selection.js';
 import { describeFind } from '../view/find.js';
@@ -35,6 +35,7 @@ function cellRun(hits: ViewGroup['lines'], field?: string): string | undefined {
 function body(group: ViewGroup, search: boolean, field?: string): string[] {
   const out: string[] = [];
   const { lines } = group;
+  const mixed = search && lines.some(row => row.role === 'context');
   for (let index = 0; index < lines.length;) {
     const first = lines[index]!;
     const unit = first.unit;
@@ -54,18 +55,23 @@ function body(group: ViewGroup, search: boolean, field?: string): string[] {
       const hits = block.filter(row => row.role === 'hit');
       const span = hits[0]?.matchStart && hits[0].matchStart === hits[0].number && hits[0].matchEnd === hits.at(-1)?.number;
       if (!hits.length) details.push(first.forHit ? 'Context for hit at line ' + first.forHit : 'Context');
-      else if (!span) details.push((hits.length === 1 ? 'Hit ' : 'Hits ') + formatIntervals(intervalsOf(hits.map(hit => hit.number))));
+      else if (!span && (mixed || hits.length > 1)) {
+        details.push((hits.length === 1 ? 'Hit ' : 'Hits ') + formatIntervals(intervalsOf(hits.map(hit => hit.number))));
+      }
       const cells = cellRun(hits, field);
       if (cells) details.push(cells);
       for (const hit of hits) {
-        if (hit.cell && !cells) details.push((hits.length === 1 ? '' : 'L' + hit.number + ' ') + hit.cell + ' ' + hit.field);
+        if (hit.cell && !cells) {
+          const prefix = hits.length === 1 ? '' : 'L' + hit.number + ' ';
+          details.push(prefix + hit.cell + (field === hit.field ? '' : ' ' + hit.field));
+        }
         if (hit.matchStart && (hit.number === hit.matchStart || hit.number === first.number)) {
           details.push((span ? 'Match spans ' : 'match spans ') + hit.matchStart + '-' + hit.matchEnd);
         }
       }
     }
     if (details.length) out.push('(' + details.join(', ') + ')');
-    else if (index && first.role !== 'outline' && first.number > lines[index - 1]!.number + 1) out.push('(…)');
+    else if (!search && index && first.role !== 'outline' && first.number > lines[index - 1]!.number + 1) out.push('(…)');
     out.push(...block.map(numberedLine));
     index = last;
   }
@@ -98,7 +104,8 @@ function emptyUnits(groups: readonly ViewGroup[], start: number, mode: ViewResul
 }
 
 export function renderView(value: ViewResult): string {
-  const { source, mode, find, groups, window } = value;
+  const { source, mode, find, window } = value;
+  const groups = groupLines(value);
   const out = ['<path>' + escapeLine(value.path, { embedded: true }) + '</path>', '<type>file</type>', '<content>'];
   const search = mode === 'literal' || mode === 'regex';
   const spec = find ? describeFind(find) : undefined;
@@ -107,7 +114,7 @@ export function renderView(value: ViewResult): string {
   const address = source && viewAddress(source, groups);
   if (source && address) {
     out.push(...sourceChangeNotes({ ...value, source }));
-    out.push('(' + source.format + ' ' + title + ' view' + address.header + ')', ...(value.notes ?? []));
+    out.push('(' + source.format + ' ' + title + ' view' + address.header + ')', ...(value.hints ?? []));
   } else if (mode !== 'text') out.push('(' + title + ' view)');
   let count = 0, hits = 0;
   for (let i = 0; i < groups.length; i++) {
@@ -116,10 +123,10 @@ export function renderView(value: ViewResult): string {
     if (empty) {
       for (let j = i; j <= empty.end; j++) {
         const leaf = groups[j]!;
-        if (!leaf.notes.length) continue;
+        if (!leaf.hints.length) continue;
         const marker = address?.marker(leaf);
-        if (marker && !leaf.notes.every(diagnosticHint)) out.push(marker);
-        out.push(...leaf.notes);
+        if (marker && !leaf.hints.every(diagnosticHint)) out.push(marker);
+        out.push(...leaf.hints);
       }
       out.push(empty.text);
       i = empty.end;
@@ -127,7 +134,7 @@ export function renderView(value: ViewResult): string {
     }
     const marker = address?.marker(group);
     if (marker) out.push(marker);
-    out.push(...group.notes);
+    out.push(...group.hints);
     if (!group.lines.length) {
       if (source || mode !== 'text' || group.totalLines) {
         const scope = group.outside || mode === 'text' ? '' : ' in selection';

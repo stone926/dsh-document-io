@@ -74,7 +74,11 @@ export class ContinuationTracker {
     if (typeof next.file_path !== 'string' || !next.file_path.startsWith('docio://') ||
         !Number.isSafeInteger(version) || version < 1 || !root.endsWith('/versions/' + version) ||
         next.file_path !== root + '/' + value.route || !Number.isSafeInteger(start) || start < 1 || next.lines !== start + '-' ||
-        Object.keys(next).some(key => key !== 'file_path' && key !== 'lines')) throw new Error('AUDIT_INVALID_CONTINUATION');
+        (next.limit !== undefined && (!Number.isSafeInteger(next.limit) || next.limit < 1)) ||
+        next.find !== value.find || next.view !== (value.mode === 'outline' ? 'outline' : undefined) ||
+        Object.keys(next).some(key => !['file_path', 'lines', 'limit', 'find', 'view'].includes(key))) {
+      throw new Error('AUDIT_INVALID_CONTINUATION');
+    }
     if (++this.windows > this.maxWindows) throw new Error('AUDIT_WINDOW_BUDGET');
     const position = value.lines?.at(-1)?.number ?? (value.offset ?? start) - 1;
     const prior = this.positions.get(next.file_path) ?? 0;

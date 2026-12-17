@@ -190,9 +190,9 @@ test('mounted search and outline compose strict schema branches and use the nati
   const searchArgs = { file_path: pdfPath, find: '  match  ', limit: 1 };
   const search = await h.definition.execute(searchArgs, exec);
   assert.equal(search.kind, 'docio-search');
-  assert.equal(search.pattern, 'match');
+  assert.equal(search.find, 'match');
   assert.equal(search.lines[0].number, 2);
-  assert.deepEqual(search.more, { lines: '3-' });
+  assert.equal(search.window.stop, 'limit');
   assert.equal(h.calls[0][0], 'navigation');
   const meta = h.definition.output.presentationMeta(searchArgs, search);
   assert.equal(meta.docio.kind, 'docio-search');
@@ -200,13 +200,14 @@ test('mounted search and outline compose strict schema branches and use the nati
   assert.deepEqual(h.definition.presentResult(searchArgs, { meta }), [2]);
   const text = h.definition.output.render(searchArgs, search)[0].text;
   assert.deepEqual(JSON.parse(text.match(/Next: (\{.*\})\)\n<\/content>$/u)[1]),
-    { file_path: search.resourceUri, find: 'match', lines: '3-' });
+    { file_path: search.resourceUri, find: 'match', lines: '3-', limit: 1 });
+  assert.deepEqual(search.window.next, JSON.parse(text.match(/Next: (\{.*\})\)\n<\/content>$/u)[1]));
 
   const outlineArgs = { file_path: searchArgs.file_path, view: 'outline' };
   const outline = await h.definition.execute(outlineArgs, exec);
   assert.equal(outline.kind, 'docio-outline');
   assert.deepEqual(outline.lines.map(line => line.number), [1, 4]);
-  assert.equal(outline.more, null);
+  assert.equal(outline.window.next, null);
   for (const value of [search, outline]) {
     assert.equal(readBaseSchema.oneOf.filter(branch => !validateJsonSchemaValue(branch, value).length).length, 1);
     assert.equal(assertDocioRead(value), value);
@@ -217,7 +218,7 @@ test('mounted search and outline compose strict schema branches and use the nati
     { ...search, facts: { ...search.facts, recalculated: false } },
     { ...outline, notes: [{ code: 'SAMPLE', severity: 'warning', scope: 'unit', unit: { kind: 'page', index: 0 } }] },
   ]) assert.throws(() => assertDocioRead(invalid), TypeError);
-  assert.throws(() => assertDocioRead({ ...search, more: { lines: '4-' } }), /Invalid document navigation continuation/u);
+  assert.throws(() => assertDocioRead({ ...search, window: { ...search.window, next: { ...search.window.next, lines: '4-' } } }), /Invalid document navigation continuation/u);
   assert.throws(() => assertDocioRead({ ...outline, lines: outline.lines.toReversed() }), /Invalid sparse navigation lines/u);
   assert.throws(() => assertDocioRead({ ...outline, pattern: 'undeclared' }), /invalid read value/u);
 });
@@ -271,7 +272,7 @@ for (const checkpoint of ['normalize', 'publish']) {
       path: file_path, cwd: workspace, signal: reads[0].signal,
     })));
     assert.equal(reads[1].signal, reads[0].signal);
-    assert.deepEqual(result.lines, [{ number: 1, text: 'v2' }]);
+    assert.deepEqual(result.lines, [{ number: 1, text: 'v2', role: 'body' }]);
     assert.equal(result.source.version, 2);
     assert.deepEqual(observations, [['fs/observed', 'provider-target-1', { kind: 'present', version: 'v2' }]]);
   });
@@ -359,7 +360,7 @@ test('text reads use the configured byte default, return native card metadata an
   assert.equal(h.calls[0][1].source.world, 'test-fs-v4');
   const meta = h.definition.output.presentationMeta(args, value);
   assert.equal(meta.path, args.file_path);
-  assert.deepEqual(meta.lines, value.lines);
+  assert.deepEqual(meta.lines, value.lines.map(({ number, text }) => ({ number, text })));
   assert.deepEqual(meta.docio.nextOffset, Number.parseInt(value.window.next.lines, 10));
   assert.deepEqual(JSON.parse(JSON.stringify(meta)), meta);
 });
@@ -496,7 +497,7 @@ test('a plain-text read resolves the Session project directory when no working-d
   const signal = new AbortController().signal;
   const value = await h.definition.execute({ file_path: join(workspace, 'plain.txt') }, { agent: h.agent, signal });
   assertDocioRead(value);
-  assert.deepEqual(value.groups[0].lines.map(line => line.text), ['alpha', 'beta']);
+  assert.deepEqual(value.lines.map(line => line.text), ['alpha', 'beta']);
   assert.equal(h.resolves.at(-1).options.cwd, workspace);
 });
 
@@ -509,7 +510,7 @@ test('a plain-text read resolves the live working directory when its owner is mo
   const signal = new AbortController().signal;
   const value = await h.definition.execute({ file_path: 'plain.txt' }, { agent: h.agent, signal });
   assertDocioRead(value);
-  assert.deepEqual(value.groups[0].lines.map(line => line.text), ['plain']);
+  assert.deepEqual(value.lines.map(line => line.text), ['plain']);
   assert.equal(asked.length, 1);
   assert.equal(asked[0][0], h.agent);
   assert.equal(asked[0][1], true);

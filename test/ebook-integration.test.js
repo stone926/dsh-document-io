@@ -153,7 +153,8 @@ test('navigation scans a frozen ebook leaf beyond its bounded reading window', a
   const result = await planSearch(chapter, { offset: 1, targetBytes: 16384, maxBytes: 51200, args: {}, pattern: 'later result' });
   assert.equal(result.lines.length, 1);
   const window = await read(leafUri, { offset: result.lines[0].number, limit: 1 });
-  assert.deepEqual(result.lines.map(({ unit, ...line }) => line), window.lines);
+  assert.equal(result.lines[0].role, 'hit');
+  assert.deepEqual(result.lines.map(({ number, text }) => ({ number, text })), window.lines);
   assert.notEqual(chapter.resourceUri, frozen.resourceUri);
   assert.equal(chapter.source.version, frozen.source.version);
 });

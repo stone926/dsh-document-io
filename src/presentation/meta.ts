@@ -44,7 +44,7 @@ export function presentationMeta(value: DocioTextValue | DocioNavigationValue | 
       ...(value.source.version !== undefined && { version: value.source.version }),
       ...notice,
       ...(units ? { units: { ...units, spans: units.spans.map(span => ({ ...span })) } } : {}),
-      nextOffset: value.kind === 'docio-text' ? value.window.next ? value.offset + value.lines.length : null : value.more ? value.scanned.to + 1 : null,
+      nextOffset: value.window.next ? Number.parseInt(value.window.next.lines, 10) : null,
     },
   };
 }

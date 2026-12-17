@@ -14,7 +14,7 @@ const result = (line, next = { file_path: uri, lines: (line + 1) + '-' }) => ({ 
 
 test('bounded reading continues through the exact returned call', () => {
   const tracker = new ContinuationTracker();
-  const first = result(40);
+  const first = result(40, { file_path: uri, lines: '41-', limit: 40 });
   first.value.root = first.value.resourceUri = 'docio://example.pdf';
   delete first.value.source.versionRoot;
   assert.deepEqual(tracker.next(first), first.value.window.next);
@@ -31,6 +31,7 @@ test('continuation bounds repeated no-progress windows and total calls', () => {
   const bounded = new ContinuationTracker({ maxWindows: 1 });
   bounded.next(result(1));
   assert.throws(() => bounded.next(result(2)), /AUDIT_WINDOW_BUDGET/);
+  assert.throws(() => tracker.next(result(1, { file_path: uri, lines: '2-', limit: 0 })), /INVALID_CONTINUATION/);
   assert.throws(() => new ContinuationTracker().next(result(1, { file_path: 'source.pdf', lines: '2-' })), /INVALID_CONTINUATION/);
   assert.throws(() => new ContinuationTracker().next(result(1, { file_path: uri.replace('/versions/1', '/versions/2'), lines: '2-' })), /INVALID_CONTINUATION/);
   assert.throws(() => new ContinuationTracker().next(result(1, { file_path: uri, lines: '2-', cursor: 'old' })), /INVALID_CONTINUATION/);

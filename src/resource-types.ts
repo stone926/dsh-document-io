@@ -218,6 +218,7 @@ export interface ImageReadResult extends SourceChangeNotice {
   dpi?: number;
   unitTotal?: number;
   images: ImageReadItem[];
+  panels?: { resourceUri: string; caption: string }[];
   notes: ReadingNote[];
 }
 export interface ImageLabel {
@@ -227,7 +228,7 @@ export interface ImageLabel {
   total?: number;
   sheet?: string;
   range?: string;
-  evidence: 'rendered page' | 'isolated drawing' | 'embedded image' | 'saved preview' | 'page crop' | 'worksheet range' | 'printed page';
+  evidence: 'rendered page' | 'isolated drawing' | 'embedded image' | 'saved preview' | 'page crop' | 'worksheet range' | 'printed page' | 'overview';
 }
 export type {
   ExportAssetRecord,

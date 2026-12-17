@@ -12,7 +12,7 @@ export const SYSTEM_PROMPT_GUIDANCE =
   + 'Use export to convert formats or save files to disk.';
 
 export const READ_TOOL_DESCRIPTION =
-  'Read or search text in PDF, Word (DOC/DOCX), Excel (XLS/XLSX), PowerPoint (PPT/PPTX), ebooks (EPUB/MOBI/AZW3) and UTF-8 text files';
+  'Read or search text in PDF, Word (DOC/DOCX), Excel (XLS/XLSX), PowerPoint (PPT/PPTX), ebooks (EPUB/MOBI/AZW3) and UTF-8 text files. Results use lines with source-local numbers';
 
 export const READ_PARAMETER_DESCRIPTIONS = Object.freeze({
   file_path: 'Path, file URI or docio:// URI (root or base + /relative/path)',
@@ -24,7 +24,7 @@ export const READ_PARAMETER_DESCRIPTIONS = Object.freeze({
   find: 'Literals ignore case. RE2 regex honors case unless (?i). normalize applies NFKC and joins layout breaks. field selects Excel values/formulas or comments/links in Excel, PDF, Word and slides',
   context: 'Matching context lines before and after each hit (requires find)',
   recalculate: 'Recompute Excel formulas for text reads',
-  resume: 'Copy only as part of the complete Next object',
+  resume: 'Pass the complete Next object unchanged (window.next in programs, null at end)',
 });
 
 export function readLimitDescription(documentMaxLimit: number): string {
@@ -32,7 +32,7 @@ export function readLimitDescription(documentMaxLimit: number): string {
 }
 
 export function imageToolDescription(original: string): string {
-  return original + ' Also renders document pages, figures and Excel areas';
+  return original + ' Also renders document pages, figures and Excel areas. In programs multiple images form one labeled overview; request one page or small area for detail';
 }
 
 export const IMAGE_PARAMETER_DESCRIPTIONS = Object.freeze({

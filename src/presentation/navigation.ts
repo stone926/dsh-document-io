@@ -3,6 +3,7 @@ import { DocumentError } from '../errors.js';
 import type { DocioNavigationValue, NavigationUnit, ReadingLine, ReadingNavigation } from '../read-window-types.js';
 import type { FrozenReading, NavigationLine } from '../reading-navigation.js';
 import { contentModeFromRoute, readingContinuationUri } from '../resource-uri.js';
+import { resourceWindow, type ReadWindow } from '../view/plan.js';
 import { codePointLength, quote } from './escape.js';
 import { fitReadingExcerpt } from './excerpt.js';
 import { footerLimit, nextHint, resumeArguments } from './footer.js';
@@ -79,11 +80,11 @@ function patternQuote(pattern: string, cap: number): string {
 
 function navigationPart(value: ReadingNavigation, header: string, available: number): string {
   const cap = Math.max(20, available - codePointLength(header) - 80);
-  return value.kind === 'docio-outline' ? 'outline' : `search ${patternQuote(value.pattern, Math.min(205, cap))}`;
+  return value.kind === 'docio-outline' ? 'outline' : `search ${patternQuote(value.find, Math.min(205, cap))}`;
 }
 
 function footer(value: DocioNavigationValue): string {
-  const { kind, scanned, lines, more, totalLines } = value;
+  const { kind, scanned, lines, window: { next }, totalLines } = value;
   const resourceUri = readingContinuationUri(value);
   const range = `lines ${scanned.from}-${scanned.to}`;
   const start = lines[0]?.number;
@@ -92,18 +93,16 @@ function footer(value: DocioNavigationValue): string {
       return '(Outline: 0 entries in this empty reading range)';
     }
     const noun = lines.length === 1 ? 'entry' : 'entries';
-    if (more) {
-      const next = nextHint({ file_path: resourceUri, view: 'outline', lines: more.lines });
-      return `(Outline: ${lines.length} ${noun} through line ${scanned.to}. ${next})`;
+    if (next) {
+      return `(Outline: ${lines.length} ${noun} through line ${scanned.to}. ${nextHint(next)})`;
     }
     const listed = `(Outline: ${lines.length} ${noun} for ${range} of ${totalLines}`;
     return start === undefined ? `${listed})`
       : `${listed}. Read from an entry with ${resumeArguments(resourceUri, start + '-')})`;
   }
   const matchNoun = lines.length === 1 ? 'matching line' : 'matching lines';
-  if (more) {
-    const next = nextHint({ file_path: resourceUri, find: value.pattern, lines: more.lines });
-    return `(${lines.length} ${matchNoun} through line ${scanned.to}. ${next})`;
+  if (next) {
+    return `(${lines.length} ${matchNoun} through line ${scanned.to}. ${nextHint(next)})`;
   }
   if (start !== undefined) {
     return `(Found ${lines.length} ${matchNoun} in ${range} of ${totalLines}. `
@@ -158,7 +157,7 @@ function navigationEnvelope(value: DocioNavigationValue): Envelope {
     context: [],
     footer: footer(value),
     footerResourceUri: readingContinuationUri(value),
-    footerFind: value.kind === 'docio-search' && value.more ? value.pattern : undefined,
+    footerFind: value.window.next?.find,
   };
 }
 
@@ -239,7 +238,8 @@ export async function planNavigation(
   const spans = frozen.units?.spans ?? [];
   let spanIndex = 0;
   let lastUnit: NavigationUnit | undefined;
-  let stopped = false;
+  let stopped: ReadWindow['stop'] = 'end';
+  const limit = explicitLimit ?? options.maxLines ?? Infinity;
   for (const hit of selection.hits) {
     if (hit === undefined) {
       await setImmediate();
@@ -257,14 +257,14 @@ export async function planNavigation(
           ...(frozen.units!.kind === 'sheet' && span.label ? { label: span.label } : {}),
         }
       : undefined;
-    const line = escapeReadingLine(hit);
+    const line: NavigationLine = { ...escapeReadingLine(hit), role: selection.kind === 'docio-search' ? 'hit' : 'outline' };
     const headingBytes = groupUnits && unit && !sameUnitRef(lastUnit, unit)
       ? Buffer.byteLength(unitHeading(unit)) + 1
       : 0;
     const bytes = prefixBytes.at(-1)! + headingBytes + numberedLineBytes(line);
-    if (lines.length > 0 && (lines.length >= (explicitLimit ?? options.maxLines ?? Infinity) || bytes > maxBytes
+    if (lines.length > 0 && (lines.length >= limit || bytes > maxBytes
       || (explicitLimit === undefined && bytes > targetBytes))) {
-      stopped = true;
+      stopped = lines.length >= limit ? 'limit' : bytes > maxBytes ? 'cap' : 'window';
       break;
     }
     lastUnit = unit;
@@ -273,9 +273,7 @@ export async function planNavigation(
     prefixBytes.push(bytes);
   }
 
-  const navigation: ReadingNavigation = selection.kind === 'docio-search'
-    ? { kind: selection.kind, pattern: selection.pattern }
-    : { kind: selection.kind };
+  const { hits: _scan, ...navigation } = selection;
   const documentReading = isDocumentReading(frozen);
   const baseDisclose = options.discloseDocument ?? true;
   const disclosure = {
@@ -295,10 +293,10 @@ export async function planNavigation(
     shown: NavigationLine[],
     details: { notes: NavigationNotes; explore: import('../read-window-types.js').ExploreResource[] },
   ): DocioNavigationValue {
-    const more = stopped || shown.length < lines.length;
-    const to = more ? shown.at(-1)!.number : totalLines;
+    const stop = shown.length < lines.length ? 'cap' : stopped;
+    const to = stop === 'end' ? totalLines : shown.at(-1)!.number;
     return {
-      ...navigation, resourceUri, root, route, source, facts, totalLines,
+      ...navigation, path: source.displayPath, resourceUri, root, route, source, facts, totalLines,
       ...(sourceChanged && { sourceChanged }),
       ...(versionHistoryHelp && { versionHistoryHelp }),
       ...(frozen.sheetReorderedNote && { sheetReorderedNote: frozen.sheetReorderedNote }),
@@ -306,7 +304,8 @@ export async function planNavigation(
       ...(details.explore.length ? { explore: details.explore } : {}),
       ...(part ? { part } : {}),
       scanned: { from: offset, to }, lines: shown, notes: details.notes.notes, omitted: { ...details.notes.omitted, related: 0 },
-      more: more ? { lines: (to + 1) + '-' } : null,
+      window: resourceWindow(frozen, stop, to, explicitLimit,
+        selection.kind === 'docio-search' ? { find: selection.find } : { view: 'outline' }),
     };
   }
 

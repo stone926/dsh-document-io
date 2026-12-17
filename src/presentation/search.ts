@@ -73,8 +73,7 @@ export function planSearch(frozen: FrozenReading, options: SearchOptions): Promi
   const scopeAlerts = searchScopeAlerts(frozen, pattern);
   const augmented = scopeAlerts.length ? { ...frozen, alerts: [...frozen.alerts, ...scopeAlerts] } : frozen;
   return planNavigation(augmented, {
-    kind: 'docio-search',
-    pattern,
+    kind: 'docio-search', mode: 'literal', find: pattern,
     hits: excerpts(frozen, pattern, offset),
   }, options);
 }

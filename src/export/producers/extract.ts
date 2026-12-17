@@ -13,6 +13,7 @@ import { DocumentError } from '../../errors.js';
 import { checkedExportBytes } from '../../export-options.js';
 import { isEbook, isPresentation, isWord, isWorkbook } from '../../document-formats.js';
 import { exportDelimited, isDelimitedSource } from '../../grid.js';
+import { delimitedFormulaLegend, FORMULA_LEGEND_NOTE_CODE } from '../../formula-legend.js';
 import { distinctLeafAlerts } from '../../reading-facts.js';
 import { parseResourceUri, jsonBytes } from '../../resource-registry.js';
 import { alert, asText, escapeHtml, fail, label, linesBytes } from '../../resource-projection-utils.js';
@@ -516,7 +517,11 @@ export async function produceContentExtract(
 
   const selection = resource.selection ?? resolved.selection;
   let representation = resource.representation ?? resolved.representation;
-  const alerts: ResourceAlert[] = [...(resource.alerts ?? [])];
+  const alerts: ResourceAlert[] = (resource.alerts ?? []).map(item =>
+    delimited && item.code === FORMULA_LEGEND_NOTE_CODE
+      ? { ...item, code: 'DELIMITED_FORMULA_LEGEND', message: delimitedFormulaLegend(!!recalculated),
+        params: { recalculated: !!recalculated } }
+      : item);
   const presentation = isPresentation(state.format);
   if (presentation && includeAssets) {
     const figures = slideFigureExportReferences(resource, routePath => owner.registry.uri(state.mount, routePath));
@@ -571,8 +576,8 @@ export async function produceContentExtract(
     if (includeEvidence) {
       evidenceFiles.push({ name: 'semantics.json', data: output.semanticsBytes ?? jsonBytes(output.metadata), encoding: 'utf8' });
     }
-    representation = 'delimited-stored-values';
-    alerts.push(alert('SPREADSHEET_FORMULAS', 'Source expressions are preserved. Spreadsheet software may interpret text beginning with formula characters.'));
+    representation = recalculated ? 'delimited-recalculated-values' : 'delimited-stored-values';
+    alerts.push(alert('SPREADSHEET_FORMULAS', 'Spreadsheet software may interpret text beginning with formula characters.'));
   } else if (format === 'text' || format === 'json') {
     assetsCoverage = await exportTextOrJson({
       format, route, defaultName, resource, frozenJson, presentation, includeAssets, exportImage, collector, mainFiles, alerts,

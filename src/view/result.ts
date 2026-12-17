@@ -1,16 +1,23 @@
 import type { SourceChangeNotice, SourceDto } from '../resource-types.js';
-import type { ReadingPart } from '../read-window-types.js';
+import type { ExploreResource, ReadingFacts, ReadingNote, ReadingOmissions, ReadingPart, RelatedResource } from '../read-window-types.js';
 import type { ViewLine } from './project.js';
-import type { TextQuery } from './plan.js';
+import type { ReadWindow } from './plan.js';
 import type { Find, Operation } from './find.js';
 
-export interface ViewGroup {
+interface GroupSource {
   file_path: string;
   totalLines: number;
-  lines: ViewLine[];
   part?: ReadingPart;
   outside?: true;
-  notes: string[];
+  hints: string[];
+  facts?: ReadingFacts;
+  explore?: ExploreResource[];
+  related?: RelatedResource[];
+  omitted?: ReadingOmissions;
+}
+
+export interface ViewGroup extends GroupSource {
+  lines: ViewLine[];
 }
 
 export interface ViewResult extends SourceChangeNotice {
@@ -19,10 +26,28 @@ export interface ViewResult extends SourceChangeNotice {
   source?: SourceDto;
   mode: Operation['kind'];
   find?: Find;
-  notes?: string[];
-  groups: ViewGroup[];
-  window: {
-    stop: 'end' | 'limit' | 'window' | 'cap';
-    next: TextQuery | null;
-  };
+  hints?: string[];
+  notes: (ReadingNote & { group: number })[];
+  groups: GroupSource[];
+  lines: (ViewLine & { group: number })[];
+  totalLines: number;
+  window: ReadWindow;
+}
+
+// The public value owns each row once. Local numbers and empty groups survive flattening.
+export function flattenGroups(groups: ViewGroup[]) {
+  const lines: ViewResult['lines'] = [];
+  let totalLines = 0;
+  const sources = groups.map(({ lines: rows, ...source }, group) => {
+    totalLines += source.totalLines;
+    for (const row of rows) lines.push({ ...row, group });
+    return source;
+  });
+  return { groups: sources, totalLines, lines };
+}
+
+export function groupLines({ groups, lines }: Pick<ViewResult, 'groups' | 'lines'>): ViewGroup[] {
+  const blocks: ViewGroup[] = groups.map(group => ({ ...group, lines: [] }));
+  for (const line of lines) blocks[line.group]!.lines.push(line);
+  return blocks;
 }

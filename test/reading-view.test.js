@@ -79,7 +79,7 @@ async function complete(read, initial) {
   let args = initial;
   do {
     const result = await read(args);
-    const shown = result.groups.flatMap(g => g.lines);
+    const shown = result.lines;
     assert.ok(shown.length <= (args.limit ?? caps.readLimit));
     lines.push(...shown);
     args = result.window.next;
@@ -209,7 +209,7 @@ test('plain reads and continuations use one stat even for ASAR-style synthetic v
     assert.equal(next.file_path, '/notes');
     const second = await read(next);
     assert.equal(stats(), 2);
-    assert.deepEqual(second.groups[0].lines.map(line => line.text), ['# Second']);
+    assert.deepEqual(second.lines.map(line => line.text), ['# Second']);
     assert.deepEqual(events.map(([, event]) => event.version), ['v1', 'v2']);
     await assert.rejects(read({ ...next, view: 'text' }), { code: 'INVALID_ARGS' });
     assert.equal(events.length, 2);
@@ -294,7 +294,7 @@ test('workbook fields project independently, including real cell newlines, links
     const resources = documentResources({ source: workbook, freeze: async () => ({ ...frozen }) }, view, undefined, caps);
     const result = await planViewWindow(resources, view, { caps, signal });
     assertDocioRead(result);
-    return result.groups[0].lines.map(({ cell, field }) => [cell, field]);
+    return result.lines.map(({ cell, field }) => [cell, field]);
   };
   assert.deepEqual(await read({ regex: '^Ａ\\nB$', field: 'value' }), [['A1', 'value']]);
   assert.deepEqual(await read({ regex: 'A B', normalize: true, field: 'value' }), [['A1', 'value']]);
@@ -314,7 +314,7 @@ test('a selected input line over the search budget fails explicitly and unselect
   assert.equal(events.length, 0);
   const result = await read({ lines: '1,3', find: { regex: 'a|z' } });
   assert.equal(result.groups[0].totalLines, 3);
-  assert.deepEqual(result.groups[0].lines.map(row => row.number), [1, 3]);
+  assert.deepEqual(result.lines.map(row => [row.group, row.number]), [[0, 1], [0, 3]]);
 });
 
 test('a zero-hit selection reports the visual-only pages inside its bounds', async () => {
@@ -415,10 +415,10 @@ test('presentation search skips only the typed furniture prefix and preserves a 
     ] },
   });
   const match = await read({ find: { regex: '^Topic \\[2\\]$' } });
-  assert.deepEqual(match.groups[0].lines.map(row => row.number), [1, 3]);
-  assert.equal(match.groups[0].lines[0].text, '[footer] Topic [2]');
+  assert.deepEqual(match.lines.map(row => row.number), [1, 3]);
+  assert.equal(match.lines[0].text, '[footer] Topic [2]');
   const label = await read({ find: 'footer' });
-  assert.deepEqual(label.groups[0].lines.map(row => row.number), [2]);
+  assert.deepEqual(label.lines.map(row => row.number), [2]);
 });
 
 

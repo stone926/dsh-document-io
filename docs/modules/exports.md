@@ -20,6 +20,7 @@
 | **原始提取（`raw`）** | `original`、`xml` | `original`：源文档或嵌入对象实际扩展名；`xml`：`.xml` | `original` 对所有格式导出源文档、历史版本 `/versions/N/` 或嵌入文档 `/embedded/<name>/` 的原始字节；`xml` 导出 Word 对象的命名空间完整 `source.xml` 子树 |
 
 - **`recalculate` 与 `recalculated/` 路由**：适用于 XLS 与 XLSX 工作簿（转换族的 `xlsx`/`ods`/`pdf` 及提取族的 `csv`/`tsv`/`text`/`markdown`/`html`/`json`）。提取格式重算统一经 `recalculateResourceWorkbook` 与 `mergeRecalculatedWorkbook` 保留源表达式/原缓存并合并 Office 引擎重算结果（`valueOrigin: "recalculated-file"`）；`docio://<alias>/recalculated/...` 在未显式传 `recalculate=false` 时自动按需重算。
+- 工作表 CSV/TSV 的 `DELIMITED_FORMULA_LEGEND` 注记区分存储公式与重算值，重算值缺失时保留存储表达式。回执的 `representation` 对重算导出使用 `delimited-recalculated-values`。
 - Office 图表的系列可通过正文给出的 `grid.txt` 资源导出 CSV 或 TSV。Word 使用图形对象地址，PowerPoint 使用幻灯片表格地址，Excel 使用工作表或选区下的图表地址。`exportDelimited` 编码已解析的系列列名、格式化值与空字段，证据中的 `valueOrigin` 标记缓存或单元格回退来源。
 - `format="original"` 支持 DOCX 的 `media/<K>/original.<ext>` 和 PPTX 的 `slides/<N>/media/<K>/original.<ext>`。`export/producers/office-media.ts` 按注册的部件名从固定版本的源 ZIP 读取一个成员，核对字节数、CRC 与 `image/media-containers.ts` 识别的格式，输出成员原字节。读出量受输入、制品和解压上限约束。
 

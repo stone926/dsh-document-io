@@ -68,9 +68,9 @@ export function renderViewHints(hints: ViewHints, options: ImageGuidance, seen?:
   if (hints.size > 1) shared.push(...sharedPointers(hints, seen));
   for (const [group, item] of hints) {
     const explore = renderExplore(item.explore);
-    if (explore) group.notes.unshift(explore);
-    if (item.knownLoss) group.notes.push('(Known losses in this reading)');
-    group.notes.push(...renderNotes(item.notes, item.omitted));
+    if (explore) group.hints.unshift(explore);
+    if (item.knownLoss) group.hints.push('(Known losses in this reading)');
+    group.hints.push(...renderNotes(item.notes, item.omitted));
   }
   return shared;
 }

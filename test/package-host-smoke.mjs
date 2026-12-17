@@ -104,7 +104,7 @@ async function runHostChecks() {
   assert.equal(ordinary.value.kind, 'docio-view');
   const match = await call('read', { file_path: 'hello.txt', find: { regex: '^installed (package|plugin)' }, lines: '-2' });
   assert.equal(match.isError, false, JSON.stringify(match));
-  assert.equal(match.value.groups[0].lines[0].role, 'hit');
+  assert.equal(match.value.lines[0].role, 'hit');
   assert.match(JSON.stringify(ordinary), /installed package ordinary text fixture/);
   const pluginRequire = createRequire(createRequire(import.meta.url).resolve('dsh-document-io/package.json'));
   const { zipSync, strToU8 } = pluginRequire('fflate');

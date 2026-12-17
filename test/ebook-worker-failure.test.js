@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import test from 'node:test';
-import { ebookHealth, renderEbookImage, workerFailure } from '../dist/ebook/ebook-reader.js';
+import { ebookHealth, runImageWorker, workerFailure } from '../dist/ebook/ebook-reader.js';
 import { failurePayload } from '../dist/ebook/ebook-worker-failure.js';
 import { DocumentError } from '../dist/errors.js';
 import { toHostError } from '../dist/host/errors.js';
@@ -80,7 +80,7 @@ test('a posted ebook worker failure reaches the model as its fixed sentence only
 
 test('an exception inside the ebook image worker thread reports the image sentence and keeps its details', async () => {
   const config = { maxImageBytes: 1024, maxArtifactBytes: 4096, maxImagePixels: 1000, totalTimeoutMs: 30000 };
-  const rendering = renderEbookImage(Buffer.from('synthetic'), { broken: 5 }, config);
+  const rendering = runImageWorker({ image: Buffer.from('synthetic'), dependencies: { broken: 5 } }, config);
   const error = await rendering.then(() => assert.fail('expected the rendering to reject'), caught => caught);
   assert.ok(error instanceof DocumentError);
   assert.equal(error.code, 'DOCUMENT_RENDER_FAILED');

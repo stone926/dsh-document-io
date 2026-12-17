@@ -74,8 +74,8 @@ test('pages handles ordered text leaves, multi-page images, dpi validation and c
   const multiText = await h.call('read', { file_path: 'multi.pdf', pages: '1-2' });
   assert.equal(multiText.isError, false, JSON.stringify(multiText.error));
   assert.equal(multiText.value.kind, 'docio-view');
-  assert.deepEqual(multiText.value.groups.map(group => group.lines[0].number), [1, 1]);
-  assert.deepEqual(multiText.value.groups.map(group => group.lines[1].text), ['Page one alpha', 'Page two beta']);
+  assert.deepEqual(multiText.value.lines.filter(row => row.number === 1).map(row => row.group), [0, 1]);
+  assert.deepEqual(multiText.value.lines.filter(row => row.number === 2).map(row => row.text), ['Page one alpha', 'Page two beta']);
   assert.match(multiText.value.groups[1].file_path, /\/versions\/1\/pages\/2\/reading\.txt$/);
   assert.equal(multiText.value.window.next, null);
 
@@ -86,22 +86,22 @@ test('pages handles ordered text leaves, multi-page images, dpi validation and c
   }
   const allText = await h.call('read', { file_path: 'multi.pdf', pages: '1-', lines: '2', limit: 2 });
   assert.equal(allText.isError, false, JSON.stringify(allText.error));
-  assert.deepEqual(allText.value.groups.map(group => group.lines[0].number), [2, 2]);
+  assert.deepEqual(allText.value.lines.map(row => row.number), [2, 2]);
   const next = JSON.parse(allText.content[0].text.match(/Next: (\{.*\})\)/)[1]);
   assert.deepEqual(next, allText.value.window.next);
   const finalPage = await h.call('read', next);
   assert.equal(finalPage.isError, false, JSON.stringify(finalPage.error));
-  assert.deepEqual(finalPage.value.groups[0].lines.map(line => line.text), ['Page three gamma']);
+  assert.deepEqual(finalPage.value.lines.map(line => line.text), ['Page three gamma']);
   const precise = await h.call('read', { file_path: finalPage.value.groups[0].file_path, lines: '2' });
-  assert.deepEqual(precise.value.groups[0].lines, finalPage.value.groups[0].lines);
+  assert.deepEqual(precise.value.lines, finalPage.value.lines);
   const missingPage = await h.call('read', { file_path: 'multi.pdf', pages: '1,9', limit: 1 });
   assert.equal(missingPage.isError, true);
   assert.match(missingPage.error.message, /page.*1.*3/i);
   const crossPage = await h.call('read', { file_path: 'multi.pdf', pages: '3,1-2,3', find: { regex: 'beta' }, context: 4 });
   assert.equal(crossPage.isError, false, JSON.stringify(crossPage.error));
-  assert.deepEqual(crossPage.value.groups.flatMap(group => group.lines.map(line => line.text)), ['[page 2]', 'Page two beta']);
+  assert.deepEqual(crossPage.value.lines.map(line => line.text), ['[page 2]', 'Page two beta']);
   const outline = await h.call('read', { file_path: 'multi.pdf', pages: '2-', view: 'outline' });
-  assert.deepEqual(outline.value.groups.map(group => group.lines[0].text), ['[page 2] Page two beta', '[page 3] Page three gamma']);
+  assert.deepEqual(outline.value.lines.map(line => line.text), ['[page 2] Page two beta', '[page 3] Page three gamma']);
 
   const textDpi = await h.call('read', { file_path: 'multi.pdf', dpi: 96 });
   assert.equal(textDpi.isError, true);
@@ -137,20 +137,20 @@ test('worksheet references resolve against the bound revision before any area is
   const selected = await h.call('read', { file_path, range: ['Sheet2!$A:$A', 'Sheet1!1:1', 'Sheet1!A1:B1'], limit: 1 });
   assert.equal(selected.isError, false, JSON.stringify(selected.error));
   assert.match(selected.value.groups[0].file_path, /sheets\/1\/ranges\/A1:B1\/reading.txt$/);
-  assert.equal(selected.value.groups[0].lines[0].text, 'A1=5 B1=10{=A1*4}');
+  assert.equal(selected.value.lines[0].text, 'A1=5 B1=10{=A1*4}');
   assert.deepEqual(selected.value.window.next.range, ['Sheet2!A:A', 'Sheet1!1:1', 'Sheet1!A1:B1']);
   const second = await h.call('read', selected.value.window.next);
   assert.equal(second.isError, false, JSON.stringify(second.error));
   assert.match(second.value.groups[0].file_path, /sheets\/2\/ranges\/A1:A1\/reading.txt$/);
-  assert.equal(second.value.groups[0].lines[0].text, 'A1=99 [hidden]');
+  assert.equal(second.value.lines[0].text, 'A1=99 [hidden]');
   assert.equal(second.value.window.next, null);
   const bound = 'docio://areas.xlsx/versions/1/sheets/1';
   const column = await h.call('read', { file_path: bound, range: 'B:B', find: { text: 'a1', field: 'formula' } });
   assert.equal(column.isError, false, JSON.stringify(column.error));
-  assert.equal(column.value.groups[0].lines[0].cell, 'B1');
+  assert.equal(column.value.lines[0].cell, 'B1');
   const named = await h.call('read', { file_path: 'docio://areas.xlsx/versions/1/sheets/Sheet2', range: 'A:A' });
   assert.equal(named.isError, false, JSON.stringify(named.error));
-  assert.equal(named.value.groups[0].lines[0].text, 'A1=99 [hidden]');
+  assert.equal(named.value.lines[0].text, 'A1=99 [hidden]');
   const conflict = await h.call('read', { file_path: bound, range: 'Sheet2!A1' });
   assert.equal(conflict.isError, true);
   assert.match(conflict.error.message, /different worksheet/u);
@@ -158,7 +158,7 @@ test('worksheet references resolve against the bound revision before any area is
   await writeFile(join(h.directory, implicit), makeXlsx({ hiddenSheet: true }));
   const one = await h.call('read', { file_path: implicit, range: 'A1' });
   assert.equal(one.isError, false, JSON.stringify(one.error));
-  assert.equal(one.value.groups[0].lines[0].text, 'A1=5');
+  assert.equal(one.value.lines[0].text, 'A1=5');
   const empty = await h.call('read', { file_path: implicit, range: 'XFD:XFD' });
   assert.equal(empty.isError, false, JSON.stringify(empty.error));
   assert.match(empty.content[0].text, /Empty range XFD1/u);
@@ -173,20 +173,21 @@ test('multi-sheet views respect workbook order, field boundaries, revisions and 
   assert.equal(first.isError, false, JSON.stringify(first.error));
   const sheet = first.value.groups[0];
   assert.match(sheet.file_path, /\/versions\/1\/sheets\/1\/ranges\/A1:B1\/reading\.txt$/u);
-  assert.equal(sheet.lines[0].text, 'A1=5 B1=10{=A1*4}');
+  assert.equal(first.value.lines[0].text, 'A1=5 B1=10{=A1*4}');
   const formula = await h.call('read', { ...args, find: { regex: '^=A1', field: 'formula' } });
   assert.equal(formula.isError, false, JSON.stringify(formula.error));
-  const hits = formula.value.groups.flatMap(group => group.lines);
+  const hits = formula.value.lines;
   assert.deepEqual(hits.map(row => [row.cell, row.field]), [['B1', 'formula']]);
-  assert.match(formula.content[0].text, /B1 formula/u);
+  assert.match(formula.content[0].text, /in formula view/u);
+  assert.match(formula.content[0].text, /\(B1\)/u);
   assert.doesNotMatch(formula.content[0].text, /hidden or unselected not searched/u);
   const value = await h.call('read', { ...args, find: { text: 'A1', field: 'value' } });
-  assert.deepEqual(value.value.groups.flatMap(group => group.lines), []);
+  assert.deepEqual(value.value.lines, []);
   const all = await h.call('read', { file_path, range: '*', find: { text: '99', field: 'value' } });
   assert.equal(all.isError, false, JSON.stringify(all.error));
   assert.equal(all.value.groups.length, 2);
   assert.match(all.value.groups[1].file_path, /sheets\/2\/reading.txt$/);
-  assert.match(all.value.groups[1].lines[0].text, /A1=99/);
+  assert.match(all.value.lines.find(row => row.group === 1).text, /A1=99/);
   const allBody = await h.call('read', { file_path, range: '*' });
   assert.equal(allBody.isError, false, JSON.stringify(allBody.error));
   assert.equal(allBody.value.groups.length, 2);
@@ -194,7 +195,7 @@ test('multi-sheet views respect workbook order, field boundaries, revisions and 
   assert.match(allBody.content[0].text, /sheet 2 of 2 "Hidden" \[hidden\]/u);
   assert.match(allBody.content[0].text, /A1=99/u);
   const noCross = await h.call('read', { ...args, find: { regex: '5.*A1' } });
-  assert.deepEqual(noCross.value.groups.flatMap(group => group.lines), []);
+  assert.deepEqual(noCross.value.lines, []);
   assert.equal((await h.call('read', { ...args, range: ['Sheet1', 'Unknown'], limit: 1 })).isError, true);
   await writeFile(join(h.directory, file_path), makeXlsx({ cachedB1: '10000' }));
   const current = await h.call('read', { file_path, range: 'Sheet1!B1' });
@@ -265,6 +266,32 @@ test('multi-page and whole-document PDF rendering returns ordered images, honors
   const overBudget = await tinyBytes.call('read_image', { file_path: 'four.pdf', pages: '1-2' });
   assert.equal(overBudget.isError, true);
   assert.equal(overBudget.error.info.code, 'DOCUMENT_TOO_LARGE');
+});
+
+test('program images deliver the complete selection as one bounded overview, without changing single or native reads', async t => {
+  const h = await hostHarness(t, { attachmentConfig: { maxImagesPerMessage: 3 } });
+  const file_path = 'overview.pdf';
+  await writeFile(join(h.directory, file_path), await makePdf(['First', 'Second', 'Third', 'Fourth']));
+  const args = { file_path, pages: '2,4', dpi: 72 };
+  const native = await h.call('read_image', args);
+  const result = await h.programCall('read_image', args);
+  assert.equal(result.isError, false, JSON.stringify(result.error));
+  assert.equal(native.content.filter(block => block.type === 'image').length, 2);
+  assert.equal(result.content.filter(block => block.type === 'image').length, 1);
+  assert.equal(result.value.images.length, 1);
+  assert.equal(result.value.images[0].label.evidence, 'overview');
+  assert.equal(result.value.dpi, undefined);
+  assert.deepEqual(result.value.panels.map(p => p.caption), ['Page 2', 'Page 4']);
+  assert.deepEqual(result.value.panels.map(p => p.resourceUri), native.value.images.map(item => item.resourceUri));
+  const { data } = await h.attachments.readImage(result.content[1].attachment);
+  const { info } = await sharp(data).raw().toBuffer({ resolveWithObject: true });
+  assert.ok(info.width * info.height >= 2 * 360 * 200);
+  assert.equal(result.value.images[0].image.width, info.width);
+  const single = await h.programCall('read_image', { ...args, pages: '2' });
+  assert.equal(single.value.panels, undefined);
+  assert.equal(single.value.images[0].image.attachmentRef, native.value.images[0].image.attachmentRef);
+  const big = await h.programCall('read_image', { file_path, pages: '1-4' });
+  assert.equal(big.error.info.code, 'DOCUMENT_TOO_LARGE');
 });
 
 test('multi-slide PPTX, multi-page DOCX, and worksheet areas batch-render with missing font notes', async t => {
@@ -356,13 +383,13 @@ test('multi-slide PPTX, multi-page DOCX, and worksheet areas batch-render with m
 
   const conversions = calls.filter(([name]) => name === 'convert').length;
   const markers = await h.call('read', { file_path: 'memo.docx', pages: '1-', lines: '1' });
-  assert.deepEqual(markers.value.groups.map(g => g.lines[0].text), ['[page 1]', '[page 2]', '[page 3]']);
+  assert.deepEqual(markers.value.lines.map(row => row.text), ['[page 1]', '[page 2]', '[page 3]']);
   assert.equal(markers.content[0].text.match(/source-object mapping unknown/giu).length, 1);
   assert.doesNotMatch(markers.content[0].text, /\.json/u);
   assert.doesNotMatch(markers.content[0].text, /diagnostics?: issues\.txt/u);
   const memoText = await h.call('read', { file_path: 'memo.docx', pages: '3,1', find: { regex: '^Word page' } });
   assert.equal(memoText.isError, false, JSON.stringify(memoText.error));
-  assert.deepEqual(memoText.value.groups.map(g => g.lines[0].text), ['Word page 1', 'Word page 3']);
+  assert.deepEqual(memoText.value.lines.map(row => row.text), ['Word page 1', 'Word page 3']);
   assert.match(memoText.value.groups[1].file_path, /\/layout\/pages\/3\/reading\.txt$/u);
   assert.match(memoText.content[0].text, /Derived Office layout/u);
   assert.equal(calls.filter(([name]) => name === 'convert').length, conversions);
@@ -380,6 +407,10 @@ test('multi-slide PPTX, multi-page DOCX, and worksheet areas batch-render with m
   assert.match(sheetFragments.content[0].text, /Fonts not installed and substituted: Aptos\)/);
   assert.match(sheetFragments.content[1].text, /sheet "Sheet1" range A1:H20/);
 
+  const split = await h.programCall('read_image', { file_path: 'book.xlsx', range: 'Sheet1' });
+  assert.equal(split.isError, false, JSON.stringify(split.error));
+  assert.deepEqual(split.value.panels.map(p => p.caption), ['Sheet1!A1:H20', 'Sheet1!A21:H40']);
+  assert.equal(split.content.filter(block => block.type === 'image').length, 1);
   const hiddenSheet = await h.call('read_image', { file_path: 'book.xlsx', range: 'Hidden' });
   assert.equal(hiddenSheet.isError, false, JSON.stringify(hiddenSheet.error));
   assert.equal(hiddenSheet.value.images.length, 1);
@@ -512,11 +543,16 @@ test('export converts Office documents, recalculates workbooks, validates output
 
   const recalcCsv = await h.call('export', { file_path: 'budget.xlsx', format: 'csv', range: 'Sheet1', recalculate: true, output: 'budget.csv' });
   assert.equal(recalcCsv.isError, false, JSON.stringify(recalcCsv.error));
+  assert.equal(recalcCsv.value.representation, 'delimited-recalculated-values');
+  assert.match(recalcCsv.content[0].text, /Formula fields contain recalculated values/u);
+  assert.doesNotMatch(recalcCsv.content[0].text, /Value\{=FORMULA\}/u);
   const csvBody = await readFile(recalcCsv.value.file.path, 'utf8');
   assert.match(csvBody, /(?:^|,)20(?:\r?\n|$)/);
   assert.doesNotMatch(csvBody, /=A1\*4/);
   const colCsv = await h.call('export', { file_path: 'budget.xlsx', format: 'csv', range: 'Sheet1!B:B', output: 'budget-col.csv' });
   assert.equal(colCsv.isError, false, JSON.stringify(colCsv.error));
+  assert.match(colCsv.content[0].text, /Formula fields contain stored expressions/u);
+  assert.doesNotMatch(colCsv.content[0].text, /Value\{=FORMULA\}/u);
   assert.match(await readFile(colCsv.value.file.path, 'utf8'), /=A1\*4/);
   const wildExport = await h.call('export', { file_path: 'budget.xlsx', format: 'csv', range: '*', output: 'budget-all.csv' });
   assert.equal(wildExport.isError, true);
@@ -579,8 +615,8 @@ test('PDF outline and structured leaf searches bind to physical pages and ignore
   assert.doesNotMatch(forms.content[0].text, /secret-value/);
   const links = await h.call('read', { file_path, pages: '1-2', find: { regex: '^https:', field: 'link' } });
   assert.equal(links.isError, false, JSON.stringify(links.error));
-  assert.equal(links.value.groups[0].lines.length, 1);
-  assert.equal(links.value.groups[1].lines.length, 0);
+  assert.equal(links.value.lines.length, 1);
+  assert.equal(links.value.lines[0].group, 0);
   assert.match(links.content[0].text, /example.org\/Tuesday/);
   const index = await h.call('read', { file_path: root + 'index.txt' });
   assert.match(index.content[0].text, /  - 讨论 — pages\/2\/reading.txt/);
@@ -630,7 +666,7 @@ test('Word and presentation semantic searches read relationship and comment reco
     for (const field of ['comment', 'link']) {
       const response = await h.call('read', { ...request, find: { text: 'notes', field } });
       assert.equal(response.isError, false, JSON.stringify(response.error));
-      const rows = response.value.groups.flatMap(group => group.lines);
+      const rows = response.value.lines;
       assert.equal(rows.length, 1, response.content[0].text);
       assert.ok(rows[0].text.includes(field === 'link' ? target : 'check notes'), rows[0].text);
       assert.doesNotMatch(rows[0].text, /ordinary/);

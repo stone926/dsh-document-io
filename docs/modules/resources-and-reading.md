@@ -29,12 +29,12 @@
 2. `withDocumentView` 按视图所需的数据打开资源。单叶连续正文使用 `WindowCandidate`，单叶字面搜索和大纲使用 `FrozenReading`。组合视图通过 `WorkspaceServices.withReading` 在一次来源快照与版本绑定中访问 `DocumentAccess`。页数取自绑定状态或首个选中单元，工作簿以 `resolveWorkbookSelections` 解析选区。单个带表名的固定选区可直接绑定。各叶按页序或工作簿顺序打开。Word 页号对应 `layout/pages/N/reading.txt` 的排版文字层。
 3. 普通文本通过 `withTextResource` 提供一个文件叶。已知大小不超过 `readMaxBytes` 时调用 `fs.readText`，其余由 `fs.streamText` 解码。行按 LF 划分，移除行尾 CR，最后一个换行符后不额外生成空行。窗口满后继续计数，正文预览受 `readMaxLineLength` 约束，搜索输入单行受 `maxArtifactBytes` 约束。
 4. `createSearch` 产生带行号和跨行终点的命中。文档字面搜索使用归一化变体，正则使用 RE2JS 的左端最长匹配，默认区分大小写。`search-window.ts` 在连续行间以 LF 构造有界输入，至多覆盖 16 行。`find.normalize=true` 使输入经过 NFKC、排版控制字符清理和软换行连接，文档还使用注音、断词和单元格换行变体。表达式源码保持原样，命中位置映射回原始行。工作表按值、公式、批注、链接分别匹配。普通文件按需保留跨行候选和前文预览，候选输入受 `maxArtifactBytes` 约束。文件大纲提取以一至六个 `#` 开头的 Markdown 标题。`ContextExpansion` 在每段选区内合并前后文，文档单元和备注块划分扩展边界。
-5. `deliverWindow` 对连续正文、导航及资源序列选用相应窗口规划器。`planViewWindow` 合计所有资源的行数并按完整 UTF-8 响应复核预算。分组保存来源地址、总行数、原行号、正文或命中角色和窗口告警。单元格命中还标明 A1 及字段。跨选区缺口保留原行号。
+5. `deliverWindow` 对连续正文、导航及资源序列选用相应窗口规划器。`planViewWindow` 合计各叶的行数并按完整 UTF-8 响应复核字节预算。返回的 `lines` 保存原行号、角色和适用的单元、跨行、上下文归属及来源组索引。单元格命中提供该行首个匹配的 `cell` 和 `field`，计数单位为行。单行独立命中沿用正文行号及标题中的查询字段；连续、同字段且坐标单调相邻的命中可合并为区间。
 6. 分组结果的 `window.next` 是可直接调用的参数对象。`resume` 包含叶序号、下一个待交付行号和摘要，摘要覆盖规范查询、来源标识和位置，`limit` 单独生效。恢复时在原选区内回看后文半径及最大跨行跨度所需的候选起点，仅交付剩余行。文档指向固定版本，版本清单使用别名路径并将当前版本纳入摘要，普通文本以文件系统的 `targetKey` 标识目标，按保存的行号读取当前内容。
 
 ## 模型可见的窗口文本
 
-- [footer.ts](../../src/presentation/footer.ts) 将续读参数渲染为单行 `Next: {...}`。连续正文和分组视图使用 `window.next`，单叶搜索和大纲将 `more.lines` 与续读地址及原 `find` 或 `view="outline"` 组合。JSON 字符串内的行分隔符和方向控制字符使用 Unicode 转义，解码后保留原查询。
+- [footer.ts](../../src/presentation/footer.ts) 将各类结果的 `window.next` 渲染为单行 `Next: {...}`。连续正文、单叶搜索及大纲调用 [resourceWindow](../../src/view/plan.ts)，由版本化叶地址绑定页、选区、内容层和计算基线，并携带下一行区间及相应的 `find` 或 `view="outline"`。分组查询使用同一 `window` 结构，凭 `resume` 定位。显式 `limit` 贯穿各类续窗；省略时沿用字节目标。JSON 字符串内的行分隔符和方向控制字符使用 Unicode 转义，解码后保留原查询。
 - [view-address.ts](../../src/presentation/view-address.ts) 为根正文打印固定版本的 `root`。其他分组用 `base` 标出同一版本，`Source` 给出叶相对路径，版本清单使用挂载级绝对地址。多页读数在标题标明总页数，规范的页面和幻灯片正文可使用默认指向 `reading.txt` 的 `pages/N`、`slides/N` 短地址。空结果按单元与原因汇总，范围保留选区缺口。工作表选区保留名称、编号与矩形坐标。
 - [view-window.ts](../../src/presentation/view-window.ts) 按实际交付行选择注记，区分越界行与无命中。各叶完成局部预算选择后，[view-hints.ts](../../src/presentation/view-hints.ts) 把相同路径结构和摘要的导航入口、各页数量相同的诊断入口合并为路径模板和确切编号集合。单个入口使用具体地址。
 - [notes.ts](../../src/presentation/notes.ts) 依据单元类型、风险及参数聚合同类问题。PDF 大图覆盖页共用稀疏文字说明，覆盖率齐全时给出同一数值或最小至最大值。页内标记保留各页覆盖率和图片地址。多种字符解码问题按实际共同出现的页面合并。

@@ -144,7 +144,7 @@ test('the public read contract and continuation identify the full child root', (
   };
   const value = planWindow(candidate, { explicitLimit: 1, targetBytes: 16384, maxBytes: 16384 });
   assert.equal(assertDocioRead(value), value);
-  assert.deepEqual(value.window.next, { file_path: uri, lines: '2-' });
+  assert.deepEqual(value.window.next, { file_path: uri, lines: '2-', limit: 1 });
   assert.throws(() => assertDocioRead({ ...value, root: resourceUri(parent, '') }), /root and route/);
   assert.throws(() => assertDocioRead({ ...value, source: { ...source, mount: parent } }), /mount do not match/);
   assert.throws(() => assertDocioRead({ ...value, source: { ...source, version: 1 } }), /version do not match/);

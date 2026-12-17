@@ -352,7 +352,12 @@ test('the DSH setting upgrades recovery versions while old offsets, search and e
   assert.match(third.content[0].text, /\[U\+E100\]/u);
   const archived = await read(heuristic.value.window.next);
   assert.equal(archived.value.source.version, 2);
-  assert.deepEqual(archived.value.lines.map(({ text }) => text), ['α', 'αα']);
+  assert.deepEqual(archived.value.lines.map(({ text }) => text), ['α']);
+  assert.equal(archived.value.window.next.limit, 1);
+  const last = await read(archived.value.window.next);
+  assert.equal(last.value.source.version, 2);
+  assert.deepEqual(last.value.lines.map(({ text }) => text), ['αα']);
+  assert.equal(last.value.window.next, null);
   assert.doesNotMatch(archived.content[0].text, /heuristic|speculative/u);
   const exported = await h.call('export', {
     file_path: heuristic.value.window.next.file_path, format: 'text', output: 'historical-reading', evidence: true,
@@ -652,14 +657,14 @@ test('ordinary text is read by the view engine and produces a guarded edit obser
   const result = await h.call('read', args);
   assert.equal(result.isError, false, JSON.stringify(result.error));
   assert.equal(result.value.kind, 'docio-view');
-  assert.deepEqual(result.value.groups[0].lines.map(l => [l.number, l.role]), [[1, 'context'], [2, 'hit']]);
+  assert.deepEqual(result.value.lines.map(l => [l.number, l.role]), [[1, 'context'], [2, 'hit']]);
   assert.equal(result.meta.lang, 'ts');
   assert.equal(result.meta.totalLines, 4);
   assert.equal(h.ctx.tools.get('read', h.main).presentResult(args, result).card, 'read');
   const next = result.value.window.next;
   const second = await h.call('read', next);
   assert.equal(second.isError, false, JSON.stringify(second.error));
-  assert.deepEqual(second.value.groups[0].lines.map(l => [l.number, l.role]), [[3, 'context'], [4, 'hit']]);
+  assert.deepEqual(second.value.lines.map(l => [l.number, l.role]), [[3, 'context'], [4, 'hit']]);
   assert.equal(second.value.window.next, null);
   assert.equal((await h.call('read', { ...next, find: { regex: 'different' } })).isError, true);
   const changed = await h.call('edit', { file_path: 'example.ts', old_string: 'let b2 = 2', new_string: 'let b2 = 123' });
@@ -680,7 +685,7 @@ test('ordinary file selectors and Markdown headings preserve authored markup and
   const read = async args => {
     const response = await h.call('read', { file_path: 'notes.md', ...args });
     assert.equal(response.isError, false, JSON.stringify(response.error));
-    return response.value.groups[0].lines.map(line => line.number);
+    return response.value.lines.map(line => line.number);
   };
   assert.deepEqual(await read({ view: 'outline' }), [1, 4]);
   assert.deepEqual(await read({ find: '[page 7]' }), [2]);
@@ -716,7 +721,9 @@ test('document canonical schema, complete windows, safe envelope and descendant 
   const schema = h.ctx.tools.getAll(child).find(tool => tool.name === 'read_image');
   assert.equal(schema.parameters.properties.pages.type, 'string');
   assert.equal(schema.parameters.properties.dpi.type, 'integer');
-  assert.ok(h.ctx.tools.get('read', child).output.schema.oneOf.some(branch => branch.properties?.kind?.const === 'docio-text'));
+  const { properties, required } = h.ctx.tools.get('read', child).output.schema;
+  assert.ok(required.includes('lines') && required.includes('window'));
+  assert.ok(properties.kind.enum.includes('docio-text'));
 });
 
 test('a continuation URI is resolved by the persistent registry and reauthorized through child FS scope', async t => {
@@ -756,12 +763,12 @@ test('a continuation URI is resolved by the persistent registry and reauthorized
   assert.equal(first.value.source.version, 1);
   assert.equal(first.value.resourceUri, 'docio://registry-source.pptx');
   assert.equal(first.value.source.versionRoot, undefined);
-  assert.deepEqual(first.value.window.next, { file_path: `${first.value.resourceUri}/versions/1/reading.txt`, lines: '3-' });
+  assert.deepEqual(first.value.window.next, { file_path: `${first.value.resourceUri}/versions/1/reading.txt`, lines: '3-', limit: 2 });
   const child = h.agent(h.main);
   await h.ctx.serial('agent/created', { agent: child });
   const next = await h.call('read', first.value.window.next, child);
   assert.equal(next.isError, false, JSON.stringify(next.error));
-  assert.deepEqual(next.value.lines, [{ number: 3, text: 'line three' }]);
+  assert.deepEqual(next.value.lines, [{ number: 3, text: 'line three', role: 'body' }]);
   assert.equal(next.value.window.next, null);
   assert.equal(next.value.source.version, first.value.source.version);
   assert.equal(next.value.source.displayPath, filePath);
@@ -1301,7 +1308,7 @@ test('ancestor tool unload/rebind removes revoked closures in root and descendan
     const result = await h.call('read', { file_path: 'normal.txt' }, scope);
     assert.equal(result.isError, false, JSON.stringify(result.error));
     assert.equal(result.value.kind, 'docio-view');
-    assert.deepEqual(result.value.groups[0].lines.map(row => row.text), ['new', 'revision']);
+    assert.deepEqual(result.value.lines.map(row => row.text), ['new', 'revision']);
     assert.match(h.ctx.tools.getAll(scope).find(tool => tool.name === 'read').parameters.properties.limit.description, /2000/);
   }
 });
@@ -1434,14 +1441,14 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
       const args = { file_path: path, pages: '1-2' };
       const grouped = await h.call('read', args);
       assert.equal(grouped.isError, false, JSON.stringify(grouped.error));
-      const { groups } = grouped.value;
+      const { groups } = grouped.meta.docio;
       assert.deepEqual(groups.map(group => group.lines[0].number), [1, 1]);
       const card = h.ctx.tools.get('read', h.main).presentResult(args, grouped);
       assert.equal(card.card, 'read');
       assert.equal(card.totalLines, groups[0].totalLines + groups[1].totalLines);
       assert.equal(card.lines[groups[0].lines.length].number, groups[0].totalLines + 1);
       assert.deepEqual(replayResult(grouped).meta.lines, card.lines);
-      assert.deepEqual(grouped.meta.docio.groups, groups);
+      assert.deepEqual(groups.flatMap(group => group.lines), grouped.value.lines);
     }
     const image = await h.call('read', { file_path: path, view: 'image', pages: '1' });
     assert.equal(image.isError, false, `${file}: ${JSON.stringify(image.error)}`);

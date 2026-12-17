@@ -1,50 +1,33 @@
-import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools';
 import { parseResourceUri, resourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import { escapeLine } from '../line-escape.js';
-import type { ViewResult } from './result.js';
+import { groupLines, type ViewResult } from './result.js';
 import { describeFind } from './find.js';
-
-const string = { type: 'string' };
-const integer = { type: 'integer' };
-const list = (items: unknown) => ({ type: 'array', items });
-const object = (properties: Record<string, unknown>, required = Object.keys(properties)) =>
-  ({ type: 'object', properties, additionalProperties: false, required });
-
-export function viewSchema({ source, part }: { source: unknown; part?: unknown },
-  argumentsSchema: { properties: { find: unknown } }): JsonSchemaNode {
-  const unit = object({ kind: { ...string, enum: ['page', 'slide', 'sheet', 'section'] }, index: integer, label: string },
-    ['kind', 'index']);
-  const line = object({
-    number: integer, text: string, role: { ...string, enum: ['body', 'hit', 'context', 'outline'] }, unit,
-    forHit: integer, matchStart: integer, matchEnd: integer, cell: string, field: string,
-  }, ['number', 'text', 'role']);
-  const group = object({ file_path: string, totalLines: integer, part, outside: { type: 'boolean', const: true }, notes: list(string), lines: list(line) },
-    ['file_path', 'totalLines', 'notes', 'lines']);
-  return object({
-    kind: { ...string, const: 'docio-view' },
-    path: string, source, sourceChanged: { type: 'boolean', const: true }, versionHistoryHelp: { type: 'boolean', const: true },
-    mode: { ...string, enum: ['text', 'outline', 'literal', 'regex'] }, find: argumentsSchema.properties.find,
-    notes: list(string), groups: list(group),
-    window: object({ stop: { ...string, enum: ['end', 'limit', 'window', 'cap'] },
-      next: { oneOf: [argumentsSchema, { type: 'null' }] } }),
-  }, ['kind', 'path', 'mode', 'groups', 'window']) as JsonSchemaNode;
-}
 
 function requireValue(condition: unknown): asserts condition {
   if (!condition) throw new TypeError('Invalid text view result.');
 }
 
 export function assertView(value: ViewResult): ViewResult {
-  const { groups, mode, window, source, path } = value;
+  const { mode, window, source, path } = value;
+  let previous = 0;
+  for (const line of value.lines) {
+    requireValue(Number.isSafeInteger(line.group) && line.group >= previous && line.group < value.groups.length);
+    previous = line.group;
+  }
+  const groups = groupLines(value);
+  requireValue(value.notes.every(note => Number.isSafeInteger(note.group) && !!groups[note.group]));
+  requireValue(Number.isSafeInteger(value.totalLines) && value.totalLines === groups.reduce((n, group) => n + group.totalLines, 0));
   const search = mode === 'literal' || mode === 'regex';
   const filter = value.find !== undefined ? describeFind(value.find) : undefined;
   requireValue(groups.length && path && (search ? filter?.mode === mode && filter.pattern : !filter));
-  requireValue(!value.versionHistoryHelp || value.sourceChanged);
-  requireValue((window.stop === 'end') === (window.next === null));
   if (source) {
-    requireValue(source.displayPath === path && source.version && Number.isSafeInteger(source.version) && source.version > 0);
+    requireValue(source.version && Number.isSafeInteger(source.version) && source.version > 0);
     requireValue(!source.versionRoot || source.versionRoot === resourceUri(source.mount, '', source.version));
-  } else requireValue(groups.length === 1 && !value.sourceChanged);
+  } else {
+    const group = groups[0]!;
+    requireValue(groups.length === 1 && !value.sourceChanged && !value.notes.length && !group.part && !group.facts
+      && !group.omitted && !group.related && !group.explore && !group.hints.length);
+  }
   const checkPath = (uri: string) => {
     if (!source) return requireValue(path === uri);
     const parsed = parseResourceUri(uri);
@@ -54,23 +37,19 @@ export function assertView(value: ViewResult): ViewResult {
     checkPath(window.next.file_path);
     const { find, resume } = window.next;
     const next = find !== undefined ? describeFind(find) : undefined;
-    requireValue(resume && next?.mode === filter?.mode && next?.pattern === filter?.pattern
+    requireValue(resume && (window.next.view === 'outline') === (mode === 'outline')
+      && next?.mode === filter?.mode && next?.pattern === filter?.pattern
       && next?.field === filter?.field && next?.normalize === filter?.normalize);
   }
   const safeNote = (note: string) => note.startsWith('(') && note.endsWith(')') && escapeLine(note) === note;
-  if (value.notes) requireValue(source && value.notes.every(safeNote));
+  if (value.hints) requireValue(source && value.hints.every(safeNote));
   const seen = new Set<string>();
   for (const group of groups) {
     checkPath(group.file_path);
     requireValue(!seen.has(group.file_path) && Number.isSafeInteger(group.totalLines) && group.totalLines >= 0);
     seen.add(group.file_path);
     requireValue(!group.outside || !group.lines.length);
-    requireValue(group.notes.every(safeNote));
-    if (group.part) {
-      const { index, total } = group.part;
-      requireValue(source && Number.isSafeInteger(index) && index > 0
-        && (total === undefined || Number.isSafeInteger(total) && total >= index));
-    }
+    requireValue(group.hints.every(safeNote));
     let last = 0;
     for (const line of group.lines) {
       requireValue(Number.isSafeInteger(line.number) && line.number > last && line.number <= group.totalLines);

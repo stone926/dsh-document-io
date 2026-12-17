@@ -86,29 +86,29 @@ test('default plan accounts for escaped UTF-8 and snaps back near a unit boundar
   ] };
   const input = candidate(lines, { units, facts: { quality: 'not-verified', unitTotal: 3 } });
   const planned = planWindow(input, { ...options, targetBytes: 80 });
-  assert.deepEqual(planned.lines, input.lines.slice(0, 6));
+  assert.deepEqual(planned.lines, input.lines.slice(0, 6).map(row => ({ ...row, role: 'body' })));
   assert.deepEqual(planned.window, { stop: 'window', next: { file_path: input.resourceUri, lines: '7-' } });
   assert.deepEqual(planned.units.spans, units.spans.slice(0, 1));
   assert.match(renderText(planned), /Lines 1-6 of 12, sheet 1 of 3/);
 
   const explicit = planWindow(input, { ...options, explicitLimit: 8, targetBytes: 12 });
-  assert.deepEqual(explicit.lines, input.lines.slice(0, 8));
+  assert.deepEqual(explicit.lines, input.lines.slice(0, 8).map(row => ({ ...row, role: 'body' })));
   assert.equal(explicit.window.stop, 'limit');
   assert.equal(explicit.units.spans.at(-1).endLine, 8);
 
   const controls = candidate(Array(4).fill('\u2028'));
   const escaped = planWindow(controls, { ...options, targetBytes: 19 });
-  assert.deepEqual(escaped.lines, [{ number: 1, text: '\\u2028' }]);
+  assert.deepEqual(escaped.lines, [{ number: 1, role: 'body', text: '\\u2028' }]);
 });
 
 test('hard cap measures final text, preserves prefix and guarantees progress on an overlong line', () => {
   const input = candidate(Array(4).fill('数据'.repeat(40)));
   const capped = planWindow(input, { ...options, explicitLimit: 4, maxBytes: 780 });
-  assert.deepEqual(capped.lines, input.lines.slice(0, 2));
+  assert.deepEqual(capped.lines, input.lines.slice(0, 2).map(row => ({ ...row, role: 'body' })));
   assert.equal(capped.window.stop, 'cap');
   const text = renderText(capped);
   assert.ok(Buffer.byteLength(text) <= 780);
-  assert.ok(text.includes(`(Output capped. Lines 1-2 of 4. Next: {"file_path":"${input.resourceUri}","lines":"3-"})`));
+  assert.ok(text.includes(`(Output capped. Lines 1-2 of 4. Next: {"file_path":"${input.resourceUri}","lines":"3-","limit":4})`));
 
   const overlong = candidate(['正文\r\n'.repeat(100), 'second']);
   const single = planWindow(overlong, { ...options, explicitLimit: 1, maxBytes: 360 });
@@ -138,10 +138,10 @@ test('planner and rendering are pure and native metadata excludes context', () =
   assert.equal(renderText(planned), printed);
   assert.match(printed, /\(Context from lines 1, 4:\)\n1: \[Sheet 1\/2\]\n4: A4="column"\n\(Merged from above: A1:A5="value"\)/);
   assert.match(printed, /5: \\ufeffbody\tcolumn\n6: 7: body\n\n\(Lines/);
-  assert.ok(printed.includes(`Next: {"file_path":"${input.resourceUri}","lines":"7-"})`));
+  assert.ok(printed.includes(`Next: {"file_path":"${input.resourceUri}","lines":"7-","limit":2})`));
   const meta = presentationMeta(planned);
   assert.deepEqual(meta, JSON.parse(JSON.stringify(meta)));
-  assert.deepEqual(meta.lines, planned.lines);
+  assert.deepEqual(meta.lines, planned.lines.map(({ number, text }) => ({ number, text })));
   assert.equal(meta.offset, 5);
   assert.equal(meta.totalLines, 9);
   assert.equal(meta.docio.nextOffset, 7);
@@ -164,7 +164,7 @@ test('a long pinned link remains intact beside the first source-change guidance 
   assert.equal(physical[4], '(List versions by reading the displayed URI through /versions. Use /versions/N to read version N)');
   assert.ok(physical[5].endsWith(`root ${versionRoot})`));
   assert.ok(codePointLength(physical.slice(3, 6).join('\n')) > 1024);
-  assert.ok(physical.at(-2).includes(`{"file_path":"${resourceUri}","lines":"2-"}`));
+  assert.ok(physical.at(-2).includes(`{"file_path":"${resourceUri}","lines":"2-","limit":1}`));
   assert.ok(Buffer.byteLength(physical.join('\n')) <= maxBytes);
   assert.equal(presentationMeta(value).docio.sourceChanged, true);
   assert.throws(() => planWindow(input, { ...options, explicitLimit: 1, maxBytes: 1000 }),

@@ -3,6 +3,7 @@ import type { EbookRequest } from '../ebook-worker.js';
 import type { EbookWorkerFailure } from './ebook-worker-failure.js';
 import { Worker } from 'node:worker_threads';
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment';
+import type { OverviewRequest } from '../image/overview.js';
 import { inspectOriginalImage } from '../image/original-image.js';
 import { createHash } from 'node:crypto';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
@@ -114,38 +115,51 @@ export async function readEbook(
   }
 }
 
-export interface EbookRaster { image: Buffer; width: number; height: number; frames: number; orientation: number }
-export async function renderEbookImage(image: Buffer, dependencies: Record<string, Buffer>, config: DocumentConfig, signal?: AbortSignal, targetMediaType?: ImageMediaType): Promise<EbookRaster> {
+export interface ImageRaster { image: Buffer; width: number; height: number; frames: number; orientation: number }
+export type ImageRequest = { image: Buffer; dependencies: Record<string, Buffer>; targetMediaType?: undefined }
+  | { image: Buffer; targetMediaType: ImageMediaType }
+  | { overview: OverviewRequest; targetMediaType: ImageMediaType };
+
+export async function runImageWorker(input: ImageRequest, config: DocumentConfig, signal?: AbortSignal): Promise<ImageRaster> {
   aborted(signal);
-  if (image.length > config.maxImageBytes || Object.values(dependencies).reduce((n, value) => n + value.length, image.length) > config.maxArtifactBytes) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Electronic book image input exceeds its byte budget.');
-  const worker = new Worker(workerUrl, { workerData: { operation: 'image', image, dependencies, config, targetMediaType }, resourceLimits: { maxOldGenerationSizeMb: resolveWorkerHeapMb(config, 'image'), maxYoungGenerationSizeMb: 32, stackSizeMb: 4 }, execArgv: [] });
+  const sources = 'overview' in input ? input.overview.panels.map(panel => panel.image) : [input.image];
+  const dependencies = 'dependencies' in input ? Object.values(input.dependencies) : [];
+  if (sources.some(image => image.length > config.maxImageBytes)
+    || [...sources, ...dependencies].reduce((n, image) => n + image.length, 0) > config.maxArtifactBytes) {
+    throw new DocumentError('DOCUMENT_TOO_LARGE', 'Image input exceeds its byte budget.');
+  }
+  const { targetMediaType } = input;
+  const worker = new Worker(workerUrl, { workerData: { operation: 'image', ...input, config },
+    resourceLimits: { maxOldGenerationSizeMb: resolveWorkerHeapMb(config, 'image'), maxYoungGenerationSizeMb: 32, stackSizeMb: 4 },
+    execArgv: [],
+  });
   try {
-    return await new Promise<EbookRaster>((resolve, reject) => {
+    return await new Promise<ImageRaster>((resolve, reject) => {
       let settled = false;
-      const done = (error?: Error, result?: EbookRaster) => { if (settled) return; settled = true; clearTimeout(timer); signal?.removeEventListener('abort', cancel); if (error) reject(error); else resolve(result!); };
+      const done = (error?: Error, result?: ImageRaster) => { if (settled) return; settled = true; clearTimeout(timer); signal?.removeEventListener('abort', cancel); if (error) reject(error); else resolve(result!); };
       const cancel = () => done(abortError());
-      const timer = setTimeout(() => done(new DocumentError('DOCUMENT_TIMEOUT', 'Electronic book image rendering timed out.', { retryable: true })), Math.max(1, config.totalTimeoutMs));
+      const timer = setTimeout(() => done(new DocumentError('DOCUMENT_TIMEOUT', 'Image rendering timed out.', { retryable: true })), Math.max(1, config.totalTimeoutMs));
       signal?.addEventListener('abort', cancel, { once: true });
       worker.once('error', error => {
         const oom = memoryFailure(error);
         if (oom || (error as NodeJS.ErrnoException)?.code === 'ERR_WORKER_OUT_OF_MEMORY') {
           done(new DocumentError(
             'DOCUMENT_TOO_LARGE',
-            'Electronic book image worker reached its memory limit; increase workerMemoryLimitMb if needed.',
+            'Image worker reached its memory limit; increase workerMemoryLimitMb if needed.',
             { backend: 'node-ebook', reason: 'memory-exhausted' },
           ));
           return;
         }
-        done(workerFailure('Electronic book image worker failed.', error));
+        done(workerFailure('Image worker failed.', error));
       });
-      worker.once('exit', code => { if (!settled) done(new DocumentError('DOCUMENT_OPERATION_FAILED', `Electronic book image worker exited before its result (${code}).`)); });
+      worker.once('exit', code => { if (!settled) done(new DocumentError('DOCUMENT_OPERATION_FAILED', `Image worker exited before its result (${code}).`)); });
       worker.once('message', message => {
-        if (!message?.ok) { done(new DocumentError(message?.error?.code ?? 'DOCUMENT_WORKER_PROTOCOL', message?.error?.message ?? 'Invalid electronic book image response.', message?.error?.details)); return; }
+        if (!message?.ok) { done(new DocumentError(message?.error?.code ?? 'DOCUMENT_WORKER_PROTOCOL', message?.error?.message ?? 'Invalid image worker response.', message?.error?.details)); return; }
         const result = message.result;
         if (!(result?.image instanceof Uint8Array)) { done(new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Image worker did not return image bytes.')); return; }
         const bytes = Buffer.from(result.image);
         try {
-          const info = inspectOriginalImage(bytes, config, targetMediaType ?? 'image/png');
+          const info = inspectOriginalImage(bytes, 'overview' in input ? input.overview : config, targetMediaType ?? 'image/png');
           if (!info || info.width !== result.width || info.height !== result.height) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Image worker returned unexpected bytes or dimensions.');
           done(undefined, { ...result, image: bytes });
         } catch (error) { done(error as Error); }

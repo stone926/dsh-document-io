@@ -2,6 +2,7 @@ import type {
   AlertImpact, AlertParams, AlertUnit, ResourceAlert, ResourceReference, SourceChangeNotice, SourceDto, TextUnits, UnitKind,
 } from './resource-types.js';
 import type { LineExtent } from './reading-facts.js';
+import type { ReadWindow, ResourceNext } from './view/plan.js';
 
 export interface ReadingLine {
   number: number;
@@ -98,33 +99,33 @@ export interface WindowCandidate extends ReadingAddress {
 
 export interface DocioTextValue extends ReadingAddress {
   kind: 'docio-text';
+  path: string;
+  mode: 'text';
   repetitions?: ReadingRepetition[];
   offset: number;
-  lines: ReadingLine[];
+  lines: (ReadingLine & { role: 'body' })[];
   units?: ReadingUnits;
   context?: ReadingContext;
-  window: {
-    stop: 'end' | 'window' | 'limit' | 'cap';
-    next: { file_path: string; lines: string } | null;
-  };
+  window: ReadWindow<ResourceNext>;
   notes: ReadingNote[];
   related: RelatedResource[];
   omitted: ReadingOmissions;
 }
 
 export type ReadingNavigation =
-  { kind: 'docio-search'; pattern: string } | { kind: 'docio-outline' };
+  { kind: 'docio-search'; mode: 'literal'; find: string } | { kind: 'docio-outline'; mode: 'outline' };
 
 export interface NavigationUnit extends AlertUnit {
   label?: string;
 }
 
 interface NavigationResult extends ReadingAddress {
+  path: string;
   scanned: { from: number; to: number };
-  lines: (ReadingLine & { unit?: NavigationUnit })[];
+  lines: (ReadingLine & { role: 'hit' | 'outline'; unit?: NavigationUnit })[];
   notes: ReadingNote[];
   omitted: ReadingOmissions;
-  more: { lines: string } | null;
+  window: ReadWindow<ResourceNext>;
 }
 
 export type DocioNavigationValue = ReadingNavigation & NavigationResult;

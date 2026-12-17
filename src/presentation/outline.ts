@@ -6,7 +6,7 @@ import { planNavigation, type NavigationOptions } from './navigation.js';
 export function planOutline(frozen: FrozenReading, options: NavigationOptions): Promise<DocioNavigationValue> {
   return planNavigation(
     frozen,
-    { kind: 'docio-outline', hits: createOutline(frozen, { allowImageGuidance: options.disclosure?.allowImageGuidance })(options.offset) },
+    { kind: 'docio-outline', mode: 'outline', hits: createOutline(frozen, { allowImageGuidance: options.disclosure?.allowImageGuidance })(options.offset) },
     options,
   );
 }

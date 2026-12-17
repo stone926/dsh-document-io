@@ -1,7 +1,7 @@
 import { DocumentError } from '../errors.js';
 import { clipUnits } from '../reading-facts.js';
 import type { DocioTextValue, ReadingContext, ReadingLine, WindowCandidate } from '../read-window-types.js';
-import { readingContinuationUri } from '../resource-uri.js';
+import { resourceWindow } from '../view/plan.js';
 import { codePointLength } from './escape.js';
 import { fitReadingExcerpt } from './excerpt.js';
 import { isDocumentReading, renderHeader } from './header.js';
@@ -91,7 +91,7 @@ function cannotFit(): never {
 export function planWindow(candidate: WindowCandidate, options: WindowOptions): DocioTextValue {
   const { root, route, resourceUri, source, part, offset, totalLines, diagnosticsRoute } = candidate;
   const { explicitLimit, targetBytes, maxBytes } = options;
-  const lines = candidate.lines.map(escapeReadingLine);
+  const lines = candidate.lines.map(line => ({ ...escapeReadingLine(line), role: 'body' as const }));
   const prefix = linePrefixBytes(lines);
   const { changeLength, limit: preambleLimit } = readingPreamble(candidate);
   const documentReading = isDocumentReading(candidate);
@@ -131,7 +131,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       candidate.references, offset, last, options.disclosure?.visibleImageRoutes,
     );
     const bare = {
-      kind: 'docio-text' as const,
+      kind: 'docio-text' as const, path: source.displayPath, mode: 'text' as const,
       root, route, resourceUri, source, facts, offset, totalLines,
       ...(candidate.sourceChanged && { sourceChanged: candidate.sourceChanged }),
       ...(candidate.versionHistoryHelp && { versionHistoryHelp: candidate.versionHistoryHelp }),
@@ -179,14 +179,14 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       ...bare,
       ...(pickedExplore.length ? { explore: pickedExplore } : {}),
       lines: [],
-      window: { stop, next: end ? null : { file_path: readingContinuationUri(candidate), lines: (last + 1) + '-' } },
+      window: resourceWindow(candidate, stop, last, explicitLimit),
       notes: pickedNotes.notes,
       related: related.related,
       omitted: { ...pickedNotes.omitted, related: related.omitted },
     };
   }
 
-  function finish(value: DocioTextValue, envelope: Envelope, selected: ReadingLine[]): DocioTextValue {
+  function finish(value: DocioTextValue, envelope: Envelope, selected: DocioTextValue['lines']): DocioTextValue {
     assertEnvelope(envelope, offset);
     const result = { ...value, lines: selected };
     if (options.summarizeRepetitions && explicitLimit === undefined && offset === 1) {
@@ -209,10 +209,10 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       const cappedEnvelope = textEnvelope({ ...capped, lines: [lines[0]!] });
       const line = fitReadingExcerpt(lines[0]!, maxBytes - envelopeBytes(cappedEnvelope, true));
       if (line) {
-        const finalValue = { ...capped, lines: [line] };
+        const finalValue = { ...capped, lines: [{ ...line, role: 'body' as const }] };
         const finalEnvelope = textEnvelope(finalValue);
         if (numberedLineBytes(line) + envelopeBytes(finalEnvelope, true) <= maxBytes) {
-          return { value: finish(finalValue, finalEnvelope, [line]), room };
+          return { value: finish(finalValue, finalEnvelope, finalValue.lines), room };
         }
       }
     }

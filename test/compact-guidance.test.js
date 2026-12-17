@@ -100,7 +100,7 @@ test('real indexed routes share an exact list only inside the window. Delivery c
   const entries = n => {
     const path = 'pages/' + n + '/';
     const route = path + 'figures/index.txt';
-    return { diagnosticsRoute: 'issues.txt', explore: [{ route, uri: root + '/' + route }] };
+    return { diagnosticsRoute: 'issues.txt', explore: [{ route, summary: '', uri: root + '/' + route }] };
   };
   const alarms = [2, 4, 5, 8].map(n => alert('PDF_DIRECTION_CONTROLS', n));
   alarms.push(alert('PDF_DIRECTION_CONTROLS', 5), alert(sparse, 8, { percent: 92 }));
@@ -173,8 +173,9 @@ test('cell hints compress only straight runs with consistent fields and a one-to
   const render = (cells, fields = [], numbers = []) => renderView({
     mode: 'regex', find: { regex: '^=', field: 'formula' }, source: { ...source, format: 'xlsx' },
     path: '/sample.xlsx', window: { next: null, stop: 'end' },
-    groups: [{ file_path: root + '/reading.txt', notes: [], totalLines: 10, lines: cells.map((cell, i) =>
-      ({ text: 'original.', role: 'hit', cell, field: fields[i] ?? 'formula', number: numbers[i] ?? i + 1 })) }],
+    groups: [{ file_path: root + '/reading.txt', hints: [], totalLines: 10 }],
+    lines: cells.map((cell, i) =>
+      ({ group: 0, text: 'original.', role: 'hit', cell, field: fields[i] ?? 'formula', number: numbers[i] ?? i + 1 })),
   });
   assert.match(render(['AB36', 'AB37', 'AB38', 'AB39']), /\(Hits 1-4, AB36:AB39\)/u);
   assert.match(render(['Z4', 'AA4', 'AB4']), /\(Hits 1-3, Z4:AB4\)/u);

@@ -52,7 +52,7 @@ test('version history paginates committed revisions and links to their frozen do
   assert.match(reading, /1: v1 \(historical; initial\) \| .* \| docio:\/\/Report%20%28draft%29\.pdf\/versions\/1/u);
   assert.ok(!reading.includes('Revised source text'));
   assert.ok(!reading.includes(revised.sourceHash));
-  assert.deepEqual(first.window.next, { file_path: resourceUri, lines: '2-' });
+  assert.deepEqual(first.window.next, { file_path: resourceUri, lines: '2-', limit: 1 });
 
   const next = plan(await service.readResource({ ...args, source: metadataOnly, resourceUri: first.window.next.file_path,
     offset: Number.parseInt(first.window.next.lines, 10) }));

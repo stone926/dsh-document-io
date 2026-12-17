@@ -1,6 +1,6 @@
 import type { ReadingNote, ReadingPart } from '../read-window-types.js';
 import type { ResourceAlert } from '../resource-types.js';
-import { formulaLegend } from '../formula-legend.js';
+import { delimitedFormulaLegend, formulaLegend } from '../formula-legend.js';
 import { isPresentation } from '../document-formats.js';
 import { pdfUnknownGlyphMarker } from '../pdf/pdf-native-glyph-readings.js';
 import { sheetReference } from '../view/worksheet-reference.js';
@@ -101,7 +101,7 @@ const QUERY_SCOPED_NOTE_CODES: ReadonlySet<string> = new Set([
   'SEARCH_WORKBOOK_PROJECTION',
 ]);
 
-export const FORMULA_LEGEND_NOTE_CODE = 'WORKBOOK_FORMULA_LEGEND';
+export { FORMULA_LEGEND_NOTE_CODE } from '../formula-legend.js';
 
 export function isQueryScopedNote(code: string): boolean {
   return QUERY_SCOPED_NOTE_CODES.has(code);
@@ -209,6 +209,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
     if (cols) parts.push(`${cols} hidden ${cols === 1 ? 'column' : 'columns'}`);
     return `Excluded ${parts.join(' and ') || 'hidden content'}; pass content="all" to include them`;
   }),
+  DELIMITED_FORMULA_LEGEND: reader('document', note => delimitedFormulaLegend(note.params?.recalculated === true)),
   WORKBOOK_FORMULA_LEGEND: reader('document', note =>
     formulaLegend({ recalculated: note.params?.recalculated === true, converted: note.params?.converted === true })),
   WORKSHEET_SELECTION_DETAILS: reader('unit', note => {
@@ -372,6 +373,7 @@ const NOTE_PARAMETERS: Readonly<Record<string, readonly string[]>> = {
   SEARCH_UNREAD_SHEET_MATCH: ['sheet'],
   SEARCH_SCANNED_SHEETS: ['scanned', 'total', 'unread'],
   SYMBOL_PUA_CONFLICT: ['selected', 'alternatives'],
+  DELIMITED_FORMULA_LEGEND: ['recalculated'],
   WORKBOOK_FORMULA_LEGEND: ['recalculated', 'converted'],
   WORKSHEET_HIDDEN_CONTENT: ['sheet', 'visibility', 'rows', 'columns', 'defaultRowsHidden', 'defaultColumnsHidden', 'worksheetFilterRemoved'],
   WORKSHEET_HIDDEN_ROWS_EXCLUDED: ['rows', 'columns'],

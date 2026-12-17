@@ -1,4 +1,5 @@
-import { assertView, viewSchema } from './view/contract.js';
+import { assertView } from './view/contract.js';
+import { readContracts } from './contracts/read.js';
 import { validRepetitions } from './presentation/repetitions.js';
 import type { ViewResult } from './view/result.js';
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools';
@@ -10,7 +11,7 @@ import { packagePath } from './package-root.js';
 import { parseResourceUri, readingContinuationUri, resourceUri } from './resource-uri.js';
 
 const require = createRequire(packagePath('dist', 'index.js'));
-export const readBaseSchema: typeof import('./contracts/read.schema.json') =
+const readTemplates: typeof import('./contracts/read.schema.json') =
   require('./contracts/read.schema.json');
 export const readArgumentsSchema: typeof import('./contracts/read-arguments.schema.json') =
   require('./contracts/read-arguments.schema.json');
@@ -20,18 +21,11 @@ export const exportArgumentsSchema: typeof import('./contracts/export-arguments.
   require('./contracts/export-arguments.schema.json');
 export const errorSchema: typeof import('./contracts/error.schema.json') =
   require('./contracts/error.schema.json');
-const compactText = readBaseSchema.oneOf.find(branch => branch.properties.kind.const === 'docio-text')!;
-const groupedText = viewSchema(compactText.properties, readArgumentsSchema);
-export const readSchema = { oneOf: [...readBaseSchema.oneOf as unknown as JsonSchemaNode[], groupedText] };
-export const readTextSchema = {
-  oneOf: [
-    ...(readBaseSchema.oneOf as unknown as (JsonSchemaNode & { properties: { kind: { const: string } } })[])
-      .filter(branch => branch.properties.kind.const !== 'docio-image'),
-    groupedText,
-  ],
-};
-export const imageReadSchema = (readBaseSchema.oneOf as unknown as (JsonSchemaNode & { properties: { kind: { const: string } } })[])
-  .find(branch => branch.properties.kind.const === 'docio-image')!;
+const { variants, sdk, image } = readContracts(readTemplates, readArgumentsSchema);
+export const readBaseSchema = { oneOf: [...variants, image] };
+export const readTextSchema = sdk;
+export const imageReadSchema = image;
+
 type PublicRead = DocioTextValue | DocioNavigationValue | ImageReadResult | ViewResult;
 
 function requireValue(condition: unknown, message: string): asserts condition {
@@ -46,12 +40,33 @@ function count(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0;
 }
 
+type Details = Pick<DocioTextValue, 'totalLines' | 'part' | 'explore'>
+  & Partial<Pick<DocioTextValue, 'facts' | 'omitted' | 'related'>>;
+
+function validateDetails(value: Details) {
+  requireValue(value.facts && value.omitted, 'Missing document details.');
+  requireValue(Number.isSafeInteger(value.totalLines) && value.totalLines >= 0, 'Invalid document line total.');
+  requireValue([value.omitted.notes, value.omitted.related, value.omitted.diagnostics].every(count),
+    'Invalid omitted entry count.');
+  const { visualOnlyObjectCount, uniqueVisualObjectCount, drawingsNotExtracted, pagesWithoutText, unitTotal } = value.facts;
+  requireValue([visualOnlyObjectCount, uniqueVisualObjectCount, drawingsNotExtracted, pagesWithoutText, unitTotal]
+    .every(item => item === undefined || count(item))
+    && (uniqueVisualObjectCount === undefined || (visualOnlyObjectCount !== undefined && uniqueVisualObjectCount < visualOnlyObjectCount)),
+  'Invalid reading fact count.');
+  if (value.part) {
+    requireValue(positive(value.part.index) && (value.part.total === undefined || (positive(value.part.total) && value.part.index <= value.part.total)),
+      'Invalid document selection.');
+  }
+  for (const reference of value.related ?? []) parseResourceUri(reference.uri);
+  for (const item of value.explore ?? []) parseResourceUri(item.uri);
+}
+
 function assertSparseNavigation(value: DocioNavigationValue): void {
   const { from, to } = value.scanned;
   requireValue(positive(from) && from <= value.totalLines + 1 && Number.isSafeInteger(to)
     && to >= from - 1 && to <= value.totalLines, 'Invalid navigation scan bounds.');
   if (value.kind === 'docio-search') {
-    const pattern = value.pattern;
+    const pattern = value.find;
     requireValue(pattern === pattern.trim() && pattern.length > 0 && [...pattern].length <= 200,
       'Invalid document search pattern.');
   }
@@ -62,15 +77,18 @@ function assertSparseNavigation(value: DocioNavigationValue): void {
     previous = line.number;
   }
   if (to === value.totalLines) {
-    requireValue(value.more === null, 'Invalid end of document navigation.');
+    requireValue(value.window.next === null, 'Invalid end of document navigation.');
   } else {
-    requireValue(value.more?.lines === (to + 1) + '-' && value.lines.length > 0 && previous === to,
+    const next = value.window.next;
+    requireValue(next && next.file_path === readingContinuationUri(value) && next.lines === (to + 1) + '-'
+      && (value.kind === 'docio-search' ? next.find === value.find : next.view === 'outline')
+      && value.lines.length > 0 && previous === to,
       'Invalid document navigation continuation.');
   }
 }
 
 const READ_BRANCHES = new Map<unknown, JsonSchemaNode>(
-  (readSchema.oneOf as unknown as (JsonSchemaNode & { properties: { kind: { const: string } } })[])
+  (readBaseSchema.oneOf as unknown as (JsonSchemaNode & { properties: { kind: { const: string } } })[])
     .map(branch => [branch.properties.kind.const, branch]));
 
 function assertReadShape(input: unknown): PublicRead {
@@ -85,7 +103,12 @@ export function assertDocioRead(input: unknown): PublicRead {
 }
 
 export function assertDocioInvariants<T extends PublicRead>(value: T): T {
-  if (value.kind === 'docio-view') { assertView(value); return value; }
+  if (value.kind !== 'docio-image') {
+    const { stop, next } = value.window;
+    requireValue((stop === 'end') === (next === null) && (next?.limit === undefined || positive(next.limit) && value.lines.length <= next.limit),
+      'Invalid reading window.');
+    requireValue(!value.source || value.path === value.source.displayPath, 'Invalid reading path.');
+  }
   requireValue(!value.versionHistoryHelp || value.sourceChanged, 'Version history guidance requires a source change.');
   for (const note of value.notes) {
     const validUnits = !note.units || (note.scope === 'unit' && !note.unit
@@ -95,6 +118,11 @@ export function assertDocioInvariants<T extends PublicRead>(value: T): T {
       && (!note.unit || (note.scope === 'unit' && positive(note.unit.index)))
       && validUnits, 'Invalid document note count or unit.');
   }
+  if (value.kind === 'docio-view') {
+    assertView(value);
+    if (value.source) value.groups.forEach(validateDetails);
+    return value;
+  }
   if (value.kind === 'docio-image') {
     requireValue(value.images.length >= 1, 'Document image result requires at least one image.');
     requireValue(value.dpi === undefined || positive(value.dpi), 'Invalid document image DPI.');
@@ -102,12 +130,21 @@ export function assertDocioInvariants<T extends PublicRead>(value: T): T {
     requireValue(value.source.version === undefined || positive(value.source.version), 'Invalid document source version.');
     const expectedRoot = value.source.versionRoot ?? resourceUri(value.source.mount, '');
     requireValue(value.root === expectedRoot, 'Document root does not identify the image reading.');
-    for (const item of value.images) {
-      const { mount, version } = parseResourceUri(item.resourceUri);
+    const checkImageAddress = (uri: string) => {
+      const { mount, version } = parseResourceUri(uri);
       requireValue(value.source.mount === mount, 'Document source and resource mount do not match.');
       requireValue((version === undefined || value.source.version === version)
         && value.source.versionRoot === (version === undefined ? undefined : resourceUri(mount, '', version)),
       'Document source and resource version do not match.');
+    };
+    if (value.panels) {
+      requireValue(value.panels.length >= 2 && value.images.length === 1 && value.images[0]!.resourceUri === value.root
+        && value.dpi === undefined, 'Invalid image overview.');
+      for (const panel of value.panels) checkImageAddress(panel.resourceUri);
+    }
+    for (const item of value.images) {
+      checkImageAddress(item.resourceUri);
+      requireValue((item.label.evidence === 'overview') === !!value.panels, 'Missing overview panels.');
       requireValue(item.label.format === value.source.format && (item.label.index === undefined || positive(item.label.index))
         && (item.label.total === undefined || (positive(item.label.total) && (item.label.index ?? 1) <= item.label.total)),
       'Invalid document image label.');
@@ -123,18 +160,7 @@ export function assertDocioInvariants<T extends PublicRead>(value: T): T {
     (version === undefined ? undefined : resourceUri(mount, '', version)), 'Document source and resource version do not match.');
   requireValue(value.route === route && value.root === (value.source.versionRoot ?? resourceUri(mount, '')),
     'Document root and route do not identify the reading.');
-  requireValue(Number.isSafeInteger(value.totalLines) && value.totalLines >= 0, 'Invalid document line total.');
-  requireValue([value.omitted.notes, value.omitted.related, value.omitted.diagnostics].every(count),
-    'Invalid omitted entry count.');
-  const { visualOnlyObjectCount, uniqueVisualObjectCount, drawingsNotExtracted, pagesWithoutText, unitTotal } = value.facts;
-  requireValue([visualOnlyObjectCount, uniqueVisualObjectCount, drawingsNotExtracted, pagesWithoutText, unitTotal]
-    .every(item => item === undefined || count(item))
-    && (uniqueVisualObjectCount === undefined || (visualOnlyObjectCount !== undefined && uniqueVisualObjectCount < visualOnlyObjectCount)),
-  'Invalid reading fact count.');
-  if (value.part) {
-    requireValue(positive(value.part.index) && (value.part.total === undefined || (positive(value.part.total) && value.part.index <= value.part.total)),
-      'Invalid document selection.');
-  }
+  validateDetails(value);
   if (value.kind !== 'docio-text') {
     assertSparseNavigation(value);
     return value;
@@ -173,7 +199,5 @@ export function assertDocioInvariants<T extends PublicRead>(value: T): T {
       'Context lines must precede the current window.');
     previous = line.number;
   }
-  for (const reference of value.related) parseResourceUri(reference.uri);
-  for (const item of value.explore ?? []) parseResourceUri(item.uri);
   return value;
 }

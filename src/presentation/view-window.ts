@@ -5,7 +5,7 @@ import type { ReadingNote, WindowCandidate } from '../read-window-types.js';
 import { continuation, type Position, type ViewPlan, type WindowRequest } from '../view/plan.js';
 import { project, type ViewLine } from '../view/project.js';
 import type { ViewResources, TextLeaf } from '../view/resources.js';
-import type { ViewGroup, ViewResult } from '../view/result.js';
+import { flattenGroups, type ViewGroup, type ViewResult } from '../view/result.js';
 import { FORMULA_LEGEND_NOTE_CODE, readingNotes, notesInWindow, selectNotes } from './notes.js';
 import { renderViewHints, type ViewHints } from './view-hints.js';
 import { conversionNotice } from './disclosed.js';
@@ -56,14 +56,15 @@ function sharedKey({ code, params }: Pick<ReadingNote, 'code' | 'params'>): stri
 function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<string>, hints: ViewHints,
   disclosure?: DocumentDisclosureFlags): ViewGroup {
   const { evidence } = draft;
-  const group: ViewGroup = { file_path: draft.path, totalLines: draft.total, lines, notes: [] };
+  const group: ViewGroup = { file_path: draft.path, totalLines: draft.total, lines, hints: [] };
   if (!lines.length && plan.lines[0]!.start > draft.total) group.outside = true;
   if (!evidence) return group;
   const { part, units, facts, route, root, references } = evidence;
   if (part) group.part = part;
+  group.facts = facts;
   function once(key: string, note: string) {
     if (shown.has(key) || disclosure?.seenNotice?.(route, note)) return;
-    group.notes.push(note);
+    group.hints.push(note);
     shown.add(key);
   }
   const explore = plan.operation.kind === 'text' && lines[0]?.number === 1 && !shown.has(route + ':explore')
@@ -96,11 +97,15 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
       || note.code === 'SEARCH_UNREAD_SHEET_MATCH') shown.add(sharedKey(note));
   }
   const knownLoss = !group.outside && facts.quality === 'known-loss' && !picked.notes.length;
-  hints.set(group, { ...picked, explore: [...explore], knownLoss });
+  group.omitted = { ...picked.omitted, related: 0 };
+  if (explore.length) group.explore = explore;
+  hints.set(group, { ...picked, explore, knownLoss });
   if (references?.length) {
     const related = selectRelated(root, relatedInWindow(references, first, last, disclosure?.visibleImageRoutes, selected));
+    if (related.related.length) group.related = related.related;
+    group.omitted.related = related.omitted;
     const note = renderRelated(root, related.related, related.omitted);
-    if (note) group.notes.push(note);
+    if (note) group.hints.push(note);
   }
   return group;
 }
@@ -185,6 +190,9 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
       }
       take -= size;
     }
+    // Aggregate human-facing notices without losing the per-leaf evidence.
+    const evidence = groups.flatMap((group, index) =>
+      (hints.get(group)?.notes ?? []).map(note => ({ ...note, group: index })));
     const notes = renderViewHints(hints, { visibleImageUnits: options.disclosure?.visibleImageUnits,
       imageLimit: options.disclosure?.imageLimit,
       allowImageGuidance: options.disclosure?.allowImageGuidance }, options.disclosure?.seenNotice);
@@ -199,8 +207,8 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
     return {
       kind: 'docio-view', path, ...(source && { source }), ...options.notice,
       mode: operation.kind, ...(resume.find && { find: resume.find }),
-      ...(notes.length && { notes }),
-      groups, window: { stop: next === pending ? stop : 'cap', next: next ? resume.next(next) : null },
+      notes: evidence, ...(notes.length && { hints: notes }),
+      ...flattenGroups(groups), window: { stop: next === pending ? stop : 'cap', next: next ? resume.next(next) : null },
     };
   }
   const width = (value: ViewResult) => Buffer.byteLength(renderView(value));
@@ -216,7 +224,7 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
   }
   if (best) return best;
   const minimum = assemble(1);
-  const first = minimum.groups[0]!.lines[0];
+  const first = minimum.lines[0];
   if (first) {
     const excerpt = fitReadingExcerpt(first, caps.readMaxBytes - width(minimum) + numberedLineBytes(first));
     if (excerpt) {
