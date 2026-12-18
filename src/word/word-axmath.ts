@@ -82,8 +82,9 @@ class AxReader extends EquationReader {
       let value: string;
       if ([1, 2, 6, 7].includes(kind)) {
         const scalar = String.fromCharCode(glyph);
-        value = /[\p{Cc}\p{Cs}\p{Co}]/u.test(scalar) ? unknown('AxMath unresolved character U+' + glyph.toString(16).toUpperCase().padStart(4, '0')) : latexText(scalar);
-        if (kind === 1 && /^[a-z]$/i.test(scalar)) value = '\\mathrm{' + value + '}';
+        value = /[\p{Cc}\p{Cs}\p{Co}]/u.test(scalar)
+          ? unknown('AxMath unresolved character U+' + glyph.toString(16).toUpperCase().padStart(4, '0'))
+          : latexText(scalar, { upright: kind === 1 && /^[A-Za-z]$/.test(scalar) });
       } else if (kind === 0x65) value = glyph || node.color || node.flags || node.style ? unknown('AxMath spacing variant') : '\\,';
       else if (kind >= 0x400) {
         value = symbols.get(kind) ?? unknown('AxMath symbol ' + hex(kind));

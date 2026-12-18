@@ -1,4 +1,4 @@
-import { escapeLatexText, hasDefaultUprightGlyphs, isUnsupportedLatexScalar, latexSymbolCommand, latexText, MATH_FUNCTIONS, mathFence, normalizeLatex, rootIndex, scriptBase, wrapMathFont } from './office-math-latex.js';
+import { escapeLatexText, isUnsupportedLatexScalar, latexSymbolCommand, latexText, MATH_FUNCTIONS, mathFence, normalizeLatex, rootIndex, scriptBase, wrapMathFont } from './office-math-latex.js';
 import type { LatexReadability, MathFontCommand } from './office-math-latex.js';
 import { hasDuplicateWordFillChoice, isSupportedWordFill, isWordFillChild, isWordOmmlMetadata, isWordRunTextFill, OMML_BOOLEAN_PROPERTIES, OMML_LAYOUT_PROPERTIES, OMML_NAMESPACES, OMML_PROPERTIES, OMML_PROPERTY_VALUES, OMML_SLOTS, OMML_WORD_PROPERTIES, wordFillAttributes } from './office-math-omml-properties.js';
 import { isPuaCode, symbolMarker } from '../font/symbol-maps.js';
@@ -290,7 +290,7 @@ class OmmlRenderer {
     return placeholder(message);
   }
 
-  private literal(node: XmlNode, value: string, enclosingFonts?: readonly MathFontCommand[], sourceSlot?: string): string {
+  private literal(node: XmlNode, value: string, enclosingFonts?: readonly MathFontCommand[], sourceSlot?: string, upright = false): string {
     if (!value) return '';
     let run: XmlNode | undefined = node;
     while (run && (run.local !== 'r' || !OMML_NAMESPACES.has(run.ns))) run = run === this.root ? undefined : run.parent;
@@ -333,7 +333,7 @@ class OmmlRenderer {
     }
     const text = projected.join('');
     this.transformedText.set(node, text);
-    return latexText(text, enclosingFonts);
+    return latexText(text, { enclosing: enclosingFonts, upright });
   }
 
   private unexpectedTail(node: XmlNode): string {
@@ -420,7 +420,7 @@ class OmmlRenderer {
     return result;
   }
 
-  private render(node: XmlNode, enclosingFonts?: readonly MathFontCommand[]): string {
+  private render(node: XmlNode, enclosingFonts?: readonly MathFontCommand[], upright = false): string {
     const tag = node.local, math = OMML_NAMESPACES.has(node.ns);
     if (isWordRunTextFill(node)) return this.wordRunFill(node);
     if (isWordOmmlMetadata(node)) {
@@ -444,7 +444,7 @@ class OmmlRenderer {
     const attrs = node.attrs.length && !(tag === 't' && attributes(node).every(([ns, name]) => ns === XML_NAMESPACE && name === 'space'))
       ? this.issue(node, `unsupported attributes on ${tag}`, 'MATH_SOURCE_UNSUPPORTED', { attributes: attributeRecord(node) }) : '';
     if (tag === 't') {
-      return attrs + this.literal(node, node.text, enclosingFonts) + node.children.map(child =>
+      return attrs + this.literal(node, node.text, enclosingFonts, undefined, upright) + node.children.map(child =>
         this.issue(child, 'child inside math text') + this.render(child) + this.unexpectedTail(child)).join('');
     }
     if (CONTAINERS.has(tag)) return attrs + this.content(node);
@@ -472,15 +472,14 @@ class OmmlRenderer {
     const fonts: MathFontCommand[] = [];
     if (style === 'b' || style === 'bi') fonts.push(style === 'bi' || script ? 'boldsymbol' : 'mathbf');
     if (script) fonts.push(script);
-    const value = this.content(node, undefined, child => this.render(child, fonts));
+    const normal = enabled(node, 'nor'), upright = style === 'p' && !script && !normal;
+    const value = this.content(node, undefined, child => this.render(child, fonts, upright));
     if (!value) return '';
-    const upright = style === 'p' && !script, normal = enabled(node, 'nor');
-    if ((normal || upright) && prior === this.diagnostics.length && !hasUnexpectedAttributes && hasOnlyRunPropertiesAndText(node, this.runContext)) {
+    if (normal && prior === this.diagnostics.length && !hasUnexpectedAttributes && hasOnlyRunPropertiesAndText(node, this.runContext)) {
       const source = children(node, 't').map(child => this.transformedText.get(child) ?? child.text).join('');
-      if (normal) return `\\text{${escapeLatexText(source)}}`;
-      if (hasDefaultUprightGlyphs(source)) return value;
+      return `\\text{${escapeLatexText(source)}}`;
     }
-    return upright ? `\\mathrm{${value}}` : wrapMathFont(value, fonts);
+    return wrapMathFont(value, fonts);
   }
 
   private structure(node: XmlNode, slots: ReadonlySet<string>): string {

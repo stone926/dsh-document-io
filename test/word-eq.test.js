@@ -17,8 +17,8 @@ test('EQ renders complete fractions, roots, bars, arrows, arrays and brackets', 
     [eq`EQ \o(v,\s\up١٢٧(→))`, eq`\overrightarrow{v}`],
     [eq`EQ \a\vs4\al\co1(x,y)`, eq`\begin{array}{l}x \\ y\end{array}`],
     [eq`EQ \a\co𝟚\ar\hs4(a,b,c,d)`, eq`\begin{array}{rr}a & b \\ c & d\end{array}`],
-    [eq`EQ \b\bc\[(x)`, eq`\left[x\right]`],
-    [eq`EQ \b\lc\(\rc\)(\a\vs4\al\co1(1－\f(1,i)))`, eq`\left(\begin{array}{l}1－\frac{1}{i}\end{array}\right)`],
+    [eq`EQ \b\bc\[(x)`, eq`[x]`],
+    [eq`EQ \b\lc\(\rc\)(\a\vs4\al\co1(1－\f(1,i)))`, eq`\left(\begin{array}{l}1-\frac{1}{i}\end{array}\right)`],
     [eq`EQ \f(\,\(\),2)`, eq`\frac{,()}{2}`],
     [eq`EQ \a(label(x\,y),z)`, eq`\begin{array}{c}label(x,y) \\ z\end{array}`],
   ]) {
@@ -52,7 +52,7 @@ test('EQ records the original text and the readability evidence for nested mathe
   });
   const array = eq`eq \b\lc\{\rc\ (\a\vs4\al\co1(实数(b＝0),虚数(b≠0)\b\lc\{\rc\ (\a\vs4\al\co1(纯虚数(a＝0),非纯虚数(a≠0)))))`;
   assert.equal(convertEq(array).text,
-    eq`\left\{\begin{array}{l}\text{实数}(b＝0) \\ \text{虚数}(b\neq0)\left\{\begin{array}{l}\text{纯虚数}(a＝0) \\ \text{非纯虚数}(a\neq0)\end{array}\right.\end{array}\right.`);
+    eq`\left\{\begin{array}{l}\text{实数}(b=0) \\ \text{虚数}(b\neq0)\left\{\begin{array}{l}\text{纯虚数}(a=0) \\ \text{非纯虚数}(a\neq0)\end{array}\right.\end{array}\right.`);
   const control = convertEq('\u0085' + instruction);
   assert.equal(control.sourceText, instruction);
   assert.equal(control.diagnostics[0].code, 'EQ_CHARACTER_UNRESOLVED');

@@ -80,10 +80,10 @@ export function renderMtef(nodes: Node[], reader: MtefReader): string {
       }
       else {
         const c = String.fromCharCode(code);
-        value = latexText(c);
+        const upright = node.face === 1 || node.face === 2;
+        value = latexText(c, { upright });
         if (/^\\[a-z]+$/i.test(value)) value += '{}';
         if (node.face === 7) value = wrap('boldsymbol', value);
-        else if ((node.face === 1 || node.face === 2) && (/^[a-z]$/i.test(c) || code > 127 && !value.startsWith('\\text{'))) value = wrap('mathrm', value);
       }
       for (const accent of node.embellishments) {
         const n = accent.tag === 'embellishment' ? accent.value : undefined;

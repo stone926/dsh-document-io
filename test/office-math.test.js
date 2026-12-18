@@ -166,7 +166,7 @@ test('OMML represents delimiters, matrix cells, equation arrays and decorations'
   const delimiters = element('d', properties('d', value('begChr', '[') + value('endChr', ']')) + element('e', matrix));
   const array = element('eqArr', slot('e', 'a=b') + slot('e', 'c=d'));
   const result = await convertOmml(wrap(delimiters + array));
-  assert.equal(result.text, raw`\left[\begin{matrix}a & b \\ c & d\end{matrix}\right]\begin{gathered}a=b \\ c=d\end{gathered}`);
+  assert.equal(result.text, raw`\begin{bmatrix}a & b \\ c & d\end{bmatrix}\begin{gathered}a=b \\ c=d\end{gathered}`);
   for (const [source, expected] of [
     [element('acc', properties('acc', value('chr', '\u0305')) + slot('e', 'x')), raw`\overline{x}`],
     [element('bar', '<m:barPr/>' + slot('e', 'x')), raw`\underline{x}`],
@@ -241,7 +241,7 @@ test('OMML leaves default upright math atoms bare and keeps meaningful run style
   const source = upright('0') + upright('=') + upright('⋯') + upright('+') + power
     + upright('x=0') + upright('π') + upright('0', '<m:nor/>') + upright('≤∞·2');
   const result = await convertOmml(wrap(source));
-  assert.equal(result.text, raw`0=\cdots+{12}^3\mathrm{x=0}\mathrm{\pi}\text{0}\leq\infty\cdot2`);
+  assert.equal(result.text, raw`0=\cdots+{12}^3\mathrm{x}=0\mathrm{\pi}0\leq\infty\cdot2`);
   assert.deepEqual(result.diagnostics, []);
 });
 
@@ -348,7 +348,7 @@ test('LaTeX cleanup handles MTEF arrows, OMML genfrac, math function groups, qua
   );
   assert.equal(
     normalizeLatex(raw`\exp {\left(\frac{1\times{}F\times{}\left(1.36-0.4\right)}{298R}\right)}`).text,
-    raw`\exp {\left(\frac{1\times F\times\left(1.36-0.4\right)}{298R}\right)}`,
+    raw`\exp {\left(\frac{1\times F\times(1.36-0.4)}{298R}\right)}`,
   );
   assert.equal(
     normalizeLatex(raw`\forall{}k,\exists{}N_1,{\lim}_{n\to\infty}a_n+\frac{4{\pi}^{2}km}{r^2}+{\Delta}_{r}H_m+{\overline{x}}_A+\genfrac{}{}{0pt}{}{n}{k}`).text,
@@ -357,5 +357,129 @@ test('LaTeX cleanup handles MTEF arrows, OMML genfrac, math function groups, qua
   const chemical = normalizeLatex(raw`\mathrm{C}\mathrm{H}_3\mathrm{COOC}\mathrm{H}_3`);
   assert.deepEqual(chemical.provenance.changes, {});
   assert.equal(normalizeLatex(raw`\frac{1}{2}^2+{xy}^2`).text, raw`\frac{1}{2}^2+{xy}^2`);
+});
+
+test('LaTeX cleanup simplifies flat fences and symmetric matrix fences while preserving tall, bar, and TeX boundaries', () => {
+  const cases = [
+    [raw`\mathrm{O}\left(f\left(n\right)\right)+\mathrm{O}\left(g\left(n\right)\right)`, raw`\mathrm{O}(f(n))+\mathrm{O}(g(n))`],
+    [raw`\left[a,b\right)+\left(0,1\right]`, raw`[a,b)+(0,1]`],
+    [raw`\left\lfloor n/2\right\rfloor `, raw`\lfloor n/2\rfloor`],
+    [raw`\left\langle x\right\rangle y`, raw`\langle x\rangle y`],
+    [raw`{{{\left\Vert r_{ij}\right\Vert }_2}^2}`, raw`{{{\Vert r_{ij}\Vert}_2}^2}`],
+    [raw`\left|O\right|+\left|x\right|`, raw`|O|+|x|`],
+    [raw`\left(\begin{matrix}a & b \\ c & d\end{matrix}\right)`, raw`\begin{pmatrix}a & b \\ c & d\end{pmatrix}`],
+    [raw`\left\{\begin{matrix}a \\ b\end{matrix}\right\}`, raw`\begin{Bmatrix}a \\ b\end{Bmatrix}`],
+    [raw`\left|\begin{matrix}a & b \\ c & d\end{matrix}\right|`, raw`\begin{vmatrix}a & b \\ c & d\end{vmatrix}`],
+    [raw`\left\Vert \begin{matrix}a \\ b\end{matrix}\right\Vert `, raw`\begin{Vmatrix}a \\ b\end{Vmatrix}`],
+    [raw`{\left(\begin{matrix}a \\ b\end{matrix}\right)}^T`, raw`{\begin{pmatrix}a \\ b\end{pmatrix}}^T`],
+    [
+      raw`\left(\left(\begin{matrix}a \\ b\end{matrix}\right),\left(\begin{matrix}c \\ d\end{matrix}\right)\right)`,
+      raw`\left(\begin{pmatrix}a \\ b\end{pmatrix},\begin{pmatrix}c \\ d\end{pmatrix}\right)`,
+    ],
+  ];
+  for (const [source, expected] of cases) {
+    const first = normalizeLatex(source);
+    assert.equal(first.text, expected, source);
+    const second = normalizeLatex(first.text);
+    assert.equal(second.provenance.status, 'unchanged', source);
+    assert.deepEqual(second.provenance.changes, {}, source);
+  }
+
+  for (const unchanged of [
+    raw`\left(\frac{a}{b}\right)`,
+    raw`\left(\sqrt{x}\right)`,
+    raw`\left(\sum_{i=1}^n x_i\right)`,
+    raw`\left(∯_S f\right)`,
+    raw`\left(\overline{X}-\mu\right)`,
+    raw`\left(\widehat{\theta}_1,\widehat{\theta}_2\right)`,
+    raw`\left\{\begin{matrix}x \\ y\end{matrix}\right.`,
+    raw`\left.x\right|`,
+    raw`\left(x\middle|y\right)`,
+    raw`\left]a,b\right[`,
+    raw`\left|x\right)`,
+    raw`\left|-x\right|`,
+    raw`\left|+x\right|`,
+    raw`\left|\pm x\right|`,
+    raw`\left|x+\right|`,
+    raw`\left|a-|b|\right|`,
+    raw`|\left|x\right|`,
+    raw`\left|x\right||`,
+    raw`\left|\right|`,
+    raw`\left(\begin{matrix}a \\ b\end{matrix}\right)^T`,
+    raw`\left(x`,
+    raw`x\right)`,
+    raw`\backslash{}left(x\backslash{}right)`,
+    raw`\overline{A}\overline{C}`,
+  ]) {
+    const result = normalizeLatex(unchanged);
+    assert.equal(result.text, unchanged, unchanged);
+    assert.equal(result.provenance.status, 'unchanged', unchanged);
+  }
+});
+
+test('LaTeX cleanup merges exact mu spacing, resolves U+2061 functions, unwraps pure numeric text, and guards diagnostics', () => {
+  const cases = [
+    [raw`\mspace{6mu}\mspace{6mu}`, raw`\mspace{12mu}`],
+    [raw`a\mspace{6mu}\mspace{6mu}\mspace{6mu}b`, raw`a\quad b`],
+    [raw`a\mspace{6mu}\mspace{6mu}\mspace{6mu}+1`, raw`a\quad+1`],
+    [raw`a` + raw`\mspace{6mu}`.repeat(6) + 'b', raw`a\qquad b`],
+    [raw`0` + raw`\mspace{6mu}`.repeat(14) + 'z<0', raw`0\mspace{84mu}z<0`],
+    [raw`\mathrm{max}` + '\u2061(0,x)', raw`\max(0,x)`],
+    [raw`\mathrm{m}\mathrm{a}\mathrm{x}` + '\u2061x', raw`\max x`],
+    [raw`)=0,\mathrm{Var}` + '\u2061(', raw`)=0,\operatorname{Var}(`],
+    [raw`\mathrm{f}` + '\u2061(x)+g\u2061(y)', raw`\mathrm{f}(x)+g(y)`],
+    [raw`a_{\text{11}}+a_{\text{1}}+0\text{.6673}+5\text{000}+I_m\text{.}+\text{4.6.4}`, raw`a_{11}+a_1+0.6673+5000+I_m.+4.6.4`],
+    [raw`\text{第}\text{1}\text{次}+x^{2}\text{.5}+\text{10}^{-12}+a_\text{11}+\text{.}^2+\text{0}^2`, raw`\text{第1次}+x^{2}.5+{10}^{-12}+a_{11}+{.}^2+0^2`],
+    [raw`\text{[U+F0000]}\text{中文}+\text{[symbol]}\text{后}`, raw`\text{[U+F0000]}\text{中文}+\text{[symbol]}\text{后}`],
+  ];
+  for (const [source, expected] of cases) {
+    const first = normalizeLatex(source);
+    assert.equal(first.text, expected, source);
+    const second = normalizeLatex(first.text);
+    assert.equal(second.provenance.status, 'unchanged', source);
+    assert.deepEqual(second.provenance.changes, {}, source);
+  }
+
+  for (const unchanged of [
+    raw`\mspace{6mu}`,
+    raw`\mspace{6mu}\mspace{6mu}^2`,
+    raw`\mathrm{sin}`,
+    raw`a_{\text{ij}}+\text{和}+\text{ 11}+\text{0,}+\text{...}`,
+    raw`x\text{[MTEF\ trailing\ data]}`,
+    raw`\text{[MTEF\ extra\ template\ slots]}`,
+    raw`\text{[OMML missing den]}`,
+    raw`\text{[U+F0000]}\text{中文}`,
+  ]) {
+    const result = normalizeLatex(unchanged);
+    assert.equal(result.text, unchanged, unchanged);
+    assert.equal(result.provenance.status, 'unchanged', unchanged);
+  }
+});
+
+test('OMML scopes upright style to letters, resolves U+2061, normalizes fullwidth math operators, and unwraps numeric normal runs', async () => {
+  const upright = (text, extra = '') => element('r', properties('r', value('sty', 'p') + extra) + element('t', text));
+  const logic = await convertOmml(wrap(upright('：') + upright('F=BC+') + element('acc', properties('acc', value('chr', '\u0305')) + slot('e', 'A'))));
+  assert.equal(logic.text, raw`：\mathrm{F}=\mathrm{BC}+\overline{A}`);
+
+  const arrayAndGreek = await convertOmml(wrap(
+    upright('A[1,…,') + run('n') + upright(']') + run('+') + upright('Ω(') + run('n/3)') + upright('{') + run('x') + upright('}') + upright('此时'),
+  ));
+  assert.equal(arrayAndGreek.text, raw`\mathrm{A}[1,\ldots,n]+\mathrm{\Omega}(n/3)\{x\}\text{此时}`);
+
+  const functions = await convertOmml(wrap(
+    upright('max') + upright('\u2061') + upright('(0,') + upright('c') + upright(')') + run('+') + upright(')=0,Var\u2061(') + run('X)'),
+  ));
+  assert.equal(functions.text, raw`\max(0,\mathrm{c})+)=0,\operatorname{Var}(X)`);
+
+  const numericNormal = await convertOmml(wrap(
+    element('sSub', slot('e', 'a') + element('sub', upright('11', '<m:nor/>')))
+    + run('+0') + upright('.6673', '<m:nor/>') + run('+5') + upright('000', '<m:nor/>')
+    + run('+') + upright('第', '<m:nor/>') + upright('1', '<m:nor/>') + upright('次', '<m:nor/>')
+    + run('+') + upright('甲＝乙', '<m:nor/>'),
+  ));
+  assert.equal(numericNormal.text, raw`a_{11}+0.6673+5000+\text{第1次}+\text{甲＝乙}`);
+
+  const fullwidth = await convertOmml(wrap(run('a＋b－c＝d＜e＞f，g：h')));
+  assert.equal(fullwidth.text, raw`a+b-c=d<e>f，g：h`);
 });
 

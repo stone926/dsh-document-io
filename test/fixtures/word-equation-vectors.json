@@ -295,7 +295,7 @@
   {
     "name":"v5 saved absolute-value fence glyphs","format":"mtef","version":5,
     "bytes": "05 01 00 06 00 44 53 4d 54 36 00 00 03 00 04 03 00 01 00 02 00 83 78 00 00 02 00 96 07 ec 02 00 96 08 ec 00 00",
-    "text": "\\left|x\\right|",
+    "text": "|x|",
     "sourceCoverage": "accounted",
     "mathematicalContent": "decoded",
     "sourceFullyParsed": true,
@@ -910,7 +910,7 @@
   {
     "name":"AxMath left nuclear scripts and absolute value","format":"axmath",
     "bytes": "ff fe ff 1f 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 7c 00 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 ff fe ff 13 2a 00 41 00 4d 00 53 00 2f 00 4c 00 61 00 54 00 65 00 58 00 20 00 07 68 c6 51 70 65 66 5b 6c 51 0f 5f 57 5b 53 4f :392: 01 :22: 01 bf :14: 02 :22: 01 01 :4: 32 :13: 01 01 :4: 34 :13: 01 01 :4: 30 :33: 01 01 :4: 39 :13: 01 01 :4: 34 :14: 01 01 :4: 50 :13: 01 01 :4: 75 :13: 01 19 04 :17: 01 55 01 :13: 01 :22: 01 02 :4: 78 :14: 01 28 04 :17: 01 01 :4: 31 :17: 20 42 00 00 a0 41",
-    "text": "{}^{240}_{94}\\mathrm{Pu}=\\left|x\\right|\\ll1",
+    "text": "{}^{240}_{94}\\mathrm{Pu}=|x|\\ll1",
     "sourceCoverage": "accounted",
     "mathematicalContent": "decoded",
     "sourceFullyParsed": true,

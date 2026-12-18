@@ -4,7 +4,7 @@
 
 | 职责 | 源码入口 | 代表测试 |
 | --- | --- | --- |
-| LaTeX 可读性整理与共享 OMML 转换 | [office-math-latex.ts](../../src/office/office-math-latex.ts)、[office-math-omml.ts](../../src/office/office-math-omml.ts)、[office-math-omml-properties.ts](../../src/office/office-math-omml-properties.ts) | [office-math.test.js](../../test/office-math.test.js) |
+| LaTeX 可读性整理与共享 OMML 转换 | [office-math-latex.ts](../../src/office/office-math-latex.ts)、[office-math-latex-tokens.ts](../../src/office/office-math-latex-tokens.ts)、[office-math-latex-normalize.ts](../../src/office/office-math-latex-normalize.ts)、[office-math-omml.ts](../../src/office/office-math-omml.ts)、[office-math-omml-properties.ts](../../src/office/office-math-omml-properties.ts) | [office-math.test.js](../../test/office-math.test.js) |
 | Word / PPTX 公式解码（OMML / EQ / MTEF / AxMath） | [word-omml.ts](../../src/word/word-omml.ts)、[word-omml-text.ts](../../src/word/word-omml-text.ts)、[word-eq.ts](../../src/word/word-eq.ts)、[word-mtef.ts](../../src/word/word-mtef.ts)、[word-mtef-reader.ts](../../src/word/word-mtef-reader.ts)、[word-mtef-render.ts](../../src/word/word-mtef-render.ts)、[word-axmath.ts](../../src/word/word-axmath.ts)、[pptx-ole-math.ts](../../src/pptx/pptx-ole-math.ts) | [word-omml.test.js](../../test/word-omml.test.js)、[word-embedded-math.test.js](../../test/word-embedded-math.test.js) |
 | 字体绑定符号与字符恢复 | [symbol-maps.ts](../../src/font/symbol-maps.ts)、[font-pua.ts](../../src/font/font-pua.ts)、[font-cmap.ts](../../src/font/font-cmap.ts)、[font-glyph-names.ts](../../src/font/font-glyph-names.ts)、[font-pua-policy.ts](../../src/font/font-pua-policy.ts)、[recovery-policy.ts](../../src/recovery-policy.ts)、[assets/symbol-maps.json](../../src/assets/symbol-maps.json) | [pdf-native-service.test.js](../../test/pdf-native-service.test.js)、[font-pua.test.js](../../test/font-pua.test.js) |
 
@@ -17,8 +17,10 @@
 | MathType / Equation Editor | `word/word-mtef-reader.ts` + `word/word-mtef-render.ts` | `mtef-static-latex` | 区分 v3 / v5 记录头，按连续的两行左大括号和空运算符上下限槽组合分段表达式，映射 MTCode 间距与 `fnFUNCTION=2` 白名单函数名，未知记录保留字节偏移诊断 |
 | AxMath | `word/word-axmath.ts` | `axmath-static-latex` | 解码私有记录槽位，未解析字节保留诊断 |
 
-- 所有公式转换器共享 `office/office-math-latex.ts` 做安全的 TeX 词法整理：合并相邻同样式字母/数字分组、在安全边界去除无参数命令的空 `{}` 与单 ASCII 脚标花括号、解包命令引导单原子脚标基座（如 `{\lim}_{n\to\infty}`、`{\pi}^2`、`{\mathrm{H}}_3`）、保持数学函数后的组可递归整理、规范化定界符与数学字母字体（普通斜体输出基字符，粗斜体输出 `\boldsymbol{…}`，去重字符与运行叠加样式）。
-- 整理器输入边界为 1,000,000 字符、100,000 token、128 层分组；遇不配对括号或未知宏时跳过整理并保留原串（`status=skipped`）。
+- 所有公式转换器共享 `office/office-math-latex.ts`（配合 `office/office-math-latex-tokens.ts` 与 `office/office-math-latex-normalize.ts`）做数学字符投影与五阶段 Token 词法整理：
+  - `latexText` 将数学上下文中的 Unicode 减号与全角运算符（`−`/`＋`/`－`/`＝`/`＜`/`＞`）归一为 ASCII 运算符，并在直体模式下仅对拉丁与希腊字母施加 `\mathrm{…}`，保留运算符、数字、标点、散文 `\text{…}` 与诊断标记在直体范围之外；普通斜体输出基字符，粗斜体输出 `\boldsymbol{…}`，去重字符与运行叠加样式。
+  - 整理管线按顺序执行五阶段转换：（1）合并相邻同样式字面组（跳过含 `[OMML …]`/`[MTEF …]`/`[AxMath …]`/`[U+XXXX]`/`[symbol]` 等诊断占位的 `\text` 组）；（2）解析显式 `U+2061` 函数应用为标准函数命令或 `\operatorname{…}`，并在脚本边界安全时将纯数字/非连续小数点 `\text{…}` 展平为普通数学数字；（3）将 4 个以上连续 `\ ` 折叠为 `\quad`，并将连续同单位 `\mspace{…mu}` 按精确宽度合并（`18mu` 折算为 `\quad`，`36mu` 折算为 `\qquad`）；（4）基于组内配对栈将对称定界符包裹的单 `matrix` 转为 `pmatrix`/`bmatrix`/`Bmatrix`/`vmatrix`/`Vmatrix`（仅在未直接附着脚标时），并对不含高结构、重音、单侧 `.`、`\middle` 且通过竖线边界守卫的简单定界符去除 `\left`/`\right`；（5）在安全边界去除无参数符号命令的空 `{}` 与单 ASCII 脚标花括号，并解包命令引导的单原子脚标基座（如 `{\lim}_{n\to\infty}`、`{\pi}^2`、`{\mathrm{H}}_3`）。
+- 整理器输入边界为 1,000,000 标量、100,000 token、128 层分组；遇不配对括号或未知宏时跳过整理并保留原串（`status=skipped`）。
 
 ## 字体绑定符号与字符恢复
 

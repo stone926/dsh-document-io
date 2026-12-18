@@ -135,6 +135,23 @@ test('MTEF keeps edge spacing and gaps before attached scripts out of the readin
   assert.deepEqual(result.provenance.readability.sourceSpacing, []);
 });
 
+test('MTEF merges repeated EF04 thick spaces cleanly, keeps em-dash bare in text face, and preserves v3 trailing body offset', () => {
+  const thick = bytes(2, 0, 152, 4, 239);
+  const emDash = bytes(2, 0, 129, 0x14, 0x20);
+  const spaced = parseMtef(v5(v5Line(v5Char('a'), thick, thick, v5Char('b'), thick, thick, thick, v5Char('c'), emDash)));
+  assert.equal(spaced.text, 'a\\mspace{12mu}b\\quad c—');
+  assert.deepEqual(spaced.diagnostics, []);
+
+  // v3 equation with simple paren fence + nonzero trailing bytes preserves equationBodyTextEnd after fence simplification
+  const paren = packet(bytes(3, 1, 0, 0), v3Line(v3Char('n')), bytes(0));
+  const v3WithTail = packet(bytes(3, 1, 1, 3, 0), v3Line(v3Char('f'), paren), bytes(0, 0x01, 0x00));
+  const trailing = parseMtef(v3WithTail);
+  assert.equal(trailing.text, 'f(n)\\text{[MTEF\\ trailing\\ data]}');
+  assert.equal(trailing.diagnostics.length, 1);
+  assert.equal(trailing.diagnostics[0].code, 'MTEF_TRAILING_DATA');
+  assert.equal(trailing.diagnostics[0].equationBodyTextEnd, 'f(n)'.length);
+});
+
 test('empty AxMath retains its literal marker and its distinct source-completeness and fallback evidence', () => {
   const source = axmath();
   const decoded = parseAxmathContents(source);
