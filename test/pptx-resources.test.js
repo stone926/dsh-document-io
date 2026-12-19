@@ -153,7 +153,7 @@ test('PPTX cover evidence follows layer order and validated opacity', async t =>
   assert.doesNotMatch(lines, /Covered author text/u);
   assert.match(lines, /Through transparent image/u);
   assert.match(lines, /In front of image/u);
-  const records = await app.readResource({ ...args, resourceUri: read.root + '/meta/slides/1/ir.json', limit: 250 });
+  const records = await app.readResource({ ...args, resourceUri: read.root + '/meta/slides/1/ir.json', limit: 1000 });
   assert.ok(JSON.parse(records.lines.map(line => line.text).join('\n')).records.some(({ item }) =>
     item.text === 'Covered author text' && item.occluded === true));
 });
@@ -203,7 +203,7 @@ test('PPTX binds independent equations to literal gaps in a single line and loca
   const lines = read.lines.map(line => line.text).join('\n');
   assert.match(lines, /^For \$x\$ and \$y\$ define\.$/mu);
   assert.match(lines, /^\[positioned equation; verify text association — inspect slides\/1\/image\.png\] \$z\$$/mu);
-  const detail = await app.readResource({ ...args, resourceUri: read.root + '/meta/slides/1/ir.json', limit: 250 });
+  const detail = await app.readResource({ ...args, resourceUri: read.root + '/meta/slides/1/ir.json', limit: 1000 });
   const records = JSON.parse(detail.lines.map(line => line.text).join('\n')).records.map(({ item }) => item);
   const prose = records.find(item => item.text === 'For    and    define.');
   assert.deepEqual(prose.prov[0].readingPosition.formulas.map(({ sourceObject, start, end }) => [sourceObject, start, end]), [

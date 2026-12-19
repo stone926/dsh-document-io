@@ -402,6 +402,10 @@ function projectTableEntry(params: {
   }
   const directory = `${base ? base + '/' : ''}tables/${id}`;
   const route = `${directory}/reading.txt`, dataRoute = `meta/${directory}/record.json`;
+  if (slide && format === 'pptx') {
+    const image = slideObjects?.imageForTable(table, slide);
+    if (image) resources.push([directory + '/image.png', image]);
+  }
   const grid = projectTable(table, { maxCellCharacters: maxLineChars, tableId: id, maxViewBytes: maxArtifactBytes,
     maxLineChars: presentation ? Math.max(maxLineChars, dataRoute.length + TABLE_RECORD_OVERHEAD) : maxLineChars,
     cellPath: () => dataRoute });

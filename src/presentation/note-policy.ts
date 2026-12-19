@@ -273,6 +273,9 @@ const POLICY: Readonly<Record<string, Policy>> = {
   }),
   SYMBOL_PUA_UNMAPPED: fontGap,
 
+  SLIDE_REGION: reader('document', note => note.params?.overlay
+    ? 'Declared table frame with overlapping layers. Cells may extend beyond it'
+    : 'Declared table frame. Cells may extend beyond it'),
   TABLE_GEOMETRY_UNVERIFIED: reader('unit', () => onImage("the table's position on the slide could not be verified")),
   TABLE_STRUCTURE_UNVERIFIED: reader('located', () => onImage('table structure is unverified'), outsideTableMarker),
   TABLE_IMAGE_CELLS: reader('located', note =>

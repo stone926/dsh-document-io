@@ -112,6 +112,8 @@ export interface WorksheetRenderPreparation {
   renderedSha256: string;
 }
 export interface ImageMetadata {
+  slideRegion?: { left: number; top: number; width: number; height: number; overlay: boolean; sourceObject: string;
+    parent: { width: number; height: number; sha256: string } };
   mimeType?: ImageAttachmentData['mimeType'];
   width: number; height: number; dpi?: number; renderer?: string; warnings?: string[]; missingFonts?: string[];
   pageKind?: string | null; page?: number; pageCount?: number;
@@ -126,6 +128,7 @@ export interface ImageVariant {
   metadata: ImageMetadata;
 }
 export interface ImageResource {
+  slideRegion?: import('./pptx/pptx-region.js').SlideRegion;
   type: 'image'; page?: number; crop?: Crop; renderFingerprint?: string; selection: string;
   selectionArgs?: Selection; evidenceKind?: string; artifact?: string; imageHash?: string;
   metadata?: ImageMetadata; renderIdentity?: string; digest?: string; route?: string;
@@ -166,6 +169,7 @@ export interface ExtractedObject {
   plainPlacement?: true; sourceOrdinal?: number; equationPreview?: 'complete' | 'partial';
 }
 export interface ExtractedTable extends TableIR, PptxTableLayers {
+  geometryTrusted?: boolean;
   sourceOrdinal?: number; labelSources?: string[]; formulaSources?: string[];
 }
 export interface PresentationSectionRef {

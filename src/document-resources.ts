@@ -1,3 +1,4 @@
+import { cropSlide } from './pptx/pptx-region.js';
 import { presentationCoverage } from './office/object-coverage.js';
 import { buildIssuesLedger } from './resource-issues.js';
 import { resourceReport } from './resource-report.js';
@@ -92,6 +93,10 @@ function imageLabel(format: string, metadata: ImageMetadata, recipe?: ImageResou
 
 function imageAlerts(metadata?: ImageMetadata) {
   const alerts: ResourceAlert[] = [];
+  if (metadata?.slideRegion) {
+    alerts.push(alert('SLIDE_REGION', 'Slide crop at the declared frame. Rendered cells may extend beyond it.', 'info',
+      { params: { overlay: metadata.slideRegion.overlay } }));
+  }
   const fonts = metadata?.missingFonts?.length ? missingFontsAlert(metadata.missingFonts) : undefined;
   if (fonts) alerts.push(fonts);
   alerts.push(...(metadata?.warnings ?? []).map(message => alert('RENDER_WARNING', message)));
@@ -846,6 +851,10 @@ export class DocumentResources {
         if (page !== undefined) recipe = { type: 'image', page, selection: label(state.format, page) };
         else if (selection) recipe = { type: 'image', selection: label(state.format, undefined, selection), selectionArgs: selection };
       }
+      if (!recipe && /^slides\/\d+\/tables\/\d+\/image\.png$/u.test(route)) {
+        if (!state.resources[route.replace(/image\.png$/u, 'reading.txt')]) fail('RESOURCE_NOT_FOUND', 'No such table on this slide.');
+        fail('PAGE_MAPPING_UNAVAILABLE', 'No verified table region for this slide. Read the full slide image.');
+      }
       if (!recipe || recipe.type !== 'image') fail('RESOURCE_TYPE_MISMATCH', 'This resource is not an image.');
       this.registry.verify(recipe);
       if (isWorkbook(state.format) && (recipe.selectionArgs?.range || recipe.metadata?.selection?.range
@@ -942,7 +951,8 @@ export class DocumentResources {
     }
     if (isEbook(args.format)) fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks have no fixed physical page numbers. Read an embedded image URI returned by the reading view.');
     const imageSelection = recipe?.selectionArgs ?? args.selection;
-    const rendered = await this.service.render({ ...bound.args, page: recipe?.page ?? args.page, crop: recipe?.crop, selection: imageSelection?.sheet || imageSelection?.range ? imageSelection : undefined, imageLimits: undefined });
+    const parentImage = await this.service.render({ ...bound.args, page: recipe?.page ?? args.page, crop: recipe?.crop, selection: imageSelection?.sheet || imageSelection?.range ? imageSelection : undefined, imageLimits: undefined });
+    const rendered = recipe?.slideRegion ? await cropSlide(parentImage, recipe.slideRegion, this.config, args.signal) : parentImage;
     const base = rendered.selection?.sheet
       ? rendered.selection.range
         ? `sheets/${rendered.sourceWorksheetOrder ?? ((state.workbook?.sheetNames.indexOf(rendered.selection.sheet) ?? -1) + 1 || 1)}/ranges/${worksheetRangeSegment(rendered.selection.range)}`
@@ -956,7 +966,8 @@ export class DocumentResources {
     if (recipe?.renderFingerprint && rendered.renderFingerprint !== recipe.renderFingerprint && args.dpi === undefined) fail('RESOURCE_EXPIRED', 'The renderer changed before this image was materialized; read the source page again.');
     const { image, ...metadata } = rendered;
     const imageHash = hash(image);
-    const renderIdentity = hash(jsonBytes({ fingerprint: rendered.renderFingerprint ?? rendered.renderId, generation: rendered.generation, dpi: rendered.dpi, width: rendered.width, height: rendered.height }));
+    const renderIdentity = hash(jsonBytes({ fingerprint: rendered.renderFingerprint ?? rendered.renderId, generation: rendered.generation, dpi: rendered.dpi, width: rendered.width, height: rendered.height,
+      ...(rendered.slideRegion && { region: rendered.slideRegion, frame: recipe?.slideRegion }) }));
     const artifact = await this.registry.putBytes(state, image, 'png');
     state = await this.registry.locked(state.mount, current => {
       route ??= `${base}/${IMAGE_RESOURCE_LEAF}`;

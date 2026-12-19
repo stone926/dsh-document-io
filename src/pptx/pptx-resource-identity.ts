@@ -1,3 +1,4 @@
+import { tableImageResolver } from './pptx-region.js';
 import type { TableCell } from '../grid-types.js';
 import type { ExtractedObject, ExtractedStructure, ExtractedTable } from '../resource-types.js';
 import { IMAGE_RESOURCE_LEAF } from '../resource-uri.js';
@@ -16,7 +17,10 @@ export class SlideObjects {
   private readonly ordinals = new Map<string, number>();
   private readonly mappedTables = new WeakMap<ExtractedTable, ExtractedTable>();
   private recordsByPage?: Map<number, SlideRecord[]>;
+  readonly imageForTable: ReturnType<typeof tableImageResolver>;
+
   constructor(raw: ExtractedStructure) {
+    this.imageForTable = tableImageResolver(raw.pages);
     for (const kind of KINDS) {
       const counts = new Map<number, number>();
       for (const [index, item] of (raw[kind] ?? []).entries()) {

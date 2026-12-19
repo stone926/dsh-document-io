@@ -117,7 +117,7 @@ const CONTENT_META_ROUTE = routePattern(String.raw`meta/(?:(?:(?:pages|slides)/$
 const READING_ROUTES = [
   mediaIndexRoute, mediaOriginalRoute,
   /^(?:versions|original\.(?:docx?|pptx?|xlsx?|pdf|epub|azw3|mobi)|(?:binary\/|recalculated\/)?(?:reading|index|issues)\.txt|(?:bookmarks|forms|comments|links)\.txt)$/,
-  routePattern(String.raw`(?:${PAGED}/(?:reading\.txt|image\.png)|pages/${INDEX}/(?:forms\.txt|figures/index\.txt)|(?:slides|pages)/${INDEX}/(?:comments|links)\.txt|slides/${INDEX}/(?:notes|relations|timing)\.txt)`),
+  routePattern(String.raw`(?:${PAGED}/(?:reading\.txt|image\.png)|pages/${INDEX}/(?:forms\.txt|figures/index\.txt)|(?:slides|pages)/${INDEX}/(?:comments|links)\.txt|slides/${INDEX}/(?:notes|relations|timing)\.txt|slides/${INDEX}/tables/${INDEX}/image\.png)`),
   routePattern(String.raw`(?:${TABLE}/reading\.txt|(?:${FIGURE}|binary(?:/${STORY})?/figures/${INDEX})/image\.png|${WORD_OWNER}equations/${INDEX}/latex\.txt|${WORD_OWNER}drawings/${INDEX}/reading\.txt|(?:(?:binary/)?${STORY}|sections/${INDEX})/reading\.txt)`),
   routePattern(String.raw`(?:(?:slides/${INDEX}/)?embedded/index\.txt|embedded/${INDEX}/reading\.txt|layout/(?:index|recovery)\.txt|binary/fields/(?:index\.txt|reading\.txt|${INDEX}/(?:reading|latex)\.txt))`),
 ];

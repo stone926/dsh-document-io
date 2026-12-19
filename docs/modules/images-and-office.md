@@ -15,6 +15,7 @@
 
 - 虚拟图像叶统一使用 `image.png` 路由；模型查看受 `renderDpi`（`read_image` 的 `dpi` 可按次指定 24–600）、单图上限（`maxImageBytes`、`maxImagePixels`）及宿主附件服务 `imageLimits`（消息图数、消息总字节、单图限制）共同约束，任一项超限即原子拒绝。
 - 原生多图结果以总览头块与逐图 `[位置/尺寸/相对路径标签, 图像块]` 交替输出。模型程序的 `read_image` 绑定接收一个 `Image`；多图批次在同一轮选区解析、渲染、来源核验和预算检查后，由 [image-overview.ts](../../src/host/image-overview.ts) 送入附件编码工作线程。[overview.ts](../../src/image/overview.ts) 按渲染顺序从左到右逐行排列，标注页、幻灯片或工作表与选区，保持比例，按单图尺寸、像素和字节限制交付总览。`panels` 保存原图地址与标签。单图和 PNG 导出使用各自的原始图像路径。
+- [pptx-region.ts](../../src/pptx/pptx-region.ts) 为可唯一定位的 PPTX 原生表格登记 `slides/N/tables/K/image.png`。`read_image` 使用表格短地址获取幻灯片局部。核验条件包括源部件、形状编号、可见性、轴对齐变换、视口内边框、直绘页序与页数、实际画布比例。按渲染像素向外取整，登记父图尺寸、SHA-256 和裁剪矩形。图像保留同一位置的重叠图层，渲染后的行可能超出声明的框，表格文字来自源单元格。
 - 无需裁剪的受支持内嵌源图（PNG/JPEG/WebP/GIF）优先直传原始字节与实际 MIME；需要裁剪、应用 EXIF 方向或格式转换时按需加载 Sharp 生成 PNG；显式 PNG 导出直接写出渲染 PNG，不依赖模型视觉能力。
 
 ## PDF 页图与图元渲染

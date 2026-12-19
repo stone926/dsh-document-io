@@ -62,6 +62,7 @@ export interface ParseMetadata extends WorkerResult {
 }
 export interface DerivedArtifact { metadata: ParseMetadata; artifacts: Record<string, Buffer> }
 export interface RenderResult extends ParseMetadata {
+  slideRegion?: import('./resource-types.js').ImageMetadata['slideRegion'];
   image: Buffer; renderId?: string; width: number; height: number; dpi?: number;
   pageCount?: number; page?: number; renderer?: string; pageKind?: string; mapping?: string;
   missingFonts?: string[];
