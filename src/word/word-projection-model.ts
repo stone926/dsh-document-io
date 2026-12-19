@@ -396,7 +396,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
       if (asset) {
         const previewRoute = wordObjectImageRoute(object);
         const previewUri = ref(ctx, previewRoute, `Embedded ${type} preview`, 'image');
-        details.push(`preview ${previewRoute}`);
+        details.push(`preview ${displayRoute(previewRoute, 'read_image')}`);
         evidenceUris.push(previewUri);
         evidenceRoutes.push(previewRoute);
       }

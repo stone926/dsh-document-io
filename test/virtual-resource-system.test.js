@@ -334,7 +334,7 @@ test('Word headings have reading ranges and the object inventory lives under met
   const index = await service.readResource({ source, format: 'docx', resourceUri: 'docio://contract.docx/index.txt' });
   const indexText = index.lines.map(l => l.text).join('\n');
   assertReadingIndex(indexText);
-  assert.match(indexText, /^\[Summary\] DOCX document/u);
+  assert.match(indexText, /^\[Summary\] DOCX · \d+ body lines/u);
   assert.match(indexText, /1\. Definitions — lines \d+-\d+/u);
   assert.match(indexText, /2\. Pricing — lines \d+-\d+/u);
   assert.doesNotMatch(indexText, /objects\/index\.txt/u);

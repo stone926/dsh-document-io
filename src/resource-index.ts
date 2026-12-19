@@ -486,7 +486,7 @@ export function withBusinessResources(index: TextResource, resources: readonly [
     if (resource.type !== 'text' || !resource.itemCount ||
       !['comments.txt', 'links.txt', 'media/index.txt', 'embedded/index.txt'].includes(route)) continue;
     if (index.references.some(item => item.uri === uri(route))) continue;
-    const line = index.lines.push(`- ${resource.selection} (${resource.itemCount}): ${route}`);
+    const line = index.lines.push(`- ${resource.selection} (${resource.itemCount}) · ${displayRoute(route)}`);
     index.references.push({ uri: uri(route), label: resource.selection ?? route, status: 'available', kind: 'text',
       inline: true, lines: [lineRange(line)], reason: null });
   }

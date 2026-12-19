@@ -529,6 +529,12 @@
                   "details": {
                     "type": "string"
                   },
+                  "estimated": {
+                    "type": "boolean"
+                  },
+                  "overlay": {
+                    "type": "boolean"
+                  },
                   "imageVisible": {
                     "type": "boolean"
                   },
@@ -1089,6 +1095,12 @@
                   },
                   "details": {
                     "type": "string"
+                  },
+                  "estimated": {
+                    "type": "boolean"
+                  },
+                  "overlay": {
+                    "type": "boolean"
                   },
                   "imageVisible": {
                     "type": "boolean"

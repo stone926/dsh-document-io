@@ -12,7 +12,7 @@ import { diagnosticText } from '../diagnostic-text.js';
 import type { Source } from '../service-types.js';
 import { detectEmbeddedDocumentPayload, isStandaloneBiffChart } from '../office/embedded-document-payload.js';
 import { MAX_EMBEDDED_OFFICE_DEPTH } from '../office/embedded-office-artifacts.js';
-import { displayEmbeddedOfficeLinks, embeddedOfficeSource } from '../office/embedded-office-resources.js';
+import { embeddedOfficeSource } from '../office/embedded-office-resources.js';
 import type { WordBoundEmbeddedDocument, WordEmbeddedDocumentInfo, WordEvidenceRoute, WordGraph, WordObject, WordProjectionOptions } from './word-types.js';
 import { projectWordReading, projectWordResource, wordResourceProjector } from './word-projector.js';
 import { scanWord } from './word-scan.js';
@@ -31,7 +31,7 @@ import { WordInventoryWindows, wordInventoryRoute } from './word-inventory-windo
 import { wordObjectForKey, wordLayoutImagePage, wordLayoutImageRoute, wordLayoutPageIntro, wordLayoutTextPage, wordObjectImageRoute } from './word-image-routes.js';
 import { hasSourceXml } from './word-source-xml.js';
 import { hash, jsonBytes, parseResourceUri } from '../resource-registry.js';
-import { resourceUri } from '../resource-uri.js';
+import { displayRoute, resourceUri } from '../resource-uri.js';
 import { DocumentError, aborted } from '../errors.js';
 import { readArtifact } from '../cache.js';
 import { resolvePages, type PageSelection } from '../view/pages.js';
@@ -369,7 +369,7 @@ export class WordResources {
           format: doc.format,
           signal,
         });
-        uri = resourceUri(this.registry.addressName(registered.state.mount), 'reading.txt', registered.version);
+        uri = resourceUri(this.registry.addressName(registered.state.mount), '', registered.version);
         boundByIdentity.set(identity, uri);
       }
       ordinal += 1;
@@ -448,7 +448,7 @@ export class WordResources {
           const more = item.sheetNames.length > 4 ? ` (+${item.sheetNames.length - 4} more)` : '';
           details.push(`sheets: ${shown}${more}`);
         }
-        if (item.previewRoute) details.push(`preview ${item.previewRoute}`);
+        if (item.previewRoute) details.push(`preview ${displayRoute(item.previewRoute, 'read_image')}`);
         const suffix = details.length ? ` (${details.join('; ')})` : '';
         return `Object ${item.ordinal} (${item.format.toUpperCase()}) ${item.uri}${suffix}`;
       });
@@ -622,8 +622,7 @@ export class WordResources {
         hasOriginalFields = hasOriginalFieldEquations(graph);
       }
     }
-    const reported = this.reportReading(bound, route, resource);
-    const linked = bound.useStableAlias ? await displayEmbeddedOfficeLinks(this.registry, bound, reported) : reported;
+    const linked = this.reportReading(bound, route, resource);
     const enriched: TextResource = accounting && bodyReading
       ? {
         ...linked,

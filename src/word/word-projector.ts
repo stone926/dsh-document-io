@@ -1,4 +1,5 @@
 import { wordObjectCoverage } from '../office/object-coverage.js';
+import { stripInlineMarkup } from '../view/search-projection.js';
 import { displayRoute } from '../resource-uri.js';
 import { reviewObject, wordHiddenKind, wordHiddenSummary } from './word-projection-core.js';
 import { wordSourceOwner, wordEvidencePath, wordObjectPath, wordStoryPath } from '../word/word-routes.js';
@@ -629,24 +630,25 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
   const prefix = ctx.graph.source?.origin === 'original-binary' ? 'binary/' : '';
   const normalizedNote = isDoc
     ? (ctx.graph.source?.origin === 'original-binary'
-      ? ' (original binary)'
-      : ' (read via normalized DOCX; original binary retained)')
+      ? ' · original binary'
+      : ' · via DOCX')
     : '';
   const summary = issueSummary(ctx);
   const { blocking, degraded } = wordIssueCounts(summary);
   const knownLoss = textKnownLoss(ctx);
-  const quality = knownLoss ? `known-loss (${blocking} blocking, ${degraded} degraded)` : 'not-verified';
+  const limitations = [blocking && blocking + ' blocking', degraded && degraded + ' degraded'].filter(Boolean);
+  const quality = knownLoss ? 'known-loss' : 'not-verified';
   const hiddenInfo = wordHiddenSummary(ctx.graph.objects);
   const revisions = hiddenInfo.count;
   const lines: string[] = [
-    `[Summary] ${format} document${normalizedNote} | body reading: ${totalLines} lines | quality: ${quality}`,
+    `[Summary] ${format}${normalizedNote} · ${totalLines} body lines · ${quality}`,
     '[Units]',
   ];
   if (headings.length) {
     const buckets = headings.map((heading, i) => ({
       startLine: heading.startLine,
       endLine: i + 1 < headings.length ? headings[i + 1]!.startLine - 1 : totalLines,
-      headingText: heading.text,
+      headingText: stripInlineMarkup(heading.text).text.replace(/^#{1,6}\s+/u, '').trim() || heading.text,
       tables: new Set<string>(),
       figures: new Set<string>(),
       equations: new Set<string>(),
@@ -685,7 +687,7 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
 
   if (!headings.length) {
     const name = lead ? `Body — ${lead.slice(0, 120)}` : 'Body';
-    lines.push(`- ${name} | ${totalLines ? 'lines 1-' + totalLines : 'empty'} | ${prefix}reading.txt`);
+    lines.push('- ' + name + (totalLines ? '' : ' · empty'));
   }
   lines.push('[Sub-resources]');
   if (revisions > 0) {
@@ -695,7 +697,7 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
   if (isDoc) {
     lines.push('- Original DOC · binary | fields · binary/fields');
   }
-  lines.push(`- Issue ledger: ${prefix}issues.txt (${blocking} blocking, ${degraded} degraded)`);
+  lines.push('- Issues' + (limitations.length ? ' (' + limitations.join(', ') + ')' : '') + ' · ' + prefix + 'issues.txt');
   if (ctx.graph.objects.some(o => o.kind === 'content-control' && !excluded(o))) lines.push('- Form values: forms.txt');
   if (ctx.graph.objects.some(o => (o.kind === 'link' || o.attributes.fieldType === 'HYPERLINK') && !excluded(o))) lines.push('- Hyperlinks: links.txt');
   if (!wordBookmarks(ctx).next().done) lines.push('- Bookmarks: bookmarks.txt');

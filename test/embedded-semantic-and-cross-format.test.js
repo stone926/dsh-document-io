@@ -124,7 +124,7 @@ test('6-char short fingerprint stays permanently pinned across content edits and
   try {
     const readV1 = await service1.readResource({ source, format: 'pptx', page: 1, limit: 100 });
     const textV1 = readV1.lines.map(l => l.text).join('\n');
-    assert.ok(textV1.includes(`embedded/${expectedFp}.xlsx/versions/1/reading.txt`), textV1);
+    assert.ok(textV1.includes(`embedded/${expectedFp}.xlsx/versions/1`), textV1);
     const childV1 = await service1.readResource({
       source, format: 'xlsx',
       resourceUri: `docio://${readV1.source.mount}/embedded/${expectedFp}.xlsx/versions/1/reading.txt`,
@@ -144,7 +144,7 @@ test('6-char short fingerprint stays permanently pinned across content edits and
     const readV2 = await service2.readResource({ source, format: 'pptx', page: 1, limit: 100 });
     const textV2 = readV2.lines.map(l => l.text).join('\n');
     // Must retain the ORIGINAL 6-char fingerprint and bump to /versions/2 (never rename to v2Fp)!
-    assert.ok(textV2.includes(`embedded/${expectedFp}.xlsx/versions/2/reading.txt`), textV2);
+    assert.ok(textV2.includes(`embedded/${expectedFp}.xlsx/versions/2`), textV2);
     assert.ok(!textV2.includes(v2Fp), textV2);
     const childV2 = await service2.readResource({
       source, format: 'xlsx',
@@ -180,10 +180,10 @@ test('PPTX supports embedded PDF (raw and CFB CONTENTS stream) and auto-incremen
 
   const slide = await service.readResource({ source, format: 'pptx', page: 1, limit: 100 });
   const text = slide.lines.map(l => l.text).join('\n');
-  assert.ok(text.includes('[embedded PDF docio://attachments.pptx/embedded/Invoice%20Pack.pdf/versions/1/reading.txt]'), text);
-  assert.ok(text.includes('[embedded PDF docio://attachments.pptx/embedded/Signed%20Contract.pdf/versions/1/reading.txt]'), text);
-  assert.ok(text.includes('[embedded XLSX docio://attachments.pptx/embedded/Quarterly.xlsx/versions/1/reading.txt'), text);
-  assert.ok(text.includes('[embedded XLSX docio://attachments.pptx/embedded/Quarterly-2.xlsx/versions/1/reading.txt'), text);
+  assert.ok(text.includes('[embedded PDF docio://attachments.pptx/embedded/Invoice%20Pack.pdf/versions/1]'), text);
+  assert.ok(text.includes('[embedded PDF docio://attachments.pptx/embedded/Signed%20Contract.pdf/versions/1]'), text);
+  assert.ok(text.includes('[embedded XLSX docio://attachments.pptx/embedded/Quarterly.xlsx/versions/1'), text);
+  assert.ok(text.includes('[embedded XLSX docio://attachments.pptx/embedded/Quarterly-2.xlsx/versions/1'), text);
 
   const readPdf1 = await service.readResource({
     source, format: 'pdf',
@@ -247,9 +247,9 @@ test('Word (DOCX) mounts readable embedded XLSX and PDF objects with source-grou
   const reading = await service.readResource({ source, format: 'docx', limit: 100 });
   const body = reading.lines.map(l => l.text).join('\n');
 
-  assert.match(body, /\[embedded XLSX docio:\/\/memo\.docx\/embedded\/Budget\.xlsx\/versions\/1\/reading\.txt; sheets: "Budget"; preview figures\/1\/image\.png\]/u);
+  assert.match(body, /\[embedded XLSX docio:\/\/memo\.docx\/embedded\/Budget\.xlsx\/versions\/1; sheets: "Budget"; preview figures\/1\]/u);
   const pdfFp = createHash('sha256').update(pdfDocumentBytes([['Word Embedded PDF Receipt 888']])).digest('hex').slice(0, 6);
-  assert.match(body, new RegExp(`\\[embedded PDF docio://memo\\.docx/embedded/${pdfFp}\\.pdf/versions/1/reading\\.txt\\]`));
+  assert.match(body, new RegExp(`\\[embedded PDF docio://memo\\.docx/embedded/${pdfFp}\\.pdf/versions/1\\]`));
 
   const childBook = await service.readResource({
     source, format: 'xlsx',
@@ -268,7 +268,7 @@ test('Word (DOCX) mounts readable embedded XLSX and PDF objects with source-grou
     resourceUri: `${reading.root}/embedded/index.txt`,
   });
   assert.equal(idx.lines.length, 2);
-  assert.match(idx.lines[0].text, /Budget\.xlsx.*preview figures\/1\/image\.png/);
+  assert.match(idx.lines[0].text, /Budget\.xlsx.*preview figures\/1/);
 });
 
 test('Excel (XLSX) mounts readable embedded PDF and DOCX oleObjects and clears uninterpreted oleObject diagnostics', async t => {
@@ -313,8 +313,8 @@ test('Excel (XLSX) mounts readable embedded PDF and DOCX oleObjects and clears u
   const body = reading.lines.map(l => l.text).join('\n');
 
   assert.doesNotMatch(body, /objects not interpreted/u);
-  assert.ok(body.includes('[embedded DOCX docio://ledger.xlsx/embedded/Audit%20Notes.docx/versions/1/reading.txt]'), body);
-  assert.ok(body.includes('[embedded PDF docio://ledger.xlsx/embedded/Voucher%2042.pdf/versions/1/reading.txt]'), body);
+  assert.ok(body.includes('[embedded DOCX docio://ledger.xlsx/embedded/Audit%20Notes.docx/versions/1]'), body);
+  assert.ok(body.includes('[embedded PDF docio://ledger.xlsx/embedded/Voucher%2042.pdf/versions/1]'), body);
 
   const readDoc = await service.readResource({
     source, format: 'docx',

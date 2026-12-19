@@ -53,7 +53,7 @@ import { materializeReadingText, projectReading, projectSlideReading } from './r
 import { readingContext, readingSummary, windowCandidate } from './resource-window.js';
 import { portableResource, type PortableImageAsset } from './portable-export.js';
 import { prepareDocumentExport } from './export/index.js';
-import { displayEmbeddedOfficeLinks, prepareEmbeddedOfficeReferences, type EmbeddedOfficeReference } from './office/embedded-office-resources.js';
+import { prepareEmbeddedOfficeReferences, type EmbeddedOfficeReference } from './office/embedded-office-resources.js';
 import { publishPresentationEvidence } from './pptx/presentation-evidence.js';
 import { worksheetRangeSegment } from './selection.js';
 import { IMAGE_RESOURCE_LEAF, isImageResourceRoute, resourceUri, splitRouteBases, storedImageRoute, VERSION_HISTORY_ROUTE, withContentBasis } from './resource-uri.js';
@@ -537,10 +537,7 @@ export class DocumentResources {
     const recalculate = workbook && (args.recalculate === true || route.startsWith(RECALCULATED_WORKBOOK)) && workbookRoute(route);
     if (workbook && contentMode !== 'visible') {
       const contentResult = await workbookContentResource(this, { ...bound, state }, route, args.selection, args.signal);
-      const displayed = bound.useStableAlias
-        ? await displayEmbeddedOfficeLinks(this.registry, bound, contentResult.resource)
-        : contentResult.resource;
-      return project(contentResult.state, route, displayed);
+      return project(contentResult.state, route, contentResult.resource);
     }
     if (workbook && args.selection?.sheet) {
       const selected = await ensureWorkbookSelection(this, { ...bound, state }, args.selection, args.signal);
@@ -609,10 +606,7 @@ export class DocumentResources {
     if (resource.type === 'image') fail('RESOURCE_TYPE_MISMATCH', 'This resource is not a text view.');
     if (route !== 'reading.txt' || presentation) this.registry.verify(resource);
     const text = await this.materializeEbookText(state, asText(resource), false, window, args.signal);
-    const displayed = (presentation || isWorkbook(state.format)) && bound.useStableAlias
-      ? await displayEmbeddedOfficeLinks(this.registry, bound, text)
-      : text;
-    return project(state, route, displayed);
+    return project(state, route, text);
   }
   async materializeEbookText(state: ResourceState, resource: TextResource, raw: boolean, window?: { offset: number; limit: number; maxBytes?: number }, signal?: AbortSignal): Promise<TextResource> {
     return materializeReadingText(this, state, resource, raw, window, signal);

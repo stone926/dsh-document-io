@@ -1,3 +1,4 @@
+import { mergeRanges } from './reading-facts.js';
 import { formatIntervals, intervalsOf } from './view/intervals.js';
 import { sheetReference } from './view/worksheet-reference.js';
 import { diagnosticWriter } from './diagnostic-text.js';
@@ -54,8 +55,10 @@ export function buildIssuesLedger(alerts: readonly ResourceAlert[], prefix = '',
   for (const alert of alerts) {
     const impact = impactBucket(alert);
     if (impact === 'none') continue;
+    const explanation = alert.message.replace(/^(?:Physical page|Slide) \d+: /u, '');
+    const condition = Object.entries(alert.params ?? {}).sort(([a], [b]) => a.localeCompare(b));
     const key = JSON.stringify([impact, alert.code, alert.unit?.kind, alert.unit?.kind === 'sheet' || alert.unit?.kind === 'section'
-      ? alert.unit.index : undefined]);
+      ? alert.unit.index : undefined, explanation, condition, alert.unit || alert.lines?.length ? 'located' : 'unlocated']);
     const list = groups.get(key) ?? [];
     list.push(alert);
     groups.set(key, list);
@@ -63,12 +66,12 @@ export function buildIssuesLedger(alerts: readonly ResourceAlert[], prefix = '',
   for (const group of groups.values()) {
     const first = group[0]!;
     const pages = [...new Set(group.flatMap(a => a.unit && ['page', 'slide'].includes(a.unit.kind) ? [a.unit.index] : []))];
-    const line = first.lines?.[0];
+    const ranges = mergeRanges(group.flatMap(item => item.lines ?? []));
     const where = pages.length ? 'pages="' + formatIntervals(intervalsOf(pages.sort((a, b) => a - b))) + '"'
       : first.unit?.kind === 'sheet' ? prefix + 'sheets/' + first.unit.index
       : first.unit?.kind === 'section' ? 'sections/' + first.unit.index
-      : line ? 'lines="' + line.start + '-' + line.end + '"'
-      : prefix + 'index.txt';
+      : ranges.length ? 'lines="' + formatIntervals(ranges) + '"'
+      : 'scope unverified';
     const occurrences = group.reduce((sum, a) => sum + (a.count ?? 1), 0);
     const count = group.length > 1 ? ` ×${group.length}` : '';
     const details = occurrences > group.length ? `, ${occurrences} occurrences` : '';

@@ -742,9 +742,10 @@ test('PDF attachment navigation mounts supported payloads and reads inert XML on
   for (const [file, expected] of [['memo.docx', /Document inside a PDF/], ['议程.pdf', /Second page/],
     ['invoice.xml', /2: <invoice>票据001<\/invoice>/]]) {
     const line = listing.split('\n').find(row => row.includes('"' + file + '"'));
-    const uri = line?.match(/docio:\/\/\S+\/reading\.txt/u)?.[0];
+    const uri = line?.match(/docio:\/\/\S+$/u)?.[0];
     assert.ok(uri, listing);
-    assert.match(uri, /\/versions\/1\//);
+    assert.match(uri, /\/versions\/1(?:\/|$)/);
+    if (file !== 'invoice.xml') assert.match(uri, /\/versions\/1$/);
     const response = await h.call('read', { file_path: uri });
     assert.equal(response.isError, false, JSON.stringify(response.error));
     assert.match(response.content[0].text, expected);

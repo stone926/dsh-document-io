@@ -205,7 +205,7 @@ function embeddedMetaDetails(
     parts.push(`sheets: ${shown}${more}`);
   }
   if (previewRoute) {
-    parts.push(`preview ${previewRoute}`);
+    parts.push(`preview ${displayRoute(previewRoute, 'read_image')}`);
   } else if (previewUnavailable) {
     parts.push('preview unavailable');
   }
@@ -224,7 +224,7 @@ function formatEmbeddedMarker(
     return { line: full, uriInline: true, previewInline: Boolean(previewRoute) };
   }
   if (previewRoute) {
-    const withPreview = `[embedded ${type} ${uriText}; preview ${previewRoute}]`;
+    const withPreview = `[embedded ${type} ${uriText}; preview ${displayRoute(previewRoute, 'read_image')}]`;
     if (withPreview.length <= maxLineChars) {
       return { line: withPreview, uriInline: true, previewInline: true };
     }

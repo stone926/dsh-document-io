@@ -9,6 +9,7 @@ import sharp from 'sharp';
 import { DocumentService } from '../dist/document-service.js';
 import { planOutline } from '../dist/presentation/outline.js';
 import { publishPresentationEvidence } from '../dist/pptx/presentation-evidence.js';
+import { hostHarness } from './host-document-fixture.js';
 import { memorySource } from './core-facts-fixtures.js';
 import { workspaceTemporary } from './workspace-temporary.js';
 import { frame, namedOlePackage, object } from './pptx-ole-fixture.js';
@@ -104,7 +105,7 @@ test('progressive slides retain figure routes and exported images when the deck 
   const deck = await app.readResource({ ...args, limit: 100 });
   const lines = deck.lines.map(line => line.text);
   assert.deepEqual(lines.filter(line => line.includes('[repeated')), pages.slice(1).map(n =>
-    `[repeated figures 1–2; same as slide 1 figures 1–2; see slides/${n}/reading.txt]`));
+    `[repeated figures 1–2; same as slide 1 figures 1–2; see slides/${n}]`));
   for (const n of pages) {
     for (const id of n % 2 ? [3, 4, 5, 7] : [3, 4, 5]) {
       assert.ok(lines.includes(`[figure slides/${n}/figures/${id}]`));
@@ -298,26 +299,26 @@ test('embedded Office routes expose native reading and are bound to the verified
   const stableUri = `docio://${parent.source.mount}/${route}`;
   const root = stableUri + '/versions/1';
   const uri = `${root}/reading.txt`;
-  assert.ok(reading.includes(`[embedded PPTX ${uri}; preview slides/1/figures/2/image.png]`), reading);
-  assert.ok(reading.includes(`[embedded PPTX ${uri}; preview slides/1/figures/3/image.png]`), reading);
+  assert.ok(reading.includes(`[embedded PPTX ${root}; preview slides/1/figures/2]`), reading);
+  assert.ok(reading.includes(`[embedded PPTX ${root}; preview slides/1/figures/3]`), reading);
   assert.ok(!reading.includes('[figure slides/1/figures/2]'), reading);
   assert.ok(reading.includes('[figure slides/1/figures/1]'), reading);
-  assert.ok(parent.references.some(reference => reference.uri === uri && reference.inline));
+  assert.ok(parent.references.some(reference => reference.uri === root && reference.inline));
   const index = await app.readResource({ ...args, resourceUri: parent.root + '/slides/1/embedded/index.txt' });
-  assert.match(index.lines[0].text, /PPTX.*preview slides\/1\/figures\/2\/image\.png/);
+  assert.match(index.lines[0].text, /PPTX.*preview slides\/1\/figures\/2/);
   const evidence = await app.readResource({ ...args, resourceUri: parent.root + '/meta/slides/1/report.json', limit: 200 });
   const [placement, duplicate] = JSON.parse(evidence.lines.map(line => line.text).join('\n')).embedded;
   assert.equal(placement.relationshipId, 'object');
   assert.equal(placement.relatedPart, 'ppt/embeddings/object.bin');
-  assert.equal(placement.uri, uri);
+  assert.equal(placement.uri, root);
   assert.equal(placement.previewRoute, 'slides/1/figures/2/image.png');
-  assert.equal(duplicate.uri, uri);
+  assert.equal(duplicate.uri, root);
   assert.equal(duplicate.previewRoute, 'slides/1/figures/3/image.png');
   assert.notEqual(placement.sourceObject, duplicate.sourceObject);
   assert.equal(placement.file, undefined);
   assert.equal((await app.resolveResource({ uri })).sourcePath, args.source.path);
   const selected = await app.exportResource({ ...args, pages: '1,2', exportFormat: 'text' });
-  assert.ok(selected.mainFiles[0].data.toString().includes(`[embedded PPTX ${uri}; preview slides/1/figures/2/image.png]`));
+  assert.ok(selected.mainFiles[0].data.toString().includes(`[embedded PPTX ${root}; preview slides/1/figures/2]`));
 
   const nested = await app.readResource({ ...args, resourceUri: uri, limit: 200 });
   assert.equal(nested.source.displayPath, args.source.path);
@@ -378,11 +379,11 @@ test('embedded filenames preserve a unique original and use payload hashes for d
   const originalRoute = 'embedded/客户%20预算%20%231.DOCX';
   const selectedText = selected.lines.map(line => line.text).join('\n');
   const wholeText = whole.lines.map(line => line.text).join('\n');
-  assert.ok(selectedText.includes(`[embedded DOCX docio://${selected.source.mount}/${originalRoute}/versions/1/reading.txt]`), selectedText);
-  assert.ok(wholeText.includes(`[embedded DOCX docio://${selected.source.mount}/${originalRoute}/versions/1/reading.txt]`), wholeText);
-  assert.ok(selectedText.includes(`[embedded DOCX docio://${selected.source.mount}/embedded/duplicate.docx/versions/1/reading.txt]`), selectedText);
-  assert.ok(wholeText.includes(`[embedded DOCX docio://${selected.source.mount}/embedded/duplicate.docx/versions/1/reading.txt]`), wholeText);
-  assert.ok(wholeText.includes(`[embedded DOCX docio://${selected.source.mount}/embedded/DUPLICATE-2.DOCX/versions/1/reading.txt; name="DUPLICATE.DOCX"]`), wholeText);
+  assert.ok(selectedText.includes(`[embedded DOCX docio://${selected.source.mount}/${originalRoute}/versions/1]`), selectedText);
+  assert.ok(wholeText.includes(`[embedded DOCX docio://${selected.source.mount}/${originalRoute}/versions/1]`), wholeText);
+  assert.ok(selectedText.includes(`[embedded DOCX docio://${selected.source.mount}/embedded/duplicate.docx/versions/1]`), selectedText);
+  assert.ok(wholeText.includes(`[embedded DOCX docio://${selected.source.mount}/embedded/duplicate.docx/versions/1]`), wholeText);
+  assert.ok(wholeText.includes(`[embedded DOCX docio://${selected.source.mount}/embedded/DUPLICATE-2.DOCX/versions/1; name="DUPLICATE.DOCX"]`), wholeText);
   const uri = `${selected.root.replace(/\/versions\/\d+$/, '')}/${originalRoute}`;
   const canonical = await app.resolveResource({ uri });
   assert.equal(canonical.sourcePath, args.source.path);
@@ -430,12 +431,12 @@ test('multiple embedded workbooks on one slide group each preview and sheet inve
   const { app, args } = await service(t, Buffer.from(zipSync(parts)));
   const parent = await app.readResource({ ...args, page: 1, limit: 200 });
   const text = parent.lines.map(line => line.text).join('\n');
-  const uri1 = `docio://${parent.source.mount}/embedded/Revenue.xlsx/versions/1/reading.txt`;
-  const uri2 = `docio://${parent.source.mount}/embedded/Headcount.xlsx/versions/1/reading.txt`;
+  const uri1 = `docio://${parent.source.mount}/embedded/Revenue.xlsx/versions/1`;
+  const uri2 = `docio://${parent.source.mount}/embedded/Headcount.xlsx/versions/1`;
 
   assert.ok(text.includes('[figure slides/1/figures/1]'), text);
-  assert.ok(text.includes(`[embedded XLSX ${uri1}; sheets: "Revenue", "Costs"; preview slides/1/figures/2/image.png]`), text);
-  assert.ok(text.includes(`[embedded XLSX ${uri2}; sheets: "Headcount"; preview slides/1/figures/3/image.png]`), text);
+  assert.ok(text.includes(`[embedded XLSX ${uri1}; sheets: "Revenue", "Costs"; preview slides/1/figures/2]`), text);
+  assert.ok(text.includes(`[embedded XLSX ${uri2}; sheets: "Headcount"; preview slides/1/figures/3]`), text);
   assert.ok(!text.includes('[figure slides/1/figures/2]'), text);
   assert.ok(!text.includes('[figure slides/1/figures/3]'), text);
 
@@ -444,8 +445,8 @@ test('multiple embedded workbooks on one slide group each preview and sheet inve
 
   const index = await app.readResource({ ...args, resourceUri: `${parent.root}/slides/1/embedded/index.txt` });
   const indexText = index.lines.map(line => line.text).join('\n');
-  assert.match(indexText, /sheets: "Revenue", "Costs"; preview slides\/1\/figures\/2\/image\.png/u);
-  assert.match(indexText, /sheets: "Headcount"; preview slides\/1\/figures\/3\/image\.png/u);
+  assert.match(indexText, /sheets: "Revenue", "Costs"; preview slides\/1\/figures\/2/u);
+  assert.match(indexText, /sheets: "Headcount"; preview slides\/1\/figures\/3/u);
 });
 
 test('public PPTX single-slide reads skip corrupt unselected slides and publish only scoped evidence', async t => {
@@ -925,4 +926,37 @@ test('PPTX filters single default whole-deck section while keeping meaningful se
   const r2 = await svc.readResource({ source: namedSrc, format: 'pptx', limit: 50 });
   const out2 = await planOutline(await svc.readNavigation({ source: namedSrc, format: 'pptx', resourceUri: r2.resourceUri }), { offset: 1, limit: 50, maxBytes: 16384 });
   assert.match(out2.lines.map(l => l.text).join('\n'), /Section: Core Topics \(slides 1-2\)/);
+});
+
+test('the host preserves table overlay cautions across cached and rescaled slide-frame crops', async t => {
+  const parts = unzipSync(file());
+  parts['ppt/main.xml'] = strToU8(new TextDecoder().decode(parts['ppt/main.xml'])
+    .replace('cx="9144000" cy="6858000"', 'cx="800" cy="600"'));
+  parts['ppt/slides/first.xml'] = strToU8(slide(table(3, 200) + table(4, 210)));
+  const renders = [];
+  const h = await hostHarness(t, { provider: {
+    generation: 'table-crop',
+    async renderImages(request, signal) {
+      await request.source.read(signal, 10_000_000);
+      renders.push(request.dpi);
+      const width = request.dpi, height = request.dpi * 3 / 4;
+      const png = await sharp({ create: { width, height, channels: 3, background: '#345' } }).png().toBuffer();
+      return { pageCount: 2, dpi: request.dpi, missingFonts: [],
+        images: [{ page: 1, width, height, png }] };
+    },
+  } });
+  await writeFile(join(h.directory, 'overlap.pptx'), zipSync(parts));
+  const owner = await h.call('read', { file_path: 'overlap.pptx', pages: '1' });
+  assert.equal(owner.isError, false, JSON.stringify(owner.error));
+  const file_path = 'docio://overlap.pptx/versions/1/slides/1/tables/1';
+  for (const dpi of [96, 96, 144]) {
+    const crop = await h.call('read_image', { file_path, dpi });
+    assert.equal(crop.isError, false, JSON.stringify(crop.error));
+    assert.match(crop.content[0].text, /page crop/);
+    assert.match(crop.content[0].text, /overlapping layers/);
+    assert.equal(crop.value.notes.find(note => note.code === 'SLIDE_REGION')?.params.overlay, true);
+    assert.equal(crop.value.images[0].image.width, dpi * 3 / 8);
+  }
+  assert.deepEqual(renders, [96, 144]);
+  assert.match((await h.call('read', { file_path })).content[0].text, /read_image\(pages="1"\)/);
 });

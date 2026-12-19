@@ -58,7 +58,7 @@ export function foldRepeatedFigures(entries: LineBlock[], raw: ExtractedStructur
     const noun = pending.length === 1 ? 'figure' : 'figures';
     const here = ordinalList(pending.map(({ candidate }) => candidate.current.ordinal));
     const there = ordinalList(pending.map(({ candidate }) => candidate.group.first.ordinal));
-    const marker = `[repeated ${noun} ${here}; same as slide ${group.first.page} ${noun} ${there}; see slides/${current.page}/reading.txt]`;
+    const marker = `[repeated ${noun} ${here}; same as slide ${group.first.page} ${noun} ${there}; see slides/${current.page}]`;
     if (marker.length <= maxLineChars) {
       result.push({ ...firstEntry, endLine: pending.at(-1)!.entry.endLine, generated: true, mapping: REPEATED_FIGURE_MAPPING,
         mergedBlockIds: pending.map(({ entry }) => entry.blockId!), locations: pending.flatMap(({ entry }) => entry.locations ?? []),

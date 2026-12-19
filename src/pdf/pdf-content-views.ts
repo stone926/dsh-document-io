@@ -79,7 +79,7 @@ export function buildPdfContentLines(
       if (item.type === 'Widget') {
         pageHidden.push(`[hidden form] ${item.name} = ${item.displayValue ?? item.value ?? '[unset]'}`);
       } else if (item.type === 'Link') {
-        pageHidden.push(`[hidden link] ${item.uri ?? `pages/${item.destination}/reading.txt`}${item.contents ? ` · ${item.contents}` : ''}`);
+        pageHidden.push(`[hidden link] ${item.uri ?? `pages/${item.destination}`}${item.contents ? ` · ${item.contents}` : ''}`);
       } else {
         pageHidden.push(`[hidden ${item.type}] ${[item.author, item.contents].filter(Boolean).join(' · ')}`);
       }

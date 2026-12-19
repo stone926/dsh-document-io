@@ -888,3 +888,14 @@ test('Word issue alerts carry impact, count and the lines of their source object
     assert.ok(recovery.raw.recoveryText.join('\n').includes(uri));
   }
 });
+
+test('issue ledger separates unrelated losses of one code and merges actual locations', () => {
+  const alert = (message, line, params) => ({ code: 'CELL_CONVERSION', message, severity: 'warning', params,
+    ...(line && { lines: [{ start: line, end: line }] }) });
+  const { lines } = buildIssuesLedger([alert('Unknown date', 1), alert('Unknown date', 4), alert('Loss of precision', 2),
+    alert('Unknown date', 9, { format: 'year' }), alert('Unknown date')]);
+  assert.match(lines[1], /×2 \(lines="1,4"\).*Unknown date/u);
+  assert.match(lines[2], /lines="2".*Loss of precision/u);
+  assert.match(lines[3], /lines="9".*see line 2/u);
+  assert.match(lines[4], /scope unverified/u);
+});
