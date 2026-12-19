@@ -145,34 +145,45 @@ function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGroups']>
     anchorsByLocator.set(locator, list);
   }
   for (const [locator, anchors] of anchorsByLocator) {
-    if (anchors.length < 2) continue;
     const drawing = drawingByLocator.get(locator)!;
-    const labels = new Map<number, string>();
-    let allShort = true;
+    const canvas = drawing.attributes.canvas as { nodes: ShapeNode[]; connectors: ShapeConnector[] } | undefined;
+    if (!canvas && anchors.length < 2) continue;
+    const shapes = new Set<number>(), stories = new Set<number>(), ambiguous = new Set<number>();
+    const register = (set: Set<number>, id: number) => {
+      if (set.has(id)) ambiguous.add(id);
+      set.add(id);
+    };
+    if (canvas) {
+      for (const node of canvas.nodes) register(shapes, node.id);
+      for (const edge of canvas.connectors) register(shapes, Number(edge.sourceObject.slice('shape-'.length)));
+      for (const { anchor } of anchors) if (typeof anchor.attributes.canvasId === 'number') register(stories, anchor.attributes.canvasId);
+    }
+    const labels = new Map<number, string>(), consumed: string[] = [];
     for (const { story, anchor } of anchors) {
-      const visibleRoots: { root: WordObject; parts: Segment[] }[] = [];
+      const id = anchor.attributes.canvasId;
+      // A canvas label needs exactly one source object and one admitted story.
+      // Keep any other story in the body, independent of its neighbours.
+      if (canvas && (typeof id !== 'number' || !shapes.has(id) || ambiguous.has(id))) continue;
+      const content: string[] = [];
+      let plain = true;
       for (const rootId of story.rootIds) {
         const root = ctx.objects.get(rootId);
         if (!root || excluded(root)) continue;
-        if (root.kind !== 'paragraph') { allShort = false; break; }
+        if (root.kind !== 'paragraph') { plain = false; break; }
         const parts = segments(root, ctx, new Set([drawing.sourceId]));
-        if (parts.some(wordSegmentVisible)) {
-          visibleRoots.push({ root, parts });
-        }
+        if (!parts.some(wordSegmentVisible)) continue;
+        const short = shortStoryContent(parts, canvas ? ctx.width : 40);
+        if (!short) { plain = false; break; }
+        content.push(short.map(part => part.text).join('').trim());
       }
-      if (!allShort || visibleRoots.length !== 1) { allShort = false; break; }
-      const short = shortStoryContent(visibleRoots[0]!.parts, 40);
-      if (!short) { allShort = false; break; }
-      const text = short.map(part => part.text).join('').trim();
-      if (!text) { allShort = false; break; }
-      const id = anchor.attributes.canvasId;
-      if (drawing.attributes.canvas && typeof id !== 'number') { allShort = false; break; }
-      if (typeof id === 'number' && labels.has(id)) { allShort = false; break; }
-      labels.set(typeof id === 'number' ? id : -1 - labels.size, text);
+      const text = content.join(' ');
+      if (!plain || !text || text.length > ctx.width || !canvas && content.length !== 1) continue;
+      labels.set(canvas && typeof id === 'number' ? id : -1 - labels.size, text);
+      consumed.push(anchor.sourceId);
     }
-    if (!allShort || labels.size < 2) continue;
+    if (!labels.size || !canvas && labels.size !== anchors.length) continue;
     result.byDrawingId.set(drawing.sourceId, labels);
-    for (const { anchor } of anchors) result.swallowedAnchors.add(anchor.sourceId);
+    for (const id of consumed) result.swallowedAnchors.add(id);
   }
   return result;
 }

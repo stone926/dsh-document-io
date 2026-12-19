@@ -389,7 +389,10 @@ test('a presentation reading stores slide units, line-bound references and unit 
   assert.equal(alerts.COVERAGE_LAYERS.unit, undefined);
   assert.ok(leaf.sourceAccounting.readingImpact.degraded >= 1);
   assert.equal(whole.facts.quality, 'known-loss');
-  assert.deepEqual(whole.alerts.map(alert => alert.code).sort(), leaf.alerts.map(alert => alert.code).sort());
+  assert.deepEqual(whole.alerts.map(alert => alert.code).sort(),
+    [...leaf.alerts.map(alert => alert.code), 'TABLE_COORDINATE_LEGEND'].sort());
+  const notation = whole.alerts.find(alert => alert.code === 'TABLE_COORDINATE_LEGEND');
+  assert.equal(notation.lines[0].start, wrapped);
   assert.deepEqual(whole.units, { ...leaf.units, exact: false });
 
   const figureWindow = await service.readResource({ ...args, offset: slide(3), limit: 2 });

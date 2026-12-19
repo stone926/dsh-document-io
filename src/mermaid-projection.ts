@@ -17,9 +17,9 @@ export interface ExplicitGraphEdge {
 
 function resolveMermaidLimits(limits: MermaidProjectionLimits = {}) {
   return {
-    maxNodes: limits.mermaidMaxNodes ?? Number.MAX_SAFE_INTEGER,
-    maxEdges: limits.mermaidMaxEdges ?? Number.MAX_SAFE_INTEGER,
-    maxNodeChars: limits.mermaidMaxNodeChars ?? Number.MAX_SAFE_INTEGER,
+    maxNodes: limits.mermaidMaxNodes ?? 32,
+    maxEdges: limits.mermaidMaxEdges ?? 48,
+    maxNodeChars: limits.mermaidMaxNodeChars ?? 160,
   };
 }
 

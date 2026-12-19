@@ -467,7 +467,7 @@ test('PPTX table image cells register embedded blip pictures and expose their sl
 });
 
 test('shape graph preserves repeated edges past the diagnostic sample, excludes ambiguous IDs and keeps self-loops', async () => {
-  const { shapeGraph } = await import('../dist/office/shape-graph.js');
+  const { shapeGraph, relationLines } = await import('../dist/office/shape-graph.js');
   const nodes = [1, 2, 3, 3].map(id => ({ id, sourceObject: String(id) }));
   const graph = shapeGraph(nodes, Array.from({ length: 68 }, (_, i) => ({
     sourceObject: String(i), start: { id: 1 }, end: { id: i === 67 ? 3 : i === 66 ? 1 : 2 }, head: 'arrow',
@@ -476,4 +476,10 @@ test('shape graph preserves repeated edges past the diagnostic sample, excludes 
   assert.equal(graph.edges[66].toShape, 1);
   assert.equal(graph.edges[0].relation, '<-');
   assert.equal(graph.unresolved.length, 1);
+  assert.ok(relationLines(graph).includes('#1 <- #3 (ambiguous)'));
+  const long = 'Long node '.repeat(20);
+  const detailed = shapeGraph([{ id: 314159265, sourceObject: 'a', text: long }, nodes[1]],
+    [{ start: { id: 314159265 }, end: { id: 2 }, tail: 'triangle', sourceObject: 'b' }]);
+  assert.ok(relationLines(detailed).includes('N1 #314159265 ' + JSON.stringify(long)));
+  assert.ok(relationLines(detailed).includes('N1 -> #2'));
 });

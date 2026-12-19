@@ -1,4 +1,4 @@
-import { readConnector, shapeGraph, type ShapeConnector, type ShapeNode } from '../office/shape-graph.js';
+import { readConnector, shapeGraph, shapeReference, type ShapeConnector, type ShapeNode } from '../office/shape-graph.js';
 import { nonnegativeConfigValue } from '../config.js';
 import { currentRecoveryMode } from '../recovery-policy.js';
 import { intersectsBox } from './pptx-geometry.js';
@@ -8,7 +8,6 @@ import { A, P, child, descendants, get, isXml, xmlInteger } from './pptx-xml.js'
 import { BLOCK_ARROW_SPEC, connectorEndpoints, nearest, pointToBoxDistance, snapArrow } from './pptx-connectors.js';
 
 const MAX_EVIDENCE_PER_OBJECT = 64;
-const MAX_CONNECTION_LABEL = 60;
 const MAX_EDGE_LABEL_CHARS = 32;
 const MAX_EDGE_LABEL_WIDTH_EMU = 1_600_000;
 const MAX_EDGE_LABEL_HEIGHT_EMU = 650_000;
@@ -87,13 +86,6 @@ function allNumericValues(table: PptxTable): boolean {
     && cells.every(cell => cell.row_span === 1 && cell.col_span === 1 && numeric.test(cell.rawText.trim()));
 }
 
-function compactLabel(parts: readonly string[]): string {
-  const joined = parts.join(' ').replace(/\s+/gu, ' ').trim();
-  if (!joined) return '';
-  const scalars = [...joined];
-  return scalars.length <= MAX_CONNECTION_LABEL ? joined : scalars.slice(0, MAX_CONNECTION_LABEL - 1).join('') + '…';
-}
-
 function connectorRelation(shape: PptxOverlayShape): PptxDiagramConnection['relation'] {
   if (shape.headArrow && shape.tailArrow) return '<->';
   if (shape.tailArrow) return '->';
@@ -117,7 +109,7 @@ function shapeTextMap(sourcePart: string, texts: readonly PptxText[]): Map<numbe
   }
   const labels = new Map<number, string>();
   for (const [id, parts] of grouped) {
-    const label = compactLabel(parts);
+    const label = parts.join(' ').replace(/\s+/gu, ' ').trim();
     if (label) labels.set(id, label);
   }
   return labels;
@@ -134,7 +126,14 @@ export function inspectSlideLayout(
   const labelDistance = nonnegativeConfigValue(config?.connectorLabelDistanceEmu, 270000);
   const labels = shapeTextMap(page.sourcePart, sourceTexts);
   const nodes: ShapeNode[] = [], connectors: ShapeConnector[] = [];
-  const shapes = Array.from(visibleShapes(trees), ({ node, group }, index) => {
+  const visible = Array.from(visibleShapes(trees));
+  const seen = new Set<number>();
+  for (const { node } of visible) {
+    // Source text records share a path prefix when their IDs collide.
+    if (seen.has(node.shapeId)) labels.delete(node.shapeId);
+    seen.add(node.shapeId);
+  }
+  const shapes = visible.map(({ node, group }, index) => {
     const shape = shapeInfo(node, page.sourcePart, index);
     const { element, shapeId } = node;
     const properties = child(element, P, 'spPr');
@@ -142,8 +141,8 @@ export function inspectSlideLayout(
     if (isXml(element, P, 'cxnSp')) {
       const binding = child(child(element, P, 'nvCxnSpPr'), P, 'cNvCxnSpPr');
       connectors.push({ ...readConnector(shape.sourceObject, binding, properties), group, label: text });
-    } else if (shapeId > 0) {
-      nodes.push({ id: shapeId, sourceObject: shape.sourceObject, text, group,
+    } else {
+      nodes.push({ id: shapeId > 0 ? shapeId : -(index + 1), sourceObject: shape.sourceObject, text, group,
         geometry: get(child(properties, A, 'prstGeom'), 'prst') ?? element.local });
     }
     return shape;
@@ -210,7 +209,7 @@ export function inspectSlideLayout(
         const label = shape.hasText && labels.get(shape.shapeId);
         connections.push({
           sourceObject: connector.sourceObject,
-          fromShape: from.shapeId, toShape: to.shapeId, from: from.text, to: to.text,
+          fromShape: from.shapeId, toShape: to.shapeId, from: shapeReference({ id: from.shapeId, text: from.text }), to: shapeReference({ id: to.shapeId, text: to.text }),
           relation: block?.relation ?? connectorRelation(connector),
           ...(label && [...label].length <= MAX_EDGE_LABEL_CHARS && { label }),
           inferred: true,
@@ -259,6 +258,7 @@ export function inspectSlideLayout(
         if (best) {
           conn.label = best.text;
           conn.inferredLabel = true;
+          conn.labelShape = best.shapeId;
           usedLabelIds.add(best.shapeId);
         }
       }

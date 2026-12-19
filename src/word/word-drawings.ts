@@ -132,9 +132,9 @@ function wordCanvas(elements: readonly XmlNode[]) {
   const nodes: ShapeNode[] = [], connectors: ShapeConnector[] = [];
   for (const node of elements) {
     if (node.local !== 'wsp' || !SHAPE_NAMESPACES.has(node.ns)) continue;
-    const id = wordShapeId(node);
-    if (!id) continue;
-    const sourceObject = 'shape-' + id;
+    const rawId = wordShapeId(node);
+    const id = rawId && rawId > 0 ? rawId : -(nodes.length + connectors.length + 1);
+    const sourceObject = id > 0 ? 'shape-' + id : 'anonymous-' + -id;
     const properties = child(node, node.ns, 'spPr');
     const binding = child(node, node.ns, 'cNvCnPr');
     const group = node.parent?.local === 'wgp' ? wordShapeId(node.parent) : undefined;
