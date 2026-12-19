@@ -1,3 +1,4 @@
+import { binaryHyperlink } from '../office/binary-hyperlink.js';
 import type { CfbFile, CfbStream } from '../cfb/cfb-file.js';
 import { DocFieldError, docEvidenceBytes, fieldError, needDocRange } from './doc-fields-structures.js';
 import type { DocFieldConfig, DocFieldEquation, DocFieldPicture } from './doc-fields-types.js';
@@ -32,12 +33,28 @@ export class DocFieldAssets {
   private pictureData?: Buffer;
   private readonly pictures = new Map<number, Cached<DocFieldPicture> | DocFieldError>();
   private readonly equations = new Map<string, Cached<DocFieldEquation>>();
+  private hyperlinkBytes = 0;
   private pictureBytes = 0;
   private pictureReturnedBytes = 0;
   private equationBytes = 0;
   private equationReturnedBytes = 0;
 
   constructor(private readonly ole: CfbFile, private readonly config: DocFieldConfig) {}
+
+  // MS-DOC NilPICFAndBinData with HFD (flags, CLSID and a serialized
+  // MS-OSHARED hyperlink). Only inspect the referenced portion of Data.
+  hyperlink(location: number) {
+    const data = this.ole.stream('Data');
+    if (!data || location < 0 || location + 6 > data.size) return;
+    const header = data.read(location, 6), size = header.readInt32LE();
+    if (header.readUInt16LE(4) !== 68 || size < 93 || size > 16 * 1024 || location + size > data.size) return;
+    this.hyperlinkBytes += size;
+    if (this.hyperlinkBytes > (this.config.maxArtifactBytes ?? 256 * 1024 ** 2)) return;
+    const hfd = data.read(location + 68, size - 68);
+    if (hfd[0]! & 4 || hfd.toString('hex', 1, 17) !== 'd0c9ea79f9bace118c8200aa004ba90b') return;
+    const address = binaryHyperlink(hfd.subarray(17));
+    if (address) return { address, source: { stream: 'Data', offset: location, byteLength: size } };
+  }
 
   private readPicture(location: number): Cached<DocFieldPicture> {
     const maxData = docPictureLimit(this.config, 'maxWordPictureDataBytes', this.config.maxInputBytes ?? 256 * 1024 ** 2);

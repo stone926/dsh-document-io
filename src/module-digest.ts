@@ -14,7 +14,7 @@ const imageContainers = [
 const images = [...imageContainers, 'image/sharp-{installation,runtime}', 'package-identity'];
 const officeContainers = [
   'cfb/cfb-*', 'office/{legacy-*,ooxml-*,embedded-office-artifacts,embedded-document-payload}',
-  'pptx/legacy-*', 'xlsx/legacy-*', 'office/{binary-art,chart-*,shape-graph,object-coverage}', 'mermaid-projection', 'zip-inflate', 'xml-feed', 'opc-paths',
+  'pptx/legacy-*', 'xlsx/legacy-*', 'office/{binary-art,binary-hyperlink,chart-*,shape-graph,object-coverage}', 'mermaid-projection', 'zip-inflate', 'xml-feed', 'opc-paths',
 ];
 const wordAndOffice = [
   ...officeContainers, ...images, 'recovery-policy', 'word-worker', 'office-worker', 'word/word-*', 'doc/doc-*',

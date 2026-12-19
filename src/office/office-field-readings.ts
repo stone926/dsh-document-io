@@ -1,5 +1,7 @@
+import { formatIntervals, intervalsOf } from '../view/intervals.js';
 import { timingLines } from '../pptx/pptx-timing.js';
 import { relationLines } from './shape-graph.js';
+import { wordHyperlinkAddress } from '../word/word-hyperlink.js';
 import { wordStoryPath } from '../word/word-routes.js';
 import type { DocumentConfig } from '../service-types.js';
 import { fieldReading, type FieldEntry, type DocumentField } from '../document-fields.js';
@@ -41,6 +43,32 @@ export function* wordBookmarks(ctx: Context) {
   }
 }
 
+export function* wordLinks(ctx: Context) {
+  for (const object of ctx.graph.objects) {
+    const hyperlink = object.kind === 'field' && object.attributes.fieldType === 'HYPERLINK';
+    if ((!hyperlink && object.kind !== 'link') || excluded(object)) continue;
+    const { target, anchor } = object.attributes;
+    yield { id: object.sourceId, target, anchor };
+  }
+  const legacy = ctx.graph.legacy as { fieldEvidence?: { entries?: import('../doc/doc-fields-types.js').DocFieldEntry[] } } | undefined;
+  for (const entry of legacy?.fieldEvidence?.entries ?? []) {
+    if (entry.fieldType !== 88 || entry.sourceKind !== 'saved-field' || entry.mappingStatus !== 'mapped'
+      || !entry.resultSourceId || typeof entry.route !== 'string') continue;
+    yield { id: entry.route, target: entry.hyperlink?.target, anchor: entry.hyperlink?.anchor };
+  }
+}
+
+function linkLocations(ids: string[]) {
+  const first = ids[0]!;
+  if (ids.length === 1) return first;
+  const fields = ids.map(id => /^binary\/fields\/([1-9]\d*)$/u.exec(id));
+  if (fields.every(Boolean)) {
+    const rest = formatIntervals(intervalsOf(fields.slice(1).map(match => Number(match![1]))));
+    return `${first} · also fields ${rest}`;
+  }
+  return ids.join(', ');
+}
+
 export function wordFields(ctx: Context, field: DocumentField | 'form' | 'bookmark', render: (roots: string[]) => string[]) {
   let unresolved = 0;
   function* entries(): Generator<FieldEntry> {
@@ -62,13 +90,16 @@ export function wordFields(ctx: Context, field: DocumentField | 'form' | 'bookma
         yield { prefix: '[' + label + '] ', content: value || '[empty]' };
       }
     } else {
-      for (const object of ctx.graph.objects) {
-        const hyperlink = object.kind === 'field' && object.attributes.fieldType === 'HYPERLINK';
-        if ((!hyperlink && object.kind !== 'link') || excluded(object)) continue;
-        const { target, anchor } = object.attributes;
-        const address = (typeof target === 'string' ? target : '') + (typeof anchor === 'string' && anchor ? '#' + anchor : '');
-        if (address) yield { prefix: '[' + object.sourceId + '] ', content: address };
-        else unresolved++;
+      const byAddress = new Map<string, string[]>();
+      for (const { id, target, anchor } of wordLinks(ctx)) {
+        const address = wordHyperlinkAddress(target, anchor);
+        if (!address) { unresolved++; continue; }
+        const ids = byAddress.get(address);
+        if (ids) ids.push(id);
+        else byAddress.set(address, [id]);
+      }
+      for (const [address, ids] of byAddress) {
+        yield { prefix: '[' + linkLocations(ids) + '] ', content: address, occurrences: ids.length };
       }
     }
   }

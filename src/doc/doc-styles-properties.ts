@@ -1,4 +1,4 @@
-import { docHexOpcode, docPrl, docSprmSize, docU16, eqError, needDocRange, visibilityError } from './doc-fields-structures.js';
+import { docHexOpcode, docPrl, docShading, docSprmSize, docU16, eqError, needDocRange, visibilityError } from './doc-fields-structures.js';
 import type { DocPrl } from './doc-fields-structures.js';
 import type { DocPropertyKind } from './doc-styles-sheet.js';
 
@@ -35,7 +35,7 @@ const PARA_ADJUST_RIGHT = 0x2448;
 const PARA_FONT_ALIGNMENT = 0x4439;
 const PARA_TABLE_DEPTH = 0x6649;
 const PARA_INERT = new Set([
-  0x2403, PARA_IN_TABLE, 0x2431, PARA_WORD_WRAP, PARA_USE_DOCUMENT_GRID, PARA_ADJUST_RIGHT, 0x2461, PARA_FONT_ALIGNMENT,
+  0x2403, 0x2406, 0x245B, 0x245C, 0x442D, PARA_IN_TABLE, 0x2431, PARA_WORD_WRAP, PARA_USE_DOCUMENT_GRID, PARA_ADJUST_RIGHT, 0x2461, PARA_FONT_ALIGNMENT,
   // List identity and paragraph layout affect markers and positioning.
   // Character visibility is evaluated separately from these properties.
   0x260A, 0x460B, 0xA413, 0xA414, 0x8418, 0x8419, 0x841A, 0x261B, 0x2423, 0x442B, 0x842F, 0x4455, 0x2437, 0x2438,
@@ -92,6 +92,11 @@ export function docStylePrls(raw: Buffer, offset: number, kind: DocPropertyKind,
       cursor = start + length;
       continue;
     }
+    if (!eq && opcode === 0xCA71 && (kind === 'char' || kind === 'style-char')) {
+      result.push(docShading(raw, cursor + 2, offset + cursor, visibilityError));
+      cursor += 13;
+      continue;
+    }
     if (eq && (size === undefined || !allowed(opcode, kind, true))) {
       throw eqError('FORMAT_UNSUPPORTED', 'EQ formatting operation is outside the static profile.', details);
     }
@@ -107,7 +112,8 @@ export function docStylePrls(raw: Buffer, offset: number, kind: DocPropertyKind,
     }
     const operand = raw.subarray(cursor + 2, cursor + 2 + size), property = docPrl(opcode, operand, offset + cursor);
     const { value } = property;
-    if ((opcode === PARA_IN_TABLE || opcode === PARA_WORD_WRAP || opcode === PARA_USE_DOCUMENT_GRID || opcode === PARA_ADJUST_RIGHT) && value > 1) {
+    if ((opcode === PARA_IN_TABLE || opcode === PARA_WORD_WRAP || opcode === PARA_USE_DOCUMENT_GRID ||
+        opcode === PARA_ADJUST_RIGHT || opcode === 0x2406 || opcode === 0x245B || opcode === 0x245C) && value > 1) {
       throw visibilityError('SPRM_INVALID', 'Paragraph layout flag is outside its Bool8 range.', details);
     }
     if (opcode === PARA_TABLE_DEPTH && (value < 0 || value > 16)) {
@@ -120,7 +126,7 @@ export function docStylePrls(raw: Buffer, offset: number, kind: DocPropertyKind,
       if (eq) throw eqError('FORMAT_INVALID', 'Proofing flag is outside its toggle range.', details);
       throw visibilityError('SPRM_INVALID', 'Proofing flag is outside its toggle range.', details);
     }
-    if (docViewFlag(opcode) && value > 1) {
+    if (docViewFlag(opcode) && value > 1 && !(opcode === 0x0802 && !eq && kind === 'char' && validDocToggle(value))) {
       if (eq) throw eqError('VISIBILITY_TOGGLE_UNSUPPORTED', 'Style-relative EQ visibility is not admitted.', { opcode: details.opcode, value });
       throw visibilityError('TOGGLE_UNSUPPORTED', 'Style-relative visibility toggle cannot be proved.', { opcode: details.opcode, value });
     }

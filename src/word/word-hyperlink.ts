@@ -5,6 +5,10 @@ export interface WordHyperlink {
   anchor?: string;
 }
 
+export function wordHyperlinkAddress(target: unknown, anchor: unknown) {
+  return (typeof target === 'string' ? target : '') + (typeof anchor === 'string' && anchor ? '#' + anchor : '');
+}
+
 // Saved HYPERLINK instructions carry a literal address, an optional bookmark
 // and presentation switches. Never evaluate an operand or follow its target.
 export function staticWordHyperlink(instruction: string): WordHyperlink | undefined {

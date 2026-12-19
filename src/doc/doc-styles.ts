@@ -1,3 +1,4 @@
+import { hyperlinkResult } from './doc-saved-fields.js';
 import { DocFieldError, DocFieldStructures, docEvidenceBytes, docFibFlags, docU16, docUpperBound, readDocPlc, visibilityError } from './doc-fields-structures.js';
 import type { DocCpRange, DocFieldConfig, DocFieldDiagnostic, DocFieldEntry, DocFieldSource, DocFieldViewProof } from './doc-fields-types.js';
 import { DocFkp } from './doc-styles-fkp.js';
@@ -166,10 +167,11 @@ export class DocFieldStyles {
     return paragraph;
   }
 
-  analyze(entry: DocFieldEntry): DocFieldViewProof {
+  analyze(entry: DocFieldEntry, parent?: DocFieldEntry): DocFieldViewProof {
     if (entry.mappingStatus !== 'mapped') throw visibilityError('UNMAPPED', 'Unmapped or unsafe source field cannot be admitted.');
     const { beginCp: begin, endCp: end, endFlags, separatorCp } = entry;
-    if (end === null || separatorCp === null || !Number.isInteger(endFlags) || (endFlags! & ~0x1c) !== 0x80) {
+    const nested = parent?.currentViewAdmission === 'accepted' && hyperlinkResult(entry, parent);
+    if (end === null || separatorCp === null || !Number.isInteger(endFlags) || (endFlags! & ~0x1c) !== (nested ? 0xc0 : 0x80)) {
       throw visibilityError('FLAGS_UNSUPPORTED', 'Field display, structure or private-result flags are outside the saved-result profile.');
     }
     const paragraph = this.paragraph(begin, end);
@@ -184,7 +186,8 @@ export class DocFieldStyles {
       const flags = { ...paragraph.baseFlags };
       for (const prl of run.properties) {
         const property = docViewFlag(Number(prl.opcode));
-        if (property) flags[property] = Boolean(prl.value);
+        if (property) flags[property] = prl.value < 2 ? Boolean(prl.value)
+          : paragraph.baseFlags[property] !== (prl.value === 0x81);
       }
       spans.push({ ...run, cpRange: [cp, cp + 1], effectiveFlags: flags });
     }
@@ -224,7 +227,9 @@ export function applyDocFieldVisibility(document: Buffer, table: Buffer, parsed:
   }
   const issues: DocFieldDiagnostic[] = [], maxOutput = config.maxWordFieldVisibilityEvidenceBytes ?? 32 * 1024 ** 2;
   let outputBytes = 0;
+  const parents = new Map(entries.filter(entry => entry.containsNestedField).map(entry => [entry.beginCp, entry]));
   for (const entry of entries) {
+    if (entry.sourceKind === 'saved-field' && (entry.mappingStatus !== 'mapped' || entry.depth || entry.fieldType === 13)) continue;
     try {
       let proof;
       if (entry.sourceKind === 'eq-instruction') {
@@ -235,7 +240,7 @@ export function applyDocFieldVisibility(document: Buffer, table: Buffer, parsed:
       } else {
         if ('error' in ready) throw ready.error;
         if (outputBytes >= maxOutput) throw visibilityError('BUDGET_EXCEEDED', 'Visibility evidence exceeds its output-byte budget.');
-        proof = ready.context.analyze(entry);
+        proof = ready.context.analyze(entry, entry.parentBeginCp === null ? undefined : parents.get(entry.parentBeginCp));
         outputBytes += docEvidenceBytes(proof);
         if (outputBytes > maxOutput) throw visibilityError('BUDGET_EXCEEDED', 'Visibility evidence exceeds its output-byte budget.');
       }

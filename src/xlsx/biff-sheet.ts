@@ -2,7 +2,8 @@ import { columnName, parseAddress, parseRange, worksheetMergeLayout } from '../g
 import type { Rectangle, Selection, WorksheetIR } from '../grid-types.js';
 import { corruptLegacy } from '../office/legacy-office-errors.js';
 import type { BinarySheet, BinaryWorkbook } from './biff-workbook.js';
-import { conditionalRule, conditionalScope, hyperlink, validation } from './biff-annotations.js';
+import { binaryHyperlink } from '../office/binary-hyperlink.js';
+import { conditionalRule, conditionalScope, validation } from './biff-annotations.js';
 import { type BinaryCell, type SharedRange, materializeBinaryCell, readCellValue } from './biff-cells.js';
 import { BiffDrawings } from './biff-drawings.js';
 import { biffRectangle, continued, requireBytes } from './biff-records.js';
@@ -21,7 +22,7 @@ export function readBiffSheet(book: BinaryWorkbook, sheet: BinarySheet, selectio
   const relevant = (area: Rectangle) => !selected || intersects(selected, area);
   const hidden = new Set<number>(), hiddenColumns: { first: number; last: number }[] = [];
   let defaultRowsHidden = false, filters = 0, filtered = false;
-  const links: { area: Rectangle; record: NonNullable<ReturnType<typeof hyperlink>> }[] = [];
+  const links: { area: Rectangle; record: NonNullable<ReturnType<typeof binaryHyperlink>> }[] = [];
   const dataValidations = [], conditionalFormattings = [];
   let active: ReturnType<typeof conditionalScope> | undefined, priority = 0;
   const columns = new Uint8Array(257);
@@ -131,7 +132,7 @@ export function readBiffSheet(book: BinaryWorkbook, sheet: BinarySheet, selectio
       else if (type === 0x1b8) {
         const area = biffRectangle(data, 0);
         if (relevant(area)) {
-          const record = hyperlink(data);
+          const record = binaryHyperlink(data.subarray(24));
           if (record) links.push({ area, record });
         }
       } else if (type === 0x1b0) {

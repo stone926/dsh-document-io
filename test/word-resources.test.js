@@ -726,8 +726,11 @@ test('Word window facts and the issue ledger preserve source responsibility loss
  assert.equal(result.facts.quality,'known-loss');
  assert.equal(result.facts.drawingsNotExtracted,undefined);
  const ledger=await service.readResource({source:input,format:'docx',resourceUri:`${result.root}/${result.diagnosticsRoute}`});
- assert.equal(ledger.lines.filter(line=>/EMBEDDED_OBJECT_UNINTERPRETED: 24 occurrences/.test(line.text)).length,1);
+ assert.equal(ledger.lines.filter(line=>/EMBEDDED_OBJECT_UNINTERPRETED ×24 · example meta\/objects\/body\/objects\/1\/record\.json/.test(line.text)).length,1);
  assert.ok(ledger.lines.some(line=>line.text.includes('24 source issues')));
+ const proof=await service.readResource({source:input,format:'docx',resourceUri:result.root+'/meta/objects/body/objects/1/record.json'});
+ assert.ok(proof.lines.some(line=>line.text.includes('missing0')));
+ assert.ok(!ledger.lines.some(line=>line.text.includes('layout/index.txt')));
  const summary = ledger.lines.find(line => line.text.startsWith('[Summary]')).text;
  const entry = result.explore.find(item => item.route === 'issues.txt');
  assert.match(entry.summary, /24 actionable issues/);

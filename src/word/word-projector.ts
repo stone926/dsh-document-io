@@ -6,7 +6,7 @@ import { wordSourceOwner, wordEvidencePath, wordObjectPath, wordStoryPath } from
 import { wordMediaResource } from '../media-resources.js';
 import { chartGrid } from '../office/office-chart-grid.js';
 import { documentField } from '../document-fields.js';
-import { commentHeader, wordBookmarks, wordFields } from '../office/office-field-readings.js';
+import { commentHeader, wordBookmarks, wordFields, wordLinks } from '../office/office-field-readings.js';
 import { unitTitle } from '../view/outline.js';
 import { issueLedgerFooter, WORD_ISSUE_SOURCE, wordIssueCounts } from '../resource-issues.js';
 import { diagnosticText, diagnosticWriter } from '../diagnostic-text.js';
@@ -490,7 +490,7 @@ function issueSummary(ctx: Context, examples?: Map<string, WordIssue>) {
     const id = issue.sourceId ?? issue.ownerId, object = id ? ctx.objects.get(id) : undefined;
     const metadata = /^(?:THEME_FONT_|STYLE_|PACKAGE_PART_|DRAWING_LAYOUT_)/.test(issue.code);
     const conflict = symbolConflictDetails(issue), visibleConflict = conflict && object && !excluded(object);
-    const impact: AlertImpact = issue.knownLoss ? 'blocking' : visibleConflict ? 'degraded'
+    const impact: AlertImpact = issue.knownLoss ? 'blocking' : visibleConflict || issue.code === 'DOC_CFB_RECOVERY' ? 'degraded'
       : metadata ? 'none' : object ? readingImpact(object, ctx) : 'none';
     const key = issueGroupKey(impact, issue);
     if (!groups.has(key)) examples?.set(key, issue);
@@ -692,7 +692,7 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
   }
   lines.push('- Issues' + (limitations.length ? ' (' + limitations.join(', ') + ')' : '') + ' · ' + 'issues.txt');
   if (ctx.graph.objects.some(o => o.kind === 'content-control' && !excluded(o))) lines.push('- Form values: forms.txt');
-  if (ctx.graph.objects.some(o => (o.kind === 'link' || o.attributes.fieldType === 'HYPERLINK') && !excluded(o))) lines.push('- Hyperlinks: links.txt');
+  if (!wordLinks(ctx).next().done) lines.push('- Hyperlinks · links.txt');
   if (!wordBookmarks(ctx).next().done) lines.push('- Bookmarks: bookmarks.txt');
   if (ctx.graph.media?.length) lines.push('- Audio and video · media');
   if (ctx.options.embeddedDocuments?.size) {
@@ -830,11 +830,12 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
       const message = conflict
         ? `${conflict.count} conflicting source ${conflict.count === 1 ? 'character' : 'characters'}. ${selection} ${conflict.params.selected}${conflict.point ? ` for ${conflict.point}` : ''}. Other candidates include ${conflict.params.alternatives}`
         : issue.message;
-      const location = object?.locator.nodePath ? '; nodePath=' + JSON.stringify(object.locator.nodePath) : '';
-      const address = object ? ` [${object.route}${location}]` : '';
+      const location = object?.locator.nodePath ? ' nodePath=' + JSON.stringify(object.locator.nodePath) : '';
       const objects = group.sourceIds.length;
-      const label = `- ${group.impact} ${group.code}: ${group.count} occurrence${group.count === 1 ? '' : 's'}; ${objects} source object${objects === 1 ? '' : 's'}`;
-      add(`${label} | layout/index.txt | ${id}${address}`, issue.code, message);
+      const scope = objects > 1 && objects !== group.count ? ` · ${objects} objects` : '';
+      const address = object ? ` · ${objects > 1 ? 'example ' : ''}${wordEvidencePath(object.route)}${location}` : '';
+      const count = group.count > 1 ? ' ×' + group.count : '';
+      add(`- ${group.impact} ${group.code}${count}${scope}${address}`, issue.code, message);
     }
     if (lines.length === 1) lines.push('No actionable gaps recorded');
     const total = ctx.graph.issues.length;

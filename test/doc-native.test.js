@@ -265,3 +265,74 @@ test('a cached field image in a text box resolves the same evidence after native
   const proof = await h.call('read', { file_path: root + '/binary/fields/1' });
   assert.match(proof.content[0].text, /textboxes CP 5/);
 });
+
+test('binary hyperlinks publish literal targets only for visible results, including saved TOC entries', async t => {
+  const make = (instruction, extra = {}) => fixture([['\x13 ' + instruction + ' \x14Visible\x15\r']], {
+    types: [88], flags: [128], paragraphStyle: 2, ...extra,
+  });
+  const instruction = 'HYPERLINK "https://example.org/a"';
+  const page = await read(t, make(instruction));
+  assert.equal(page.text, '## Visible');
+  const links = graph => projectWordResource(graph, 'links.txt', options);
+  assert.deepEqual(links(page.graph).lines, ['[binary/fields/1] https://example.org/a']);
+  const hidden = await read(t, make(instruction, {
+    direct: new Map(Array.from({ length: 7 }, (_, i) => [instruction.length + 4 + i, flag(0x083c)])),
+  }));
+  assert.doesNotMatch(links(hidden.graph).lines.join(' '), /example\.org/);
+  const opaque = await read(t, make(instruction + ' \x01'));
+  assert.doesNotMatch(links(opaque.graph).lines.join(' '), /example\.org/);
+  assert.ok(links(opaque.graph).alerts.some(alert => alert.code === 'WORD_LINK_TARGET_UNRESOLVED'));
+  const nested = '\x13 TOC \x14\x13 HYPERLINK \\l X \x14Title\t\x13 PAGEREF X \x143\x15\x15\x15\r';
+  const toc = await read(t, fixture([[nested]], { types: [13, 88, 37], flags: [192, 192, 128], paragraphStyle: 2 }));
+  assert.deepEqual(links(toc.graph).lines, ['[binary/fields/2] #X']);
+  const outer = '\x13 TOC \x13 HYPERLINK \\l X \x14Title\x15\x14Saved\x15\r';
+  const nestedInstruction = await read(t, fixture([[outer]], { types: [13, 88], flags: [192, 128], paragraphStyle: 2 }));
+  assert.doesNotMatch(links(nestedInstruction.graph).lines.join(' '), /#X/);
+});
+
+test('only a single, completely bound EMBED in a hyperlink result supplies an equation', async t => {
+  const sample = (suffix, size = 10) => {
+    const text = '\x13 HYPERLINK \\l X \x14\x13 EMBED Equation.3 \x14\x01\x15' + suffix + '\x15\r';
+    const direct = new Map([[text.lastIndexOf('\x14'), Buffer.concat([flag(0x80a), flag(0x856), docSprm(0x6a03, u32(700)),
+      docSprm(0xca71, Buffer.concat([Buffer.of(size), Buffer.alloc(10)]))])]]);
+    return fixture([[text]], { types: [88, 58], flags: [192, 128], paragraphStyle: 2, direct });
+  };
+  const valid = await read(t, sample(''));
+  assert.equal(valid.text, '## $\\mathrm{x}$');
+  const links = projectWordResource(valid.graph, 'links.txt', options);
+  assert.deepEqual(links.lines, ['[binary/fields/1] #X']);
+  for (const unsupported of [sample(' extra'), sample('', 9)]) {
+    const other = await read(t, unsupported);
+    assert.equal(other.graph.objects.some(object => object.kind === 'equation'), false);
+  }
+});
+
+test('HFD hyperlink records must agree with the instruction, including the optional URLMoniker suffix', async t => {
+  const address = 'https://example.org/abc';
+  const field = '\x13 HYPERLINK "' + address + '" \x01\x14caption\x15';
+  const raw = field + ' ' + field + '\r';
+  const spec = Buffer.concat([flag(0x855), flag(0x806), docSprm(0x6a03, u32(0))]);
+  const direct = new Map([[raw.indexOf('\x01'), spec], [raw.lastIndexOf('\x01'), spec]]);
+  const sample = (target, invalid = false) => {
+    const payload = Buffer.concat([Buffer.from(target + '\0', 'utf16le'),
+      Buffer.from('795881f43b1d7f48af2c825dc4852763', 'hex'), u32(Number(invalid), 0)]);
+    const picture = Buffer.concat([Buffer.alloc(69), Buffer.from('d0c9ea79f9bace118c8200aa004ba90b', 'hex'),
+      u32(2, 3), Buffer.from('e0c9ea79f9bace118c8200aa004ba90b', 'hex'), u32(payload.length), payload]);
+    picture.writeUInt32LE(picture.length);
+    picture.writeUInt16LE(68, 4);
+    return fixture([[raw]], { direct, picture, types: [88, 88], flags: [128, 128], paragraphStyle: 2 });
+  };
+  const { graph, text } = await read(t, sample(address));
+  assert.equal(text, '## caption caption');
+  const valid = projectWordResource(graph, 'links.txt', options);
+  assert.deepEqual(valid.lines, ['[binary/fields/1 · also fields 2] ' + address]);
+  assert.equal(valid.itemCount, 2);
+  assert.equal(graph.legacy.fieldEvidence.entries[0].provenance.hyperlink.matched, true);
+  for (const file of [sample(address + 'x'), sample(address, true)]) {
+    const other = await read(t, file);
+    assert.equal(other.text, text);
+    const unresolved = projectWordResource(other.graph, 'links.txt', options);
+    assert.equal(unresolved.itemCount, 0);
+    assert.ok(unresolved.alerts.some(alert => alert.code === 'WORD_LINK_TARGET_UNRESOLVED'));
+  }
+});

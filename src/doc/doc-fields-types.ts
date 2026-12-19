@@ -134,7 +134,10 @@ export interface DocFieldEntry extends Record<string, unknown> {
   provenance: Record<string, unknown>;
   locator?: DocFieldLocator;
   cachedResultCpRange?: DocCpRange | null;
-  sourceKind?: 'cached-picture' | 'eq-instruction';
+  sourceKind?: 'cached-picture' | 'eq-instruction' | 'saved-field';
+  savedText?: string;
+  resultSourceId?: string;
+  hyperlink?: import('../word/word-hyperlink.js').WordHyperlink;
   instruction?: string;
   instructionRuns?: DocInstructionRun[];
   instructionSha256?: string;

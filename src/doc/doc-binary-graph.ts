@@ -8,6 +8,7 @@ import { BinaryDrawings } from './doc-binary-drawings.js';
 import { BinaryImages, imageFailure } from './doc-binary-images.js';
 import { BinaryFormatting, type DocFormatRun } from './doc-binary-formatting.js';
 import { arrangeBinaryTables, type DocParagraph } from './doc-binary-tables.js';
+import { bindVisibleLinks } from './doc-saved-fields.js';
 import { docFieldLink, type OriginalDocInventory } from './doc-binary-inventory.js';
 import { decodeDocCompressedByte, DocBinaryTextError, type DocTextPieces } from './doc-binary-pieces.js';
 import { DOC_ARTIFACT_LIMIT, type DocBinaryConfig, type OriginalDocSource } from './doc-binary-source.js';
@@ -297,7 +298,7 @@ export async function scanBinaryDoc(source: OriginalDocSource, parsed: DocTextPi
   if (source.encrypted) throw new DocumentError('DOCUMENT_ENCRYPTED', 'Encrypted binary Word text is unavailable.');
   if (parsed instanceof DocumentError) throw parsed;
   const body = new BinaryBody(source, legacy, config.maxWordObjects ?? 200_000, config.maxArtifactBytes ?? DOC_ARTIFACT_LIMIT);
-  for (const warning of source.file.warnings) body.issue('DOC_CFB_RECOVERY', warning);
+  for (const warning of source.file.warnings) body.issue('DOC_CFB_RECOVERY', warning, undefined, {}, false);
   if (parsed instanceof DocBinaryTextError) {
     const marker = body.object('unresolved', '[DOC binary text unavailable: ' + parsed.message + ']', [], 0, 0, undefined,
       { partial: true, generated: true });
@@ -320,6 +321,7 @@ export async function scanBinaryDoc(source: OriginalDocSource, parsed: DocTextPi
       await readStory(context, story);
     }
     drawings.reconcile();
+    bindVisibleLinks(context.fields.entries, body.graph.objects);
     if (stories.missing.size) body.issue('DOC_BINARY_OTHER_STORIES',
       'Some story boundaries could not be verified.', undefined, { missing: [...stories.missing] });
     if (formatting.issues.size) body.issue('DOC_FORMATTING_PARTIAL', 'Some source formatting runs could not be verified.',

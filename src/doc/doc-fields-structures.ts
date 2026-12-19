@@ -138,6 +138,14 @@ export interface DocPrl {
 export const docSprmSize: readonly (number | undefined)[] = [1, 1, 2, 4, 2, 2, undefined, 3];
 export const docHexOpcode = (opcode: number) => '0x' + opcode.toString(16).toUpperCase().padStart(4, '0');
 
+// MS-DOC SHDOperand. Its length byte is part of the operand, and
+// the ten bytes of shading data have no effect on object identity.
+export function docShading(raw: Buffer, start: number, offset: number, fail: DocErrorFactory): DocPrl {
+  needDocRange(raw, start, 11, fail);
+  if (raw[start] !== 10) throw fail('SPRM_INVALID', 'Invalid character shading length.', { offset });
+  return { opcode: docHexOpcode(0xCA71), value: 10, operandHex: raw.toString('hex', start, start + 11), streamOffset: offset };
+}
+
 export function docPrl(opcode: number, operand: Buffer, streamOffset: number, signed = false): DocPrl {
   return { opcode: docHexOpcode(opcode), operandHex: operand.toString('hex'),
     value: signed ? operand.readIntLE(0, operand.length) : operand.readUIntLE(0, operand.length), streamOffset };

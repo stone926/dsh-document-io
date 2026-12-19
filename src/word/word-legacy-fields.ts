@@ -1,6 +1,7 @@
 import { diagnosticText } from '../diagnostic-text.js';
 import type { ResourceAlert, ResourceReference, TextResource } from '../resource-types.js';
 import { DocumentError } from '../errors.js';
+import { wordHyperlinkAddress, type WordHyperlink } from './word-hyperlink.js';
 import { displayRoute } from '../resource-uri.js';
 import { lineRange } from '../reading-facts.js';
 
@@ -10,7 +11,7 @@ export interface LegacyFieldEvidence {
   sourceId: string; route: string; beginCp: number; separatorCp?: number | null; endCp?: number | null;
   mappingStatus: string; storagePath?: string; storageRoute?: string; equation?: FieldEquation | null;
   currentViewVisibility?: string; currentViewAdmission?: string; diagnostics?: FieldDiagnostic[]; locator?: Record<string, unknown>;
-  embeddedSources?: unknown[]; [key: string]: unknown;
+  hyperlink?: WordHyperlink; embeddedSources?: unknown[]; [key: string]: unknown;
 }
 export interface LegacyFieldInventory {
   entries: LegacyFieldEvidence[]; issues?: FieldDiagnostic[];
@@ -30,9 +31,11 @@ export function legacyFieldResource(inventory: LegacyFieldInventory | undefined,
   const result = (lines: string[], raw: unknown, selectedScope: string): TextResource => ({type:'text',lines:lines.map(clean),raw,references,alerts,
     selection:selectedScope,sealed:true,processedUnits:1,totalUnits:1,representation:'original-doc-field-evidence',semanticQuality:'not-verified'});
   const caption = (field: LegacyFieldEvidence) => {
-    const type = field.sourceKind ?? field.fieldTypeName ?? ('field ' + (field.fieldType ?? '?'));
+    const type = field.fieldTypeName ?? field.sourceKind ?? ('field ' + (field.fieldType ?? '?'));
     const position = `${field.story ?? 'body'} CP ${field.beginCp}–${field.endCp ?? '?'}`;
-    return `${position} · ${type} · ${field.mappingStatus}, ${field.currentViewVisibility ?? 'visibility unknown'}, ${field.currentViewAdmission ?? 'not-established'}`;
+    const view = field.resultSourceId ? 'result in reading'
+      : `${field.currentViewVisibility ?? 'visibility unknown'}, ${field.currentViewAdmission ?? 'not-established'}`;
+    return `${position} · ${type} · ${field.mappingStatus}, ${view}`;
   };
   const formula = (field: LegacyFieldEvidence, latexOnly = false) => {
     const equation=field.equation;
@@ -40,6 +43,12 @@ export function legacyFieldResource(inventory: LegacyFieldInventory | undefined,
     if (typeof equation?.text === 'string' && equation.text) lines.push(latexOnly ? equation.text : `$${equation.text}$`);
     else if (equation || field.sourceKind === 'eq-instruction') lines.push('Equation unavailable');
     else if (field.picture) lines.push('Saved picture');
+    else if (field.sourceKind === 'saved-field' && typeof field.savedText === 'string') {
+      lines.push('Saved · ' + JSON.stringify(field.savedText));
+    }
+    if (field.resultSourceId && field.fieldType === 88) {
+      lines.push(wordHyperlinkAddress(field.hyperlink?.target, field.hyperlink?.anchor) || 'Link target unverified');
+    }
     for (const diagnostic of [...(field.diagnostics ?? []),...(equation?.diagnostics ?? []),...(equation?.code ? [equation] : [])]) {
       lines.push(`${latexOnly ? '% ' : ''}${diagnostic.code ?? 'DOC_FIELD_DIAGNOSTIC'}: ${diagnosticText(diagnostic.message ?? 'Uninterpreted original source')}`);
     }

@@ -1,4 +1,5 @@
 import type { CfbFile } from '../cfb/cfb-file.js';
+import { bindSavedField, hyperlinkResult } from './doc-saved-fields.js';
 import { DocEqSource } from './doc-eq-source.js';
 import { DocEqFields } from './doc-eq.js';
 import { DocFieldAssets, docPictureLimit } from './doc-fields-assets.js';
@@ -180,7 +181,7 @@ export function readDocFields(ole: CfbFile, document: Buffer, table: Buffer, par
     currentViewVisibility: 'unknown', currentViewAdmission: 'not-established',
     boundaries: [scope ? 'Local field-table coordinates are translated to document character positions.' : 'Only main-story PlcfldMom fields are mapped.',
       'Only zero PCD.PRM and verified fixed-length character SPRMs are supported.',
-      'Nested, private, zombie and malformed fields retain diagnostics without storage binding.',
+      'Storage bindings require isolated verified controls. A nested EMBED must occupy the entire saved result of a top-level HYPERLINK.',
       'QUOTE (35) cached pictures require a single U+0001, direct picture identity, and a sole inline pib property; arguments are never evaluated.',
       'Verified nesting requires all story field controls to be listed in its field table.',
       'View admission uses a separate visibility assessment.',
@@ -212,7 +213,15 @@ export function readDocFields(ole: CfbFile, document: Buffer, table: Buffer, par
     result.chpxTable = bteMeta;
     const identity = new DocFieldIdentity(structures, config, descriptors, bteRecords, visit);
     const assets = new DocFieldAssets(ole, config);
+    const lookup = (cp: number) => {
+      const { props, evidence } = identity.properties(cp);
+      const location = props.get(0x6A03);
+      if (location === undefined || !isIsolated(evidence) || props.get(0x0855) !== 1 || props.get(0x0806) !== 1) return;
+      for (const key of ['0x6A03', '0x0855', '0x0806']) if (evidence.prls.filter(prl => prl.opcode === key).length !== 1) return;
+      return assets.hyperlink(location);
+    };
     let eq: DocEqFields | undefined;
+    const parents = new Map(entries.filter(entry => entry.containsNestedField).map(entry => [entry.beginCp, entry]));
     for (const [index, entry] of entries.entries()) {
       try {
         if (index >= maxFields) throw fieldError('BUDGET_EXCEEDED', 'Field count budget exceeded; this field keeps its structure without a binding.', { maxFields });
@@ -226,6 +235,7 @@ export function readDocFields(ole: CfbFile, document: Buffer, table: Buffer, par
           assets.measureEqInstruction(entry);
           continue;
         }
+        if (bindSavedField(entry, structures, visit, lookup)) continue;
         const picture = entry.fieldType === 35;
         if (picture) {
           entry.sourceKind = 'cached-picture';
@@ -235,8 +245,9 @@ export function readDocFields(ole: CfbFile, document: Buffer, table: Buffer, par
         }
         if (entry.separatorCp === null) throw fieldError('NO_RESULT', 'OLE field has no saved-result separator.');
         const field = entry as CompleteField, { beginCp, endCp, endFlags } = field;
-        if (entry.depth || entry.containsNestedField || endFlags & (2 | 0x20 | 0x40)) {
-          throw fieldError('UNSAFE_FLAGS', 'Nested, zombie or private field is not bound.', { endFlags });
+        const nested = entry.parentBeginCp !== null && hyperlinkResult(entry, parents.get(entry.parentBeginCp));
+        if (entry.depth && !nested || entry.containsNestedField || endFlags & (2 | 0x20)) {
+          throw fieldError('UNSAFE_FLAGS', 'Field nesting or private-result flags prevent binding.', { endFlags });
         }
         visit();
         const start = structures.piece(beginCp).index;
@@ -286,6 +297,6 @@ export function readDocFields(ole: CfbFile, document: Buffer, table: Buffer, par
       entry.diagnostics.push(detail);
     }
   }
-  for (const entry of entries) entry.mapping = { status: entry.mappingStatus, method };
+  for (const entry of entries) entry.mapping = { status: entry.mappingStatus, method: entry.sourceKind === 'saved-field' ? 'Plcfld-CLX-saved-range' : method };
   return result;
 }

@@ -1,4 +1,4 @@
-import { docHexOpcode, docPrl, docSprmSize, docU16, docUpperBound, fieldError, needDocRange } from './doc-fields-structures.js';
+import { docHexOpcode, docPrl, docShading, docSprmSize, docU16, docUpperBound, fieldError, needDocRange } from './doc-fields-structures.js';
 import type { DocFieldStructures, DocPrl } from './doc-fields-structures.js';
 import type { DocFieldConfig } from './doc-fields-types.js';
 import { DOC_LANGUAGE_SLOTS, DOC_NO_PROOF, validDocToggle } from './doc-styles-properties.js';
@@ -29,6 +29,11 @@ function directPrls(raw: Buffer, offset: number, limit: number): DocPrl[] {
     if (result.length >= limit) throw fieldError('BUDGET_EXCEEDED', 'SPRM count exceeds its budget.');
     const opcode = docU16(raw, cursor, fieldError, CHPX), length = docSprmSize[opcode >>> 13];
     const details = { opcode: docHexOpcode(opcode), offset: offset + cursor };
+    if (opcode === 0xCA71) {
+      result.push(docShading(raw, cursor + 2, offset + cursor, fieldError));
+      cursor += 13;
+      continue;
+    }
     if (length === undefined) {
       throw fieldError('SPRM_UNSUPPORTED', 'Variable-length SPRM has no verified decoder.', details);
     }

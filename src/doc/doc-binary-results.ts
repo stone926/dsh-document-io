@@ -78,7 +78,7 @@ function admittedFields(entries: readonly DocFieldEntry[], sha256: string) {
       const cp = field.endCp - 1;
       frames.set(cp, frames.has(cp) ? null : field);
     }
-    if (field.originalSha256 !== sha256 || field.mappingStatus !== 'mapped'
+    if (field.sourceKind === 'saved-field' || field.originalSha256 !== sha256 || field.mappingStatus !== 'mapped'
       || (field.currentViewAdmission !== 'accepted' && field.currentViewAdmission !== 'excluded')) continue;
     const span = field.cachedResultCpRange;
     if (Array.isArray(span) && span.length === 2 && span[1] === span[0] + 1 && field.separatorCp === span[0] - 1 && field.endCp === span[1]) {
@@ -89,7 +89,7 @@ function admittedFields(entries: readonly DocFieldEntry[], sha256: string) {
       mappedEq.set(field.beginCp, mappedEq.has(field.beginCp) ? null : field);
     }
   }
-  return { mappedResults, mappedEq, frames };
+  return { mappedResults, mappedEq, frames, entries };
 }
 
 export function addInstructionEquation(body: BinaryBody, parent: WordObject, field: DocFieldEntry) {

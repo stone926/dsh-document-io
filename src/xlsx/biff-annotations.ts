@@ -62,52 +62,6 @@ export function validation(data: Buffer, context: FormulaContext): { rule: Works
     formula1: code === 3 && (flags & 0x80) ? one?.replaceAll('\0', ',') : one, formula2: two } };
 }
 
-// MS-OSHARED Hyperlink Object. Read only in-record strings and URL
-// monikers. No resolution of external files, COM components or URLs.
-export function hyperlink(data: Buffer) {
-  if (data.length < 32 || data.readUInt32LE(24) !== 2) return;
-  const flags = data.readUInt32LE(28);
-  let offset = 32;
-  const string = (byteLength = false) => {
-    if (offset + 4 > data.length) return;
-    const size = data.readUInt32LE(offset) * (byteLength ? 1 : 2);
-    offset += 4;
-    if (size % 2 || offset + size > data.length) return;
-    const text = data.toString('utf16le', offset, offset + size).split('\0')[0];
-    offset += size;
-    return text;
-  };
-  const display = flags & 0x10 ? string() : undefined;
-  if (flags & 0x80 && string() === undefined) return;
-  let target: string | undefined;
-  if (flags & 1) {
-    if (flags & 0x100) target = string();
-    else {
-      const clsid = data.toString('hex', offset, offset + 16);
-      offset += 16;
-      if (clsid === 'e0c9ea79f9bace118c8200aa004ba90b') target = string(true);
-      else if (clsid === '0303000000000000c000000000000046') {
-        if (offset + 6 > data.length) return;
-        const parents = data.readUInt16LE(offset), length = data.readUInt32LE(offset + 2);
-        offset += 6;
-        if (parents > 256 || !length || offset + length + 28 > data.length) return;
-        const path = data.subarray(offset, offset + length - 1);
-        offset += length + 24;
-        const size = data.readUInt32LE(offset);
-        offset += 4;
-        if (size) {
-          if (size < 6 || size % 2 || offset + size > data.length || data.readUInt32LE(offset) !== size - 6) return;
-          target = data.toString('utf16le', offset + 6, offset + size).replace(/\0$/u, '');
-          offset += size;
-        } else if (path.every(byte => byte < 128)) target = path.toString('ascii');
-        if (target) target = '..\\'.repeat(parents) + target;
-      } else return;
-    }
-  }
-  const location = flags & 8 ? string() : undefined;
-  if (target || location) return { target, location, display, external: Boolean(target) };
-}
-
 // A simple button-style dropdown paired with a sheet AutoFilter is a
 // filter control. A list box, picture or other drawing retains its identity.
 export function filterButton(data: Buffer): boolean {

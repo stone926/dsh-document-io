@@ -24,14 +24,14 @@ export function fieldRoute(format: string, route: string, field: SearchField, pa
   return (number ? unit + '/' + number + '/' : '') + field + 's.txt';
 }
 
-export interface FieldEntry { prefix: string; content: string }
+export interface FieldEntry { prefix: string; content: string; occurrences?: number }
 export function fieldReading(selection: string, entries: Iterable<string | FieldEntry>,
   config: Pick<DocumentConfig, 'readMaxLineLength' | 'maxArtifactBytes'>, alerts: ResourceAlert[] = []): TextResource {
   let bytes = 0, itemCount = 0;
   const lines: string[] = [], blocks: NonNullable<TextResource['blocks']> = [];
   const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]+/gu, ' ');
   for (const entry of entries) {
-    itemCount++;
+    itemCount += typeof entry === 'string' ? 1 : entry.occurrences ?? 1;
     const label = typeof entry === 'string' ? '' : clean(entry.prefix);
     const line = label + clean(typeof entry === 'string' ? entry : entry.content);
     for (const { start, end, prefix } of linePieces(line, config.readMaxLineLength)) {
