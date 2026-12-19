@@ -80,6 +80,8 @@ export interface PptxText {
     external?: boolean;
     target?: string;
     previewPicture?: string;
+    sourcePart?: string;
+    unavailable?: import('../image/media-containers.js').MediaPart['unavailable'];
     route?: string;
   };
 }

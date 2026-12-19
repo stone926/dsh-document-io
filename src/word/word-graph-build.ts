@@ -730,7 +730,7 @@ export async function readWordBodyBatches(pkg: WordPackage, options: Omit<WordBu
   project: (graph: WordGraph, plain: PlainWordBodyBatch) => void): Promise<number | undefined> {
   const drawings = new WordDrawings(), plans = new Map<string, WordImagePlan>();
   const builder = new WordGraphBuilder(pkg, options.origin, options.limits.maxWordObjects ?? Number.MAX_SAFE_INTEGER, drawings, false);
-  const media = wordPackageMedia(pkg);
+  const media = await wordPackageMedia(pkg, Math.min(options.limits.maxArtifactBytes, options.limits.maxInputBytes));
   const plain = new Map<number, string[]>();
   let paragraphs = 0, texts = 0, hasText = false;
   const stream = new StoryStream(builder, (node, story) => {
@@ -830,5 +830,5 @@ export async function buildWordGraph(bytes: Buffer, options: WordBuildOptions, s
     }
   }
   await materializeReading(pkg, builder, drawings, extra, sourceSha256, options.limits, options.original);
-  return finishGraph(pkg, builder, extra, sourceSha256, original, true, options.origin === 'original' ? wordPackageMedia(pkg) : undefined);
+  return finishGraph(pkg, builder, extra, sourceSha256, original, true, options.origin === 'original' ? await wordPackageMedia(pkg, Math.min(options.limits.maxArtifactBytes, options.limits.maxInputBytes)) : undefined);
 }

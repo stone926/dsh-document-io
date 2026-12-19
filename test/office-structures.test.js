@@ -409,7 +409,7 @@ test('PPTX supports sections in outline/index, text & jump hyperlinks, media mar
     ],
     extraEntries: {
       'ppt/media/preview.png': PNG_1X1,
-      'ppt/media/demo.mp4': Buffer.from('00000018667479706d703432', 'hex'),
+      'ppt/media/demo.mp4': Buffer.from('00000018667479706d7034320000000069736f6d6d703432', 'hex'),
     },
   });
 

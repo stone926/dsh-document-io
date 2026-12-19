@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { join } from 'node:path';
 import { readFile, writeFile, stat } from 'node:fs/promises';
+import { mediaHeaderMatches, matchesMediaContainer } from '../dist/image/media-containers.js';
 import { hostHarness } from './host-document-fixture.js';
 import { wave, wordWithMedia, slidesWithMedia } from './office-media-fixture.js';
 import { validFileExtensions } from '../dist/export/capabilities.js';
@@ -49,7 +50,9 @@ test('media handles bind to a known revision, reject malformed streams and leave
   const select = version => 'docio://sound.pptx/versions/' + version + '/slides/2/media/1.wav';
   assert.throws(() => parseResourceUri(select(1).replace('.wav', '.exe')));
   await writeFile(path, slidesWithMedia(Buffer.from('file with wrong signature')));
-  await h.call('read', { file_path, pages: '2' });
+  const damaged = await h.call('read', { file_path, pages: '2' });
+  assert.match(damaged.content[0].text, /audio · invalid container/u);
+  assert.doesNotMatch(damaged.content[0].text, /media\/1\.wav/);
   const failed = await h.call('export', { file_path: select(2), format: 'original', output: 'bad.wav' });
   assert.equal(failed.isError, true);
   assert.match(failed.content[0].text, /container/);
@@ -57,4 +60,31 @@ test('media handles bind to a known revision, reject malformed streams and leave
   const previous = await h.call('export', { file_path: select(1), format: 'original', output: 'old.wav' });
   assert.equal(previous.isError, false, JSON.stringify(previous.error));
   assert.deepEqual(await readFile(previous.value.file.path), wave());
+});
+
+test('bounded media probes cross split ID3 and RIFF headers and stop before a large payload', async () => {
+  const tag = Buffer.alloc(131072);
+  const header = Buffer.from([0x49, 0x44, 0x33, 3, 0, 0, 0, 8, 0, 0]);
+  const first = Buffer.from([0xff, 0xfb, 0x90, 0x64]);
+  const mp3 = Buffer.concat([header, tag, first, Buffer.alloc(500000)]);
+  let read = 0;
+  async function* chunks(data) {
+    for (let p = 0; p < data.length;) {
+      const chunk = data.subarray(p, p + (p < 12 ? 3 : 8192));
+      p += chunk.length;
+      read = p;
+      yield chunk;
+    }
+  }
+  const check = (content, extension) => mediaHeaderMatches(chunks(content), { bytes: content.length, extension });
+  assert.ok(await check(mp3, 'mp3'));
+  assert.ok(matchesMediaContainer(mp3, 'mp3'));
+  assert.ok(read < mp3.length / 2);
+  assert.equal(await check(mp3.subarray(0, tag.length), 'mp3'), false);
+  const pcm = Buffer.concat([wave(), Buffer.alloc(1000000)]);
+  pcm.writeUInt32LE(pcm.length - 8, 4);
+  assert.ok(await check(pcm, 'wav'));
+  assert.ok(read < pcm.length / 10);
+  pcm.writeUInt32LE(pcm.length, 4);
+  assert.equal(await check(pcm, 'wav'), false);
 });

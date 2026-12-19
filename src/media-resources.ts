@@ -19,8 +19,12 @@ function summary({ item, slides }: MediaFile) {
 const common = { type: 'text', sealed: true, processedUnits: 1, totalUnits: 1 } as const;
 function catalog(files: MediaFile[], uri: Uri, limits: Limits): TextResource {
   const references: ResourceReference[] = [];
-  const rows = [`[${EXPORT_ORIGINAL} on a listed file]`];
+  const rows: string[] = files.some(file => !file.item.unavailable) ? [`[${EXPORT_ORIGINAL} on a listed file]`] : [];
   for (const file of files) {
+    if (file.item.unavailable) {
+      rows.push(summary(file) + ' · ' + file.item.unavailable);
+      continue;
+    }
     const line = rows.push(summary(file) + ' — ' + file.path);
     references.push(ref(uri(file.path), file.item.kind + ' file', 'text', line));
   }
@@ -37,7 +41,7 @@ function handle(file: MediaFile, limits: Limits): TextResource {
 export function packageMediaResources(items: MediaPart[], uri: Uri, limits: Limits): Resource[] {
   if (!items.length) return [];
   const files = items.map((item, i) => ({ item, path: mediaPath(item, i + 1) }));
-  return [['media/index.txt', catalog(files, uri, limits)], ...files.map((file): Resource => [file.path, handle(file, limits)])];
+  return [['media/index.txt', catalog(files, uri, limits)], ...files.filter(file => !file.item.unavailable).map((file): Resource => [file.path, handle(file, limits)])];
 }
 
 export function wordMediaResource(items: MediaPart[], route: string, uri: Uri, limits: Limits) {
@@ -45,7 +49,7 @@ export function wordMediaResource(items: MediaPart[], route: string, uri: Uri, l
   const files = items.map((item, i) => ({ item, path: mediaPath(item, i + 1) }));
   if (route === 'media/index.txt') return catalog(files, uri, limits);
   const file = files.find(entry => entry.path === route);
-  return file && handle(file, limits);
+  return file && !file.item.unavailable ? handle(file, limits) : undefined;
 }
 
 export function presentationMediaResources(raw: PptxStructure, uri: Uri, limits: Limits, page?: number): Resource[] {
@@ -56,7 +60,7 @@ export function presentationMediaResources(raw: PptxStructure, uri: Uri, limits:
     const number = slide.page_no;
     const files = slide.media.map((item, i) => ({ item, path: mediaPath(item, i + 1, number), slides: [number] }));
     for (const file of files) {
-      resources.push([file.path, handle(file, limits)]);
+      if (!file.item.unavailable) resources.push([file.path, handle(file, limits)]);
       const known = byPart.get(file.item.part);
       if (known) known.slides!.push(number);
       else byPart.set(file.item.part, { ...file, slides: [number] });

@@ -144,6 +144,6 @@ export function wordAccounting(graph: WordGraph, coverage: WordCoverage = projec
     formCount: graph.objects.filter(o => o.kind === 'content-control' && !excluded(o)).length,
     commentCount: graph.stories.filter(story => story.kind === 'comment').length,
     mediaCount: graph.media?.length,
-    ...(graph.media?.length === 1 && { mediaEntry: mediaPath(graph.media[0]!, 1) }),
+    ...(graph.media?.length === 1 && !graph.media[0]!.unavailable && { mediaEntry: mediaPath(graph.media[0]!, 1) }),
     issueCount: graph.issues.length, issueKinds: new Set(graph.issues.map(issue => issue.code)).size };
 }

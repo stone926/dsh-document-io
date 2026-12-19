@@ -189,7 +189,7 @@ function buildExploreResources(
       push('embedded/index.txt', 'attachments');
     } else add('embedded/index.txt', 'embedded documents');
     if (accounting?.mediaEntry) push(accounting.mediaEntry, 'export only');
-    else if (isWord(state.format)) add('media/index.txt', 'audio and video', accounting?.mediaCount);
+    else if (isWord(state.format)) add('media/index.txt', 'media files', accounting?.mediaCount);
   }
   if (state.format === 'pdf') {
     for (const ref of resource.references) {

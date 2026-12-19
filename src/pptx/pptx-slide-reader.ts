@@ -2,7 +2,7 @@ import { slideInventory } from '../office/object-coverage.js';
 import { slideTiming } from './pptx-timing.js';
 import { diagramPointText } from '../office/ooxml-diagrams.js';
 import { graphSummary } from '../office/shape-graph.js';
-import { mediaPath } from '../image/media-containers.js';
+import { mediaPath, type MediaPart } from '../image/media-containers.js';
 import { officeMedia } from '../office/ooxml-media.js';
 import { DEFAULT_CONFIG } from '../config.js';
 import { renderConnectionsMermaid, renderDiagramMermaid } from '../mermaid-projection.js';
@@ -55,7 +55,7 @@ const AUTHOR_NAMES = new Set(['cmAuthor', 'author']);
 type Grid = NonNullable<ReturnType<typeof detectShapeGrid>>;
 function mediaMarker(media: NonNullable<PptxText['media']>): string {
   return media.route ? `[${media.kind} ${media.route} · export only]`
-    : `[${media.kind} · ${media.external ? 'external' : 'original unavailable'}]`;
+    : `[${media.kind} · ${media.external ? 'external' : media.unavailable ?? 'original unavailable'}]`;
 }
 
 type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'visualDetail' | 'xmlFragment' | 'formulaColumnRows' | 'media'>>;
@@ -82,6 +82,7 @@ interface Slide {
   paragraphPreviews: number;
   links: Map<XmlNode, string>;
   structure: PptxStructure;
+  media: ReadonlyMap<string, { item: MediaPart; ordinal: number }>;
 }
 
 function localChild(node: XmlNode, name: string): XmlNode | undefined {
@@ -138,6 +139,7 @@ export class PptxSlideReader {
   private pictureCount = 0;
   private authors?: Map<string, string>;
   private readonly styleParts: PptxStyleParts;
+  private readonly checkedMedia = new Map<string, MediaPart>();
   private readonly originalNameHints = new WeakMap<XmlNode, OriginalPptOleName>();
 
   constructor(private readonly pkg: PptxPackage, private readonly pictures: PptxPictures,
@@ -296,13 +298,14 @@ export class PptxSlideReader {
       : (rel?.type.toLowerCase().includes('audio') || /\.(?:mp3|wav|m4a|wma|ogg|aac|flac)$/iu.test(rel?.target ?? '')) ? 'audio' : 'video';
     const rawTarget = rel?.target?.trim();
     const target = rel?.part && !rel.external ? this.pkg.archive.physicalName(rel.part) : undefined;
-    const files = slide.structure.pages[slide.page]?.media;
-    const index = target && files ? files.findIndex(file => file.part === target) : -1;
-    const file = files?.[index];
+    const bound = target ? slide.media.get(target) : undefined;
+    const file = bound?.item;
     const name = rawTarget ? basenameOfTarget(rawTarget) : undefined;
     return {
       kind: file?.kind ?? kind,
-      ...(file && { route: mediaPath(file, index + 1, slide.page) }),
+      ...(file && { sourcePart: file.part }),
+      ...(bound && (bound.item.unavailable ? { unavailable: bound.item.unavailable }
+        : { route: mediaPath(bound.item, bound.ordinal, slide.page) })),
       ...(name ? { name } : {}),
       ...(rel?.external ? { external: true } : {}),
       ...(rawTarget ? { target: cleanLinkTarget(rawTarget) } : {}),
@@ -869,16 +872,18 @@ export class PptxSlideReader {
     const record: PptxPage = { page_no: page, ...(this.pkg.directory.size && { size: this.pkg.directory.size }),
       sourcePart: part, sourceSlide: page, ...(hidden && { hidden }) };
     if (!this.normalized) {
-      const media = officeMedia(relationships.values(), part => {
+      const limit = Math.min(this.config.maxInputBytes, this.config.maxArtifactBytes, this.config.maxUncompressedBytes);
+      const media = await officeMedia(relationships.values(), part => {
         const name = this.pkg.archive.physicalName(part);
         const bytes = name ? this.pkg.archive.size(name) : undefined;
-        return name && bytes ? { name, bytes } : undefined;
-      });
+        return name && bytes !== undefined ? { name, bytes } : undefined;
+      }, name => this.pkg.archive.read(name, limit), limit, this.checkedMedia);
       if (media.length) record.media = media;
     }
     const structure: PptxStructure = { pages: { [page]: record }, texts: [], tables: [], pictures: [] };
     const slide: Slide = { page, slideNumber: page + this.pkg.directory.firstSlideNumber - 1,
       part, relationships, embeddedWords, styles, theme, bullets: new PptxSymbolAudit(this.compatibility.audit),
+      media: new Map(record.media?.map((item, i) => [item.part, { item, ordinal: i + 1 }])),
       links: new Map(), furniture: [], equationPreviews: new Map(), paragraphPreviews: 0, structure };
     const tree = shapeTreeElement(root);
     const items: PptxItem[] = [];
@@ -930,11 +935,11 @@ export class PptxSlideReader {
         `PPTX_DIAGRAM_LAYOUT: slide ${page} contains diagram shapes and positioned text; inspect the slide image.`);
     }
     if (record.media) {
-      const linked = new Set(structure.texts.map(item => item.media?.route));
+      const linked = new Set(structure.texts.map(item => item.media?.sourcePart));
       for (const [i, file] of record.media.entries()) {
-        const route = mediaPath(file, i + 1, page);
-        if (linked.has(route)) continue;
-        const media = { kind: file.kind, route };
+        if (linked.has(file.part)) continue;
+        const media = { kind: file.kind, sourcePart: file.part,
+          ...(file.unavailable ? { unavailable: file.unavailable } : { route: mediaPath(file, i + 1, page) }) };
         items.push(this.text(slide, 'object_marker', mediaMarker(media), null,
           `slide:${page}/media/${i + 1}`, 'body', { generated: true, media }));
       }

@@ -29,8 +29,8 @@ export async function originalPackageMedia(owner: Pick<DocumentResources, 'confi
   }
   const item = resource?.type === 'text' && resource.representation === 'embedded-media-original'
     ? resource.raw as MediaPart | undefined : undefined;
-  if (!item || item.extension !== extension || state.format !== 'epub' && !item.part.toLowerCase().endsWith('.' + extension)) {
-    fail('RESOURCE_NOT_FOUND', 'Select the exact audio or video resource from media/index.txt.');
+  if (!item || item.unavailable || item.extension !== extension || state.format !== 'epub' && !item.part.toLowerCase().endsWith('.' + extension)) {
+    fail('RESOURCE_NOT_FOUND', 'No verified audio or video container at this address.');
   }
   checkedExportBytes(item.bytes, Math.min(config.maxArtifactBytes, config.maxInputBytes, config.maxUncompressedBytes));
   if (state.format === 'epub') {

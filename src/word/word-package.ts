@@ -131,15 +131,19 @@ export class WordPackage {
     return relations ? [...relations.values()].filter(relation => OFFICE_RELATIONSHIPS.some(prefix => relation.type === prefix + kind)) : [];
   }
 
+  partStream(name: string) {
+    return this.archive.read(name, this.limits.maxArtifactBytes);
+  }
+
   async hashPart(name: string): Promise<string> {
     const digest = createHash('sha256');
-    for await (const chunk of this.archive.read(name, this.limits.maxArtifactBytes)) digest.update(chunk);
+    for await (const chunk of this.partStream(name)) digest.update(chunk);
     return digest.digest('hex');
   }
 
   async bytes(name: string): Promise<Buffer> {
     const chunks: Buffer[] = [];
-    for await (const chunk of this.archive.read(name, this.limits.maxArtifactBytes)) chunks.push(chunk);
+    for await (const chunk of this.partStream(name)) chunks.push(chunk);
     return Buffer.concat(chunks);
   }
 
