@@ -23,7 +23,7 @@ export const DOC_NO_PROOF = 0x0875;
 export const validDocToggle = (value: number) => value === 0 || value === 1 || value === 0x80 || value === 0x81;
 
 const CHAR_INERT = new Set([
-  0x6A03, 0x080A, 0x0855, 0x0856, 0x0806, 0x4804, 0x6805, 0x4807, 0x6815, 0x6816, 0x6817, 0x4863, 0x6864, 0x4867,
+  0x6A03, 0x080A, 0x0855, 0x0856, 0x0806, 0x4804, 0x6805, 0x4807, 0x6815, 0x6816, 0x6817, 0x4863, 0x6864, 0x4866, 0x4867,
   0x2A0C, 0x0835, 0x0836, 0x0837, 0x0838, 0x0839, 0x083A, 0x083B, 0x2A3E, 0x8840, 0x2A42, 0x4A43, 0x4845, 0x2A48, 0x484B,
   0x4A4F, 0x4A50, 0x4A51, 0x4852, 0x2A53, 0x0854, 0x0858, 0x085A, 0x085C, 0x085D, 0x4A5E, 0x485F, 0x4A60, 0x4A61,
   0x0868, ...DOC_LANGUAGE_SLOTS.keys(), 0x286F, 0x6870, DOC_NO_PROOF, 0x2A86,
@@ -36,6 +36,10 @@ const PARA_FONT_ALIGNMENT = 0x4439;
 const PARA_TABLE_DEPTH = 0x6649;
 const PARA_INERT = new Set([
   0x2403, PARA_IN_TABLE, 0x2431, PARA_WORD_WRAP, PARA_USE_DOCUMENT_GRID, PARA_ADJUST_RIGHT, 0x2461, PARA_FONT_ALIGNMENT,
+  // List identity and paragraph layout affect markers and positioning.
+  // Character visibility is evaluated separately from these properties.
+  0x260A, 0x460B, 0xA413, 0xA414, 0x8418, 0x8419, 0x841A, 0x261B, 0x2423, 0x442B, 0x842F, 0x4455, 0x2437, 0x2438,
+  0x6424, 0x6425, 0x6426, 0x6427, 0x6428, 0x6429, 0x4456, 0x4457, 0x4458, 0x4459,
   0x6467, PARA_TABLE_DEPTH, 0x840E, 0x840F, 0x8411, 0x845D, 0x845E, 0x8460,
 ]);
 const STYLE_CHAR_INERT = new Set([
@@ -72,6 +76,22 @@ export function docStylePrls(raw: Buffer, offset: number, kind: DocPropertyKind,
     if (result.length >= limit) throw visibilityError('BUDGET_EXCEEDED', 'Formatting SPRM count exceeds its budget.');
     const opcode = docU16(raw, cursor, visibilityError), size = docSprmSize[opcode >>> 13];
     const details = { opcode: docHexOpcode(opcode), offset: offset + cursor };
+    if (kind === 'para' && opcode >= 0xc64e && opcode <= 0xc653 && raw[cursor + 2] === 8) {
+      needDocRange(raw, cursor + 3, 8, visibilityError);
+      result.push({ opcode: details.opcode, value: 8, operandHex: raw.toString('hex', cursor + 3, cursor + 11), streamOffset: offset + cursor });
+      cursor += 11;
+      continue;
+    }
+    if (opcode === 0xc60d && kind === 'para') {
+      const length = raw[cursor + 2] ?? 0, start = cursor + 3;
+      const deleted = raw[start] ?? 255, adds = start + 1 + 2 * deleted, added = raw[adds] ?? 255;
+      if (deleted > 64 || added > 64 || adds + 1 + 3 * added !== start + length || start + length > raw.length) {
+        throw visibilityError('SPRM_INVALID', 'Custom tab stops have an invalid operand length.', details);
+      }
+      result.push({ opcode: details.opcode, value: length, operandHex: raw.toString('hex', start, start + length), streamOffset: offset + cursor });
+      cursor = start + length;
+      continue;
+    }
     if (eq && (size === undefined || !allowed(opcode, kind, true))) {
       throw eqError('FORMAT_UNSUPPORTED', 'EQ formatting operation is outside the static profile.', details);
     }

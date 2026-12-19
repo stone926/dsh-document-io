@@ -164,8 +164,7 @@ export function readingContext(resource: TextResource, offset: number): ReadingC
 }
 
 function issueRoute(route: string) {
-  if (route.startsWith('meta/objects/binary/')) return 'binary/issues.txt';
-  return (/^(binary|recalculated)\//u.exec(route)?.[0] ?? '') + 'issues.txt';
+  return route.startsWith('recalculated/') ? 'recalculated/issues.txt' : 'issues.txt';
 }
 
 function buildExploreResources(
@@ -233,7 +232,6 @@ function buildExploreResources(
     if (notes) notes.coveredBy = (resource.blocks ?? []).filter(b => b.contentLayer === 'notes')
       .map(b => ({ start: b.startLine, end: b.endLine }));
   }
-  if (state.format === 'doc' && !prefix) push('binary/reading.txt', 'original DOC binary');
   if (isWord(state.format) && accounting?.visualOnlyObjectCount) push('layout/index.txt', 'page images');
   return explore;
 }

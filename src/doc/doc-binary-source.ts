@@ -1,4 +1,3 @@
-import { CFB_HEADER_BYTES } from '../cfb/cfb-allocation.js';
 import { CfbFile, hasCfbSignature } from '../cfb/cfb-file.js';
 import { CfbSource } from '../cfb/cfb-source.js';
 import { DEFAULT_CONFIG } from '../config.js';
@@ -30,11 +29,7 @@ export function openOriginalDoc(path: string, config: DocBinaryConfig): Original
     const limits = { maxEntries: config.maxArchiveEntries ?? DEFAULT_CONFIG.maxArchiveEntries, maxTotalStreamBytes: config.maxUncompressedBytes ?? DEFAULT_CONFIG.maxUncompressedBytes };
     let file: CfbFile;
     try {
-      try { file = new CfbFile(input, limits); }
-      catch (error) {
-        if (!(error instanceof DocumentError) || error.reason !== 'legacy-container-alignment-invalid' || input.size % CFB_HEADER_BYTES === 0) throw error;
-        file = new CfbFile(input, { ...limits, mode: 'padding' });
-      }
+      file = new CfbFile(input, { ...limits, allowUnusedTail: true });
     } catch (error) {
       if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_CORRUPT') throw error;
       throw new DocumentError('DOCUMENT_CORRUPT', 'Original DOC container metadata is invalid. Binary source inventory could not be completed.',

@@ -6,7 +6,7 @@ import { parseResourceUri, hash, jsonBytes } from './resource-registry.js';
 import { DocumentError, aborted } from './errors.js';
 import { normalizeSelection } from './selection.js';
 import { ebookHealth } from './ebook/ebook-reader.js';
-import { isEbook, isPresentation, isWord, isWorkbook } from './document-formats.js';
+import { isEbook, isPresentation, isWorkbook } from './document-formats.js';
 import { ebookImageRoute } from './ebook/ebook-image-cache.js';
 import { fail } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
@@ -163,18 +163,6 @@ async function currentRevision(owner: ResourceBinding, args: ServiceArgs, source
     renderDpi: format === 'pdf' ? 0 : owner.config.renderDpi,
     grid: {}, backend, intent: 'text',
   };
-  if (isWord(format)) {
-    const generation = async (capability: 'convert' | 'convertTo') => {
-      try { return (await owner.service.officeHost.bind(capability, args.signal)).generation; }
-      catch (error) {
-        aborted(args.signal);
-        if (error instanceof DocumentError && error.code === 'DOCUMENT_BACKEND_UNAVAILABLE') return null;
-        throw error;
-      }
-    };
-    recipe.officeGeneration = await generation('convert');
-    if (format === 'doc') recipe.normalizationGeneration = await generation('convertTo');
-  }
   const { scope: _scope, ...sharedSource } = source;
   const payloadSource = snapshot.file ? { file: snapshot.file } : () => snapshot.readBytes();
   const register = (keyRecipe: ReadingRecipe, retryAfter?: string) => owner.registry.findOrCreate(
@@ -190,17 +178,12 @@ async function currentRevision(owner: ResourceBinding, args: ServiceArgs, source
     }
     if (registered.recipe.backend !== backend) registered = await register(recipe);
   }
-  if (format === 'doc' && registered.word?.retryNormalization && registered.alias) {
-    const head = await owner.registry.load(registered.alias, args.signal).catch(error => {
-      if (!(error instanceof DocumentError) || error.reason !== 'alias-not-registered') throw error;
-    });
-    if (head?.format === format && head.source.sourceIdentity === source.sourceIdentity && head.source.world === source.world
-      && head.source.sourceHash === source.sourceHash && hash(jsonBytes(head.recipe)) === hash(jsonBytes(recipe))) {
-      registered = head;
-    }
-    if (registered.word?.retryNormalization && selectedText && !args.resourceUri && !args.exportFormat && (args.offset ?? 1) === 1) {
-      registered = await register(recipe, registered.mount);
-    }
+  // A native-path request needs the current layout provider. Text and the
+  // first rendered page share a version. Frozen image URIs keep their pixels.
+  const layout = registered.word?.layout;
+  if (layout?.generation && args.intent === 'image' && !args.resourceUri) {
+    const { generation } = await owner.service.officeHost.bind('convert', args.signal);
+    if (layout.generation !== generation) registered = await register(recipe, 'layout-' + generation);
   }
   if (missingAlias && registered.alias !== missingAlias.mount) throw missingAlias.error;
   const selected = await owner.registry.assignAliasVersion(registered, async () => {

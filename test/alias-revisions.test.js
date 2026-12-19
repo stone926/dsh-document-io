@@ -60,8 +60,8 @@ test('numbered DOC report lines stay fixed after lazy body materialization', asy
     assert.deepEqual(continued.lines, first.lines.slice(1));
   }
   const binary = await service.readResource({ ...args, modelRead: true,
-    resourceUri: 'docio://simple.doc/versions/1/binary/index.txt' });
-  assert.ok(binary.lines.some(({ text }) => /^\[Summary\] DOC · original binary · \d+ body lines · /u.test(text)));
+    resourceUri: 'docio://simple.doc/versions/1/index.txt' });
+  assert.ok(binary.lines.some(({ text }) => /^\[Summary\] DOC · \d+ body lines · /u.test(text)));
 });
 
 test('a numbered presentation URL keeps the old slide and line offsets after the current alias changes', async t => {

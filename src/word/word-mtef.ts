@@ -90,6 +90,7 @@ export function parseMtef(data: Buffer, sourceLayer?: RecoveryAssessment['source
       readability: { ...readable.provenance, sourceFunctions: reader.sourceFunctions, sourceSpacing: reader.sourceSpacing },
       productVersion: `${header[3]}.${header[4]}`, application,
       inline: version === 5 ? Boolean(options & 1) : null, bytes: data.length, sha256: equationHash(data), consumedBytes: reader.pos,
+      ...(reader.editingInput && { editingInput: reader.editingInput }),
       records: reader.records, mathematicalContent, sourceFullyParsed, uninterpretedRanges: reader.ranges, ignoredZeroTailRange: zeroTail,
       ...(dwordSlackTail && { ignoredDwordSlackRange: dwordSlackTail }),
       ...(trailingEmptyRecords && reader.diagnostics.length === 1 && { equationContentAccounted: true }),

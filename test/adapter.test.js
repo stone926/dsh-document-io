@@ -1515,7 +1515,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
     const text = await h.call('read', { file_path: path, ...(file.endsWith('.xls') ? { range: 'Sheet1!A1:A3' } : {}) });
     assert.equal(text.isError, false, `${file}: ${JSON.stringify(text.error)}`);
     assert.ok(text.value.lines.some(line => line.text.includes(marker)), `${file}: missing semantic marker ${marker}`);
-    assert.match(text.content[0].text, /converted/i);
+    assert.doesNotMatch(text.content[0].text, /\bvia (?:DOCX|PPTX|XLSX)\b|converted from/i);
     assert.deepEqual(await readFile(path), before);
     const image = await h.call('read_image', { file_path: path, pages: '1' });
     assert.equal(image.isError, false, `${file}: ${JSON.stringify(image.error)}`);

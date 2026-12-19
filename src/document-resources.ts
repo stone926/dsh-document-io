@@ -507,8 +507,7 @@ export class DocumentResources {
     }
     const parsedUri = args.resourceUri ? parseResourceUri(args.resourceUri, { maxEmbeddedDepth: this.config.maxEmbeddedDepth }) : undefined;
     const rootLevelUri = parsedUri?.nodeLevel === 'A';
-    const basePrefix = workbook && (args.recalculate === true || parsedUri?.sourceBasis === 'recalculated') ? RECALCULATED_WORKBOOK
-      : isWord(args.format) && parsedUri?.sourceBasis === 'binary' ? 'binary/' : '';
+    const basePrefix = workbook && (args.recalculate === true || parsedUri?.sourceBasis === 'recalculated') ? RECALCULATED_WORKBOOK : '';
     const contentMode = args.content ?? parsedUri?.contentBasis ?? 'visible';
     const contentPrefix = contentMode === 'visible' ? '' : `${contentMode}/`;
     let route = parsedUri && !rootLevelUri

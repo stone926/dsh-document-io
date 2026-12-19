@@ -7,10 +7,10 @@ type FkpPage = { ends: number[]; pointers: number[]; chunks: Map<number, { offse
 export class DocFkp {
   private readonly pages = new Map<string, FkpPage>();
 
-  constructor(private readonly document: Buffer, private readonly config: DocFieldConfig, private readonly mode: 'field' | 'visibility') {}
+  constructor(private readonly document: Buffer, private readonly config: DocFieldConfig, private readonly mode: 'field' | 'visibility' | 'reading') {}
 
   private load(kind: DocFkpKind, pageNumber: number): FkpPage {
-    const vis = this.mode === 'visibility', fail = vis ? visibilityError : fieldError;
+    const vis = this.mode !== 'field', fail = vis ? visibilityError : fieldError;
     const maxPages = (vis ? this.config.maxWordFieldVisibilityPages : this.config.maxWordFieldChpxPages) ?? 20_000;
     if (this.pages.size >= maxPages) throw fail('BUDGET_EXCEEDED', vis ? 'Formatting page cache exceeds its budget.' : 'CHPX page budget exceeded.', { maxPages });
     const pageOffset = pageNumber * 512;
@@ -71,14 +71,14 @@ export class DocFkp {
   }
 
   format(kind: DocFkpKind, pageNumber: number, cp: number, fc: number, width: number) {
-    const vis = this.mode === 'visibility', fail = vis ? visibilityError : fieldError;
+    const vis = this.mode !== 'field', fail = vis ? visibilityError : fieldError;
     const { ends, pointers, chunks } = this.page(kind, pageNumber), runIndex = docUpperBound(ends, fc) - 1;
     if (runIndex < 0 || runIndex >= pointers.length || fc + width > ends[runIndex + 1]!) {
       if (vis) throw fail('FKP_INVALID', 'Character does not fit a formatting run.', { cp });
       throw fail('CHPX_INVALID', 'Character does not fit one CHPX run.', { cp, fc });
     }
     const pointer = pointers[runIndex]!, fcRange = [ends[runIndex]!, ends[runIndex + 1]!] as [number, number];
-    if (kind === 'papx' && (!pointer || fcRange[1] !== fc + width)) {
+    if (kind === 'papx' && ((!pointer && this.mode !== 'reading') || fcRange[1] !== fc + width)) {
       throw fail('PARAGRAPH_UNSUPPORTED', 'PAPX does not end exactly after its paragraph mark.', { cp });
     }
     if (!vis && !pointer) throw fail('CHPX_INVALID', 'CHPX property range is missing or overlaps its index.', { pageNumber, runIndex });

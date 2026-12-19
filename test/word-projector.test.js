@@ -1312,14 +1312,14 @@ test('generated binary fallback diagnostics are identified in source maps',()=>{
 
 test('unmapped binary objects have one source marker and retain original CP evidence',()=>{
  const g=fixture();object(g,'p','paragraph');text(g,'a','p','before ');
- const obj=object(g,'obj','object','p',{binaryTextOnly:true,disposition:'unresolved'},'binary/body/objects/1');
+ const obj=object(g,'obj','object','p',{binaryTextOnly:true,disposition:'unresolved'},'body/objects/1');
  obj.locator={kind:'doc-binary',stream:'WordDocument',cpStart:25,cpEnd:26,ranges:[{offset:2050,byteLength:2}]};
  text(g,'b','p',' after');
  const reading=projectWord(g,options);
  assert.equal(reading.lines.join('\n'),'before [image unavailable obj; see issues.txt] after');
  assert.equal(reading.coverage.readingImpact.blocking,1);
- assert.equal(projectWordResource(g,'binary/meta/objects/body/objects/1/record.json',options).raw.object.locator.cpStart,25);
- assert.ok(reading.references.some(ref=>ref.uri===uri('binary/meta/objects/body/objects/1/record.json')));
+ assert.equal(projectWordResource(g,'meta/objects/body/objects/1/record.json',options).raw.object.locator.cpStart,25);
+ assert.ok(reading.references.some(ref=>ref.uri===uri('meta/objects/body/objects/1/record.json')));
 });
 
 test('scoped textbox exports retain reachable story evidence and issues while isolating unrelated stories', () => {

@@ -144,8 +144,8 @@ export class DocFieldStyles {
     return { cpRange: [start, stop + 1] as DocCpRange, markCp: stop, papx, styleChain, defaultCharacterStyleChain, baseFlags,
       tableDepth, styleTable: this.stylesheet.meta,
       tableDepthBasis: tableDepth > 0
-        ? 'complete direct PAPX contains only verified table-cell/non-list properties; zero PCD.PRM'
-        : 'complete direct PAPX contains only verified non-table/non-list properties; zero PCD.PRM' };
+        ? 'complete direct PAPX contains verified table-cell properties; zero PCD.PRM'
+        : 'complete direct PAPX contains verified paragraph properties; zero PCD.PRM' };
   }
 
   paragraph(begin: number, end: number): ParagraphFormat {
@@ -206,7 +206,7 @@ export class DocFieldStyles {
       savedResultFlags: { raw: endFlags, resultsDirty: Boolean(endFlags! & 4), resultsEdited: Boolean(endFlags! & 8), locked: Boolean(endFlags! & 0x10),
         interpretation: 'Saved source result; editing and recalculation flags do not establish freshness or trigger evaluation.' },
       paragraph, directCharacterRuns: spans, excludedBy: [...excludedBy].sort(),
-      basis: 'Defaults and verified styles followed by complete direct CHPX; zero PCD.PRM; no table/list/reset/permutation evaluation required.',
+      basis: 'Defaults and verified styles followed by complete direct CHPX; zero PCD.PRM; paragraph layout and list markers are separate from character visibility.',
       policyScope: 'Stored source content; hidden/web-hidden/field-hidden/deleted content is excluded; insertions and saved results are retained without execution.',
       normalizedCorrespondence: 'unknown', specifications: SPECIFICATIONS };
   }

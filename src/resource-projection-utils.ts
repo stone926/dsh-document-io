@@ -22,7 +22,6 @@ export const alert = (code: string, message: string, severity = 'warning', facts
 
 export function readingExtractionAlerts(metadata: ParseMetadata): ResourceAlert[] {
   const alerts = (metadata.warnings ?? []).map(extractionAlert);
-  if (metadata.normalization) alerts.unshift(alert('LEGACY_NORMALIZATION', 'This reading view comes from a normalized Office artifact. Imported formatting and saved formula caches may differ from the original binary file; no explicit recalculation was requested.'));
   return alerts;
 }
 

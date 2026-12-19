@@ -101,6 +101,10 @@ export class WordSourceEvidence {
 
   private async previewSource(state: ResourceState, evidence: WordEvidenceSource, plan: WordPreviewPlan): Promise<WordImageSource> {
     if (plan.part !== undefined) {
+      if (evidence.source?.origin === 'original-binary') {
+        if (plan.part !== plan.sha256 + '.bin') return unavailable('The binary image locator is invalid.', 'word-preview-source-missing');
+        return { bytes: await this.registry.bytes(state, plan.part) };
+      }
       const stored = await this.package(state, evidence);
       if (!stored) return unavailable('The package of the saved image is not stored.', 'word-preview-source-missing');
       return { package: stored, part: plan.part };

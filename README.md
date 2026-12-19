@@ -15,9 +15,9 @@ UTF-8 files and documents share the `read` text view and window pipeline. Text f
 | --- | --- | --- | --- | --- |
 | **PDF** | Native text from the whole document or selected pages, layout/panel/ruled-table projection, PUA & font-encoding recovery | Single, multi-page (`pages`), or whole-document rasterization with per-call `dpi` (24–600) | `text`, `markdown`, `html`, `json`, `png`, `pdf` (page selection), `original` | Built-in Node PDFium |
 | **DOCX** | Source-anchored WordGraph, tables, headers/footnotes/comments, OMML / EQ / MTEF / AxMath formulas, embedded images | Embedded images (`docio://…/image.png`), single/multi-page or whole-document Office layout pages (`pages`, `dpi`) | `text`, `markdown`, `html`, `json`, `csv`/`tsv` (tables), `png`, `original`, `xml`, `pdf`, `docx`, `odt` | Built-in Node worker (+ optional `officeKit` for layout/conversion) |
-| **DOC** | Normalized via `officeKit` with field-bookmark recovery, or static binary-story fallback | Embedded/cached pictures & single/multi-page Office layout pages | Same as DOCX | Node worker + optional `officeKit` |
+| **DOC** | Native Word text pieces, list levels, tables, revisions, saved fields, notes, text boxes & formulas | Embedded/cached pictures & single/multi-page Office layout pages | Same as DOCX | Node worker + optional `officeKit` |
 | **PPTX** | Text from the deck or selected slides, tables, charts, SmartArt, notes, embedded Office docs & OLE math | Single, multi-slide, or whole-deck source slide images (`pages`, `dpi`, including hidden slides) & embedded figures | `text`, `markdown`, `html`, `json`, `csv`/`tsv` (tables), `png`, `original`, `pdf`, `pptx`, `odp` | Built-in Node worker (+ optional `officeKit` for slide images/conversion) |
-| **PPT** | Container-validated & normalized via `officeKit`, cross-checked against original binary text/OLE evidence | Source slide images (`pages`, `dpi`) & embedded figures | Same as PPTX | Node worker + `officeKit` |
+| **PPT** | Native slide order, text, notes, shape tables, pictures, animations and embedded documents & equations | Source slide images (`pages`, `dpi`) & embedded figures | Same as PPTX | Node worker, `officeKit` for slide images and conversion |
 | **XLSX** | Sparse cell records, cached values, formulas, merges, comments, drawings, hidden sheets, on-demand recalculation (`recalculated/`) | A1 area, worksheet used area, or `*` (`range`), all visible sheets (omit selectors), or print pages (`pages`, `dpi`) | `text`, `markdown`, `html`, `json`, `csv`, `tsv`, `png`, `original`, `pdf`, `xlsx`, `ods` (supports `recalculate=true`) | Built-in Node worker (+ optional `officeKit` for area images, conversion & recalculation) |
 | **XLS** | Native BIFF5/BIFF8 sheets, cells, stored formulas and caches, merges, rules, hidden sheets | Worksheet areas & print pages | Same as XLSX | Node worker, `officeKit` for rendering and recalculation |
 | **EPUB / AZW3 / MOBI** | Spine/chapter text, metadata, ruby readings, CSS/style evidence, nested tables, notes, embedded images | Embedded images (`docio://…/image.png`) | `text`, `markdown`, `html` (offline), `json`, `csv`/`tsv` (tables), `png` (image leaves), `original` | Built-in Node worker (non-DRM) |
@@ -44,7 +44,7 @@ npm run test:install -- <tarball>
 dsh plugin --profile <profile-name> add <tarball>
 ```
 
-Enable the shared `office-kit` service in the same DSH profile if you need legacy Office normalization (`.doc`/`.ppt`), Word/spreadsheet layout PDFs, slide/worksheet-range rendering, or XLSX recalculation.
+Enable the shared `office-kit` service in the same DSH profile if you need Office format exports, Word/spreadsheet layout PDFs, slide/worksheet-range rendering, or explicit workbook recalculation. Ordinary DOC, PPT and XLS reads use the installed plugin directly.
 
 In Desktop or Web, enable the plugin and open **Plugins → Installed → dsh-document-io**. Choose **Configure** at the top right or select the **dsh-document-io ›** component below the README to open a separate settings page.
 

@@ -390,7 +390,7 @@ test('reading containers expand to canonical leaves and reject unscoped evidence
     }
   }
   for (const route of ['meta/ir.json', 'meta/source-map.json', 'meta/report.json',
-    'binary/meta/objects/body/paragraphs/1/record.json', 'meta/objects/binary/fields/1/record.json',
+    'meta/objects/body/paragraphs/1/record.json', 'meta/objects/binary/fields/1/record.json',
     'meta/objects/headers/2/tables/1/cells/r1c2/source.xml', 'meta/layout/pages/1/native.txt',
     'recalculated/meta/sheets/1/ranges/A1:B2/report.json', 'meta/sheets/Sales/cells/C3.json']) {
     const parsed = parseResourceUri(mount + route);
@@ -399,6 +399,7 @@ test('reading containers expand to canonical leaves and reject unscoped evidence
   }
   for (const path of ['data.json', 'source-map.json', 'provenance.json', 'structure.json', 'audit.json',
     'slides/1/media/index.txt', 'slides/1/media/1/original.mp4', 'tables/1/grid.txt', 'sheets/1/grid.txt', 'sheets/1/ranges/A1:B2/grid.txt', 'slides/1/tables/2/grid.txt',
+    'binary/reading.txt', 'binary/index.txt', 'binary/figures/1/image.png', 'binary/meta/objects/body/paragraphs/1/record.json',
     'diagnostics.json', 'meta/diagnostics.json', 'body/reading.txt', 'body/tables/1/reading.txt',
     'objects/index.txt', 'headers/2/reading.txt', 'review/changes.json', 'tables/1/table.html',
     'tables/1/data.json', 'sheets/1/cells/A1.json', 'slides/2/diagnostics.json', 'embedded-documents/index.txt']) {

@@ -85,7 +85,7 @@ export class DocFieldStructures {
     return [this.table.subarray(offset, offset + byteLength), { stream: this.tableName, offset, byteLength, pairIndex: index }];
   }
 
-  pieceProperties(visitPrc: () => void): { prms: number[]; pcdFlags: number[]; prmOffset: number } {
+  pieceProperties(visitPrc: (data: Buffer, offset: number) => void): { prms: number[]; pcdFlags: number[]; prmOffset: number } {
     const vis = this.fail === visibilityError;
     const [clx, meta] = this.pair(33);
     if (this.source.clx.offset !== meta.offset || this.source.clx.byteLength !== clx.length) {
@@ -93,9 +93,9 @@ export class DocFieldStructures {
     }
     let cursor = 0;
     while (cursor < clx.length && clx[cursor] === 1) {
-      visitPrc();
       const size = docU16(clx, cursor + 1, this.fail, this.tableName);
       needDocRange(clx, cursor + 3, size, this.fail, this.tableName);
+      visitPrc(clx.subarray(cursor + 3, cursor + 3 + size), meta.offset + cursor + 3);
       cursor += 3 + size;
     }
     needDocRange(clx, cursor, 5, this.fail, this.tableName);

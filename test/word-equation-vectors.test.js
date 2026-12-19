@@ -37,6 +37,7 @@ for (const sample of vectors) {
     assert.deepEqual(provenance.uninterpretedRanges, (sample.ranges ?? []).map(range => byteRange(source, range)));
     if (mtef) {
       assert.equal(provenance.mtefVersion, sample.version);
+      assert.equal(provenance.editingInput?.source, sample.editingInput);
       assert.deepEqual(provenance.ignoredZeroTailRange, sample.zeroTail ? byteRange(source, sample.zeroTail) : null);
       assert.deepEqual(provenance.ignoredDwordSlackRange ?? null, sample.dwordSlackTail ? byteRange(source, sample.dwordSlackTail) : null);
       assert.deepEqual(provenance.readability.sourceFunctions, sample.sourceFunctions ?? []);

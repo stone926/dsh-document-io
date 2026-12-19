@@ -1,3 +1,4 @@
+import { addressedDigest } from '../addressed-files.js';
 import { randomUUID } from 'node:crypto';
 import { renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -43,11 +44,21 @@ export class DocArtifactBudgetError extends DocumentError {
   constructor(message: string) { super('DOCUMENT_TOO_LARGE', message); }
 }
 
-export function publishDocBinaryGraph(directory: string, limit: number, graph: WordGraph): WorkerResult {
+export function publishDocBinaryGraph(directory: string, limit: number, graph: WordGraph, parts: ReadonlyMap<string, Buffer>): WorkerResult {
   const graphFile = writeDocJson(directory, 'word-graph.json', graph, limit,
     () => { throw new DocArtifactBudgetError('Word graph exceeds its artifact budget.'); });
+  const files = [graphFile];
+  const exceeded = (): never => { throw new DocArtifactBudgetError('Word source assets exceed their artifact budget.'); };
+  let remaining = limit - graphFile.bytes;
+  for (const [name, bytes] of parts) {
+    if (bytes.length > remaining) exceeded();
+    const entry = writeDigestFile(join(directory, name), remaining, exceeded, file => file.write(bytes));
+    if (entry.sha256 !== addressedDigest(name)) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Word media identity mismatch.');
+    remaining -= entry.bytes;
+    files.push({ path: name, ...entry });
+  }
   const manifest = 'manifest.json';
-  writeDocJson(directory, manifest, { files: [graphFile] }, limit,
+  writeDocJson(directory, manifest, { files }, limit,
     () => { throw new DocArtifactBudgetError('Word artifact manifest exceeds its byte budget.'); });
   return { format: 'doc', artifacts: { manifest },
     warnings: [], processing: 'complete', pageCount: null };

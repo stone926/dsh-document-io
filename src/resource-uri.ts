@@ -5,7 +5,7 @@ import { DocumentError } from './errors.js';
 import { parseWorksheetRoute } from './xlsx/workbook-routes.js';
 
 export type ResourceNodeLevel = 'A' | 'B' | 'C';
-export type SourceBasis = 'recalculated' | 'binary';
+export type SourceBasis = 'recalculated';
 export type ContentBasis = 'hidden' | 'all';
 export type ContentMode = 'visible' | ContentBasis;
 export type ResourceBasis = SourceBasis | ContentBasis;
@@ -58,9 +58,6 @@ export function splitRouteBases(route: string): { sourceBasis?: SourceBasis; con
   if (rest.startsWith('recalculated/')) {
     sourceBasis = 'recalculated';
     rest = rest.slice('recalculated/'.length);
-  } else if (rest.startsWith('binary/')) {
-    sourceBasis = 'binary';
-    rest = rest.slice('binary/'.length);
   }
   if (rest.startsWith('hidden/')) {
     contentBasis = 'hidden';
@@ -103,7 +100,7 @@ const WORD_OBJECTS = alternatives(
   'revisions', 'controls', 'bookmarks', 'notes', 'textboxes',
 );
 const STORY = `stories/(?:${WORD_STORIES})/-?\\d+`;
-const WORD_OWNER = `(?:binary/)?(?:${STORY}/)?`;
+const WORD_OWNER = `(?:${STORY}/)?`;
 const WORD_OBJECT = `(?:body|(?:${WORD_STORIES})/-?\\d+)/(?:${WORD_OBJECTS})/${INDEX}(?:/(?:symbols/${INDEX}|cells/(?:r${INDEX}c${INDEX}|${INDEX})))?`;
 const PAGED = `(?:(?:layout/)?pages|slides)/${INDEX}`;
 const FIGURE = `(?:(?:pages|slides)/${INDEX}/|(?:${STORY}/)?)figures/${INDEX}`;
@@ -116,9 +113,9 @@ const CONTENT_META_ROUTE = routePattern(String.raw`meta/(?:(?:(?:pages|slides)/$
 
 const READING_ROUTES = [
   mediaIndexRoute, mediaOriginalRoute,
-  /^(?:versions|original\.(?:docx?|pptx?|xlsx?|pdf|epub|azw3|mobi)|(?:binary\/|recalculated\/)?(?:reading|index|issues)\.txt|(?:bookmarks|forms|comments|links)\.txt)$/,
+  /^(?:versions|original\.(?:docx?|pptx?|xlsx?|pdf|epub|azw3|mobi)|(?:recalculated\/)?(?:reading|index|issues)\.txt|(?:bookmarks|forms|comments|links)\.txt)$/,
   routePattern(String.raw`(?:${PAGED}/(?:reading\.txt|image\.png)|pages/${INDEX}/(?:forms\.txt|figures/index\.txt)|(?:slides|pages)/${INDEX}/(?:comments|links)\.txt|slides/${INDEX}/(?:notes|relations|timing)\.txt|slides/${INDEX}/tables/${INDEX}/image\.png)`),
-  routePattern(String.raw`(?:${TABLE}/reading\.txt|(?:${FIGURE}|binary(?:/${STORY})?/figures/${INDEX})/image\.png|${WORD_OWNER}equations/${INDEX}/latex\.txt|${WORD_OWNER}drawings/${INDEX}/reading\.txt|(?:(?:binary/)?${STORY}|sections/${INDEX})/reading\.txt)`),
+  routePattern(String.raw`(?:${TABLE}/reading\.txt|${FIGURE}/image\.png|${WORD_OWNER}equations/${INDEX}/latex\.txt|${WORD_OWNER}drawings/${INDEX}/reading\.txt|(?:${STORY}|sections/${INDEX})/reading\.txt)`),
   routePattern(String.raw`(?:(?:slides/${INDEX}/)?embedded/index\.txt|embedded/${INDEX}/reading\.txt|layout/(?:index|recovery)\.txt|binary/fields/(?:index\.txt|reading\.txt|${INDEX}/(?:reading|latex)\.txt))`),
 ];
 
@@ -130,7 +127,7 @@ const META_ROUTES = [
 ];
 
 export function isMetaRoute(route: string) {
-  return /^(?:(?:binary|recalculated)\/)?(?:(?:hidden|all)\/)?meta\//u.test(route);
+  return /^(?:recalculated\/)?(?:(?:hidden|all)\/)?meta\//u.test(route);
 }
 
 const FORBIDDEN_CONTROL = /[\\\x00-\x1f\x7f]/;
@@ -140,7 +137,7 @@ const EMBEDDED_DIRECTORY = 'embedded';
 const VERSION = /^[1-9]\d*$/u;
 const MAX_URI_LENGTH = 2048;
 const DEFAULT_ROUTE = 'reading.txt';
-const SOURCE_BASIS_SET = new Set<SourceBasis>(['recalculated', 'binary']);
+const SOURCE_BASIS_SET = new Set<SourceBasis>(['recalculated']);
 const CONTENT_BASIS_SET = new Set<ContentBasis>(['hidden', 'all']);
 
 function invalidUri(message: string): DocumentError {
@@ -368,7 +365,7 @@ export function parseResourceUri(uri: unknown, options: ParseResourceUriOptions 
       { file_path: historyUri }, 'Read versions on the mount'));
   }
 
-  // Parse optional sourceBasis (recalculated|binary) and contentBasis (hidden|all).
+  // Parse optional sourceBasis (recalculated) and contentBasis (hidden|all).
   // Canonical order is <sourceBasis>/<contentBasis>; reversed order is normalized.
   let sourceBasis: SourceBasis | undefined;
   let contentBasis: ContentBasis | undefined;

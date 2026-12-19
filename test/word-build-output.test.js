@@ -137,21 +137,13 @@ test('a leaf states where its source came from: image-only text, a converted bin
   candidate.representations.push({ id: 'c', sourceId: 'picture-1', role: 'candidate', admission: 'accepted', text: 'candidate text' }, { id: 'r', sourceId: 'picture-1', admission: 'rejected', text: 'rejected text' });
   assert.equal(codes(candidate, 'docx')[0].code, 'WORD_IMAGE_ONLY_TEXT', 'candidate and rejected text is no reading text');
 
-  const normalized = graph();
-  let [first] = codes(normalized, 'doc', 'index.txt');
-  assert.deepEqual([first.code, first.impact, first.params], ['WORD_NORMALIZED_SOURCE', 'none', undefined]);
-  normalized.originalFieldBindings = { bindings: [{}, {}, {}] };
-  [first] = codes(normalized, 'doc');
-  assert.deepEqual(first.params, { boundFields: 3 });
-  assert.match(first.message, /with 3 original field equations bound/);
-  normalized.normalization = { fallback: 'original-binary-static' };
-  [first] = codes(normalized, 'doc');
-  assert.deepEqual([first.code, first.impact], ['WORD_BINARY_FALLBACK', 'degraded']);
-  normalized.legacy = { warnings: ['Sector chain was repaired.', 'Directory entry was skipped.'] };
-  assert.deepEqual(codes(normalized, 'doc').map(alert => [alert.code, alert.message]), [['WORD_BINARY_FALLBACK', first.message], ['EXISTING', 'kept'],
+  const binary = graph();
+  assert.deepEqual(codes(binary, 'doc', 'index.txt').map(a => a.code), ['EXISTING']);
+  binary.legacy = { warnings: ['Sector chain was repaired.', 'Directory entry was skipped.'] };
+  assert.deepEqual(codes(binary, 'doc').map(alert => [alert.code, alert.message]), [['EXISTING', 'kept'],
     ['WORD_CONTAINER_RECOVERED', 'Sector chain was repaired.'], ['WORD_CONTAINER_RECOVERED', 'Directory entry was skipped.']]);
   const both = codes(imageOnly, 'doc').map(alert => alert.code);
-  assert.deepEqual(both, ['WORD_NORMALIZED_SOURCE', 'WORD_IMAGE_ONLY_TEXT', 'EXISTING']);
+  assert.deepEqual(both, ['WORD_IMAGE_ONLY_TEXT', 'EXISTING']);
 });
 
 test('a build stores the graph and the view of the body reading that addresses the alias of its request', async t => {
@@ -197,7 +189,7 @@ test('a build of a normalized package carries what the host recorded and states 
   assert.deepEqual(stored.normalization, normalization);
   assert.equal(Object.keys(stored).at(-1), 'normalization');
   const reading = JSON.parse(await readFile(join(outputDir, 'reading.json')));
-  assert.equal(reading.alerts[0].code, 'WORD_NORMALIZED_SOURCE');
+  assert.deepEqual(reading.alerts, []);
   assert.equal(reading.wordReadSummary.sourceHash, 'c'.repeat(64));
 });
 

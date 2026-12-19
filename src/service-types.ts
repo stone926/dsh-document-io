@@ -4,7 +4,6 @@ export type { Selection } from './grid-types.js';
 export type { Crop } from './resource-types.js';
 export type { DocumentConfig, PartialDocumentConfig } from './config.js';
 import type { WorkerResult, WorkerClient } from './worker-types.js';
-import type { OfficeNormalizer } from './office/office-normalizer.js';
 import type { OfficePdfAdapter } from './office/office-pdf-adapter.js';
 import type { OfficeRangeRenderer } from './office/office-range-renderer.js';
 import type { WordReaderClient } from './word/word-reader-types.js';
@@ -56,8 +55,8 @@ export interface ServiceArgs {
 }
 export interface ParseMetadata extends WorkerResult {
   derivedId?: string; sourceFormat?: string; sourceVersion?: string;
-  sourceSha256?: string; normalizedFormat?: string; normalizedSha256?: string; normalizerFingerprint?: string;
-  explicitRecalculation?: boolean; containerPreparation?: ContainerPreparation; normalization?: ParseMetadata;
+  sourceSha256?: string;
+  explicitRecalculation?: boolean; containerPreparation?: ContainerPreparation;
   selection?: Selection & { kind?: 'all' | 'pages'; pages?: number[] };
 }
 export interface DerivedArtifact { metadata: ParseMetadata; artifacts: Record<string, Buffer> }
@@ -81,6 +80,6 @@ export interface ServiceDependencies {
   decodedStates?: import('./decoded-states.js').DecodedStates;
   workspace: string; officeWorker?: WorkerClient; workbookWorker?: WorkerClient; rendererWorker?: WorkerClient; pdfTextWorker?: WorkerClient;
   wordReader?: WordReaderClient;
-  normalizer?: OfficeNormalizer; rangeRenderer?: OfficeRangeRenderer;
+  rangeRenderer?: OfficeRangeRenderer;
   officePdf?: OfficePdfAdapter; provider?: unknown; getOfficeProvider?: () => unknown;
 }

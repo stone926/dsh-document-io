@@ -4,7 +4,7 @@ import { conversionField } from './disclosed.js';
 import type { SourceChangeNotice, SourceDto } from '../resource-types.js';
 import { contentModeFromRoute, displayRoute, isResourceRoute, resourceUri, splitRouteBases, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import { codePointLength, escapeLine, quote, truncate } from './escape.js';
-import { isDocumentFormat, isEbook, isPresentation, isWord, isWorkbook } from '../document-formats.js';
+import { isDocumentFormat, isEbook, isPresentation, isWorkbook } from '../document-formats.js';
 
 export const WORD_LAYOUT_FIELD = 'derived Office layout, source-object mapping unknown';
 export const SOURCE_CHANGE_NOTE = '(Note: The document content has changed)';
@@ -48,8 +48,7 @@ export function isDocumentReading(value: ReadingRoute): boolean {
   const { sourceBasis, rest } = splitRouteBases(value.route);
   if (rest !== ROOT_READING) return false;
   if (!sourceBasis) return true;
-  return (sourceBasis === 'recalculated' && isWorkbook(value.source.format))
-    || (sourceBasis === 'binary' && isWord(value.source.format));
+  return sourceBasis === 'recalculated' && isWorkbook(value.source.format);
 }
 
 export function hiddenNotice(value: Pick<HeaderValue, 'route' | 'facts' | 'documentDisclosure'>): string | undefined {

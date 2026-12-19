@@ -62,8 +62,9 @@ export async function docBinaryOperation(operation: 'word_binary' | 'word_legacy
     if (operation === 'word_prepare_doc') {
       return await prepareSource(source, output, config, limit, legacy.fieldEvidence.entries, legacy.originalSha256);
     }
-    const graph = await scanBinaryDoc(original, pieces, legacy, config, failure);
-    return publishDocBinaryGraph(output, limit, graph);
+    const parts = new Map<string, Buffer>();
+    const graph = await scanBinaryDoc(original, pieces, legacy, config, parts);
+    return publishDocBinaryGraph(output, limit, graph, parts);
   } catch (error) {
     throw memoryFailure(error) ?? error;
   } finally { original?.file.close(); }

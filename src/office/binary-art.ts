@@ -1,3 +1,4 @@
+import type { ShapeConnector } from './shape-graph.js';
 import { inflateSync } from 'node:zlib';
 import { DocumentError } from '../errors.js';
 import { officeImageCrop, OFFICE_CROP_UNITS } from './office-image-crop.js';
@@ -7,7 +8,27 @@ export interface ArtStream {
   read(offset: number, count: number): Buffer;
 }
 
-interface ArtRecord { flags: number; kind: number; body: number; end: number }
+export interface ArtRecord { flags: number; kind: number; body: number; end: number }
+export function artBuffer(data: Buffer): ArtStream {
+  return { size: data.length, read: (at, size) => data.subarray(at, at + size) };
+}
+
+export function artRecord(stream: ArtStream, position: number, end = stream.size): ArtRecord | undefined {
+  if (position < 0 || position + 8 > end || end > stream.size) return;
+  const data = stream.read(position, 8), body = position + 8, stop = body + data.readUInt32LE(4);
+  if (stop <= end) return { flags: data.readUInt16LE(), kind: data.readUInt16LE(2), body, end: stop };
+}
+
+export function* artChildren(stream: ArtStream, parent: ArtRecord, limit = 100_000): Generator<ArtRecord> {
+  for (let pos = parent.body; pos < parent.end;) {
+    if (--limit < 0) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Office drawing record count exceeds its budget.');
+    const child = artRecord(stream, pos, parent.end);
+    if (!child) throw new DocumentError('DOCUMENT_CORRUPT', 'Incomplete Office drawing record.');
+    yield child;
+    pos = child.end;
+  }
+}
+
 export interface ArtProperties {
   values: Map<number, number>;
   strings: Map<number, string>;
@@ -80,16 +101,25 @@ export class BinaryPictures {
 
   register(owner: ArtStream, entry: ArtRecord, pictures?: ArtStream) {
     const n = this.entries.push(undefined);
+    if (kinds.has(entry.kind)) {
+      const image = blip(owner, entry.body - 8, entry.end - entry.body + 8);
+      if (image) return this.assign(n, image);
+      return;
+    }
     if (entry.kind !== 0xf007 || (entry.flags & 15) !== 2 || entry.end - entry.body < 36) return;
     const fbse = owner.read(entry.body, 36);
     const size = fbse.readUInt32LE(20), delay = fbse.readUInt32LE(28);
     const start = entry.body + 36 + fbse[33]!;
     const image = start + size === entry.end ? blip(owner, start, size)
       : start === entry.end && pictures && delay !== 0xffffffff ? blip(pictures, delay, size) : undefined;
-    if (!image) return;
+    if (image) return this.assign(n, image);
+  }
+
+  private assign(n: number, image: Blip) {
     const part = 'BStore/' + n;
     this.entries[n - 1] = part;
     this.parts.set(part, image);
+    return part;
   }
 
   part(index: number) { return this.entries[index - 1]; }
@@ -128,4 +158,39 @@ export class BinaryPictures {
     }
     throw new DocumentError('DOCUMENT_CORRUPT', 'Invalid compressed Office drawing image.');
   }
+}
+
+export function drawingProperties(stream: ArtStream, shape: ArtRecord) {
+  const records = [...artChildren(stream, shape, 1024)];
+  const fsp = records.filter(field => field.kind === 0xf00a);
+  if (fsp.length !== 1 || fsp[0]!.end - fsp[0]!.body !== 8) return;
+  const fields = stream.read(fsp[0]!.body, 8), flags = fields.readUInt32LE(4);
+  if (flags & 8) return;
+  const props = binaryArtProperties(stream, records);
+  const bits = props.values.get(0x3bf) ?? 0;
+  return { props, flags, id: fields.readUInt32LE(), type: fsp[0]!.flags >>> 4, hidden: (bits & 0x20002) === 0x20002 };
+}
+
+const arrows = [undefined, 'triangle', 'stealth', 'diamond', 'oval', 'arrow'];
+export function drawingConnectors(shapes: readonly { id: number; source: string; hidden: boolean; props: ArtProperties }[],
+  rules: readonly Buffer[], labels?: ReadonlyMap<number, string>) {
+  const connectors: ShapeConnector[] = [];
+  const byId = new Map<number, typeof shapes[number] | null>();
+  for (const shape of shapes) byId.set(shape.id, byId.has(shape.id) ? null : shape);
+  const ids = new Set<number>();
+  for (const rule of rules) {
+    const id = rule.readUInt32LE(12), edge = byId.get(id);
+    if (!edge || edge.hidden) continue;
+    ids.add(id);
+    const end = (n: number) => {
+      const key = rule.readUInt32LE(4 + n * 4), site = rule.readUInt32LE(16 + n * 4);
+      return key && key !== 0xffffffff ? { id: key, ...(site !== 0xffffffff && { site }) } : undefined;
+    };
+    const a = end(0), b = end(1);
+    if (!a && !b) continue;
+    connectors.push({ sourceObject: edge.source, start: a, end: b,
+      head: arrows[edge.props.values.get(0x1d0) ?? 0], tail: arrows[edge.props.values.get(0x1d1) ?? 0],
+      ...(edge.props.values.get(0x1ce) && { dash: 'dashed' }), label: labels?.get(id) });
+  }
+  return { ids, connectors };
 }

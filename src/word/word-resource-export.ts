@@ -31,8 +31,6 @@ export interface WordExportHost {
   maxArtifactBytes: number;
   resource(bound: BoundResource, route: string): Promise<{ state: ResourceState; resource: TextResource; verifiedGraph?: WordGraph }>;
   graph(state: ResourceState, artifact?: string): Promise<WordGraph>;
-  binaryRoute(route: string): string;
-  binaryOptions(state: ResourceState): WordProjectionOptions;
   options(state: ResourceState): WordProjectionOptions;
   withSourceXml(state: ResourceState, graph: WordGraph, options: WordProjectionOptions, objects: WordObject[], signal?: AbortSignal): Promise<WordProjectionOptions>;
   savedPreview(bound: BoundResource, state: ResourceState, graph: WordGraph, route: string, item: TextResource | ImageResource | null, output: 'png' | 'attachment'): Promise<ResourceRenderResult>;
@@ -40,7 +38,6 @@ export interface WordExportHost {
   current(bound: BoundResource, checkpoint: string): Promise<void>;
   pinnedUri(bound: BoundResource, route: string): string;
   evidenceParts(state: ResourceState, graph: WordGraph, parts: string[], signal?: AbortSignal): Promise<{ sha256?: string; bytes: Map<string, Buffer> } | undefined>;
-  registryBytes(state: ResourceState, name: string): Promise<Buffer>;
   sourceDto(state: ResourceState, version?: number): SourceDto;
 }
 
@@ -128,7 +125,6 @@ async function collectWordImageAssets(
   bound: BoundResource,
   state: ResourceState,
   graph: WordGraph | undefined,
-  originalBinary: boolean,
   localEvidence: ((route: string) => TextResource | ImageResource | null) | undefined,
   refs: readonly ResourceReference[],
   evidenceScope: WordGraph | undefined,
@@ -149,7 +145,7 @@ async function collectWordImageAssets(
       try {
         const imageRoute = parseResourceUri(ref.uri).route;
         const rendered = localEvidence && !imageRoute.startsWith('layout/')
-          ? await host.savedPreview(bound, state, graph!, imageRoute, localEvidence(originalBinary ? host.binaryRoute(imageRoute) : imageRoute), 'attachment')
+          ? await host.savedPreview(bound, state, graph!, imageRoute, localEvidence(imageRoute), 'attachment')
           : await host.render(bound, imageRoute, 'attachment');
         const added = collector.addBinary(rendered.image, rendered.mimeType ?? 'image/png', {
           sourceUri: ref.uri,
@@ -215,7 +211,6 @@ async function collectWordEvidenceFiles(
   bound: BoundResource,
   state: ResourceState,
   route: string,
-  originalBinary: boolean,
   graph: WordGraph | undefined,
   graphArtifact: string | undefined,
   resource: TextResource,
@@ -322,10 +317,10 @@ async function collectWordEvidenceFiles(
     try {
       const item = path.startsWith('binary/fields/') || path.startsWith('meta/objects/binary/')
         ? (await host.resource(bound, path)).resource
-        : localEvidence?.(originalBinary ? host.binaryRoute(path) : path) ?? null;
+        : localEvidence?.(path) ?? null;
       if (!item || item.type === 'image') throw new Error('No local text evidence exists for this reference.');
       let data: Buffer;
-      const selectedRoute = originalBinary ? host.binaryRoute(path) : path;
+      const selectedRoute = path;
       if (path.endsWith('.json')) {
         data = jsonBytes(selectedRoute.endsWith('/record.json')
           ? withSourceFile(wordSourceOwner(selectedRoute), item.raw ?? { lines: item.lines })
@@ -365,11 +360,10 @@ export async function exportWordContent(
   const state = selected.state;
   const resource = selected.resource;
   const alerts: ResourceAlert[] = [...resource.alerts];
-  const originalBinary = route.startsWith('binary/');
-  const graphArtifact = originalBinary ? state.word?.binaryGraphArtifact : state.word?.graphArtifact;
+  const graphArtifact = state.word?.graphArtifact;
   const graph = graphArtifact ? selected.verifiedGraph ?? await host.graph(state, graphArtifact) : undefined;
-  const projectionRoute = originalBinary ? host.binaryRoute(route) : route;
-  const projectionOptions = originalBinary ? host.binaryOptions(state) : host.options(state);
+  const projectionRoute = route;
+  const projectionOptions = host.options(state);
   const sourceName = state.source.embedding?.filename ?? bound.source.path;
   const title = safeExportStem(sourceName);
   const main = defaultMainFileName(format, sourceName, state.format);
@@ -441,13 +435,13 @@ export async function exportWordContent(
     mainData = jsonBytes(withSourceFile(dataOwner, JSON.parse(mainData.toString())));
   }
   const assetsCoverage = await collectWordImageAssets(
-    host, bound, state, graph, originalBinary, localEvidence, refs, evidenceScope, includeAssets, collector, links, alerts,
+    host, bound, state, graph, localEvidence, refs, evidenceScope, includeAssets, collector, links, alerts,
   );
 
   if (includeEvidence) {
     const bindingScope = portableSession?.raw ?? scoped ?? whole;
     await collectWordEvidenceFiles(
-      host, bound, state, route, originalBinary, graph, graphArtifact, resource, whole, bindingScope, evidenceScope,
+      host, bound, state, route, graph, graphArtifact, resource, whole, bindingScope, evidenceScope,
       evidenceRefs, evidenceLinkPrefix, localEvidence, withSourceFile, evidenceFiles, links, alerts,
     );
   }
@@ -479,7 +473,7 @@ export async function exportWordContent(
   if (format !== 'json') {
     let body = mainData.toString('utf8');
     if (route.startsWith('binary/fields/')) {
-      const legacy = JSON.parse((await host.registryBytes(state, state.word!.legacyArtifact!)).toString()) as { fieldEvidence?: LegacyFieldInventory };
+      const legacy = graph!.legacy as { fieldEvidence?: LegacyFieldInventory };
       const uri = (path: string) => host.pinnedUri(bound, path);
       const localFields = legacyFieldResource(legacy.fieldEvidence, route, uri, path => links.get(uri(path)) ?? uri(path));
       const content = localFields.lines.join('\n');

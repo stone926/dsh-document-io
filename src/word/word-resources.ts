@@ -33,7 +33,6 @@ import { hasSourceXml } from './word-source-xml.js';
 import { hash, jsonBytes, parseResourceUri } from '../resource-registry.js';
 import { displayRoute, resourceUri } from '../resource-uri.js';
 import { DocumentError, aborted } from '../errors.js';
-import { readArtifact } from '../cache.js';
 import { resolvePages, type PageSelection } from '../view/pages.js';
 import { missingFontsAlert } from '../office/office-export.js';
 import { rm } from 'node:fs/promises';
@@ -138,10 +137,10 @@ export class WordResources {
   readingRequest(state: ResourceState): WordReadingRequest {
     return { alias: this.registry.addressName(state.mount), format: state.format, limits: this.projectionLimits() };
   }
-  private async scan(state: ResourceState, bound: BoundResource, signal: AbortSignal, originalBinary = false, evidence?: WordEvidenceRoute): Promise<WordScan> {
-    const headinglessLines = !originalBinary && !evidence && state.format === 'docx'
+  private async scan(state: ResourceState, bound: BoundResource, signal: AbortSignal, evidence?: WordEvidenceRoute): Promise<WordScan> {
+    const headinglessLines = !evidence && state.format === 'docx'
       ? await this.bodyWindows.headinglessLines(state) : undefined;
-    return scanWord(this.service, { registry: this.registry, state, reading: this.readingRequest(state), evidence, headinglessLines }, { ...bound.args, signal }, originalBinary);
+    return scanWord(this.service, { registry: this.registry, state, reading: this.readingRequest(state), evidence, headinglessLines }, { ...bound.args, signal });
   }
   private parsedKey(state: ResourceState, artifact: string) {
     return /^[0-9a-f]{64}\.jsonl?$/.test(artifact) ? `${state.mount}:${artifact}` : undefined;
@@ -195,9 +194,6 @@ export class WordResources {
       throw new DocumentError('DOCUMENT_SOURCE_CHANGED', message, { stage: 'inspect', reason: 'source-changed', retryable: true, retryClass: 'changed-request',
         diagnostic: 'word-source-version-mismatch', checkpoint, versionEqual, expectedVersionHash, observedVersionHash, expectedSize, observedSize, sizeEqual });
     }
-    if (bound.args.intent === 'image' && !bound.args.resourceUri) {
-      await this.service.officeHost.assertCurrent({ capability: 'convert', generation: bound.state.recipe.officeGeneration ?? null }, signal);
-    }
   }
   async graph(state: ResourceState, artifact = state.word?.graphArtifact): Promise<WordGraph> {
     if (!artifact) fail('RESOURCE_NOT_FOUND', 'Word source inventory is not available.');
@@ -208,66 +204,15 @@ export class WordResources {
     return cached ?? this.remember(state, artifact, 'graph', graph, bytes.length) as WordGraph;
   }
   private verifyGraphSource(state: ResourceState, graph: Pick<WordGraph, 'source'>) {
-    if((state.format==='doc'?graph.source?.originalSha256:graph.source?.sha256)!==state.source.sourceHash)
+    if (state.format === 'doc' && graph.source?.origin !== 'original-binary') fail('WORKER_PROTOCOL', 'DOC graph has an incompatible source origin.');
+    if (graph.source?.sha256 !== state.source.sourceHash || state.format === 'doc' && graph.source.originalSha256 !== state.source.sourceHash)
       fail('RESOURCE_REPRODUCTION_MISMATCH','The persisted Word graph belongs to a different source snapshot.');
   }
-  binaryOptions(state: ResourceState, uri = (route: string) => this.registry.uri(state.mount, route)) {
-    return { ...this.options(state), uri: (route: string) =>
-      uri(/^(?:binary\/|layout\/|original\.|meta\/objects\/binary\/)/.test(route) ? route : `binary/${route}`) };
-  }
-  binaryRoute(route: string) {
-    return /^binary\/(?:(?:reading|index|issues)\.txt|meta\/(?:ir\.json|source-map\.json|report\.json|objects\/index\.txt)|review\/(?:reading|changes)\.txt)$/u.test(route) ? route.slice(7) : route;
-  }
-  async ensureBinaryGraph(bound: BoundResource) {
-    if (bound.state.format!=='doc') fail('RESOURCE_UNAVAILABLE','Original binary reading requires a binary DOC source.');
-    const state=await this.owner.flights.run(`${bound.state.mount}:word-original-binary`,async signal=>{
-      let current=await this.registry.load(bound.state.mount);
-      if (current.word?.binaryGraphArtifact) return current;
-      let artifact: string | undefined;
-      if (current.word?.graphArtifact && (await this.graph(current)).source?.origin==='original-binary') artifact=current.word.graphArtifact;
-      else {
-        const scan=await this.scan(current,bound,signal,true);
-        if (scan.origin!=='original-binary') fail('WORKER_PROTOCOL','Original DOC reading returned a different source origin or identity.');
-        artifact=scan.graphArtifact;
-      }
-      await this.current(bound,'original-binary-publish',signal);
-      return this.registry.locked(current.mount,value=>{
-        value.word??={generation:hash(value.key),projections:{}};
-        value.word.binaryGraphArtifact??=artifact;
-        return value;
-      },signal);
-    },bound.args.signal);
-    const graph=await this.graph(state,state.word!.binaryGraphArtifact);
-    if (graph.source?.origin !== 'original-binary') fail('WORKER_PROTOCOL','Original DOC reading refers to a different source origin.');
-    return {state,graph};
-  }
-  async binaryResource(bound: BoundResource, route: string): Promise<WordLeaf> {
-    const {state,graph}=await this.ensureBinaryGraph(bound);
-    const selected = this.binaryRoute(route);
-    const options = this.binaryOptions(state, bound.args.modelRead ? path => this.readingUri(bound, path) : undefined);
-    const projected=selected==='reading.txt' ? projectWordReading(graph,options) : projectWordResource(graph,selected,options);
-    if (!projected || projected.type==='image') fail('RESOURCE_NOT_FOUND','This original DOC reading resource is unavailable.');
-    const resource=projected as TextResource;
-    if (selected === 'reading.txt') resource.alerts.unshift({code:'WORD_ORIGINAL_BINARY_SOURCE',severity:'warning',impact:'degraded',message:'Reading uses original DOC main-story text, admitted field equations and saved cached-image previews. Outside those fields, hidden/deleted text and formatting are not resolved; unmapped objects and other stories remain partial. This reading is independent of Office normalization.'});
-    if (selected === 'meta/report.json') return this.graphLeaf(state, this.report(state, resource), graph);
-    return this.graphLeaf(state, resource, graph);
-  }
   async ensureGraph(bound: BoundResource, evidence?: WordEvidenceRoute): Promise<ResourceState> {
-    if (bound.state.format === 'doc') await this.ensureLegacy(bound);
     const result = await this.owner.flights.run(`${bound.state.mount}:word-graph`, async signal => {
       const state = await this.registry.load(bound.state.mount);
       if (state.word?.graphArtifact) return { state };
-      let scan: WordScan;
-      try { scan = await this.scan(state, bound, signal, false, evidence); }
-      catch (caught) {
-        const error = caught as DocumentError;
-        const structured = !!caught && typeof caught === 'object';
-        if (state.format === 'doc' && !signal.aborted) {
-          await this.registry.locked(state.mount, current => { current.failures.normalization = {unit:'original binary',code:failureCode(error,'DOCUMENT_CONVERSION_FAILED'),message:failureSentence(error,'Document normalization failed unexpectedly.'),stage:'normalize',committedUnits:0,recovery:{file_path:this.registry.uri(state.mount,'meta/report.json')}}; },signal);
-          if (structured) error.details = {...error.details,recovery:{file_path:this.registry.uri(state.mount,'meta/report.json')}};
-        }
-        throw caught;
-      }
+      const scan = await this.scan(state, bound, signal, evidence);
       await this.current(bound, 'graph-publish', signal);
       let evidenceFailure: WordScan['evidenceFailure'];
       const published = await this.registry.locked(state.mount, current => {
@@ -279,9 +224,6 @@ export class WordResources {
         if (scan.evidence) (current.word.evidence ??= {})[scan.evidence.route] = { identity: scan.evidence.identity, artifact: scan.evidence.artifact };
         if (scan.metadataKnownLoss !== undefined) current.word.metadataQuality = { graphArtifact: scan.graphArtifact, knownLoss: scan.metadataKnownLoss };
         else delete current.word.metadataQuality;
-        if (scan.retryNormalization) current.word.retryNormalization = true;
-        else delete current.word.retryNormalization;
-        delete current.failures.normalization;
         evidenceFailure = scan.evidenceFailure;
         return current;
       }, signal);
@@ -298,20 +240,6 @@ export class WordResources {
   private async withSourceXml(state: ResourceState, graph: WordGraph, options: WordProjectionOptions, objects: readonly WordObject[], signal?: AbortSignal): Promise<WordProjectionOptions> {
     const sourceXml = await this.evidence.sourceXml(state, graph, objects, signal);
     return sourceXml.size ? { ...options, sourceXml } : options;
-  }
-  async ensureLegacy(bound: BoundResource) {
-    return this.owner.flights.run(`${bound.state.mount}:word-legacy`,async signal=>{
-      let state=await this.registry.load(bound.state.mount);
-      if(state.word?.legacyArtifact)return state;
-      const snapshot=await this.service.snapshot(bound.source,'doc',signal);
-      try {
-        const result=await this.service.officeWorker.request('word_legacy',{source:snapshot.file,format:'doc',outputDir:snapshot.outputDir,config:this.service.config},{signal,timeoutMs:this.service.config.totalTimeoutMs});
-        if(result.sourceSha256!==snapshot.hash)fail('WORKER_PROTOCOL','Original DOC inventory identity mismatch.');
-        const bytes=await readArtifact(snapshot.outputDir!,result.artifacts?.inventory,this.service.config.maxArtifactBytes);
-        const artifact=await this.registry.putBytes(state,bytes,'json');await this.current(bound,'legacy-inventory-publish',signal);
-        return this.registry.locked(state.mount,current=>{current.word??={generation:hash(current.key),projections:{}};current.word.legacyArtifact??=artifact;return current;},signal);
-      } finally {if(!this.service.officeWorker.cleanupFailure)await rm(snapshot.directory,{recursive:true,force:true});}
-    },bound.args.signal);
   }
   private async bindEmbeddedDocuments(
     bound: BoundResource,
@@ -411,8 +339,8 @@ export class WordResources {
     const uri = (path: string) => this.readingUri(bound, path);
     if (route.startsWith('binary/fields/') || route.startsWith('meta/objects/binary/')) {
       if (bound.state.format !== 'doc') fail('RESOURCE_UNAVAILABLE', 'Original binary field and storage evidence requires a binary DOC source.');
-      const state = await this.ensureLegacy(bound);
-      const legacy = JSON.parse((await this.registry.bytes(state, state.word!.legacyArtifact!)).toString()) as { objects: LegacyObjectEvidence[]; fieldEvidence?: LegacyFieldInventory };
+      const { state, graph } = await this.loadGraph(bound);
+      const legacy = graph.legacy as { objects: LegacyObjectEvidence[]; fieldEvidence?: LegacyFieldInventory };
       if (route.includes('/fields/')) return { state, resource: legacyFieldResource(legacy.fieldEvidence, route, uri) };
       const match = /^meta\/objects\/binary\/storages\/([1-9]\d*)\/(record\.json|latex\.txt)$/.exec(route);
       const item = match ? legacy.objects[Number(match[1]) - 1] : undefined;
@@ -432,7 +360,6 @@ export class WordResources {
       const record = { ...item, recovery: { mapping: 'unknown', layout: uri('layout/index.txt') } };
       return { state, resource: text(JSON.stringify(record, null, 2).split('\n'), record) };
     }
-    if (route.startsWith('binary/')) return this.binaryResource(bound, route);
     if (route === 'layout/recovery.txt') return this.layoutRecovery(bound);
     if (route.startsWith('layout/') || route.startsWith('meta/layout/')) return this.layoutResource(bound, route);
     if (route === 'embedded/index.txt') {
@@ -468,51 +395,8 @@ export class WordResources {
       return { state, resource: res };
     }
     if (route === `original.${bound.state.format}`) return { state: bound.state, resource: text([`Original source bytes. ${EXPORT_ORIGINAL}`]) };
-    let provenance: Record<string, unknown> | undefined;
-    if (bound.state.format === 'doc' && route === 'meta/report.json' && bound.state.word?.layout
-        && !bound.state.word.graphArtifact && !bound.state.word.legacyArtifact) {
+    if (bound.state.format === 'doc' && route === 'meta/report.json' && bound.state.word?.layout && !bound.state.word.graphArtifact) {
       return { state: bound.state, resource: this.report(bound.state, text([], {})) };
-    }
-    if (bound.state.format === 'doc' && ['index.txt', 'meta/report.json'].includes(route)) {
-      const state = await this.ensureLegacy(bound);
-      const legacy = JSON.parse((await this.registry.bytes(state, state.word!.legacyArtifact!)).toString()) as { objects: LegacyObjectEvidence[]; fieldEvidence?: LegacyFieldInventory };
-      if (route === 'index.txt') {
-        const cachedIndex = state.word?.projections?.['index.txt'];
-        const normalizedBase = cachedIndex
-          ? await this.projection(state, cachedIndex)
-          : state.word?.graphArtifact
-            ? projectWordResource(await this.graph(state), 'index.txt', { ...this.options(state), uri }) as TextResource
-            : null;
-        if (normalizedBase) {
-          return { state, resource: normalizedBase };
-        }
-        return {
-          state,
-          resource: text([
-            '[Summary] DOC · binary inventory',
-            '[Units]',
-            '- ' + displayRoute('binary/reading.txt') + ' · original story',
-            '[Sub-resources]',
-            ...(legacy.fieldEvidence ? ['- ' + displayRoute('binary/fields/reading.txt') + ' · field equations'] : []),
-            '- ' + displayRoute('layout/index.txt') + ' · rendered pages',
-            '- original.doc · original bytes',
-          ]),
-        };
-      }
-      const graph = state.word?.graphArtifact ? await this.graph(state) : undefined;
-      const value = {
-        format: 'doc',
-        originalSha256: state.source.sourceHash,
-        originalRoute: 'original.doc',
-        binaryReadingRoute: 'binary/reading.txt',
-        normalization: graph?.normalization ?? { execution: state.failures.normalization ? 'blocked-or-failed' : 'not-requested', failure: state.failures.normalization ?? null },
-        mapping: 'unknown',
-        recovery: { call: { file_path: uri('layout/index.txt') }, scope: 'document', mapping: 'unknown', state: state.failures.layout ? 'failed' : state.word?.layout ? 'ready' : 'not-requested' },
-        original: uri('original.doc'),
-        legacy,
-      };
-      provenance = value;
-      if (!graph) return { state, resource: this.report(state, text([], {}), provenance) };
     }
     const prior = await this.registry.load(bound.state.mount);
     const cached = prior.word?.projections[route];
@@ -552,7 +436,7 @@ export class WordResources {
           ...(item.sheetNames?.length ? { sheetNames: item.sheetNames } : {}),
           ...(item.previewRoute ? { previewRoute: item.previewRoute } : {}),
         })) : undefined;
-      resource = this.report(state, resource, provenance, embedded);
+      resource = this.report(state, resource, graph.legacy ? { legacy: graph.legacy, original: uri('original.doc') } : undefined, embedded);
     }
     if (isStoredWordLeaf(route)) {
       const view = storedWordView(resource, graph, state.format, state.word?.graphArtifact);
@@ -570,8 +454,7 @@ export class WordResources {
     return this.graphLeaf(state, resource as TextResource, graph);
   }
   private async readingLeaf(bound: BoundResource, route: string): Promise<WordLeaf> {
-    if (!(bound.state.format === 'doc' && route === 'index.txt')
-      && route !== 'meta/report.json') return this.resource(bound, route);
+    if (route !== 'meta/report.json') return this.resource(bound, route);
     const signal = bound.args.signal;
     const state = await this.registry.load(bound.state.mount, signal);
     const saved = state.word?.projections[route];
@@ -600,12 +483,12 @@ export class WordResources {
       : await this.readingLeaf(bound, route));
     const { state } = leaf;
     const resource = indexed ? await this.evidenceWindows.read(indexed, window!, bound.args.signal) : leaf.resource;
-    const readingUri=route.startsWith('binary/') ? this.binaryOptions(state).uri : (path:string)=>this.registry.uri(state.mount,path);
+    const readingUri = (path: string) => this.registry.uri(state.mount, path);
     let hasOriginalFields = indexed?.index.hasOriginalFields ?? false;
-    const graphArtifact=route.startsWith('binary/') ? state.word?.binaryGraphArtifact : state.word?.graphArtifact;
+    const graphArtifact = state.word?.graphArtifact;
     let accounting: ReturnType<typeof wordAccounting> | undefined = body?.accounting;
-    const bodyReading = /^(?:binary\/)?reading\.txt$/.test(route);
-    if (graphArtifact && !body && !indexed && !leaf.verifiedMetadata && !route.startsWith('binary/fields/') && !route.startsWith('binary/storages/')) {
+    const bodyReading = isBodyReading(route);
+    if (graphArtifact && !body && !indexed && !leaf.verifiedMetadata && !route.startsWith('binary/fields/') && !route.startsWith('meta/objects/binary/')) {
       const saved = (resource as StoredWordResource).wordReadSummary;
       if (saved?.graphArtifact === graphArtifact) {
         if (saved.sourceHash !== state.source.sourceHash) fail('RESOURCE_REPRODUCTION_MISMATCH', 'The persisted Word reading belongs to a different source snapshot.');
@@ -654,7 +537,6 @@ export class WordResources {
     const entryRefs = navigation.map(([path, label]) => navigationReference(label!, path!.endsWith('.json') ? 'data' : 'text', readingUri(path!)));
     if (hasOriginalFields) {
       entryRefs.push(navigationReference('Original DOC field equations', 'text', this.registry.uri(state.mount, 'binary/fields/reading.txt')));
-      if (!route.startsWith('binary/')) entryRefs.push(navigationReference('Original DOC main-story reading', 'text', this.registry.uri(state.mount, 'binary/reading.txt')));
     }
     if (result.references) {
       const existing = new Set(result.references.map(reference => reference.uri));
@@ -684,14 +566,13 @@ export class WordResources {
       if (!Number.isSafeInteger(count) || !count || count < 1) fail('WORKER_PROTOCOL', 'Office layout page count is invalid.');
       const warnings = [...new Set([...(pdf.inspection?.warnings ?? []), ...(pdf.missingFonts?.length ? [`Missing fonts: ${pdf.missingFonts.join(', ')}.`] : []),
         'Source-object mapping unknown. Visual fidelity unverified.',
-        'Field evaluation is renderer-dependent; Word reading preserves stored results independently.',
-        ...(state.format === 'doc' ? ['Original binary Word font coverage and normalization fidelity are unverified.'] : [])])];
+        'Field evaluation is renderer-dependent; Word reading preserves stored results independently.'])];
       const pdfArtifact = await this.registry.putBytes(state, bytes, 'pdf');
       const { containerPreparation, docFieldVisibilityPreparation } = pdf.inspection ?? {};
       await this.current(bound, 'layout-publish', signal);
       return this.registry.locked(state.mount, current => {
         current.word ??= { generation: hash(current.key), projections: {} };
-        current.word.layout ??= { pdfArtifact, pageCount: count, warnings, fingerprint: hash(bytes),
+        current.word.layout ??= { pdfArtifact, generation: pdf.generation, pageCount: count, warnings, fingerprint: hash(bytes),
           ...(containerPreparation && { containerPreparation }), ...(docFieldVisibilityPreparation && { docFieldVisibilityPreparation }) };
         delete current.failures.layout;
         return current;
@@ -897,19 +778,21 @@ export class WordResources {
   async render(bound: BoundResource, route?: string, output = bound.args.imageOutput ?? 'png'): Promise<ResourceRenderResult> {
     let state = bound.state;
     if (route && !route.startsWith('layout/')) {
-      const binary = route.startsWith('binary/');
-      const preview = !binary ? await this.bodyWindows.preview(state, route) : undefined;
+      const preview = state.format === 'docx' ? await this.bodyWindows.preview(state, route) : undefined;
       if (preview) return this.savedPreview(bound, state, { source: { origin: 'original' } }, route, preview, output);
-      const selected = binary ? await this.ensureBinaryGraph(bound) : await this.loadGraph(bound); state = selected.state;
-      if (!binary) {
+      const selected = await this.loadGraph(bound); state = selected.state;
+      if (state.format === 'docx') {
         const owner = wordObjectForKey(selected.graph, wordSourceOwner(route));
         if (owner?.kind === 'drawing') return this.renderDrawing(bound, state, selected.graph, owner, route);
       }
-      const recipe = projectWordResource(selected.graph, binary ? this.binaryRoute(route) : route, binary ? this.binaryOptions(state) : this.options(state));
+      const recipe = projectWordResource(selected.graph, route, this.options(state));
       return this.savedPreview(bound,state,selected.graph,route,recipe,output);
     }
     state = await this.ensureLayout(bound);
     const layout = state.word!.layout!;
+    if (layout.generation && !bound.args.resourceUri) {
+      await this.service.officeHost.assertCurrent({ capability: 'convert', generation: layout.generation }, bound.args.signal);
+    }
     const page = route ? wordLayoutImagePage(route) : bound.args.page ?? (layout.pageCount === 1 ? 1 : undefined);
     if (!page) fail('PAGE_REQUIRED', `Choose a rendered page using ${this.registry.uri(state.mount, 'layout/index.txt')}.`);
     if (!Number.isSafeInteger(page) || page < 1 || page > layout.pageCount) fail('PAGE_OUT_OF_RANGE', 'Requested layout page does not exist.');
@@ -1166,19 +1049,8 @@ export class WordResources {
     if (!isPngOf(bytes, width, height)) fail('RESOURCE_REPRODUCTION_MISMATCH', 'Word preview PNG differs from its recorded dimensions.');
     return { image: bytes, mimeType: 'image/png' as const, width, height };
   }
-  async readNormalizedSource(bound: BoundResource): Promise<{ bytes: Buffer; alerts: ResourceAlert[] }> {
-    const state = await this.ensureGraph(bound);
-    const graph = await this.graph(state);
-    const artifact = (graph.normalization as { sourceArtifact?: string } | undefined)?.sourceArtifact;
-    if (!artifact) fail('RESOURCE_NOT_FOUND', 'No normalized source artifact exists.');
-    const bytes = await this.registry.bytes(state, artifact);
-    return {
-      bytes,
-      alerts: [{ code: 'WORD_NORMALIZED_SOURCE', severity: 'warning', message: 'Normalized Office evidence; original binary fidelity is unverified.' }],
-    };
-  }
   async exportObjectPayload(bound: BoundResource, route: string) {
-    const { state, graph } = route.startsWith('binary/') ? await this.ensureBinaryGraph(bound) : await this.loadGraph(bound);
+    const { state, graph } = await this.loadGraph(bound);
     const owner = wordSourceOwner(route);
     const object = graph.objects.find(item => item.route === owner);
     const source = singleWordPayload(object?.attributes.embeddedSources);
@@ -1217,8 +1089,6 @@ export class WordResources {
       maxArtifactBytes: this.service.config.maxArtifactBytes,
       resource: (b, r) => this.resource(b, r),
       graph: (s, a) => this.graph(s, a),
-      binaryRoute: r => this.binaryRoute(r),
-      binaryOptions: s => this.binaryOptions(s),
       options: s => this.options(s),
       withSourceXml: (s, g, o, objs, sig) => this.withSourceXml(s, g, o, objs, sig),
       savedPreview: (b, s, g, r, item, out) => this.savedPreview(b, s, g, r, item, out),
@@ -1226,7 +1096,6 @@ export class WordResources {
       current: (b, cp) => this.current(b, cp),
       pinnedUri: (b, r) => this.pinnedUri(b, r),
       evidenceParts: (s, g, parts, sig) => this.evidence.parts(s, g, parts, sig),
-      registryBytes: (s, name) => this.registry.bytes(s, name),
       sourceDto: (s, v) => this.owner.sourceDto(s, v),
     }, bound, route, options);
   }

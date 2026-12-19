@@ -1,0 +1,170 @@
+import type { WordObject } from '../word/word-types.js';
+import { artBuffer, artChildren, artRecord, drawingConnectors, drawingProperties,
+  type ArtRecord, type ArtStream } from '../office/binary-art.js';
+import type { BinaryBody, StreamRange } from './doc-binary-body.js';
+import type { BinaryFormatting, DocFormatRun } from './doc-binary-formatting.js';
+import { imageFailure, type BinaryImages } from './doc-binary-images.js';
+import { storyPlc, type BinaryStories } from './doc-binary-stories.js';
+import { DocFieldError } from './doc-fields-structures.js';
+import { DocumentError } from '../errors.js';
+
+interface Anchor { id: number; bounds: number[]; layer: number }
+type Shape = NonNullable<ReturnType<typeof drawingProperties>> & { source: string; offset: number; group?: number };
+
+export class BinaryDrawings {
+  private readonly anchors = new Map<number, Anchor>();
+  private readonly shapes = new Map<string, Shape[] | null>();
+  private readonly rules = new Map<number, Buffer[]>();
+  private readonly ids = new Set<string>();
+  private readonly previews = new Map<WordObject, WordObject>();
+
+  constructor(private readonly body: BinaryBody, format: BinaryFormatting,
+    private readonly images: BinaryImages, private readonly stories: BinaryStories) {
+    try {
+      for (const layer of [0, 1]) {
+        const spa = storyPlc(format, 40 + layer, 26);
+        if (!spa) continue;
+        const base = layer ? stories.start.headers : 0;
+        const limit = layer ? stories.start.reserved : stories.start.footnotes;
+        for (const [i, record] of spa.records.entries()) {
+          const cp = base + spa.cp[i]!;
+          if (cp >= limit || format.structures.code(cp) !== 8) continue;
+          const id = record.readUInt32LE();
+          const bounds = [4, 8, 12, 16].map(at => record.readInt32LE(at));
+          this.anchors.set(cp, { id, layer, bounds });
+        }
+      }
+      if (!this.anchors.size) return;
+      const [bytes, info] = format.structures.pair(50);
+      const stream = artBuffer(bytes), group = artRecord(stream, 0);
+      if (!group || group.kind !== 0xf000) return;
+      for (const item of artChildren(stream, group)) if (item.kind === 0xf001) {
+        for (const record of artChildren(stream, item)) this.images.store.register(stream, record, this.images.document);
+      }
+      // Each document drawing starts with a one-byte story selector.
+      for (let at = group.end; at < stream.size;) {
+        const layer = bytes[at]!, drawing = artRecord(stream, at + 1);
+        if (layer > 1 || drawing?.kind !== 0xf002 || this.rules.has(layer)) break;
+        const rules: Buffer[] = [];
+        this.rules.set(layer, rules);
+        for (const r of artChildren(stream, drawing)) {
+          if (r.kind === 0xf003) this.group(stream, r, layer, info.offset);
+          if (r.kind === 0xf005) for (const rule of artChildren(stream, r)) {
+            if (rule.kind === 0xf012 && rule.end - rule.body === 24) rules.push(stream.read(rule.body, 24));
+          }
+        }
+        at = drawing.end;
+      }
+    } catch (error) {
+      if (!(error instanceof DocFieldError) && (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_CORRUPT')) throw error;
+      this.shapes.clear();
+    }
+  }
+
+  private group(stream: ArtStream, container: ArtRecord, layer: number, base: number,
+    parent?: Shape, branch?: Shape[], depth = 0) {
+    if (depth > 64) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Word drawing groups exceed their nesting budget.');
+    let group = parent;
+    for (const entry of artChildren(stream, container)) {
+      if (entry.kind === 0xf003) {
+        this.group(stream, entry, layer, base, group, branch, depth + 1);
+        continue;
+      }
+      if (entry.kind !== 0xf004) continue;
+      const shape = drawingProperties(stream, entry);
+      if (!shape) continue;
+      const key = layer + ':' + shape.id;
+      const item = { ...shape, offset: base + entry.body - 8, source: 'shape-' + shape.id, group: group?.id,
+        hidden: shape.hidden || !!group?.hidden };
+      if (this.ids.has(key)) { this.shapes.set(key, null); continue; }
+      this.ids.add(key);
+      if (shape.flags & 1) {
+        group = item;
+        if (depth === 0) continue;
+        if (!branch) this.shapes.set(key, branch = []);
+      }
+      if (branch) branch.push(item);
+      else this.shapes.set(key, [item]);
+    }
+  }
+
+  async add(parent: WordObject, cp: number, range: StreamRange, run: DocFormatRun) {
+    const anchor = this.anchors.get(cp);
+    if (!anchor || !run.properties.some(p => Number(p.opcode) === 0x855 && p.value === 1)) return;
+    const { layer, id: root } = anchor;
+    const key = layer + ':' + root;
+    const shapes = this.shapes.get(key);
+    if (!shapes?.length) return;
+    const objects: WordObject[] = [];
+    const located = (kind: string, shape: Shape, partial = false) => {
+      const item = this.body.object(kind, undefined, [range], cp, cp + 1, parent, { partial });
+      item.locator.shape = { ...anchor, id: shape.id, anchorId: root, record: shape.offset, stream: this.body.source.tableName };
+      Object.assign(item.attributes, { layout: { kind: 'floating', anchorParagraphId: parent.sourceId },
+        drawingLocator: key, canvasId: shape.id, ...(shape.hidden && { hidden: true, excludedFromDefault: true }) });
+      objects.push(item);
+      return item;
+    };
+    const group = shapes.length > 1;
+    const hasVisual = group || shapes.some(shape => !this.stories.textboxes.has(layer + ':' + shape.id)
+      && !shape.props.values.get(0x104) && !shape.props.values.get(0x186));
+    if (hasVisual) {
+      const drawing = located('drawing', shapes[0]!, true);
+      const { ids, connectors } = drawingConnectors(shapes, this.rules.get(layer) ?? []);
+      if (connectors.length) drawing.attributes.canvas = {
+        nodes: shapes.filter(s => !s.hidden && !(s.flags & 1) && !ids.has(s.id))
+          .map(s => ({ sourceObject: s.source, id: s.id, group: s.group })), connectors,
+      };
+      drawing.attributes.sourceShapes = shapes.map(s => ({ id: s.id, type: s.type, offset: s.offset, group: s.group }));
+      this.body.issue('DRAWING_CONTENT_UNSUPPORTED', 'Floating drawing at its source anchor. Inspect page layout for geometry.', drawing);
+    }
+    for (const shape of shapes) {
+      let textbox: WordObject | undefined;
+      const story = this.stories.textboxes.get(layer + ':' + shape.id);
+      if (story && !story.attributes?.anchorId) {
+        const item = located('textbox', shape);
+        item.attributes.storyRef = story.id;
+        textbox = item;
+        Object.assign(story.attributes!, { anchorId: item.sourceId, ...(shape.hidden && { excludedFromDefault: true }) });
+      }
+      const picture = shape.props.values.get(0x104) || shape.props.values.get(0x186);
+      if (!picture) continue;
+      const image = this.images.store.part(picture);
+      const item = located('picture', shape, true);
+      let reason: string | undefined;
+      try {
+        reason = image ? await this.images.save(item, { key: image, props: shape.props, locator: {
+          kind: 'floating', stream: this.body.source.tableName, offset: shape.offset, shape: shape.id, bstore: picture } }) : 'unavailable';
+      } catch (error) { reason = imageFailure(error); }
+      if (!reason && textbox) this.previews.set(textbox, item);
+      if (reason) this.body.issue('DOC_INLINE_OBJECT_UNMAPPED', 'Embedded drawing image is unavailable.', item, { reason });
+    }
+    return objects;
+  }
+
+  // A picture in a shape's textbox can be the exact BLIP used to paint
+  // that shape. Keep both locators, but project the shared pixels only once.
+  reconcile() {
+    if (!this.previews.size) return;
+    const { stories, objects } = this.body.graph;
+    const byStory = new Map(stories.map(s => [s.id, s]));
+    const byId = new Map(objects.map(o => [o.sourceId, o]));
+    const same = (a: WordObject, b: WordObject) => {
+      const left = a.attributes.image as Record<string, unknown> | undefined;
+      const right = b.attributes.image as Record<string, unknown> | undefined;
+      return left?.sourceSha256 && left.sourceSha256 === right?.sourceSha256
+        && JSON.stringify(left.crop) === JSON.stringify(right.crop) && left.width === right.width && left.height === right.height;
+    };
+    for (const [textbox, image] of this.previews) {
+      const story = byStory.get(String(textbox.attributes.storyRef));
+      if (!story || image.attributes.excludedFromDefault || story.attributes?.excludedFromDefault) continue;
+      const content = story.rootIds.flatMap(id => {
+        const root = byId.get(id)!;
+        return root.kind === 'paragraph' ? root.childIds.map(k => byId.get(k)!) : [root];
+      }).filter(item => !item.attributes.excludedFromDefault &&
+        (item.kind !== 'text' || String(item.attributes.text).trim()));
+      if (content.length !== 1 || content[0]!.kind !== 'picture' || !same(image, content[0]!)) continue;
+      textbox.attributes.duplicatePreviewOf = image.sourceId;
+      image.locator.textboxPicture = content[0]!.locator;
+    }
+  }
+}

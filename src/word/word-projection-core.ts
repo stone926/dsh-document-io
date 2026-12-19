@@ -689,7 +689,7 @@ export function fieldContainsSource(field: WordObject, object: WordObject) {
 export function rootIds(ctx: Context) {
   const ids = ctx.graph.stories.filter(story => story.kind === 'body').flatMap(story => story.rootIds);
   const anchored = new Set(ctx.graph.objects.flatMap(object => typeof object.attributes.storyRef === 'string' ? [object.attributes.storyRef] : []));
-  for (const story of ctx.graph.stories) if (story.kind === 'textbox' && !anchored.has(story.id)
+  for (const story of ctx.graph.stories) if (story.kind === 'textbox' && story.attributes?.outsideBody !== true && !anchored.has(story.id)
     && !(typeof story.attributes?.anchorId === 'string' && ctx.objects.has(story.attributes.anchorId))
     && (ctx.options.review || story.attributes?.excludedFromDefault !== true && story.attributes?.excluded !== true)) ids.push(...story.rootIds);
   return ids;

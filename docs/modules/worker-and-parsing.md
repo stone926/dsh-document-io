@@ -16,7 +16,7 @@
 - 通信采用 JSONL 协议（单帧上限 `64 KiB`）；大体积元数据、IR、图片与输入经私有作业目录文件传递（超 60 KiB 的 Office 应答通过临时 JSON 产物传递后删除）。
 - [reader-thread.ts](../../src/reader-thread.ts) 管理各工作区 Word、工作簿和电子书解析线程的空闲复用。成功返回后 V8 已用堆与外部内存之和低于 `workerIdleMemoryMb`（默认 64 MiB）时，线程最多保留 `workerIdleMs`（默认 2000 毫秒）。任一配置为零、请求失败、取消、工作区释放或电子书解析指纹变化时回收线程。电子书图像处理使用单独线程。
 - 文本任务传递已绑定的阅读恢复模式，PDF 全文提取的分页线程沿用同一模式。Word、XLSX 和电子书线程在处理各自任务时使用对应的模式。文本后端指纹纳入模式与所用映射资源。
-- PDFium 文本与渲染两条调度队列在空闲时可互借进程；开始非 PDF 解析、Word 线程或旧 Office 归一化时主动释放空闲 PDF 进程。
+- PDFium 文本与渲染两条调度队列在空闲时可互借进程；开始非 PDF 解析、Word 线程时主动释放空闲 PDF 进程。
 - [ooxml-media.ts](../../src/office/ooxml-media.ts) 根据 DOCX 包内关系和 PPTX 的幻灯片关系登记内部音视频部件。容器检查按流读取文件头，MP3 跳过 ID3 标签后核对音频帧。原件地址受字节预算和容器标识约束，失效部件在目录中保留原因与原始位置。`media-resources.ts` 在 `media/index.txt` 中按部件合并重复引用，列出源文件名、长度、涉及的幻灯片与原件地址。幻灯片中的媒体标记引用 `slides/<N>/media/<K>.<ext>`，封面通过媒体记录关联。
 - PPTX 批注记录保留作者、创建时间和正文。正文为空而带有作者或日期的记录参与批注字段检索，幻灯片阅读按有文字的批注生成正文行。
 - PPTX 公式的保存预览按源图序号发布。解码完整的公式在正文显示数学内容，`slides/<N>/figures/<K>/image.png` 与 `meta/slides/<N>/figures/<K>/record.json` 保留预览和来源，单元格中的公式沿用表格证据路径。
@@ -29,7 +29,7 @@
 | `inspect` / `prepare_legacy` / `prepare_slide_pdf` | 校验 CFB/BIFF/PPT 活动链、证明尾部零填充补齐、准备隐藏页转换副本 |
 | `parse` | 原生解析 PPT、PPTX 全文或指定页，输出 `document.json`、`view.txt`、`line-index.json`、图片与嵌入文档清单 |
 | `render_static_image` | 通过 `windows-gdiplus`（Windows）或 `metafile-svg` 渲染 Word WMF/EMF 预览 |
-| `word_legacy` / `word_binary` / `word_prepare_doc` / `prepare_doc_field_visibility` | 原始 DOC 的 ObjectPool/字段盘点、静态主 story 兜底图、字段书签副本与 `sprmCFFldVanish` 副本 |
+| `word_legacy` / `word_binary` / `word_prepare_doc` / `prepare_doc_field_visibility` | 原始 DOC 的 ObjectPool/字段盘点、原生 Word 源图、字段书签副本与 `sprmCFFldVanish` 副本 |
 
 ## PowerPoint 原生解析
 
@@ -50,8 +50,9 @@
 - 启发式模式下，[pptx-connectors.ts](../../src/pptx/pptx-connectors.ts) 将自由箭线和上、下、左、右、左右、上下六种块箭头的局部端点经形状与编组变换投到幻灯片坐标。端点按距离和方向选择邻近文本框，几何连接在结构记录中带有 `inferred: true`。中点附近的文本以 `inferredLabel` 标记，Mermaid 的边标签独立注明推断来源。Word、PPTX 和 XLSX 的 SmartArt 通过数据部件的单一绘图关系或明确的关系编号匹配伴随图，同时校验关系类型、目标与歧义。普通形状与 Word、Excel 共用 `office/shape-graph.ts`，保留起止连接点、重边、自环和线型。长编号在节点声明处列出一次，连接行使用局部编号。重复编号按声明区分，无法消歧的引用进入未决列表。推测的旁置标签记录来源形状。SmartArt 的简单过程或循环以带 layout order 提示的 Mermaid 呈现，层级、助理角色与父级过渡文字保留在节点文本中。旧 PPT 的叠加矩阵行重建也使用该模式。
 - 正文段落在内部行块上记录形状编号和段落序号，水平单段文本框还保留可确定的字号。搜索在同页相邻正文段落间检查句末和列表边界。跨文本框的字面检索与规范化正则检索在启发式模式下核对字号、对齐与间距。
 
-## 二进制 DOC 预处理与字段桥接
 
-- `doc/doc-field-visibility-preparation.ts` 在私有副本中清除普通正文上被 LibreOffice 误跳过的 `sprmCFFldVanish=0`，供 DOC 归一化与布局 PDF 共用。
-- `doc/doc-fields.ts` + `doc/doc-styles.ts` + `doc/doc-picf.ts` 验证原 DOC 主 story 的 CLX、PlcfldMom、CHPX/STSH 样式与 PICF 缓存图；`doc/doc-bookmarks.ts` 向私有 CFB v3 副本的 Table 流追加唯一书签（`dshEq_` / `dshPic_` 等），使归一化后的 DOCX 能经 `word/word-original-fields.ts` 精确绑定回原始公式与缓存图。
-- 归一化不可用时，`doc/doc-binary-graph.ts` 提供静态原始主 story 阅读兜底图（支持压缩文本、`sprmCSymbol` 与已准入 OLE/EQ 公式）。
+## 二进制 DOC 解析
+
+- [word-scan.ts](../../src/word/word-scan.ts) 对 DOC 使用 `word_binary` 操作。[doc-binary-operations.ts](../../src/doc/doc-binary-operations.ts) 在 Office 子进程中打开同一份源快照，读取活动文本片段、生成字段与存储清单、构建 Word 源图。宿主核对图的来源、文件清单与每份媒体的长度及摘要，发布前复查源版本。
+- [doc-binary-source.ts](../../src/doc/doc-binary-source.ts) 按 FIB 选择 `0Table` 或 `1Table`。[doc-binary-pieces.ts](../../src/doc/doc-binary-pieces.ts) 对版本、字段目录、CP 顺序、压缩偏移、字符数和流边界逐项检查。只读 CFB 校验允许末扇区缺少经分配表和流长度验证的空闲字节。
+- [doc-field-visibility-preparation.ts](../../src/doc/doc-field-visibility-preparation.ts) 处理布局 PDF 所用的私有副本中普通文字上的 `sprmCFFldVanish=0`。独立的 `word_legacy` 和 `word_prepare_doc` 操作分别输出字段清单和带字段定位书签的副本。

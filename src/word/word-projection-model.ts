@@ -316,6 +316,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     return [{ text: `[Excluded source${attr.fieldInstruction ? ' field instruction; not executed' : ''}: ${escapeWordText(attr.text)}]`, ids: [object.sourceId], generated: true }];
   }
   if (typeof attr.storyRef === 'string') {
+    if (attr.duplicatePreviewOf && !ctx.options.review) return [];
     const story = ctx.stories.get(attr.storyRef);
     if (story) return story.kind === 'textbox' ? textboxSegments(object, story, ctx, next) : noteSegments(object, story, ctx);
     return marker(object, ctx, 'referenced source story is unavailable');
@@ -462,6 +463,8 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
         customLabel = details.length
           ? `[drawing ${imageRoute}; ${details.join('; ')}]`
           : `[drawing ${imageRoute}]`;
+      } else if (object.locator.kind === 'doc-binary') {
+        customLabel = details.length ? `[drawing · ${details.join(' · ')}]` : '[drawing]';
       } else if (details.length) {
         customLabel = `[drawing not rendered ${object.sourceId}; see issues.txt; ${details.join('; ')}]`;
       }
@@ -551,7 +554,16 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     const anchored = result.filter(part => part.anchoredTo === object.sourceId);
     if (anchored.length) {
       const body = result.filter(part => part.anchoredTo !== object.sourceId);
+      let drawings: Segment | undefined, count = 0;
       for (const { anchoredTo, ...part } of anchored) {
+        const simple = !ctx.portable && part.resourceLink?.kind === 'unresolved' && part.text === '[drawing]';
+        if (simple && drawings) {
+          drawings.text = '[' + (++count) + ' drawings]';
+          drawings.ids.push(...part.ids);
+          continue;
+        }
+        drawings = simple ? part : undefined;
+        count = 1;
         if (part.resourceLink?.kind === 'unresolved' && body.length && !body.at(-1)!.text.endsWith('\n')) {
           body.push({ text: '\n', ids: part.ids, generated: true });
         }

@@ -16,10 +16,10 @@
 - 每个公开别名维护递增整数版本并指向对应的私有 mount：
   - 首次观察到来源字节变化前，单叶响应的展示地址可保持未版本化别名；变化之后默认返回锁定版本号的地址（`docio://<alias>/versions/<N>/<route>`）。
   - `docio://<alias>/versions` 分页列出已提交版本（含状态、触发原因、观测时间、字节大小、短 SHA-256、单元计数与版本根 URI），仅做来源权限探测与索引读取，不触发解析。
-- 绑定状态包含阅读配方（`ReadingRecipe`：`version` 为构建产物指纹、行宽、`renderDpi`、恢复模式、`grid`、后端指纹及 Office 代次）。从原路径或当前别名访问时，模式切换登记下一版。旧版入口按冻结的配方派生内容，窗口从首次阅读起便返回带版本号的续读地址。
+- 绑定状态包含阅读配方（`ReadingRecipe`：`version` 为构建产物指纹、行宽、`renderDpi`、恢复模式、`grid`与解析后端指纹）。从原路径或当前别名访问时，模式切换登记下一版。旧版入口按冻结的配方派生内容，窗口从首次阅读起便返回带版本号的续读地址。
 - PPTX、Word 与 XLSX 中的嵌入 Office/PDF 文档（支持 `pptx`、`ppt`、`docx`、`doc`、`xls`、`xlsx`、`pdf`，含 `Ole10Native`、`Package` 与 CFB `CONTENTS` 流解包）挂载在 `<parent>/embedded/<name>`，递归深度受 `maxEmbeddedDepth`（默认 `4`）控制，在 `parseResourceUri` 与提取层共享校验，访问时重新授权最外层来源。嵌入别名按 `L1 原文件名 → L2 包内文档标题 → L3 宿主对象非默认标题 → L4 非默认工作表名` 依次选取，无有效语义名时使用首次内容的 6 位短指纹；挂载前做大小写不敏感重名检测，不重名直接挂载，重名追加自增序号（`-2`、`-3`），并在注册表持久化 `identity → alias` 指针，同一嵌入件后续内容变化时沿用原挂载别名递增版本号而不重命名。
 - `parseResourceUri` 将合法 URI 归类为三级节点（Level A 文档/版本/嵌入/基线根、Level B 结构单元/对象容器、Level C 终端叶），折叠路由段多余连续斜线，并对 `<mount>` 中的未编码空格与括号执行幂等重编码匹配；图像叶多 DPI 变体按 `dpi` 保存在 `ImageResource.variants` 中，公开路由统一为规范 `<base>/image.png`。
-- `docio://<mount>[/embedded/<child>…][/versions/<N>][/<sourceBasis>][/<contentBasis>]/<route>` 中的版本号绑定最近的挂载。`sourceBasis` 可为 `recalculated` 或 `binary`，`contentBasis` 可为 `hidden` 或 `all`（反序写法在解析时自动规范化为 `<sourceBasis>/<contentBasis>`）。`versions/<N>/embedded/<child>` 进入子挂载时重新确定版本，子路径可显式指定版本号。已挂载的嵌入文档以子文档版本根作为正文地址，配对预览使用父挂载的图片短地址。`embedded` 和 `media` 默认选择 `index.txt`。Word 布局页的生成图像引用使用 `layout/pages/<N>`，源文字沿用原始内容。幻灯片的普通形状明细位于 `slides/<N>/relations.txt`。单元与基线根默认选择 `reading.txt`，图像视图选择 `image.png`。表格与图表默认选择 `reading.txt`，公式选择 `latex.txt`。
+- `docio://<mount>[/embedded/<child>…][/versions/<N>][/<sourceBasis>][/<contentBasis>]/<route>` 中的版本号绑定最近的挂载。工作簿的 `sourceBasis` 为 `recalculated`，`contentBasis` 可为 `hidden` 或 `all`（反序写法在解析时自动规范化为 `<sourceBasis>/<contentBasis>`）。`versions/<N>/embedded/<child>` 进入子挂载时重新确定版本，子路径可显式指定版本号。已挂载的嵌入文档以子文档版本根作为正文地址，配对预览使用父挂载的图片短地址。`embedded` 和 `media` 默认选择 `index.txt`。Word 布局页的生成图像引用使用 `layout/pages/<N>`，源文字沿用原始内容。幻灯片的普通形状明细位于 `slides/<N>/relations.txt`。单元与基线根默认选择 `reading.txt`，图像视图选择 `image.png`。表格与图表默认选择 `reading.txt`，公式选择 `latex.txt`。
 - 文档存在隐藏内容（如 Word 隐藏文字/绘图/删除修订、PPT 隐藏幻灯片/隐藏形状/遮挡形状、Excel 隐藏表/隐藏行列/筛选行/隐藏绘图、PDF 非扫描页 `Tr=3|7` 不可见文字/OCG 关闭图层/隐藏表单与注释、Ebook 静态隐藏块与非线性章节）时，默认 `visible` 阅读首屏输出 `(Hidden: … — pass content="hidden" or content="all")`，默认搜索 0 命中时提示改用 `content="hidden"` 或 `content="all"`。PDF 扫描页 OCR 层与被正文引用的 EPUB3 弹窗脚注保留在 `visible` 视图中。
 - 持久化注册表目录（`.agents/docio/resources`）由 `ResourceRegistry` 按 `cacheMaxBytes`（默认 `2 GiB`，`0` 关闭）执行增量 LRU 回收：超出容量时跳过加锁及当前受保护的 mount 并淘汰最久未使用的 `r_<hex>` 目录（保留 `id-*`/`claim-*` 语义别名指针），后续访问已淘汰来源的原路径时自动重建新 mount。
 
@@ -110,4 +110,4 @@
 
 `index.txt` 依次列出 `[Summary]`、`[Units]` 与 `[Sub-resources]`。PDF 与演示稿的索引、大纲在单元内优先取标题，缺少标题时取首条可读正文，正文候选中完整文字的优先级高于孤立字符。纯图页的大纲在可用 `read_image` 时提供 `read_image(pages="...")`，否则显示 `[visual-only page]`。`issues.txt` 的 `[Actionable Gaps]` 按影响和问题代码分组，列出位置、查看参数与代表性说明，`[Summary]` 汇总计数，`[Machine Evidence]` 指向报告及源映射。`Explore` 最多显示四项，包含已列出的账本时省略重复诊断入口。Word 使用段落源文字生成标题，对象标记折叠为数量。电子书按目录目标标注章节内行号，未由目录覆盖的章节附在后面。
 
-[resource-report.ts](../../src/resource-report.ts) 生成文档报告，含 `source`、`coverage` 与 `issues`，并按来源附加 `provenance`、`diagnostics`、`compatibility`、`workbook`、`layout` 或 `embedded`。`recalculated/` 与 `binary/` 基线出现在 `meta/` 之前。
+[resource-report.ts](../../src/resource-report.ts) 生成文档报告，含 `source`、`coverage` 与 `issues`，并按来源附加 `provenance`、`diagnostics`、`compatibility`、`workbook`、`layout` 或 `embedded`。重算基线 `recalculated/` 位于 `meta/` 之前。

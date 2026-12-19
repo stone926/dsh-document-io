@@ -474,17 +474,17 @@
     "ranges": [{"offset":19,"byteLength":3}]
   },
   {
-    "name":"v5 future record preserves following formula","format":"mtef","version":5,
+    "name":"v5 TeX input metadata preserves the independently stored visible formula","format":"mtef","version":5,
     "bytes": "05 01 00 06 00 44 53 4d 54 36 00 00 66 29 54 65 58 20 49 6e 70 75 74 20 4c 61 6e 67 75 61 67 65 00 68 3d 5c 66 72 61 63 7b 31 7d 7b 32 7d 67 7b 74 7d 5e 7b 32 7d 00 01 00 02 00 83 78 00 00 00",
-    "text": "\\text{[MTEF\\ record\\ 102]}x",
-    "sourceCoverage": "partial",
-    "mathematicalContent": "partial",
+    "text": "x",
+    "editingInput": "h=\\frac{1}{2}g{t}^{2}",
+    "sourceCoverage": "accounted",
+    "mathematicalContent": "decoded",
     "sourceFullyParsed": true,
-    "fallbackRequired": true,
+    "fallbackRequired": false,
     "consumedBytes": 64,
     "records": {"1":1,"2":1,"102":1},
-    "diagnostics": [{"code":"MTEF_UNKNOWN_RECORD","offset":12,"recordStatus":"skipped-record","recordTag":102,"payloadOffset":14,"payloadByteLength":41}],
-    "ranges": [{"offset":14,"byteLength":41,"recordStatus":"skipped-record","recordTag":102}]
+    "diagnostics": []
   },
   {
     "name":"v5 consecutive future records","format":"mtef","version":5,

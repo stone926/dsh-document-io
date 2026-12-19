@@ -2,12 +2,12 @@ import type { PageSelection } from './view/pages.js';
 import type { DocumentConfig, PartialDocumentConfig, Source, SourceSnapshot, ServiceArgs, ServiceDependencies, ParseMetadata, DerivedArtifact, RenderResult, RenderBatchResult, ContainerPreparation, PageRenderResult } from './service-types.js';
 import type { WorkerClient, WorkerResult } from './worker-types.js';
 import { OfficeHost, officeFingerprint as fingerprint } from './office/office-host.js';
-import { assertOfficeFileSource, HostOfficeFiles } from './office/host-office-files.js';
+import { HostOfficeFiles } from './office/host-office-files.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, rm, writeFile, copyFile, readFile, link, lstat } from 'node:fs/promises';
+import { mkdir, open, rm, writeFile, readFile, link, lstat } from 'node:fs/promises';
 import { join, resolve, relative, sep } from 'node:path';
 import { workspacePaths, prepareWorkspaceCache } from './paths.js';
-import { ArtifactCache, SingleFlight, cachedArtifact, hashArtifact, readArtifact } from './cache.js';
+import { ArtifactCache, SingleFlight, hashArtifact, readArtifact } from './cache.js';
 import { PdfWorker, sharePdfWorkers } from './pdf/pdf-worker-client.js';
 import { pdfProjectionPolicy, pdfStructurePolicy } from './pdf/pdf-native-policy.js';
 import { OfficeWorker } from './office/office-worker-client.js';
@@ -15,7 +15,6 @@ import { DocumentError, aborted, abortError, assertWorkerProtocol as protocol } 
 import { validateResult } from './validate-result.js';
 import { loadPictureArtifacts } from './image/picture-resources.js';
 import { OfficePdfAdapter } from './office/office-pdf-adapter.js';
-import { OfficeNormalizer } from './office/office-normalizer.js';
 import { OfficeRangeRenderer } from './office/office-range-renderer.js';
 import { sourceSlideMap, slideMappingError } from './office/office-slide-map.js';
 import { convertOfficeDocument } from './office/office-conversion.js';
@@ -45,7 +44,7 @@ import { pageImageConfig, renderedImage, renderOffice as renderOfficeImpl, rende
 import { derivePdfDocumentText as derivePdfDocumentTextImpl } from './pdf/pdf-document-service.js';
 
 export const DEFAULTS: Readonly<DocumentConfig> = DEFAULT_CONFIG;
-const LEGACY: Readonly<Record<string, string>> = Object.freeze({ doc: 'docx', xls: 'xlsx', ppt: 'pptx' });
+const BINARY_OFFICE = new Set(['doc', 'xls', 'ppt']);
 
 function digest(value: string | Uint8Array) { return createHash('sha256').update(value).digest('hex'); }
 const PDF_HEADER = Buffer.from('%PDF-');
@@ -66,8 +65,8 @@ export class DocumentService {
   cache: ArtifactCache<ParseMetadata>; officeWorker: WorkerClient; workbookWorker: WorkerClient; rendererWorker: WorkerClient; resources: DocumentResources;
   wordReader: WordReaderClient;
   readonly officeHost: OfficeHost;
-  officeFiles: HostOfficeFiles; normalizer: OfficeNormalizer; rangeRenderer: OfficeRangeRenderer; officePdf: OfficePdfAdapter;
-  flights: SingleFlight; normalizationFlights: SingleFlight; closed: boolean; closing: Promise<void> | null;
+  officeFiles: HostOfficeFiles; rangeRenderer: OfficeRangeRenderer; officePdf: OfficePdfAdapter;
+  flights: SingleFlight; closed: boolean; closing: Promise<void> | null;
   activeSnapshots: number; operations: Set<Promise<unknown>>; controller: AbortController;
   private readonly routedSnapshots = new InputSnapshots();
   detectedFormats = new Map<string, { format: string; mainPartBytes?: number }>();
@@ -109,8 +108,6 @@ export class DocumentService {
     this.resources = new DocumentResources(this, dependencies.decodedStates);
     this.officeHost = new OfficeHost(dependencies.getOfficeProvider ?? (() => dependencies.provider));
     this.officeFiles = new HostOfficeFiles(this.officeHost, { maxInputBytes: this.config.maxInputBytes, maxOutputBytes: this.config.maxArtifactBytes });
-    this.normalizer = dependencies.normalizer ?? new OfficeNormalizer({ files: this.officeFiles,
-      maxArchiveEntries: this.config.maxArchiveEntries, maxUncompressedBytes: this.config.maxUncompressedBytes });
     this.rangeRenderer = dependencies.rangeRenderer || new OfficeRangeRenderer({ host: this.officeHost,
       maxInputBytes: this.config.maxInputBytes, maxOutputBytes: this.config.maxImageBytes,
       maxReadImages: DEFAULT_HOST_MAX_READ_IMAGES, maxReadImageBytes: this.config.maxArtifactBytes,
@@ -122,7 +119,6 @@ export class DocumentService {
       validateInput: (bytes, format, signal, sourceSlides) => this.inspectOfficeBytes(bytes, format, signal, sourceSlides),
     });
     this.flights = new SingleFlight(this.config.maxQueuedJobs + 1);
-    this.normalizationFlights = new SingleFlight(this.config.maxQueuedJobs + 1);
     this.closed = false;
     this.closing = null;
     this.activeSnapshots = 0;
@@ -336,7 +332,7 @@ export class DocumentService {
   }
 
   async prepareLegacySnapshot(snapshot: SourceSnapshot, format: string, signal?: AbortSignal): Promise<SourceSnapshot> {
-    if (!LEGACY[format]) return snapshot;
+    if (!BINARY_OFFICE.has(format)) return snapshot;
     const handle = await open(snapshot.file, 'r');
     let header, size;
     try {
@@ -437,76 +433,6 @@ export class DocumentService {
         ...(prepared.containerPreparation && { containerPreparation: prepared.containerPreparation,
           warnings: [...(metadata.warnings ?? []), ...this.preparationWarnings(prepared.containerPreparation)] }) };
     } finally { if (!this.officeWorker.cleanupFailure) await rm(directory, { recursive: true, force: true }); }
-  }
-
-  async normalize(snapshot: SourceSnapshot, source: Source, format: string, signal?: AbortSignal,
-    boundHealth?: Awaited<ReturnType<HostOfficeFiles['health']>>) {
-    const health = boundHealth ?? await this.officeFiles.health('normalize', signal);
-    const verify = async (activeSignal?: AbortSignal) => {
-      await assertOfficeFileSource(source, snapshot.version, 'normalize', activeSignal);
-      await this.officeFiles.assertGeneration('normalize', health.generation, activeSignal);
-    };
-    const key = fingerprint({ op: 'normalize',
-      security: this.securityIdentity(source), source: snapshot.hash, format, health });
-    const expected = LEGACY[format];
-    const destination = expected && join(snapshot.directory, `normalized.${expected}`);
-    const hit = destination ? await this.cache.copyArtifact(key, 'normalized.bin', destination, signal) : undefined;
-    if (hit) {
-      try {
-        await verify(signal);
-        protocol(hit.normalizedFormat === expected && typeof hit.normalizedSha256 === 'string');
-        return { file: destination!, format: expected!, hash: hit.normalizedSha256, manifest: hit };
-      } catch (error) {
-        await rm(destination!, { force: true });
-        throw error;
-      }
-    }
-    const directory = join(this.root, 'jobs', randomUUID());
-    await mkdir(directory, { mode: 0o700 });
-    const file = join(directory, `source.${format}`);
-    let owned = false;
-    try {
-      if (!await this.linkStaged(snapshot, file)) await copyFile(snapshot.file, file);
-      const pending = this.normalizationFlights.run(key, async sharedSignal => {
-        owned = true;
-        try {
-          const found = await this.cache.get(key, ['normalized.bin']);
-          if (found) return found;
-          if (this.releaseIdlePdf) {
-            await this.releaseIdlePdf();
-            aborted(sharedSignal);
-          }
-          const prepared = await this.prepareOfficeConversion({ ...snapshot, file, directory, outputDir: join(directory, 'output') }, format, sharedSignal);
-          const inspection = await this.inspectWorker(format).request('inspect', { source: prepared.file, format, config: this.config }, { signal: sharedSignal, timeoutMs: this.config.totalTimeoutMs });
-          const normalized = await this.normalizer.normalize(prepared, format, { source, expectedGeneration: health.generation, sourceIdentity: fingerprint(this.securityIdentity(source)), signal: sharedSignal });
-          if (normalized.format !== expected) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Normalizer returned the wrong output format.');
-          const normalizedName = normalized.file.slice(directory.length + 1).replaceAll('\\', '/');
-          const bytes = await readArtifact(directory, normalizedName, this.config.maxArtifactBytes);
-          const inspected = await this.inspectWorker(expected!).request('inspect', { source: normalized.file, format: expected, config: this.config }, { signal: sharedSignal, timeoutMs: this.config.totalTimeoutMs });
-          const metadata = { ...normalized.manifest, sourceFormat: format, normalizedFormat: expected, sourceSha256: snapshot.hash, sourceVersion: snapshot.version,
-            ...(format === 'xls' && inspection.sourceChartSheets?.length && { sourceChartSheets: inspection.sourceChartSheets }),
-            normalizedSha256: digest(bytes), normalizerFingerprint: normalized.fingerprint, explicitRecalculation: false,
-            warnings: [...new Set([...(inspection.warnings ?? []), ...(inspected.warnings ?? []), ...(normalized.manifest?.warnings ?? []), ...this.preparationWarnings(prepared.containerPreparation)])],
-            ...(prepared.containerPreparation && { containerPreparation: prepared.containerPreparation }),
-            ...(prepared.docFieldVisibilityPreparation && { docFieldVisibilityPreparation: prepared.docFieldVisibilityPreparation }) };
-          const artifacts = { 'normalized.bin': bytes };
-          await verify(sharedSignal);
-          await this.cache.put(key, metadata, artifacts);
-          return { metadata, artifacts };
-        } finally { if (!this.officeWorker.cleanupFailure) await rm(directory, { recursive: true, force: true }); }
-      }, signal);
-      const result = await pending;
-      await verify(signal);
-      return await this.materializeNormalized(result, snapshot);
-    } finally { if (!owned) await rm(directory, { recursive: true, force: true }); }
-  }
-
-  async materializeNormalized(value: DerivedArtifact, snapshot: SourceSnapshot) {
-    const format = value.metadata.normalizedFormat;
-    protocol(typeof format === 'string' && typeof value.metadata.normalizedSha256 === 'string');
-    const file = join(snapshot.directory, `normalized.${format}`);
-    await writeFile(file, cachedArtifact(value, 'normalized.bin'), { flag: 'wx', mode: 0o600 });
-    return { file, format, hash: value.metadata.normalizedSha256, manifest: value.metadata };
   }
 
   track<T>(work: () => Promise<T>): Promise<T> {
@@ -768,7 +694,6 @@ export class DocumentService {
       this.verifiedSources.clear();
       await this.flights.close();
       await this.resources.close();
-      await this.normalizationFlights.close();
       await this.nativeHealthFlights.close();
       await this.officePdf.dispose?.();
       await this.wordReader.dispose();

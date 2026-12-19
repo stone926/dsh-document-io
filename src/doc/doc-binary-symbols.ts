@@ -37,7 +37,7 @@ export type DocBinarySymbolResult =
   | { kind: 'decoded'; text: string; font: string; charCode: string; evidence?: SymbolEvidence }
   | { kind: 'unmapped'; marker: string; font: string; charCode: string };
 
-function readBinaryFonts(structures: DocFieldStructures): DocBinaryFont[] | undefined {
+export function readBinaryFonts(structures: DocFieldStructures): DocBinaryFont[] | undefined {
   let raw: Buffer;
   try {
     [raw] = structures.pair(15);

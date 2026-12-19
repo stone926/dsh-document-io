@@ -518,14 +518,13 @@ function sourceAlerts(ctx: Context) {
 }
 
 function objectsIndexResource(ctx: Context) {
-  const binary = ctx.graph.source?.origin === 'original-binary';
   const lines = [
     `[Summary] Word source objects ledger | ${ctx.graph.objects.length} total objects | ${ctx.graph.stories.length} ${ctx.graph.stories.length === 1 ? 'story' : 'stories'}`,
     'URI numbering identifies source occurrences; it is not a source display label',
     '[Stories]',
   ];
   for (const story of ctx.graph.stories) {
-    lines.push(`- ${story.kind}: ${binary && story.route === 'body' ? 'binary/' : ''}${displayRoute(wordStoryPath(story.route) + 'reading.txt')} (${story.rootIds.length} source root${story.rootIds.length === 1 ? '' : 's'})`);
+    lines.push(`- ${story.kind}: ${displayRoute(wordStoryPath(story.route) + 'reading.txt')} (${story.rootIds.length} source root${story.rootIds.length === 1 ? '' : 's'})`);
   }
   lines.push('[Objects]');
   for (const object of ctx.graph.objects) {
@@ -627,12 +626,6 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
   const { totalLines, headings, spans, lead } = collectIndexBodyStats(ctx, body, headinglessLines);
   const format = String(ctx.graph.source?.originalFormat ?? ctx.graph.source?.format ?? 'docx').toUpperCase();
   const isDoc = format === 'DOC';
-  const prefix = ctx.graph.source?.origin === 'original-binary' ? 'binary/' : '';
-  const normalizedNote = isDoc
-    ? (ctx.graph.source?.origin === 'original-binary'
-      ? ' · original binary'
-      : ' · via DOCX')
-    : '';
   const summary = issueSummary(ctx);
   const { blocking, degraded } = wordIssueCounts(summary);
   const knownLoss = textKnownLoss(ctx);
@@ -641,7 +634,7 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
   const hiddenInfo = wordHiddenSummary(ctx.graph.objects);
   const revisions = hiddenInfo.count;
   const lines: string[] = [
-    `[Summary] ${format}${normalizedNote} · ${totalLines} body lines · ${quality}`,
+    `[Summary] ${format} · ${totalLines} body lines · ${quality}`,
     '[Units]',
   ];
   if (headings.length) {
@@ -691,13 +684,13 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
   }
   lines.push('[Sub-resources]');
   if (revisions > 0) {
-    lines.push('- Hidden & revisions (' + (hiddenInfo.summary ?? revisions) + ') · ' + prefix + 'hidden');
+    lines.push('- Hidden & revisions (' + (hiddenInfo.summary ?? revisions) + ') · ' + 'hidden');
   }
   lines.push('- Office layout · layout');
-  if (isDoc) {
-    lines.push('- Original DOC · binary | fields · binary/fields');
+  if (isDoc && (ctx.graph.legacy as { fieldEvidence?: { entries?: unknown[] } })?.fieldEvidence?.entries?.length) {
+    lines.push('- Source fields · binary/fields');
   }
-  lines.push('- Issues' + (limitations.length ? ' (' + limitations.join(', ') + ')' : '') + ' · ' + prefix + 'issues.txt');
+  lines.push('- Issues' + (limitations.length ? ' (' + limitations.join(', ') + ')' : '') + ' · ' + 'issues.txt');
   if (ctx.graph.objects.some(o => o.kind === 'content-control' && !excluded(o))) lines.push('- Form values: forms.txt');
   if (ctx.graph.objects.some(o => (o.kind === 'link' || o.attributes.fieldType === 'HYPERLINK') && !excluded(o))) lines.push('- Hyperlinks: links.txt');
   if (!wordBookmarks(ctx).next().done) lines.push('- Bookmarks: bookmarks.txt');
@@ -844,9 +837,8 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
       add(`${label} | layout/index.txt | ${id}${address}`, issue.code, message);
     }
     if (lines.length === 1) lines.push('No actionable gaps recorded');
-    const prefix = ctx.graph.source?.origin === 'original-binary' ? 'binary/' : '';
     const total = ctx.graph.issues.length;
-    lines.push(...issueLedgerFooter(counts, prefix, `, ${total} source issue${total === 1 ? '' : 's'}`));
+    lines.push(...issueLedgerFooter(counts, '', `, ${total} source issue${total === 1 ? '' : 's'}`));
     return textResource(boundedText(lines.join('\n'), ctx), ctx, { summary, issues: ctx.graph.issues });
   }
   if (route === 'hidden/reading.txt') {
@@ -1012,9 +1004,7 @@ function readingContext(graph: WordGraph, options: WordProjectionOptions, plain?
   if (graph.media?.length) documentReferenceUris.push(ref(ctx, 'media/index.txt', 'Embedded audio and video', 'text'));
   if (graph.objects.some(reviewObject)) {
     documentReferenceUris.push(ref(ctx, 'all/reading.txt', 'All content including revisions and hidden items', 'text'));
-    alert(ctx, 'WORD_CURRENT_CONTENT_VIEW', graph.source?.origin === 'original-binary'
-      ? 'Field instructions are withheld. Outside admitted formula fields, original DOC text has not been filtered for hidden or deleted revisions.'
-      : 'Reading uses visible content: stored insertions are included; hidden content, deleted revisions and field instructions are available via content="hidden" or content="all".', 'info');
+    alert(ctx, 'WORD_CURRENT_CONTENT_VIEW', 'Visible reading includes stored insertions. Hidden text and deletions are available via content="hidden" or content="all".', 'info');
   }
   const readingReferenceCount = ctx.refs.size;
   for (const story of graph.stories) if (!['body', 'textbox'].includes(story.kind)

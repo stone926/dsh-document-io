@@ -1,6 +1,6 @@
-import { binaryArtProperties, type ArtProperties } from '../office/binary-art.js';
+import { binaryArtProperties, drawingConnectors, type ArtProperties } from '../office/binary-art.js';
 import { visibility, type SlideInventory } from '../office/object-coverage.js';
-import { shapeGraph, type ShapeConnector } from '../office/shape-graph.js';
+import { shapeGraph } from '../office/shape-graph.js';
 import { pptDrawingShapeEntries, pptSingletonRecord, pptSlideDrawing, pptSmallShapeAnchor } from './legacy-ppt-text.js';
 import type { PptRecord } from './legacy-ppt.js';
 import { toEmu, type BinaryDirectory } from './ppt-binary-directory.js';
@@ -62,26 +62,8 @@ export function binaryShapes(directory: BinaryDirectory, slide: PptRecord, page:
   return { shapes, rules };
 }
 
-const arrows = [undefined, 'triangle', 'stealth', 'diamond', 'oval', 'arrow'];
 export function binaryConnections(shapes: BinaryShape[], rules: Buffer[], labels: Map<number, string>) {
-  const connectors: ShapeConnector[] = [];
-  const byId = new Map<number, BinaryShape | null>();
-  for (const shape of shapes) byId.set(shape.id, byId.has(shape.id) ? null : shape);
-  const ids = new Set<number>();
-  for (const rule of rules) {
-    const id = rule.readUInt32LE(12), edge = byId.get(id);
-    if (!edge || edge.hidden) continue;
-    ids.add(id);
-    const end = (n: number) => {
-      const key = rule.readUInt32LE(4 + n * 4), site = rule.readUInt32LE(16 + n * 4);
-      return key && key !== 0xffffffff ? { id: key, ...(site !== 0xffffffff && { site }) } : undefined;
-    };
-    const a = end(0), b = end(1);
-    if (!a && !b) continue;
-    connectors.push({ sourceObject: edge.source, start: a, end: b,
-      head: arrows[edge.props.values.get(0x1d0) ?? 0], tail: arrows[edge.props.values.get(0x1d1) ?? 0],
-      ...(edge.props.values.get(0x1ce) && { dash: 'dashed' }), label: labels.get(id) });
-  }
+  const { ids, connectors } = drawingConnectors(shapes, rules, labels);
   if (!connectors.length) return;
   return shapeGraph(shapes.filter(s => !s.hidden && !ids.has(s.id) && !(s.flags & 1)).map(s => ({
     id: s.id, text: labels.get(s.id), sourceObject: s.source, group: s.parent ? shapes[s.parent - 1]?.id : undefined,

@@ -1,3 +1,4 @@
+import { wordGroup } from './word-routes.js';
 import { hash } from 'node:crypto';
 import { DocumentError } from '../errors.js';
 import { isWordOmmlMetadata, OMML_NAMESPACES } from '../office/office-math-omml-properties.js';
@@ -74,9 +75,6 @@ export interface EqJob {
 const NO_IDS = Object.freeze([]) as unknown as never[];
 const NO_ISSUES: readonly BuildIssue[] = NO_IDS;
 const SOURCE_READER = Object.freeze({ backend: 'word-source-reader' });
-const PLURALS: Record<string, string> = {
-  text: 'texts', drawing: 'drawings', unresolved: 'unresolved', link: 'links', symbol: 'symbols', textbox: 'textboxes', object: 'objects', 'content-control': 'controls', picture: 'figures',
-};
 const FIELD_CONTENT = new Set(['field', 'text', 'symbol', 'equation', 'picture', 'drawing', 'object', 'note', 'textbox', 'unresolved', 'table']);
 const FIELD_RESULT = new Set(['text', 'symbol', 'equation', 'picture', 'drawing', 'object', 'note', 'textbox', 'unresolved', 'table']);
 const UNINTERPRETED_INSTRUCTION = new Set(['symbol', 'equation', 'picture', 'drawing', 'object', 'note', 'textbox', 'unresolved', 'table', 'field', 'content-control']);
@@ -344,7 +342,7 @@ export class WordGraphBuilder {
       story.counters.set('figure', index);
       attributes.figureIndex = index;
     }
-    let route = `${story.value.route}/${PLURALS[kind] ?? `${kind}s`}/${count}`;
+    let route = `${story.value.route}/${wordGroup(kind)}/${count}`;
     if (kind === 'cell' && parent) {
       const tableId = attributes.tableId as string, cell = (this.cellCounts.get(tableId) ?? 0) + 1;
       this.cellCounts.set(tableId, cell);
@@ -409,7 +407,7 @@ export class WordGraphBuilder {
     if (existing) return { story: existing, created: false };
     const index = (this.storyCounts.get(kind) ?? 0) + 1;
     this.storyCounts.set(kind, index);
-    const value: BuildStory = { id: `story-${kind}-${index}`, kind, route: route || `${kind === 'textbox' ? 'textboxes' : `${kind}s`}/${index}`,
+    const value: BuildStory = { id: `story-${kind}-${index}`, kind, route: route || `${wordGroup(kind)}/${index}`,
       part: this.part, rootIds: [], locator, attributes };
     const story = new StoryState(value);
     this.stories.push(value);

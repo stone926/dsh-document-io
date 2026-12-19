@@ -251,6 +251,8 @@ const POLICY: Readonly<Record<string, Policy>> = {
   }),
   DRAWING_CONTENT_UNSUPPORTED: reader('document', () =>
     'Drawing text and geometry may be incomplete', wordMaterial),
+  DOC_NOTE_UNMAPPED: reader('located', () => 'Note text unavailable'),
+  DOC_FORMATTING_PARTIAL: reader('document', () => 'Some text formatting is unverified'),
   DOC_BINARY_OTHER_STORIES: reader('document', () =>
     'Other DOC stories remain in the source streams', wordMaterial),
   DOC_INLINE_OBJECT_UNMAPPED: reader('document', note =>

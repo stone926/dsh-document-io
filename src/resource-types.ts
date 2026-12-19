@@ -50,8 +50,6 @@ export interface ReadingRecipe {
   version: string; selection: Selection | null; lineWidth: number;
   recoveryMode?: import('./recovery-policy.js').RecoveryMode;
   renderDpi: number;
-  officeGeneration?: string | null;
-  normalizationGeneration?: string | null;
   grid: GridOptions; backend: string | null; intent: string;
 }
 export interface RubyLineSpan {
@@ -150,14 +148,13 @@ export interface ResourceState {
   presentationPictures?: Record<string, import('./artifact-packs.js').PackLocation>;
   pdf?: { selections: Record<string, PdfTextSelection>; structure?: string };
   workbook?: { sheetNames: string[]; chartSheets?: number[] };
-  word?: { graphArtifact?: string; binaryGraphArtifact?: string; legacyArtifact?: string; generation: string; projections: Record<string, string>;
+  word?: { graphArtifact?: string; generation: string; projections: Record<string, string>;
     bodyIndex?: string | false;
     inventoryWindows?: Partial<Record<import('./word/word-inventory-windows.js').WordInventoryRoute, string>>;
     evidence?: Partial<Record<WordEvidenceRoute, { identity: string; artifact: string }>>;
     metadataQuality?: { graphArtifact: string; knownLoss: boolean };
     previews?: Record<string, string>;
-    retryNormalization?: boolean;
-    layout?: { pdfArtifact: string; pageCount: number; warnings: string[]; fingerprint: string;
+    layout?: { pdfArtifact: string; generation?: string; pageCount: number; warnings: string[]; fingerprint: string;
       containerPreparation?: ContainerPreparation; docFieldVisibilityPreparation?: DocFieldVisibilityPreparation } };
 }
 export interface BoundResource {

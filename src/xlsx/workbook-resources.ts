@@ -96,15 +96,8 @@ export { workbookDetail } from './workbook-resource-detail.js';
 type WorkbookSelectionResources = WorkbookReadingResources & Pick<DocumentResources, 'service' | 'flights' | 'bind'>;
 type WorkbookRecalculationResources = WorkbookSelectionResources & Pick<DocumentResources, 'ensureUnit' | 'project'>;
 
-// Office can materialize a BIFF chart sheet as a worksheet with a synthetic
-// drawing anchor. That anchor has no corresponding cells in the source.
 export function takeWorkbookStructure(parsed: DerivedArtifact): WorkbookIR {
-  const book = takeDecodedStructure(parsed.artifacts['document.json']!) as WorkbookIR;
-  for (const { name, order } of parsed.metadata.normalization?.sourceChartSheets ?? []) {
-    const sheet = book.sheets[order - 1];
-    if (sheet?.name === name) sheet.sourceChartSheet = true;
-  }
-  return book;
+  return takeDecodedStructure(parsed.artifacts['document.json']!) as WorkbookIR;
 }
 
 function workbookGrid(config: DocumentConfig, state: ResourceState, book: WorkbookIR, route: string,

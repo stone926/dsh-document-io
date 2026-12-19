@@ -41,20 +41,9 @@ export function wordImageOnlyAlert(uri: (route: string) => string): TextResource
     message: `No usable source text was extracted. This reading consists of image/object markers. Read ${uri('layout/index.txt')} for page images and the derived text layer.` };
 }
 
-export function addWordSourceAlerts(resource: TextResource, graph: WordGraph, format: string, route: string,
+export function addWordSourceAlerts(resource: TextResource, graph: WordGraph, _format: string, route: string,
   uri: (route: string) => string): void {
   if (isBodyReading(route) && !wordReadingHasText(graph) && wordReadingHasObjects(graph)) resource.alerts.unshift(wordImageOnlyAlert(uri));
-  if (format === 'doc') {
-    const bound = (graph.originalFieldBindings as { bindings?: unknown[] } | undefined)?.bindings?.length;
-    const fallback = (graph.normalization as { fallback?: string } | undefined)?.fallback === 'original-binary-static';
-    resource.alerts.unshift(fallback
-      ? { code: 'WORD_BINARY_FALLBACK', severity: 'warning', impact: 'degraded',
-        message: 'Normalization failed; reading uses original DOC text pieces and admitted source-bound fields. Layout, ordinary-text formatting and unmapped inline objects remain unresolved. See index.txt.' }
-      : { code: 'WORD_NORMALIZED_SOURCE', severity: 'warning', impact: 'none', ...(bound ? { params: { boundFields: bound } } : {}),
-        message: bound
-          ? `Reading uses normalized DOCX with ${bound} original field equations bound by source-position bookmarks. Other original/normalized correspondence and overall fidelity remain unverified. See index.txt.`
-          : 'Reading derives from normalized DOCX. Original DOC storage inventory is partial; live use and object correspondence remain unknown. See index.txt.' });
-  }
   for (const message of (graph.legacy as { warnings?: string[] } | undefined)?.warnings ?? []) {
     resource.alerts.push({ code: 'WORD_CONTAINER_RECOVERED', severity: 'warning', impact: 'none', message });
   }

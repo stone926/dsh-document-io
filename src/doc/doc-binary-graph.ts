@@ -1,4 +1,10 @@
-import { createHash } from 'node:crypto';
+import { BinaryBody, type StreamRange } from './doc-binary-body.js';
+import { BinaryLists } from './doc-binary-lists.js';
+import { BinaryStories, type StoryRange } from './doc-binary-stories.js';
+import { BinaryDrawings } from './doc-binary-drawings.js';
+import { BinaryImages, imageFailure } from './doc-binary-images.js';
+import { BinaryFormatting, type DocFormatRun } from './doc-binary-formatting.js';
+import { arrangeBinaryTables, type DocParagraph } from './doc-binary-tables.js';
 import { DocArtifactBudgetError } from './doc-binary-artifacts.js';
 import type { OriginalDocInventory } from './doc-binary-inventory.js';
 import { decodeDocCompressedByte, DocBinaryTextError, type DocTextPieces } from './doc-binary-pieces.js';
@@ -9,85 +15,11 @@ import type { DocFieldEntry, DocFieldEquation } from './doc-fields-types.js';
 import { DocumentError, memoryFailure } from '../errors.js';
 import { isPuaCode, symbolMarker } from '../font/symbol-maps.js';
 import { CachedWordPictureError } from '../word/word-cached-picture.js';
-import type { WordGraph, WordObject, WordRepresentation, WordStory } from '../word/word-types.js';
+import type { WordGraph, WordObject } from '../word/word-types.js';
 
-interface StreamRange { pieceIndex: number; offset: number; byteLength: number }
 interface TextUnit { cp: number; code: number; compressed: boolean; range: StreamRange }
 
 const hex = (value: number, length: number) => value.toString(16).toUpperCase().padStart(length, '0');
-
-class BinaryBody {
-  private readonly counts = new Map<string, number>();
-  private diagnosticBytes = 0;
-  readonly story: WordStory = { id: 'binary-body', kind: 'body', route: 'body', rootIds: [], attributes: { origin: 'original-binary' } };
-  readonly graph: WordGraph;
-
-  constructor(readonly source: OriginalDocSource, legacy: OriginalDocInventory, private readonly maxObjects: number,
-    private readonly maxArtifactBytes: number) {
-    const { sha256 } = source;
-    const parts = legacy.streams.map(stream => ({ name: stream.path, bytes: stream.bytes, parseStatus: 'inventoried',
-      disposition: 'binary-evidence', referencedBy: [], storyIds: [] }));
-    this.graph = { source: { format: 'doc', originalFormat: 'doc', origin: 'original-binary',
-      sha256, originalSha256: sha256, mainPart: 'WordDocument' }, stories: [this.story], objects: [], representations: [], issues: [],
-      inventory: { parts, relationships: [], branches: [], complete: true }, coverage: {}, legacy };
-  }
-
-  issue(code: string, message: string, object?: WordObject, details: Record<string, unknown> = {}, knownLoss = true): void {
-    this.diagnosticBytes += Buffer.byteLength(code) + Buffer.byteLength(message);
-    if (this.diagnosticBytes > this.maxArtifactBytes) {
-      throw new DocArtifactBudgetError('Word diagnostics exceed the graph artifact budget.');
-    }
-    const id = `binary-issue-${this.graph.issues.length + 1}`;
-    this.graph.issues.push({ id, code, severity: 'warning', message, scope: object ? 'object' : 'package', knownLoss, details,
-      ...(object && { sourceId: object.sourceId, source: object.locator }) });
-    object?.issueIds.push(id);
-  }
-
-  object(kind: string, text: string | undefined, ranges: StreamRange[], cpStart: number, cpEnd: number,
-    parent?: WordObject, { excluded = false, partial = false, generated = false, symbols = [] as Record<string, unknown>[] } = {}): WordObject {
-    if (this.graph.objects.length >= this.maxObjects) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Binary Word graph exceeds its object budget.');
-    const { sha256 } = this.source;
-    const ordinal = (this.counts.get(kind) ?? 0) + 1;
-    this.counts.set(kind, ordinal);
-    const plural = kind === 'unresolved' ? kind : kind === 'picture' ? 'figures' : kind + 's';
-    const route = `binary/body/${plural}/${ordinal}`;
-    const locator = generated ? { kind: 'generated-diagnostic', origin: 'original-binary', sourceSha256: sha256 }
-      : { kind: 'doc-binary', origin: 'original-binary', stream: 'WordDocument', cpStart, cpEnd, ranges, precision: 'stream-byte-range' };
-    const sourceId = 'bin-src-' + createHash('sha256').update([sha256, route, cpStart, cpEnd].join('\0')).digest('hex').slice(0, 24);
-    const attributes = { disposition: excluded ? 'excluded' : partial || generated ? 'unresolved' : 'represented', binaryTextOnly: true,
-      ...(generated && { generatedDiagnostic: true }), ...(excluded && { excludedFromDefault: true, fieldInstruction: true }),
-      ...(text !== undefined && { text }) };
-    const item: WordObject = { sourceId, kind, storyId: this.story.id, parentId: parent?.sourceId ?? null, route,
-      locator, childIds: [], representationIds: [], issueIds: [], attributes };
-    this.graph.objects.push(item);
-    (parent?.childIds ?? this.story.rootIds).push(sourceId);
-    if (text !== undefined) {
-      this.reading(item, 'text', text, partial || generated, { backend: 'ms-doc-live-text-pieces', activation: 'none', fields: 'saved-results-only',
-        ...(symbols.length && { symbols }) });
-    }
-    return item;
-  }
-
-  reading(object: WordObject, kind: string, text: string, partial: boolean, provenance: Record<string, unknown>): void {
-    const id = `binary-rep-${this.graph.representations.length + 1}`, { sourceId } = object;
-    const representation: WordRepresentation = { id, sourceId, ownerId: sourceId, kind, role: 'reading', text,
-      status: 'ready', execution: 'ready', admission: 'accepted', correctness: 'not-independently-verified',
-      sourceCoverage: partial ? 'partial' : 'accounted', provenance };
-    object.representationIds.push(id);
-    this.graph.representations.push(representation);
-  }
-
-  finish(): WordGraph {
-    const dispositions: Record<string, number> = {};
-    for (const item of this.graph.objects) {
-      const key = String(item.attributes.disposition);
-      dispositions[key] = (dispositions[key] ?? 0) + 1;
-    }
-    this.graph.coverage = { status: 'partial-binary-reading', sourceCoverage: 'partial', semanticFidelity: 'not-proven',
-      responsibilityCount: this.graph.objects.length, dispositions, binaryTextOnly: true };
-    return this.graph;
-  }
-}
 
 function admittedFields(entries: readonly DocFieldEntry[], sha256: string) {
   const mappedResults = new Map<number, DocFieldEntry | null>(), mappedEq = new Map<number, DocFieldEntry | null>();
@@ -106,17 +38,20 @@ function admittedFields(entries: readonly DocFieldEntry[], sha256: string) {
   return { mappedResults, mappedEq };
 }
 
-function* textUnits(body: BinaryBody, parsed: DocTextPieces): Generator<TextUnit> {
+function* textUnits(body: BinaryBody, parsed: DocTextPieces, range: StoryRange, formatting: BinaryFormatting): Generator<TextUnit> {
   const { document } = body.source;
-  for (const piece of parsed.pieces) {
-    const end = Math.min(piece.cpEnd, parsed.mainChars);
-    if (piece.cpStart >= end) break;
-    if (piece.compressed && document.subarray(piece.offset, piece.offset + end - piece.cpStart).some(byte => byte >= 128 && decodeDocCompressedByte(byte) === undefined)) {
+  if (range.start >= range.end) return;
+  for (let i = formatting.structures.piece(range.start).index; i < parsed.pieces.length; i++) {
+    const piece = parsed.pieces[i]!;
+    const end = Math.min(piece.cpEnd, range.end), start = Math.max(piece.cpStart, range.start);
+    if (start >= end) break;
+    const begin = piece.offset + (start - piece.cpStart) * piece.width;
+    if (piece.compressed && document.subarray(begin, begin + end - start).some(byte => byte >= 128 && decodeDocCompressedByte(byte) === undefined)) {
       body.issue('DOC_COMPRESSED_ENCODING_UNVERIFIED',
         'Unassigned compressed text bytes in 0x80-0x9F retain visible byte markers; no character mapping is defined by MS-DOC FcCompressed.',
         undefined, { pieceIndex: piece.index, offset: piece.offset });
     }
-    for (let cp = piece.cpStart, offset = piece.offset; cp < end; cp++, offset += piece.width) {
+    for (let cp = start, offset = begin; cp < end; cp++, offset += piece.width) {
       const code = piece.compressed ? document[offset]! : document.readUInt16LE(offset);
       yield { cp, code, compressed: piece.compressed, range: { pieceIndex: piece.index, offset, byteLength: piece.width } };
     }
@@ -136,7 +71,7 @@ function addInstructionEquation(body: BinaryBody, parent: WordObject, field: Doc
 
 function addResultEquation(body: BinaryBody, parent: WordObject, unit: TextUnit, field: DocFieldEntry, equation: DocFieldEquation, text: string) {
   const partial = Boolean(equation.diagnostics?.length || equation.status === 'partial' || equation.sourceCoverage === 'partial');
-  const marker = body.object('object', undefined, [unit.range], unit.cp, unit.cp + 1, parent, { partial });
+  const marker = body.object('equation', undefined, [unit.range], unit.cp, unit.cp + 1, parent, { partial });
   Object.assign(marker.attributes, { originalField: field, embeddedMath: [equation] });
   body.reading(marker, 'latex', text, partial, equation.provenance);
   if (partial) body.issue('DOC_FIELD_MATH_PARTIAL', 'The original field equation is only partially decoded; its source identity and diagnostics are retained.', marker);
@@ -164,36 +99,78 @@ async function addResultPicture(body: BinaryBody, parent: WordObject, unit: Text
   }
 }
 
-async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readonly DocFieldEntry[],
-  config: DocBinaryConfig): Promise<void> {
-  let paragraph = body.object('paragraph', undefined, [], 0, 0);
+interface ReadingContext {
+  body: BinaryBody;
+  parsed: DocTextPieces;
+  fields: ReturnType<typeof admittedFields>;
+  config: DocBinaryConfig;
+  formatting: BinaryFormatting;
+  images: BinaryImages;
+  drawings: BinaryDrawings;
+  stories: BinaryStories;
+  lists: BinaryLists;
+  symbols?: DocBinarySymbolResolver | null;
+}
+
+async function readStory(context: ReadingContext, story: StoryRange): Promise<void> {
+  const { body, parsed, formatting, config, images, drawings, stories } = context;
+  const paragraphs: DocParagraph[] = [];
+  const spans: { object: WordObject; run: DocFormatRun }[] = [];
+  let active: DocFormatRun | undefined;
+  let paragraph = body.object('paragraph', undefined, [], story.start, story.start);
   let buffered: string[] = [], ranges: StreamRange[] = [], groupStart = 0, groupEnd = 0, groupExcluded = false, groupPartial = false;
   let symbolFacts: Record<string, unknown>[] = [];
-  const fields: boolean[] = [], { mappedResults, mappedEq } = admittedFields(entries, body.source.sha256);
-  let symbolsChecked = false;
-  let symbols: DocBinarySymbolResolver | undefined;
+  const fields: boolean[] = [], { mappedResults, mappedEq } = context.fields;
   const unmappedSymbols = new Set<string>();
   const getSymbols = () => {
-    if (!symbolsChecked) {
-      symbolsChecked = true;
-      symbols = createDocBinarySymbolResolver(body.source.document, body.source.table, parsed, config);
+    if (context.symbols === undefined) {
+      context.symbols = createDocBinarySymbolResolver(body.source.document, body.source.table, parsed, config) ?? null;
     }
-    return symbols;
+    return context.symbols;
   };
 
   function flush() {
     if (buffered.length) {
-      body.object('text', buffered.join(''), ranges, groupStart, groupEnd, paragraph,
+      const object = body.object('text', buffered.join(''), ranges, groupStart, groupEnd, paragraph,
         { excluded: groupExcluded, partial: groupPartial, symbols: symbolFacts });
+      if (active && !groupExcluded) spans.push({ object, run: active });
       buffered = [];
       ranges = [];
       symbolFacts = [];
     }
   }
 
+  function finishParagraph(end: number, mark?: number) {
+    flush();
+    paragraph.locator.cpEnd = end;
+    const format = mark === 7 || mark === 13 ? formatting.paragraph(end - 1, mark) : undefined;
+    if (format) {
+      paragraph.locator.papx = format.offset;
+      if (!format.row && format.ilfo) context.lists.attach(paragraph, format);
+      if (format.outlineLvl !== undefined) paragraph.attributes.outlineLvl = format.outlineLvl;
+      if (format.istd) paragraph.attributes.styleIndex = format.istd;
+    }
+    for (const { object, run } of spans) {
+      const style = formatting.text(run, format?.character ?? {});
+      if (Object.keys(style).length) object.attributes.style = style;
+      if (style.deletedRevision || style.insertedRevision) object.attributes.revision = style.deletedRevision ? 'del' : 'ins';
+      if (style.hidden || style.webHidden || style.specVanish || style.deletedRevision || style.fieldHidden) {
+        object.attributes.disposition = 'excluded';
+        object.attributes.excludedFromDefault = true;
+        if (style.fieldHidden) object.attributes.hidden = true;
+      }
+      if (run.offset !== undefined) object.locator.firstChpx = run.offset;
+    }
+    spans.length = 0;
+    paragraphs.push({ object: paragraph, format, mark });
+  }
+
   function add(value: string, cp: number, width: number, sourceRanges: StreamRange[], excluded: boolean, uncertain = false,
     symbol?: Record<string, unknown>) {
-    if (groupExcluded !== excluded || buffered.length >= 2048) flush();
+    const { offset, byteLength, pieceIndex } = sourceRanges[0]!;
+    const run = formatting.character(cp, offset, byteLength, pieceIndex);
+    if (groupExcluded !== excluded || !excluded && active?.signature !== run.signature || buffered.length >= 2048) flush();
+    if (!buffered.length) active = run;
     if (!buffered.length) {
       groupStart = cp;
       groupExcluded = excluded;
@@ -216,7 +193,7 @@ async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readon
   }
 
   let pending: { unit: TextUnit; excluded: boolean } | undefined;
-  for (const unit of textUnits(body, parsed)) {
+  for (const unit of textUnits(body, parsed, story, formatting)) {
     const { cp, code, compressed, range } = unit, excluded = fields.includes(false);
     if (pending) {
       const old = pending;
@@ -250,10 +227,24 @@ async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readon
         body.issue('DOC_FIELD_CONTROL_INVALID', 'Malformed field control remains visible; no instruction was evaluated.', marker);
       }
       body.object('text', `\\u${hex(code, 4)}`, [range], cp, cp + 1, paragraph, { excluded: true });
-    } else if (code === 13 && !excluded) {
+    } else if ((code === 13 || code === 7 || code === 12 || code === 14) && !excluded) {
+      if (code === 12 || code === 14) paragraph.attributes.breakAfter = code === 12 ? 'page' : 'column';
+      finishParagraph(cp + 1, code);
+      if (cp + 1 < story.end) paragraph = body.object('paragraph', undefined, [], cp + 1, cp + 1);
+    } else if ((code === 2 || code === 5) && !excluded) {
       flush();
-      paragraph.locator.cpEnd = cp + 1;
-      paragraph = body.object('paragraph', undefined, [], cp + 1, cp + 1);
+      if (['footnote', 'endnote', 'comment'].includes(story.story.kind)) {
+        if (cp !== story.start && story.story.attributes?.noteId) {
+          add(String(story.story.attributes.noteId), cp, 1, [range], false);
+        }
+        continue;
+      }
+      const target = stories.notes.get(cp);
+      const note = body.object('note', undefined, [range], cp, cp + 1, paragraph);
+      if (target) {
+        Object.assign(note.attributes, { storyRef: target.id, noteId: target.attributes?.noteId });
+        target.attributes!.anchorId = note.sourceId;
+      } else body.issue('DOC_NOTE_UNMAPPED', 'Source note reference could not be associated with its text.', note);
     } else if ((code === 1 || code === 8) && !excluded) {
       flush();
       const field = code === 1 ? mappedResults.get(cp) : undefined;
@@ -266,12 +257,27 @@ async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readon
       } else if (field && equation?.text && equation.status !== 'unavailable') {
         addResultEquation(body, paragraph, unit, field, equation, equation.text);
       } else {
-        const marker = body.object('object', undefined, [range], cp, cp + 1, paragraph, { partial: true });
-        body.issue('DOC_INLINE_OBJECT_UNMAPPED',
-          'Inline object occurrence is retained; its original CP and bytes are in the source locator. No equation was guessed for this position.', marker);
+        const run = formatting.character(cp, range.offset, range.byteLength, range.pieceIndex);
+        if (code === 8) {
+          const items = await drawings.add(paragraph, cp, range, run);
+          if (items?.length) {
+            for (const object of items) spans.push({ object, run });
+            continue;
+          }
+        }
+        const marker = body.object('picture', undefined, [range], cp, cp + 1, paragraph, { partial: true });
+        if (field) marker.attributes.originalField = field;
+        spans.push({ object: marker, run });
+        let reason: string | undefined;
+        try {
+          const blip = code === 1 && images.inline(run);
+          reason = blip ? await images.save(marker, blip) : 'source-unavailable';
+        } catch (error) { reason = imageFailure(error); }
+        if (reason) body.issue('DOC_INLINE_OBJECT_UNMAPPED',
+          'Embedded object has no verified preview. Its source position is retained.', marker, { reason });
       }
-    } else if (code === 7 && !excluded) {
-      add('[DOC table boundary]', cp, 1, [range], false, true);
+    } else if ((code === 30 || code === 31) && !excluded) {
+      add(code === 30 ? '\u2011' : '\u00ad', cp, 1, [range], false);
     } else if (!compressed && code >= 0xdc00 && code <= 0xdfff) {
       utf16Invalid(unit, excluded);
     } else if (compressed && code >= 128) {
@@ -302,7 +308,7 @@ async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readon
         add(symbolMarker(code), cp, 1, [range], excluded, true, { sourceCode: code, kind: 'unmapped', ...resolved });
       }
     } else if (code >= 9 && code <= 12) {
-      add(code === 9 ? '\t' : code === 12 ? '[DOC page break]' : '\n', cp, 1, [range], excluded, code === 12);
+      add(code === 9 ? '\t' : '\n', cp, 1, [range], excluded);
     } else if (code < 32 || (code >= 0x7f && code <= 0x9f)) {
       add(`[DOC control 0x${hex(code, 2)}]`, cp, 1, [range], excluded, true);
     } else {
@@ -311,30 +317,21 @@ async function readBody(body: BinaryBody, parsed: DocTextPieces, entries: readon
   }
   if (pending) utf16Invalid(pending.unit, pending.excluded);
   flush();
-  paragraph.locator.cpEnd = parsed.mainChars;
+  if (paragraphs.at(-1)?.object !== paragraph) finishParagraph(story.end);
   if (fields.length) {
-    const marker = body.object('unresolved', '[DOC unterminated field; instruction withheld]', [], parsed.mainChars, parsed.mainChars, paragraph,
+    const marker = body.object('unresolved', '[DOC unterminated field; instruction withheld]', [], story.end, story.end, paragraph,
       { partial: true, generated: true });
     body.issue('DOC_FIELD_CONTROL_INVALID', 'Unterminated field instructions remain excluded; saved results are not evaluated.', marker);
   }
+  arrangeBinaryTables(body, paragraphs);
 }
 
 export async function scanBinaryDoc(source: OriginalDocSource, parsed: DocTextPieces | DocBinaryTextError | DocumentError,
-  legacy: OriginalDocInventory, config: DocBinaryConfig, failure?: Record<string, unknown>): Promise<WordGraph> {
+  legacy: OriginalDocInventory, config: DocBinaryConfig, parts = new Map<string, Buffer>()): Promise<WordGraph> {
   if (source.document.length < 12) throw new DocumentError('DOCUMENT_CORRUPT', 'Original DOC FIB is truncated.');
   if (source.encrypted) throw new DocumentError('DOCUMENT_ENCRYPTED', 'Encrypted binary Word text is unavailable.');
   if (parsed instanceof DocumentError) throw parsed;
   const body = new BinaryBody(source, legacy, config.maxWordObjects ?? 200_000, config.maxArtifactBytes ?? DOC_ARTIFACT_LIMIT);
-  body.issue('DOC_BINARY_READING_LIMITATIONS',
-    'Binary fallback reads live main-story text and admitted source-bound fields. Unmapped inline objects, table structure, ordinary-text formatting and hidden/deleted revisions, other stories and pagination remain unresolved.');
-  if (failure && Object.keys(failure).length) {
-    body.issue('DOC_NORMALIZATION_UNAVAILABLE', 'Office normalization failed; original binary text and source evidence are retained.', undefined, { failure });
-    const banner = body.object('paragraph', undefined, [], 0, 0, undefined, { generated: true });
-    const message = `${failure.code ?? 'unknown'}: ${failure.message ?? 'No failure message was supplied.'}`
-      .replace(/[\x00-\x1f\x7f-\x9f]/g, char => '\\u' + hex(char.charCodeAt(0), 4));
-    body.object('text', `[DOC original binary text fallback; normalization failure ${message}; partial main-story reading. Unmapped objects, table structure, ordinary-text formatting and revisions, other stories and pagination remain unresolved]`,
-      [], 0, 0, banner, { generated: true });
-  }
   for (const warning of source.file.warnings) body.issue('DOC_CFB_RECOVERY', warning);
   if (parsed instanceof DocBinaryTextError) {
     const marker = body.object('unresolved', '[DOC binary text unavailable: ' + parsed.message + ']', [], 0, 0, undefined,
@@ -345,9 +342,22 @@ export async function scanBinaryDoc(source: OriginalDocSource, parsed: DocTextPi
     const { pieces, ...structure } = parsed;
     body.graph.source!.binaryText = structure;
     Object.assign(body.graph.inventory as object, { textPieces: pieces });
-    if (parsed.mainChars < parsed.totalChars) body.issue('DOC_BINARY_OTHER_STORIES',
-      'Text outside the main-story CP range remains in the original streams.', undefined, { mainChars: parsed.mainChars, totalChars: parsed.totalChars });
-    await readBody(body, parsed, legacy.fieldEvidence.entries, config);
+    const formatting = new BinaryFormatting(source, parsed, config);
+    const stories = new BinaryStories(parsed, formatting);
+    const images = new BinaryImages(source, body.graph, parts, config);
+    const drawings = new BinaryDrawings(body, formatting, images, stories);
+    const context = { body, parsed, formatting, config, images, stories, drawings, lists: new BinaryLists(formatting, source.table),
+      fields: admittedFields(legacy.fieldEvidence.entries, source.sha256) };
+    await readStory(context, { story: body.story, start: 0, end: parsed.mainChars });
+    for (const story of stories.extra) {
+      body.startStory(story.story);
+      await readStory(context, story);
+    }
+    drawings.reconcile();
+    if (stories.missing.size) body.issue('DOC_BINARY_OTHER_STORIES',
+      'Some story boundaries could not be verified.', undefined, { missing: [...stories.missing] });
+    if (formatting.issues.size) body.issue('DOC_FORMATTING_PARTIAL', 'Some source formatting runs could not be verified.',
+      undefined, { diagnostics: Object.fromEntries(formatting.issues) });
   }
   return body.finish();
 }

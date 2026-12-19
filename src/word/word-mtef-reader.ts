@@ -18,6 +18,7 @@ const hex = (n: number) => '0x' + n.toString(16);
 export class MtefReader extends EquationReader {
   version = 5;
   count = 0;
+  editingInput?: { language: 'TeX'; source: string; range: EquationRange };
   readonly fonts: Record<number, { name: string; style?: number; legacy?: boolean; encoding?: number }> = {};
   readonly styles: Record<number, number[]> = {};
   readonly ranges: EquationRange[] = [];
@@ -98,6 +99,17 @@ export class MtefReader extends EquationReader {
       this.take(size);
       const next = this.data[this.pos];
       if (next === undefined || next > 19 && next < 100) throw new EquationError('MTEF_UNKNOWN_RECORD_BOUNDARY', `MTEF record ${tag} payload is not followed by a record tag`, start);
+      // A leading MathType TeX input record stores editing metadata as
+      // two terminated strings. The displayed expression comes exclusively
+      // from the following MTEF nodes, even when the input differs.
+      if (tag === 102 && !depth && this.count === 1 && size > 20 && size <= 65535 && next > 0 && next < 20) {
+        const payload = this.data.toString('latin1', payloadOffset, this.pos);
+        const input = /^TeX Input Language\0([\x20-\x7e\t\r\n]+)\0$/u.exec(payload);
+        if (input) {
+          this.editingInput = { language: 'TeX', source: input[1]!, range: equationRange(this.data, payloadOffset, size) };
+          return;
+        }
+      }
       this.ranges.push({ ...equationRange(this.data, payloadOffset, size), recordStatus: 'skipped-record', recordTag: tag });
       this.warn('MTEF_UNKNOWN_RECORD', `Uninterpreted future record ${tag} (${size} bytes); its declared length was skipped and decoding continued.`, start,
         { recordStatus: 'skipped-record', recordTag: tag, payloadOffset, payloadByteLength: size });

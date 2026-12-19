@@ -75,7 +75,7 @@ test('a native allocation failure retires the worker before processing the queue
 });
 
 
-test('binary reading reuses a verified fallback until a normalization provider becomes available', async t => {
+test('native DOC reading and version identity are independent of converter availability', async t => {
   const workspace = await mkdtemp(join(tmpdir(), 'docio-doc-fallback-'));
   let provider;
   const service = new DocumentService({}, { workspace, getOfficeProvider: () => provider });
@@ -91,11 +91,14 @@ test('binary reading reuses a verified fallback until a normalization provider b
   await service.readResource(args);
   assert.equal(requests.filter(op => op === 'word_binary').length, 1);
   assert.equal(requests.includes('word_prepare_doc'), false);
-  assert.equal(before.state.recipe.normalizationGeneration, null);
+  assert.equal(before.state.recipe.normalizationGeneration, undefined);
   provider = { generation: 'new-converter', convertTo() { throw new Error('Binding does not start conversion'); } };
   const after = await service.resources.bind(args);
-  assert.equal(after.state.recipe.normalizationGeneration, 'new-converter');
-  assert.notEqual(after.state.mount, before.state.mount);
+  assert.equal(after.state.mount, before.state.mount);
+  assert.equal(after.version, before.version);
+  const replay = await service.readResource(args);
+  assert.match(replay.lines[0].text, /Word 97-SR2/);
+  assert.equal(requests.filter(op => op === 'word_binary').length, 1);
 });
 
 

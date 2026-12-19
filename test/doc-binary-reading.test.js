@@ -112,7 +112,7 @@ test('DOC fallback retains field controls and byte ranges while reading saved re
     { data: Buffer.concat([Buffer.from('café', 'latin1'), Buffer.from([0x97, 0xd7, 0x81, 0x0d])]), compressed: true },
   ]);
   await writeFile(source, input);
-  const result = await docBinaryOperation('word_binary', source, output, {}, { code: 'DOCUMENT_CONVERSION_FAILED', message: 'Failed\nagain' });
+  const result = await docBinaryOperation('word_binary', source, output, {});
   const manifest = await readJson(join(output, result.artifacts.manifest));
   for (const item of manifest.files) {
     const data = await readFile(join(output, item.path));
@@ -123,7 +123,7 @@ test('DOC fallback retains field controls and byte ranges while reading saved re
   const projected = projectWordReading(graph, { uri: route => 'docio://test/' + route });
   assert.match(projected.lines.join('\n'), /😀 before.*visible.*café—×\[DOC byte 0x81\]/s);
   assert.doesNotMatch(projected.lines.join('\n'), /DDEAUTO|nested/);
-  assert.match(projected.lines.join('\n'), /Failed\\u000Aagain/);
+  assert.doesNotMatch(projected.lines.join('\n'), /normalization|fallback/i);
   const firstRun = graph.objects.find(object => object.attributes.text?.startsWith('😀 before'));
   assert.deepEqual(firstRun.locator.ranges, [
     { pieceIndex: 0, offset: 2048, byteLength: 2 },

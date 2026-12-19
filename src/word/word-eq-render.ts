@@ -126,6 +126,12 @@ function renderOverstrike(options: readonly EqOption[], args: readonly EqNode[][
     }
   }
   if (options.length && !singleOption(options, 'ac')) return undefined;
+  const digit = literal(overlay);
+  if (literal(base) === '○' && digit && /^(?:[1-9]|1\d|20)$/u.test(digit)
+      && [...base, ...overlay].every(n => n.kind === 'literal' &&
+        n.positions.every(pos => !eqDisplaced(styles[pos]) && eqScript(styles[pos]) === 'baseline'))) {
+    return String.fromCharCode(0x245f + Number(digit));
+  }
   const accents = overlay.filter(node => node.kind !== 'literal' || hasNonspace(node.characters.join('')));
   const accent = accents[0];
   if (accents.length !== 1 || accent?.kind !== 's' || literal(base) === '') {

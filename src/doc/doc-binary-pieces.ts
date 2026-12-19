@@ -22,6 +22,7 @@ const storyNames = ['body', 'footnotes', 'headers', 'reserved', 'annotations', '
 
 export interface DocTextPieces {
   version: number;
+  extensionVariant?: { pairs: number; newWords: number };
   pieces: DocTextPiece[];
   mainChars: number;
   totalChars: number;
@@ -70,7 +71,12 @@ export function readDocPieces(document: Buffer, table: Buffer, config: DocTextLi
   requireRange(document, extension + 2, newWords * 2);
   if (newWords) version = document.readUInt16LE(extension + 2);
   const shape = versions.get(version);
-  if (!shape || pairs !== shape[0] || newWords !== shape[1]) {
+  // Some writers keep the 2007 pair table while serializing a different
+  // trailing extension. These files share the exact Word 97 prefix, including
+  // the CLX and formatting offsets. Only read the proven common fields.
+  const variant = pairs === 183 && document.readUInt16LE(2) === 0xc1 &&
+    (version === 0x112 && newWords === 2 || version === 0x10c && newWords === 7);
+  if (!shape || !variant && (pairs !== shape[0] || newWords !== shape[1])) {
     throw new DocBinaryTextError('Word FIB version and extension lengths do not agree.', extension);
   }
 
@@ -127,5 +133,5 @@ export function readDocPieces(document: Buffer, table: Buffer, config: DocTextLi
     requireRange(document, offset, byteLength);
     pieces.push({ index, cpStart, cpEnd, offset, byteLength, compressed, width });
   }
-  return { version, pieces, mainChars, totalChars, storyLengths, clx: { offset: start, byteLength: size } };
+  return { version, ...(variant && { extensionVariant: { pairs, newWords } }), pieces, mainChars, totalChars, storyLengths, clx: { offset: start, byteLength: size } };
 }

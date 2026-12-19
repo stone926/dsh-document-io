@@ -137,8 +137,7 @@ export function buildProvenancePayload(
   metadata?: ParseMetadata,
 ): Record<string, unknown> | undefined {
   const embedding = state.source.embedding;
-  const converted = Boolean(metadata?.normalizedFormat || metadata?.normalization || state.format === 'doc');
-  if (!embedding && !converted) return undefined;
+  if (!embedding && !metadata?.containerPreparation) return undefined;
   return {
     format: state.format,
     originalSha256: state.source.sourceHash,
@@ -152,15 +151,7 @@ export function buildProvenancePayload(
         rootSourceSha256: embedding.root.sourceHash,
       },
     } : {}),
-    ...(converted ? {
-      normalization: {
-        sourceFormat: state.format,
-        ...(metadata?.normalizedFormat ? { normalizedFormat: metadata.normalizedFormat } : {}),
-        ...(metadata?.normalizedSha256 ? { normalizedSha256: metadata.normalizedSha256 } : {}),
-        ...(metadata?.normalizerFingerprint ? { normalizerFingerprint: metadata.normalizerFingerprint } : {}),
-        ...(metadata?.containerPreparation ? { containerPreparation: metadata.containerPreparation } : {}),
-      },
-    } : {}),
+    ...(metadata?.containerPreparation && { containerPreparation: metadata.containerPreparation }),
   };
 }
 

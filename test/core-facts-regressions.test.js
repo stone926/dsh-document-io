@@ -411,7 +411,7 @@ test('an original DOC reading continues from its published binary graph after so
   const source = memorySource('original.doc', 'first line\nsecond line\nthird line');
   const args = { source, format: 'doc' };
   const bound = await service.resources.bind({ ...args, intent: 'text' });
-  const route = 'binary/reading.txt';
+  const route = 'reading.txt';
   const resourceUri = registry.uri(bound.state.mount, route);
 
   const first = await service.readResource({ ...args, resourceUri, limit: 1 });
@@ -424,8 +424,8 @@ test('an original DOC reading continues from its published binary graph after so
   assert.deepEqual([second.resourceUri, third.resourceUri], [first.resourceUri, first.resourceUri]);
 
   const state = await registry.load(first.source.mount);
-  assert.match(state.word.binaryGraphArtifact, /^[0-9a-f]{64}\.jsonl$/);
-  const index = await service.readResource({ ...args, resourceUri: registry.uri(state.mount, 'binary/index.txt') });
+  assert.match(state.word.graphArtifact, /^[0-9a-f]{64}\.jsonl$/);
+  const index = await service.readResource({ ...args, resourceUri: registry.uri(state.mount, 'index.txt') });
   assert.equal(index.source.version, first.source.version);
   assert.notEqual(index.resourceUri, first.resourceUri);
   source.replace('changed first\nchanged second\nchanged third');

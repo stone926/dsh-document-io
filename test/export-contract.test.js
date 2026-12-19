@@ -64,7 +64,8 @@ function makeDocx({ text = 'Report body', tableRows, imagePng } = {}) {
   return Buffer.from(zipSync(parts));
 }
 
-function makeXlsx({ cachedB1 = '10' } = {}) {
+function makeXlsx({ cachedB1 = '10', binarySource = false } = {}) {
+  const sheets = binarySource ? ['Sheet1', 'Sheet2', 'Sheet3'] : ['Summary'];
   return Buffer.from(zipSync({
     '[Content_Types].xml': strToU8(
       '<?xml version="1.0" encoding="UTF-8"?>'
@@ -72,7 +73,7 @@ function makeXlsx({ cachedB1 = '10' } = {}) {
       + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
       + '<Default Extension="xml" ContentType="application/xml"/>'
       + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
-      + '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+      + sheets.map((_, n) => `<Override PartName="/xl/worksheets/sheet${n + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')
       + '</Types>',
     ),
     '_rels/.rels': strToU8(
@@ -82,18 +83,23 @@ function makeXlsx({ cachedB1 = '10' } = {}) {
     ),
     'xl/workbook.xml': strToU8(
       `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${DOC_REL}">`
-      + '<sheets><sheet name="Summary" sheetId="1" r:id="rId1"/></sheets></workbook>',
+      + '<sheets>' + sheets.map((name, n) => `<sheet name="${name}" sheetId="${n + 1}" r:id="rId${n + 1}"/>`).join('') + '</sheets></workbook>',
     ),
     'xl/_rels/workbook.xml.rels': strToU8(
       `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="${RELS_NS}">`
-      + `<Relationship Id="rId1" Type="${DOC_REL}/worksheet" Target="worksheets/sheet1.xml"/>`
+      + sheets.map((_, n) => `<Relationship Id="rId${n + 1}" Type="${DOC_REL}/worksheet" Target="worksheets/sheet${n + 1}.xml"/>`).join('')
       + '</Relationships>',
     ),
+    ...Object.fromEntries(sheets.slice(1).map((_, n) => [`xl/worksheets/sheet${n + 2}.xml`,
+      strToU8('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>')])),
     'xl/worksheets/sheet1.xml': strToU8(
       '<?xml version="1.0" encoding="UTF-8"?>'
       + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
       + '<sheetData>'
-      + `<row r="1"><c r="A1"><v>5</v></c><c r="B1"><f>A1*4</f><v>${cachedB1}</v></c></row>`
+      + (binarySource ? '<row r="1"><c r="A1" t="str"><v>replaceme</v></c></row>'
+        + '<row r="2"><c r="A2" t="str"><v>replaceme</v></c></row>'
+        + '<row r="3"><c r="A3" t="str"><f>CONCATENATE(A1,A2)</f><v>replacemereplaceme</v></c></row>'
+        : `<row r="1"><c r="A1"><v>5</v></c><c r="B1"><f>A1*4</f><v>${cachedB1}</v></c></row>`)
       + '</sheetData></worksheet>',
     ),
   }));
@@ -279,14 +285,16 @@ test('Word table CSV/TSV, universal original (including archived versions), Word
     async convertTo(request, signal) {
       await request.source.read(signal, 50 * 1024 * 1024);
       const outPath = join(officeRoot, request.output.name);
-      await writeFile(outPath, recalculatedXlsx);
-      return { path: outPath, bytes: recalculatedXlsx.length, missingFonts: [] };
+      const output = request.extension === 'xls' ? makeXlsx({ binarySource: true }) : recalculatedXlsx;
+      await writeFile(outPath, output);
+      return { path: outPath, bytes: output.length, missingFonts: [] };
     },
     async recalculate(request, signal) {
       await request.source.read(signal, 50 * 1024 * 1024);
       const outPath = join(officeRoot, request.output.name);
-      await writeFile(outPath, recalculatedXlsx);
-      return { path: outPath, bytes: recalculatedXlsx.length, missingFonts: [] };
+      const output = request.extension === 'xls' ? makeXlsx({ binarySource: true }) : recalculatedXlsx;
+      await writeFile(outPath, output);
+      return { path: outPath, bytes: output.length, missingFonts: [] };
     },
   };
   const h = await createHost(t, { provider });
@@ -357,7 +365,7 @@ test('Word table CSV/TSV, universal original (including archived versions), Word
   assert.equal(xlsRecalcJson.value.recalculated, true);
   const xlsParsed = JSON.parse(await readFile(join(h.directory, 'legacy-recalc.json'), 'utf8'));
   assert.equal(xlsParsed.valueOrigin, 'recalculated-file');
-  assert.equal(xlsParsed.sheets[0].cells.find(cell => cell.address === 'B1').recalculated.value, '20');
+  assert.equal(xlsParsed.sheets[0].cells.find(cell => cell.address === 'A3').recalculated.value, 'replacemereplaceme');
   const xlsManifest = JSON.parse(await readFile(join(h.directory, 'audit/legacy-recalc-ev/manifest.json'), 'utf8'));
   assert.equal(xlsManifest.recalculated, true);
   assert.equal(xlsManifest.files[0].relativePath, 'legacy-recalc.json');
