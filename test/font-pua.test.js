@@ -425,3 +425,14 @@ test('Big5 GDI charset uses Big5-HKSCS to decode Hong Kong supplementary charact
   assert.equal(decodeGdiText(Buffer.from([0x8d, 0x67]), GDI_CHARSET_CHINESEBIG5), '㠠');
 });
 
+test('Euclid math font names select the corresponding symbol encoding only', () => {
+  for (const face of ['Euclid Symbol', 'EuclidSymbol']) {
+    assert.equal(symbolFontTable(face), symbolFontTable('Symbol'));
+    assert.equal(decodeSymbol(face, 'f073')[0], 'σ');
+    assert.equal(decodeSymbol(face, 'f065')[0], 'ε');
+    assert.equal(decodeSymbol(face, 'f06d')[0], 'µ');
+  }
+  assert.equal(symbolFontTable('Euclid Extra'), symbolFontTable('MT Extra'));
+  assert.equal(symbolFontTable('EuclidExtra'), symbolFontTable('MT Extra'));
+  assert.equal(symbolFontTable('Euclid'), undefined);
+});

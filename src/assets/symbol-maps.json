@@ -1437,6 +1437,8 @@
  },
  "aliases": {
   "symbol": "symbol",
+  "euclid symbol": "symbol",
+  "euclidsymbol": "symbol",
   "symbolmt": "symbol",
   "symbol-regular": "symbol",
   "symbol regular": "symbol",
@@ -1453,6 +1455,8 @@
   "wingdings 3 regular": "wingdings 3",
   "monotype sorts": "monotype sorts",
   "mt extra": "mt extra",
+  "euclid extra": "mt extra",
+  "euclidextra": "mt extra",
   "mtextra": "mt extra",
   "mt-extra": "mt extra",
   "mt extra plain": "mt extra",
