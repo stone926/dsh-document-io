@@ -28,6 +28,26 @@ function dedupePublicAlerts(alerts: ReturnType<typeof publicAlerts>) {
   });
 }
 
+export function assetDelivery(prepared: PreparedExport, assetFiles: readonly BundleFile[]) {
+  // One stored asset may satisfy several source occurrences. Count logical
+  // records and physical files independently, after successful publication.
+  const assetPaths = new Map(assetFiles.map(file => [file.relativePath, file]));
+  const requested = prepared.coverage.assets === 'complete' || prepared.coverage.assets === 'partial';
+  const items = requested ? prepared.assetRecords : [];
+  const available = items.filter(item => {
+    if (item.status !== 'available' || !item.relativePath) return false;
+    const file = assetPaths.get(item.relativePath);
+    return file && (!item.sha256 || item.sha256 === file.sha256);
+  }).length;
+  const unavailable = items.length - available;
+  const status: 'complete' | 'partial-assets' = unavailable || prepared.coverage.assets === 'partial' ? 'partial-assets' : 'complete';
+  return {
+    status,
+    coverage: unavailable ? { ...prepared.coverage, assets: 'partial' as const } : prepared.coverage,
+    ...(items.length && { assetCoverage: { available, unavailable } }),
+  };
+}
+
 export function buildEvidenceManifest(input: {
   prepared: PreparedExport;
   delivery: ExportDeliveryKind;
@@ -39,7 +59,7 @@ export function buildEvidenceManifest(input: {
 }): Buffer {
   const { prepared, delivery, outputPath, mainFiles, assetDirectory, assetFiles, evidenceFiles } = input;
   const manifest = {
-    status: prepared.coverage.assets === 'partial' ? 'partial-assets' : 'complete',
+    ...assetDelivery(prepared, assetFiles),
     publication: 'manifest-commit',
     delivery,
     output: outputPath,
@@ -55,7 +75,6 @@ export function buildEvidenceManifest(input: {
     files: mainFiles,
     ...(assetDirectory ? { assets: { directory: assetDirectory, files: assetFiles } } : {}),
     evidence: evidenceFiles,
-    coverage: prepared.coverage,
     alerts: dedupePublicAlerts(publicAlerts(prepared.alerts)),
   };
   return Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');

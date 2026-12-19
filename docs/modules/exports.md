@@ -46,12 +46,14 @@
   - [export-publisher.ts](../../src/host/export-publisher.ts) 校验 `sandboxPolicy`、来源标识、私有资源目录和目标占用状态。单文件模式还检查主文件、外部 `assets` 与外部 `evidence` 的路径重叠。新建转换或 `original` 二进制主文件时，`binaryExportIntents` 为当前调用和目标登记写入意图。
   - [export-paths.ts](../../src/host/export-paths.ts) 为本地发布绑定 DSH 工作区的物理路径。`workspace-write` 模式使用策略指定的根目录。根目录内的目标按相对路径拼接到物理根目录，逐段通过 `lstat` 检查符号链接，再核对宿主解析的目标路径。重叠检查使用绑定后的路径，回执使用宿主提供的显示路径。
   - 全 UTF-8 文本导出直接经 `ctx.fs.writeText` 发布（支持非 `LocalFileSystem` 远程工作区）；含二进制文件时要求 `LocalFileSystem` 并经 `host/binary-publication.ts` 同目录暂存与排他硬链接发布。未提交前失败回滚本次创建的文件与目录，无法清完时在错误 DTO 的 `residualPath` 记录残留路径。
-  - 导出遵守所选内容版本且不消费别名上的内容变化提示；返回值遵循 `export.schema.json`。目录模式文本回执（`presentation/export.ts`）在首行给出一次目标目录绝对路径，目录内的主文件、其余文件、`assets` 与 `evidence` 使用相对路径并排除已在 `Main file` 列出的入口文件，外部目录路径保留绝对路径。资产和证据的补充提示依据调用时的目标类型生成。显式文件目标使用目录路径，目录及托管目标使用布尔值。有证据目录时回执列出相关证据文件，同一文件只列一次。
+  - 导出回执遵循 `export.schema.json`。目录回执写一次输出目录绝对路径，主文件和同目录附属文件使用相对路径并标明实际大小。独立目录保留完整路径，证据入口是发布的清单。
 
 演示稿的整篇文本导出沿用阅读中的重复图提示。请求图片资产时，导出器根据重复图行的源块编号恢复各次出现的资源路由，HTML 和 Markdown 在各自幻灯片位置引用图片资产。[演示稿导出](../../src/pptx/pptx-export.ts)
 
 导出对输入 URI 使用阅读端的版本与工作表名称绑定。`meta/ir.json`、`meta/report.json` 与单对象 `record.json` 可作为 JSON 导出来源。Word 的 [word-resource-export.ts](../../src/word/word-resource-export.ts) 按源图键关联对象记录与 `source.xml`，演示稿的 [extract.ts](../../src/export/producers/extract.ts) 在 `tables/` 下写入表格和图片证据。虚拟路径的 `meta/` 层级与实体包中 `assets/`、`evidence/` 的组织方式分别由资源投影与导出器处理。
 
 启用 `evidence` 时，[export/index.ts](../../src/export/index.ts) 在 `evidence/report.json` 中写入导出来源、覆盖情况、告警和选择范围。`meta/ir.json` 的 Word JSON 导出保留源图中的候选表示。单一嵌入源在对象记录中提供 `payload.bin` 路由，`format="original"` 导出和证据包共用 [word-payload.ts](../../src/word/word-payload.ts) 的字节数与 SHA-256 验证。
+
+[package.ts](../../src/export/package.ts) 的 `assetDelivery` 为回执和清单核对资产记录、相对文件与摘要。`assetCoverage` 分列可用和不可用记录，`assets.fileCount` 记录实际文件数，共用文件的多个对象分别计入来源记录。部分资产导出且存在资产清单时，文本标明未交付数和实际的 `assets.json` 路径。
 
 目录回执的 `directory.path` 和可选的 `directory.mainFilePath` 分别是目录与主文件的完整路径。`files[].relativePath` 相对于所属目录。文本回执在目录下显示主文件的相对位置。

@@ -104,6 +104,15 @@
       },
       "required": ["path", "fileCount", "payloadBytes", "totalBytes", "files"]
     },
+    "assetCoverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "available": { "type": "integer" },
+        "unavailable": { "type": "integer" }
+      },
+      "required": ["available", "unavailable"]
+    },
     "assets": {
       "type": "object",
       "additionalProperties": false,

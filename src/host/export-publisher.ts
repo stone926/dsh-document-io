@@ -20,7 +20,7 @@ import type {
   PreparedExport,
 } from '../export/types.js';
 import { safeExportStem } from '../export/capabilities.js';
-import { assertSingleFileDeliverable, buildEvidenceManifest, fileDigest, prepareEvidenceFiles, toBundleFile } from '../export/package.js';
+import { assetDelivery, assertSingleFileDeliverable, buildEvidenceManifest, fileDigest, prepareEvidenceFiles, toBundleFile } from '../export/package.js';
 import { RESOURCE_NAMESPACE } from '../resource-registry.js';
 import { resultNotes } from '../presentation/notes.js';
 import type { ImageGuidance } from '../presentation/image-guidance.js';
@@ -367,10 +367,10 @@ function buildExportReceipt(
       }
     : undefined;
 
-  const status: 'complete' | 'partial-assets' = prepared.coverage.assets === 'partial' ? 'partial-assets' : 'complete';
+  const deliverySummary = assetDelivery(prepared, assetBundleFiles);
   const base = {
     kind: 'docio-export' as const,
-    status,
+    ...deliverySummary,
     source: prepared.source,
     format: prepared.format,
     category: prepared.category,
@@ -381,7 +381,6 @@ function buildExportReceipt(
     ...(prepared.dpi !== undefined ? { dpi: prepared.dpi } : {}),
     ...(assetsSummary ? { assets: assetsSummary } : {}),
     ...(evidenceSummary ? { evidence: evidenceSummary } : {}),
-    coverage: prepared.coverage,
     notes: resultNotes(prepared.alerts, prepared.source.format, imageGuidance),
   };
 

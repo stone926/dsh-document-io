@@ -92,6 +92,7 @@ export interface ExportResultBase {
   pageCount?: number;
   dpi?: number;
   assets?: ExportAssetsSummary;
+  assetCoverage?: { available: number; unavailable: number };
   evidence?: ExportEvidenceSummary;
   coverage: BundleCoverage;
   notes: ReadingNote[];
