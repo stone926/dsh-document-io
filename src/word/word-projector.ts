@@ -686,7 +686,7 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
   if (revisions > 0) {
     lines.push('- Hidden & revisions (' + (hiddenInfo.summary ?? revisions) + ') · ' + 'hidden');
   }
-  lines.push('- Office layout · layout');
+  lines.push('- Page layout (OfficeKit) · layout');
   if (isDoc && (ctx.graph.legacy as { fieldEvidence?: { entries?: unknown[] } })?.fieldEvidence?.entries?.length) {
     lines.push('- Source fields · binary/fields');
   }

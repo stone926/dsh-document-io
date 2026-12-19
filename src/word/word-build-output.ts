@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { addressedDigestName } from '../addressed-files.js';
 import { DocumentError } from '../errors.js';
 import { resourceUri } from '../resource-uri.js';
-import { WORD_GRAPH_SUFFIX, writeWordGraphStore } from './word-graph-store.js';
+import { WORD_GRAPH_FILE, WORD_GRAPH_SUFFIX, writeWordGraphStore } from './word-graph-store.js';
 import { projectWordReading, projectWordIndex, wordMetadataKnownLoss } from './word-projector.js';
 import { LARGE_WORD_PART_BYTES, type WordPart } from './word-package.js';
 import type { WordBuildRequest, WordBuildResult, WordBuiltFile, WordReadingRequest } from './word-reader-types.js';
@@ -10,7 +10,6 @@ import { addWordSourceAlerts, storedWordView, writeStoredView } from './word-rea
 import type { TextResource } from '../resource-types.js';
 import type { WordGraph, WordProjectionOptions } from './word-types.js';
 
-const GRAPH_FILE = 'word-graph.jsonl';
 const READING_FILE = 'reading.json';
 const INDEX_FILE = 'index.json';
 
@@ -20,8 +19,8 @@ export function wordReadingOptions(request: WordReadingRequest): WordProjectionO
 
 export function writeWordBuild(graph: WordGraph, request: WordBuildRequest, maxArtifactBytes: number): WordBuildResult {
   if (request.normalization) graph.normalization = request.normalization;
-  const stored = writeWordGraphStore(graph, join(request.outputDir, GRAPH_FILE), maxArtifactBytes);
-  const result: WordBuildResult = { sourceSha256: String(graph.source?.sha256), graph: { file: GRAPH_FILE, ...stored } };
+  const stored = writeWordGraphStore(graph, join(request.outputDir, WORD_GRAPH_FILE), maxArtifactBytes);
+  const result: WordBuildResult = { sourceSha256: String(graph.source?.sha256), graph: { file: WORD_GRAPH_FILE, ...stored } };
   if (typeof graph.source?.originalSha256 === 'string') result.originalSha256 = graph.source.originalSha256;
   const parts = (graph.inventory as { parts?: WordPart[] } | undefined)?.parts;
   const deferred = request.deferLargeBody && Array.isArray(parts)

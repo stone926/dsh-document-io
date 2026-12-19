@@ -7,7 +7,7 @@ import type { WordEmbeddedDocumentInfo, WordEvidenceRoute, WordGraph } from './w
 import { readArtifact } from '../cache.js';
 import { hash } from '../resource-registry.js';
 import { DocumentError, aborted } from '../errors.js';
-import { encodeWordGraphStore, WORD_GRAPH_SUFFIX } from './word-graph-store.js';
+import { decodeWordGraphStore, WORD_GRAPH_FILE, WORD_GRAPH_SUFFIX } from './word-graph-store.js';
 import { publishWordEvidence, wordEvidenceIdentity } from './word-evidence-output.js';
 import type { WordReadingRequest } from './word-reader-types.js';
 
@@ -38,7 +38,14 @@ export interface WordScan {
   origin: string;
 }
 
-export interface WordScanTarget { registry: ResourceRegistry; state: ResourceState; reading: WordReadingRequest; evidence?: WordEvidenceRoute; headinglessLines?: number }
+export interface WordScanTarget {
+  registry: ResourceRegistry;
+  state: ResourceState;
+  reading: WordReadingRequest;
+  evidence?: WordEvidenceRoute;
+  headinglessLines?: number;
+  cacheGraph?: (artifact: string, graph: WordGraph, size: number) => void;
+}
 
 async function collectBinary(service: DocumentService, target: WordScanTarget, directory: string, manifestPath: string | undefined, expected: string) {
   const { registry, state } = target;
@@ -54,49 +61,47 @@ async function collectBinary(service: DocumentService, target: WordScanTarget, d
     total += file.bytes;
     if (total > service.config.maxArtifactBytes) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Word artifact set exceeds its byte budget.');
   }
-  const file = files.get('word-graph.json');
+  const file = files.get(WORD_GRAPH_FILE);
   if (!file) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Word manifest omitted its graph.');
   const bytes = await readArtifact(directory, file.path, service.config.maxArtifactBytes);
   if (bytes.length !== file.bytes || hash(bytes) !== file.sha256) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Word graph failed integrity verification.');
-  const graph: unknown = JSON.parse(bytes.toString());
+  const graph = decodeWordGraphStore(bytes);
   validateWordGraph(graph);
   if (graph.source?.origin !== 'original-binary' || graph.source.format !== 'doc'
       || graph.source.sha256 !== expected || graph.source.originalSha256 !== expected) {
     throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Binary Word graph does not belong to the input snapshot.');
   }
-  const published = new Map<string, string>();
-  const publish = async (name: string, digest: unknown, size: unknown, addressed: boolean) => {
+  // The worker uses the same digest-addressed names as the registry.
+  // Verify all references before accepting its graph store byte-for-byte.
+  const published = new Set<string>();
+  const publish = async (name: string, digest: unknown, size: unknown, extension: 'bin' | 'png') => {
     const media = files.get(name);
-    if (!media || name === file.path || media.sha256 !== digest || media.bytes !== size ||
-        addressed && name !== media.sha256 + '.bin') {
+    if (!media || media.sha256 !== digest || media.bytes !== size || name !== media.sha256 + '.' + extension) {
       throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Word representation asset was omitted or changed.');
     }
-    let stored = published.get(name);
-    if (!stored) {
-      const value = await readArtifact(directory, name, service.config.maxArtifactBytes);
-      if (value.length !== media.bytes || hash(value) !== media.sha256) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Word asset failed integrity verification.');
-      stored = await registry.putBytes(state, value, addressed ? 'bin' : 'png');
-      published.set(name, stored);
-    }
-    return stored;
+    if (published.has(name)) return;
+    const value = await readArtifact(directory, name, service.config.maxArtifactBytes);
+    if (value.length !== media.bytes || hash(value) !== media.sha256) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Word asset failed integrity verification.');
+    await registry.putBytes(state, value, extension);
+    published.add(name);
   };
   for (const rep of graph.representations) {
     const image = rep.artifact;
     if (!image) continue;
     const source = image.source as { part?: string } | undefined;
-    if (source?.part) await publish(source.part, image.sourceSha256, image.sourceBytes, true);
-    else if (typeof image.path === 'string') image.path = await publish(image.path, image.sha256, image.bytes, false);
+    if (source?.part) await publish(source.part, image.sourceSha256, image.sourceBytes, 'bin');
+    else if (typeof image.path === 'string') await publish(image.path, image.sha256, image.bytes, 'png');
   }
   for (const object of graph.objects) {
     const child = object.attributes.embeddedDocument as WordEmbeddedDocumentInfo | undefined;
-    if (child) await publish(child.sha256 + '.bin', child.sha256, child.bytes, true);
+    if (child) await publish(child.sha256 + '.bin', child.sha256, child.bytes, 'bin');
   }
   if (published.size !== files.size - 1) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Word manifest contains unbound assets.');
   for (const object of graph.objects) for (const key of ['image', 'preview']) {
     const artifact = object.attributes[key] as { path?: string } | undefined;
-    if (artifact?.path && published.has(artifact.path)) artifact.path = published.get(artifact.path);
+    if (artifact?.path && !published.has(artifact.path)) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Word preview is not bound to a verified asset.');
   }
-  return graph;
+  return { graph, bytes };
 }
 
 export async function scanWord(service: DocumentService, target: WordScanTarget, args: ServiceArgs): Promise<WordScan> {
@@ -105,11 +110,12 @@ export async function scanWord(service: DocumentService, target: WordScanTarget,
   try {
     const mismatch = () => new DocumentError('DOCUMENT_WORKER_PROTOCOL','Word source graph does not belong to its verified input snapshot.');
     let scan: WordScan;
+    let binary: Awaited<ReturnType<typeof collectBinary>> | undefined;
     if (args.format === 'doc') {
       const result = await service.officeWorker.request('word_binary', { source: snapshot.file, format: 'doc', outputDir: snapshot.outputDir,
         embeddedDepth: state.source?.embedding?.depth ?? 0, config: service.config }, { signal: args.signal, timeoutMs: service.config.totalTimeoutMs });
-      const graph = await collectBinary(service, target, snapshot.outputDir!, result.artifacts?.manifest, snapshot.hash);
-      scan = { graphArtifact: await registry.putBytes(state, encodeWordGraphStore(graph, service.config.maxArtifactBytes), WORD_GRAPH_SUFFIX),
+      binary = await collectBinary(service, target, snapshot.outputDir!, result.artifacts?.manifest, snapshot.hash);
+      scan = { graphArtifact: await registry.putBytes(state, binary.bytes, WORD_GRAPH_SUFFIX),
         origin: 'original-binary' };
     } else {
       const evidenceRoute = service.wordReader.evidence ? target.evidence : undefined;
@@ -142,6 +148,7 @@ export async function scanWord(service: DocumentService, target: WordScanTarget,
     aborted(args.signal);
     const current = await args.source.stat(args.signal);
     if (!current || current.version !== snapshot.version) throw new DocumentError('DOCUMENT_SOURCE_CHANGED', 'Word source changed during inventory.');
+    if (binary) target.cacheGraph?.(scan.graphArtifact, binary.graph, binary.bytes.length);
     return scan;
   } finally { if (!service.officeWorker.cleanupFailure) await rm(snapshot.directory, { recursive: true, force: true }); }
 }

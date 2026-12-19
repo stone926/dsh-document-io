@@ -225,7 +225,43 @@ test('text box formula PLCs are local to their story and still use the verified 
   assert.equal(text, '## Body\n## $\\mathrm{x}$');
   const result = projectWordResource(graph, 'stories/textboxes/1/reading.txt', options);
   assert.deepEqual(result.lines, ['## $\\mathrm{x}$']);
-  assert.equal(graph.objects.find(o => o.kind === 'equation').attributes.originalField.storagePath, 'ObjectPool/_700');
+  const link = graph.objects.find(o => o.kind === 'equation').attributes.originalField;
+  assert.equal(link.storagePath, 'ObjectPool/_700');
+  assert.equal(link.equation, undefined);
+  const proof = graph.legacy.fieldEvidence.entries.find(entry => entry.route === link.route);
+  assert.equal(proof.sourceId, link.sourceId);
+  assert.equal(proof.story, 'textboxes');
+  assert.equal(proof.locator.story, 'textboxes');
+  assert.equal(proof.storagePath, link.storagePath);
+  assert.equal(proof.equation.text, '\\mathrm{x}');
+  assert.equal(graph.legacy.fieldEvidence.stories.at(-1).fieldTable.pairIndex, 57);
   const wrong = await read(t, sample(1));
   assert.equal(wrong.graph.objects.some(o => o.kind === 'equation'), false);
+});
+
+test('a cached field image in a text box resolves the same evidence after native graph publication', async t => {
+  const main = 'Body\r', box = '\x13 QUOTE \x01 \x14\x01\x15\r\r', sep = box.indexOf('\x14');
+  const pic = docPicfPngFixture();
+  const direct = new Map([[main.length + sep + 1, Buffer.concat([flag(0x855), docSprm(0x6a03, u32(64))])]]);
+  const f = fixture([[main], [box.slice(0, -1)], ['\r']], { paragraphStyle: 2, types: [35], flags: [0x80],
+    direct, picture: Buffer.concat([Buffer.alloc(64), pic.data]) });
+  f.word.writeUInt32LE(main.length, 76);
+  f.word.writeUInt32LE(box.length, 100);
+  const boxes = Buffer.alloc(44);
+  boxes.writeUInt32LE(2048, 14);
+  pair(f, 16, 0, Buffer.alloc(0));
+  pair(f, 56, 1400, Buffer.concat([u32(0, box.length - 1, box.length + 1), boxes]));
+  pair(f, 57, 1500, Buffer.concat([u32(0, sep, sep + 2, box.length + 1), Buffer.of(19, 35, 20, 0, 21, 128)]));
+  const h = await hostHarness(t);
+  await writeFile(join(h.directory, 'box.doc'), store(f));
+  const result = await h.call('read', { file_path: 'box.doc' });
+  assert.equal(result.isError, false, JSON.stringify(result.error));
+  const root = result.value.root;
+  const story = await h.call('read', { file_path: root + '/stories/textboxes/1' });
+  assert.match(story.content[0].text, /stories\/textboxes\/1\/figures\/1/);
+  const picture = await h.call('read_image', { file_path: root + '/stories/textboxes/1/figures/1' });
+  assert.equal(picture.isError, false, JSON.stringify(picture.error));
+  assert.match(picture.content[0].text, /2x3 px/);
+  const proof = await h.call('read', { file_path: root + '/binary/fields/1' });
+  assert.match(proof.content[0].text, /textboxes CP 5/);
 });

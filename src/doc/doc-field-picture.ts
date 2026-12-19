@@ -22,6 +22,6 @@ export async function publishDocFieldPicture(graph: WordGraph, object: WordObjec
     origin: 'deterministic-transform', status: 'ready', execution: 'ready', admission: 'accepted', sourceCoverage: 'accounted',
     correctness: 'not-independently-verified', visualMatch: 'not-verified', artifact, provenance });
   object.representationIds.unshift(id);
-  Object.assign(object.attributes, { disposition: 'represented', image: artifact, originalField: field });
+  Object.assign(object.attributes, { disposition: 'represented', image: artifact });
   object.locator.originalField = field.locator;
 }

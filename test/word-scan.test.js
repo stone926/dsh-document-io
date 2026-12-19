@@ -7,7 +7,7 @@ import {scanWord} from '../dist/word/word-scan.js';
 import {decodeWordGraphStore} from '../dist/word/word-graph-store.js';
 import {hash,jsonBytes} from '../dist/resource-registry.js';
 import {DocumentError} from '../dist/errors.js';
-import {binaryGraphBytes,fixtureWordReader} from './word-fixture-reader.js';
+import {fixtureGraphBytes,fixtureWordReader} from './word-fixture-reader.js';
 
 const limits={lineWidth:2000,maxOutputBytes:1024*1024,maxTableRowBytes:64*1024,grid:{}};
 const emptyGraph=source=>({schemaVersion:'word-graph',source,objects:[],stories:[],representations:[],issues:[]});
@@ -45,9 +45,9 @@ async function binaryFixture(t, alter = () => {}) {
    const graph=emptyGraph({format:'doc',origin:'original-binary',sha256:hash(input),originalSha256:hash(input)});
    const files=[];
    alter(graph,files);
-   const data=binaryGraphBytes(graph);
-   await writeFile(join(output,'word-graph.json'),data);
-   files.push({path:'word-graph.json',bytes:data.length,sha256:hash(data)});
+   const data=fixtureGraphBytes(graph);
+   await writeFile(join(output,'word-graph.jsonl'),data);
+   files.push({path:'word-graph.jsonl',bytes:data.length,sha256:hash(data)});
    await writeFile(join(output,'manifest.json'),jsonBytes({files}));
    return {artifacts:{manifest:'manifest.json'}};
   }}};
@@ -81,7 +81,7 @@ for(const [name,mutate] of [
  ['foreign document kind',g=>{g.source.format='docx';}],
  ['dangling reference',g=>{g.stories.push({id:'story1',rootIds:['missing']});}],
  ['missing picture',g=>{g.representations.push({id:'p',artifact:{source:{part:'a'.repeat(64)+'.bin'}}});}],
- ['duplicate graph',(_,files)=>files.push({path:'word-graph.json',bytes:1,sha256:'a'.repeat(64)})],
+ ['duplicate graph',(_,files)=>files.push({path:'word-graph.jsonl',bytes:1,sha256:'a'.repeat(64)})],
  ['unbound payload',(_,files)=>files.push({path:'a'.repeat(64)+'.bin',bytes:1,sha256:'a'.repeat(64)})],
 ]) test(`DOC refuses ${name} before publishing a graph`,async t=>{
  const f=await binaryFixture(t,mutate);

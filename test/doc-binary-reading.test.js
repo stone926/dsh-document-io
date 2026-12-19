@@ -1,3 +1,4 @@
+import { decodeWordGraphStore } from '../dist/word/word-graph-store.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -59,7 +60,7 @@ test('binary DOC resolves the selected PUA slot and keeps a full unrelated code 
   ]) }).bytes;
   await writeFile(source, bytes);
   await docBinaryOperation('word_binary', source, output, {});
-  const graph = await readJson(join(output, 'word-graph.json'));
+  const graph = decodeWordGraphStore(await readFile(join(output, 'word-graph.jsonl')));
   const reading = projectWordReading(graph, { uri: route => 'docio://test/' + route });
   assert.match(reading.lines.join('\n'), /λ\[U\+F06C\]\[U\+F779\] \[U\+F779\]4/);
   const symbols = graph.representations.find(rep => rep.provenance.symbols).provenance.symbols;
@@ -119,7 +120,7 @@ test('DOC fallback retains field controls and byte ranges while reading saved re
     assert.equal(item.bytes, data.length);
     assert.equal(item.sha256, hash(data));
   }
-  const graph = await readJson(join(output, 'word-graph.json'));
+  const graph = decodeWordGraphStore(await readFile(join(output, 'word-graph.jsonl')));
   const projected = projectWordReading(graph, { uri: route => 'docio://test/' + route });
   assert.match(projected.lines.join('\n'), /😀 before.*visible.*café—×\[DOC byte 0x81\]/s);
   assert.doesNotMatch(projected.lines.join('\n'), /DDEAUTO|nested/);
@@ -145,7 +146,7 @@ test('native reading publishes a source-bound inventory for a Word 97 document',
   assert.deepEqual(inventory.streams.map(stream => stream.path), ['\x01CompObj', '\x05DocumentSummaryInformation', '\x05SummaryInformation', '1Table', 'WordDocument']);
   assert.equal(inventory.originalSha256, result.sourceSha256);
   await docBinaryOperation('word_binary', source, output, {});
-  const graph = await readJson(join(output, 'word-graph.json'));
+  const graph = decodeWordGraphStore(await readFile(join(output, 'word-graph.jsonl')));
   assert.deepEqual(graph.legacy, inventory);
   assert.ok(graph.representations.some(rep => rep.text === 'This is a simple file created with Word 97-SR2.'));
   const undersized = join(directory, 'undersized');

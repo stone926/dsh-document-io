@@ -1,3 +1,4 @@
+import { decodeWordGraphStore } from '../dist/word/word-graph-store.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -541,7 +542,7 @@ test('binary DOC reading decodes sprmCSymbol (0x6A09) placeholders and PUA Symbo
   const outDir = join(workDir, 'out');
   await writeFile(source, cfb);
   await docBinaryOperation('word_binary', source, outDir, {});
-  const graph = JSON.parse(await readFile(join(outDir, 'word-graph.json'), 'utf8'));
+  const graph = decodeWordGraphStore(await readFile(join(outDir, 'word-graph.jsonl')));
   const projected = projectWordReading(graph, { uri: route => 'docio://sym/' + route });
   const text = projected.lines.join('\n');
   assert.ok(text.startsWith('→A⋯⊖(⎛[DOC symbol Webdings U+F07F]'));

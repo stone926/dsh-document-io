@@ -178,13 +178,13 @@ export function readDocFields(ole: CfbFile, document: Buffer, table: Buffer, par
   const method = scope ? 'Plcfld-CLX-PCD-CHPX-sprmCPicLocation' : MAPPING_METHOD;
   const result: DocFieldResult = { entries: [], issues: [], story: scope?.part ?? 'body', mappingMethod: method,
     currentViewVisibility: 'unknown', currentViewAdmission: 'not-established',
-    boundaries: [scope ? 'Field coordinates are relative to the selected story.' : 'Only main-story PlcfldMom fields are mapped.',
+    boundaries: [scope ? 'Local field-table coordinates are translated to document character positions.' : 'Only main-story PlcfldMom fields are mapped.',
       'Only zero PCD.PRM and verified fixed-length character SPRMs are supported.',
       'Nested, private, zombie and malformed fields retain diagnostics without storage binding.',
       'QUOTE (35) cached pictures require a single U+0001, direct picture identity, and a sole inline pib property; arguments are never evaluated.',
-      'All main-story field control characters must be listed in PlcfldMom; omitted controls make nesting unproved.',
-      'Effective styles, revisions, hidden text and document field-view settings are not evaluated.',
-      'Original field identity does not establish a normalized DOCX object identity.'], specifications: SPECIFICATIONS };
+      'Verified nesting requires all story field controls to be listed in its field table.',
+      'View admission uses a separate visibility assessment.',
+      'Field positions identify occurrences in the original DOC.'], specifications: SPECIFICATIONS };
   const { entries, issues } = result;
   const maxFields = config.maxWordBinaryFields ?? config.maxWordObjects ?? DEFAULT_MAX_BINARY_FIELDS;
   const maxWork = config.maxWordFieldPieceVisits ?? 3 * parsed.mainChars + 16 * maxFields;
@@ -216,7 +216,7 @@ export function readDocFields(ole: CfbFile, document: Buffer, table: Buffer, par
     for (const [index, entry] of entries.entries()) {
       try {
         if (index >= maxFields) throw fieldError('BUDGET_EXCEEDED', 'Field count budget exceeded; this field keeps its structure without a binding.', { maxFields });
-        if (entry.beginCp >= provedChars) throw fieldError('BUDGET_EXCEEDED', 'Field begins after the verified main-story field-control scan prefix.',
+        if (entry.beginCp >= provedChars) throw fieldError('BUDGET_EXCEEDED', 'Field begins after the verified story field-control scan prefix.',
           { scanPrefixCharacters: provedChars });
         if (entry.fieldType === 49) {
           entry.sourceKind = 'eq-instruction';

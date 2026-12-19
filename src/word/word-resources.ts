@@ -140,7 +140,9 @@ export class WordResources {
   private async scan(state: ResourceState, bound: BoundResource, signal: AbortSignal, evidence?: WordEvidenceRoute): Promise<WordScan> {
     const headinglessLines = !evidence && state.format === 'docx'
       ? await this.bodyWindows.headinglessLines(state) : undefined;
-    return scanWord(this.service, { registry: this.registry, state, reading: this.readingRequest(state), evidence, headinglessLines }, { ...bound.args, signal });
+    return scanWord(this.service, { registry: this.registry, state, reading: this.readingRequest(state), evidence, headinglessLines,
+      cacheGraph: (artifact, graph, bytes) => this.remember(state, artifact, 'graph', graph, bytes),
+    }, { ...bound.args, signal });
   }
   private parsedKey(state: ResourceState, artifact: string) {
     return /^[0-9a-f]{64}\.jsonl?$/.test(artifact) ? `${state.mount}:${artifact}` : undefined;
@@ -197,11 +199,16 @@ export class WordResources {
   }
   async graph(state: ResourceState, artifact = state.word?.graphArtifact): Promise<WordGraph> {
     if (!artifact) fail('RESOURCE_NOT_FOUND', 'Word source inventory is not available.');
-    const bytes = await this.registry.bytes(state, artifact);
     const cached = this.recall(state, artifact, 'graph') as WordGraph | undefined;
-    const graph = cached ?? decodeWordGraphStore(bytes);
+    if (cached) {
+      await this.registry.verifyBytes(state, artifact);
+      this.verifyGraphSource(state, cached);
+      return cached;
+    }
+    const bytes = await this.registry.bytes(state, artifact);
+    const graph = decodeWordGraphStore(bytes);
     this.verifyGraphSource(state, graph);
-    return cached ?? this.remember(state, artifact, 'graph', graph, bytes.length) as WordGraph;
+    return this.remember(state, artifact, 'graph', graph, bytes.length) as WordGraph;
   }
   private verifyGraphSource(state: ResourceState, graph: Pick<WordGraph, 'source'>) {
     if (state.format === 'doc' && graph.source?.origin !== 'original-binary') fail('WORKER_PROTOCOL', 'DOC graph has an incompatible source origin.');

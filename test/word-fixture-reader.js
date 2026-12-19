@@ -6,8 +6,6 @@ const MAX_BYTES = 256 * 1024 * 1024;
 
 export const fixtureGraphBytes = graph => encodeWordGraphStore(graph, MAX_BYTES);
 
-export const binaryGraphBytes = graph => Buffer.from(JSON.stringify(graph));
-
 export const FIXTURE_FINGERPRINT = 'word-unit';
 
 export function fixtureWordReader(graphOf, { calls = [], sourceXml = () => undefined, part = () => undefined, preview } = {}) {

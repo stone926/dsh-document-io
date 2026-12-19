@@ -8,7 +8,7 @@ import { distinctLeafAlerts, rangeInWindow, referenceInWindow } from '../dist/re
 import { hash, jsonBytes } from '../dist/resource-registry.js';
 import { projectWordResource } from '../dist/word/word-projector.js';
 import { WordResources } from '../dist/word/word-resources.js';
-import { binaryGraphBytes } from './word-fixture-reader.js';
+import { fixtureGraphBytes } from './word-fixture-reader.js';
 import {
   memorySource,
   serviceFor,
@@ -396,9 +396,9 @@ function binaryDocWorker() {
     graph.source = { format: 'doc', origin: 'original-binary', sha256: digest, originalSha256: digest };
     graph.objects[0].route = 'binary/body/paragraphs/1';
     graph.objects[1].route = 'binary/body/texts/1';
-    const bytes = binaryGraphBytes(graph);
-    await writeFile(join(data.outputDir, 'word-graph.json'), bytes);
-    const files = [{ path: 'word-graph.json', bytes: bytes.length, sha256: hash(bytes) }];
+    const bytes = fixtureGraphBytes(graph);
+    await writeFile(join(data.outputDir, 'word-graph.jsonl'), bytes);
+    const files = [{ path: 'word-graph.jsonl', bytes: bytes.length, sha256: hash(bytes) }];
     await writeFile(join(data.outputDir, 'manifest.json'), jsonBytes({ schemaVersion: 'word-manifest', files }));
     return { artifacts: { manifest: 'manifest.json' } };
   };

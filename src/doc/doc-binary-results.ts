@@ -2,12 +2,12 @@ import type { BinaryStories } from './doc-binary-stories.js';
 import type { DocTextPieces } from './doc-binary-pieces.js';
 import { DEFAULT_MAX_BINARY_FIELDS, readDocFields } from './doc-fields.js';
 import { applyDocFieldVisibility } from './doc-styles.js';
-import type { DocFieldScope } from './doc-fields-types.js';
+import { bindOriginalFields, docFieldLink, type OriginalDocInventory } from './doc-binary-inventory.js';
 import type { BinaryBody, StreamRange } from './doc-binary-body.js';
 import type { DocBinaryConfig } from './doc-binary-source.js';
 import { DocArtifactBudgetError } from './doc-binary-artifacts.js';
 import { publishDocFieldPicture } from './doc-field-picture.js';
-import type { DocFieldEntry, DocFieldEquation } from './doc-fields-types.js';
+import type { DocFieldEntry, DocFieldEquation, DocFieldScope } from './doc-fields-types.js';
 import { DocumentError, memoryFailure } from '../errors.js';
 import { CachedWordPictureError } from '../word/word-cached-picture.js';
 import type { WordObject } from '../word/word-types.js';
@@ -21,35 +21,51 @@ const fieldTables: Record<DocFieldScope['part'], number> = {
 // Other story PLCs have local character positions. Keep absolute CPs for
 // all FKP lookups and refuse a binding that crosses a story boundary.
 export function storyFields(body: BinaryBody, stories: BinaryStories, parsed: DocTextPieces,
-  config: DocBinaryConfig, main: DocFieldEntry[]) {
-  const entries = main.slice(), { document, table, file, sha256 } = body.source;
+  config: DocBinaryConfig, inventory: OriginalDocInventory) {
+  const { document, table, file, sha256 } = body.source;
+  const { entries: main, issues, ...primary } = inventory.fieldEvidence;
+  const fields: DocFieldEntry[] = [], tables = [];
+  const diagnostics: { code: string; message: string; story?: DocFieldScope['part'] }[] = [...issues];
   const ranges = [...stories.extra].sort((a, b) => a.start - b.start);
   const max = config.maxWordBinaryFields ?? config.maxWordObjects ?? DEFAULT_MAX_BINARY_FIELDS;
-  for (const part of Object.keys(fieldTables) as DocFieldScope['part'][]) {
+  const parts = Object.keys(fieldTables) as DocFieldScope['part'][];
+  for (const part of parts.sort((a, b) => stories.start[a] - stories.start[b])) {
     const pair = fieldTables[part], start = stories.start[part], length = parsed.storyLengths[part];
     if (!length || start + length > parsed.totalChars) continue;
     const scope = { part, start, pair }, source = { ...parsed, mainChars: start + length };
-    const result = readDocFields(file, document, table, source, config, { scope });
+    const { entries, issues: localIssues, ...details } = readDocFields(file, document, table, source, config, { scope, decodeEquations: false });
+    if (!details.fieldTable?.byteLength) continue;
     let index = 0;
-    const mapped = result.entries.filter(entry => {
-      if (entry.mappingStatus !== 'mapped' || entry.endCp === null) return false;
+    const withinStory = entries.filter(entry => {
+      if (entry.endCp === null) return false;
       while (index < ranges.length && ranges[index]!.end <= entry.beginCp) index++;
       const range = ranges[index];
       return range && range.start <= entry.beginCp && entry.endCp < range.end;
     });
-    if (!mapped.length) continue;
-    if (entries.length + mapped.length > max) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Word fields exceed their document budget.');
-    applyDocFieldVisibility(document, table, source, mapped, config);
-    for (const field of mapped) {
-      Object.assign(field, { originalSha256: sha256, story: part, sourceId: 'binary-field-' + field.beginCp });
-      if (field.locator) field.locator.sourceSha256 = sha256;
-      entries.push(field);
+    if (main.length + fields.length + withinStory.length > max) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Word fields exceed their document budget.');
+    for (const issue of localIssues) diagnostics.push({ ...issue, story: part });
+    if (withinStory.length !== entries.length) diagnostics.push({ code: 'DOC_FIELD_STORY_BOUNDARY',
+      message: `${part}: ${entries.length - withinStory.length} field(s) outside a verified story range.` });
+    tables.push({ ...details, start, length, count: withinStory.length });
+    if (!withinStory.length) continue;
+    for (const issue of applyDocFieldVisibility(document, table, source, withinStory, config)) diagnostics.push({ ...issue, story: part });
+    for (const field of withinStory) {
+      field.story = part;
+      if (field.locator) field.locator.story = part;
+      fields.push(field);
     }
   }
+  if (!tables.length) return admittedFields(main, sha256);
+  bindOriginalFields(body.source, inventory, fields, main.length);
+  const entries = main.concat(fields);
+  // All evidence consumers, including preview delivery, resolve the same
+  // field IDs. Keep the main-only inventory reusable for layout preparation.
+  body.graph.legacy = { ...inventory, fieldEvidence: { entries, issues: diagnostics,
+    stories: [{ ...primary, story: 'body', start: 0, length: parsed.mainChars, count: main.length }, ...tables] } };
   return admittedFields(entries, sha256);
 }
 
-export function admittedFields(entries: readonly DocFieldEntry[], sha256: string) {
+function admittedFields(entries: readonly DocFieldEntry[], sha256: string) {
   const mappedResults = new Map<number, DocFieldEntry | null>(), mappedEq = new Map<number, DocFieldEntry | null>();
   const frames = new Map<number, DocFieldEntry | null>();
   for (const field of entries) {
@@ -81,7 +97,7 @@ export function addInstructionEquation(body: BinaryBody, parent: WordObject, fie
   const complete = Boolean(equation?.text && equation.status === 'ready' && equation.sourceCoverage === 'accounted' && !equation.diagnostics?.length);
   const marker = body.object('field', undefined, [], field.beginCp, field.endCp! + 1, parent, { excluded: hidden, partial: !complete });
   marker.locator.originalField = field.locator;
-  Object.assign(marker.attributes, { originalField: field, embeddedMath: [equation ?? {}], fieldType: 'EQ', fieldClass: 'math',
+  Object.assign(marker.attributes, { originalField: docFieldLink(field), embeddedMath: [equation ?? {}], fieldType: 'EQ', fieldClass: 'math',
     instruction: field.instruction ?? '', resultStatus: 'missing' });
   if (complete && !hidden) {
     const text = equation!.text!;
@@ -93,7 +109,7 @@ export function addInstructionEquation(body: BinaryBody, parent: WordObject, fie
 export function addResultEquation(body: BinaryBody, parent: WordObject, unit: ResultUnit, field: DocFieldEntry, equation: DocFieldEquation, text: string) {
   const partial = Boolean(equation.diagnostics?.length || equation.status === 'partial' || equation.sourceCoverage === 'partial');
   const marker = body.object('equation', undefined, [unit.range], unit.cp, unit.cp + 1, parent, { partial });
-  Object.assign(marker.attributes, { originalField: field, embeddedMath: [equation] });
+  Object.assign(marker.attributes, { originalField: docFieldLink(field), embeddedMath: [equation] });
   body.reading(marker, 'latex', text, partial, equation.provenance);
   if (partial) body.issue('DOC_FIELD_MATH_PARTIAL', 'The original field equation is only partially decoded; its source identity and diagnostics are retained.', marker);
 }
@@ -101,7 +117,7 @@ export function addResultEquation(body: BinaryBody, parent: WordObject, unit: Re
 export async function addResultPicture(body: BinaryBody, parent: WordObject, unit: ResultUnit, field: DocFieldEntry,
   config: DocBinaryConfig) {
   const marker = body.object('picture', undefined, [unit.range], unit.cp, unit.cp + 1, parent);
-  marker.attributes.originalField = field;
+  marker.attributes.originalField = docFieldLink(field);
   try {
     await publishDocFieldPicture(body.graph, marker, field, config);
     body.issue('DRAWING_LAYOUT_NOT_RECONSTRUCTED',

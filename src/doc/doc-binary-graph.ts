@@ -8,7 +8,7 @@ import { BinaryDrawings } from './doc-binary-drawings.js';
 import { BinaryImages, imageFailure } from './doc-binary-images.js';
 import { BinaryFormatting, type DocFormatRun } from './doc-binary-formatting.js';
 import { arrangeBinaryTables, type DocParagraph } from './doc-binary-tables.js';
-import type { OriginalDocInventory } from './doc-binary-inventory.js';
+import { docFieldLink, type OriginalDocInventory } from './doc-binary-inventory.js';
 import { decodeDocCompressedByte, DocBinaryTextError, type DocTextPieces } from './doc-binary-pieces.js';
 import { DOC_ARTIFACT_LIMIT, type DocBinaryConfig, type OriginalDocSource } from './doc-binary-source.js';
 import { createDocBinarySymbolResolver, type DocBinarySymbolResolver } from './doc-binary-symbols.js';
@@ -193,7 +193,7 @@ async function readStory(context: ReadingContext, story: StoryRange): Promise<vo
       const equation = field?.equation;
       if (field?.currentViewAdmission === 'excluded') {
         const marker = body.object('object', undefined, [range], cp, cp + 1, paragraph, { excluded: true });
-        marker.attributes.originalField = field;
+        marker.attributes.originalField = docFieldLink(field);
       } else if (field?.sourceKind === 'cached-picture') {
         await addResultPicture(body, paragraph, unit, field, config);
       } else if (field && equation?.text && equation.status !== 'unavailable') {
@@ -223,7 +223,7 @@ async function readStory(context: ReadingContext, story: StoryRange): Promise<vo
           reason = 'linked-picture-no-cache';
         }
         if (field) {
-          marker.attributes.originalField = field;
+          marker.attributes.originalField = docFieldLink(field);
           if (field.storagePath && field.currentViewAdmission === 'accepted' && !equation) {
             const child = await images.assets.document(field.storagePath);
             if (child) {
@@ -313,7 +313,7 @@ export async function scanBinaryDoc(source: OriginalDocSource, parsed: DocTextPi
     const images = new BinaryImages(source, body, assets, config);
     const drawings = new BinaryDrawings(body, formatting, images, stories);
     const context = { body, parsed, formatting, config, images, stories, drawings, lists: new BinaryLists(formatting, source.table),
-      fields: storyFields(body, stories, parsed, config, legacy.fieldEvidence.entries) };
+      fields: storyFields(body, stories, parsed, config, legacy) };
     await readStory(context, { story: body.story, start: 0, end: parsed.mainChars });
     for (const story of stories.extra) {
       body.startStory(story.story);

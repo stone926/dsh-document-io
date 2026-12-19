@@ -4,6 +4,7 @@ import { Interner } from '../value-interner.js';
 import type { WordGraph, WordMetadataHead } from './word-types.js';
 
 export const WORD_GRAPH_SUFFIX = 'jsonl';
+export const WORD_GRAPH_FILE = 'word-graph.' + WORD_GRAPH_SUFFIX;
 
 type Row = Record<string, unknown>;
 interface Template { base: Row; vary: string[]; shared: string[]; refs: string[] }

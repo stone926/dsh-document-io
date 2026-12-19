@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { writeDigestFile } from '../digest-file.js';
 import { DocumentError } from '../errors.js';
 import type { WorkerResult } from '../worker-types.js';
+import { WORD_GRAPH_FILE, writeWordGraphStore } from '../word/word-graph-store.js';
 import type { WordGraph } from '../word/word-types.js';
 
 function* jsonTokens(value: Record<string, unknown>): Generator<string> {
@@ -45,8 +46,7 @@ export class DocArtifactBudgetError extends DocumentError {
 }
 
 export function publishDocBinaryGraph(directory: string, limit: number, graph: WordGraph, parts: ReadonlyMap<string, Buffer>): WorkerResult {
-  const graphFile = writeDocJson(directory, 'word-graph.json', graph, limit,
-    () => { throw new DocArtifactBudgetError('Word graph exceeds its artifact budget.'); });
+  const graphFile = { path: WORD_GRAPH_FILE, ...writeWordGraphStore(graph, join(directory, WORD_GRAPH_FILE), limit) };
   const files = [graphFile];
   const exceeded = (): never => { throw new DocArtifactBudgetError('Word source assets exceed their artifact budget.'); };
   let remaining = limit - graphFile.bytes;

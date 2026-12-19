@@ -24,7 +24,7 @@ import {DocumentError} from '../dist/errors.js';
 import {redWmf} from './office-image-fixtures.js';
 import { pdfDocumentBytes } from './pdf-native-fixture.js';
 import { nativePdfHealth, writePdfNativeFixture } from './pdf-native-worker-fixture.js';
-import {binaryGraphBytes,fixtureGraphBytes,fixtureWordReader,storedOnlyWordReader} from './word-fixture-reader.js';
+import {fixtureGraphBytes,fixtureWordReader,storedOnlyWordReader} from './word-fixture-reader.js';
 import {docx, R} from './word-docx-fixture.js';
 import {docCachedPictureFixture,docPicfPngFixture} from './doc-fields-fixture.js';
 import { projectWordResource, wordResourceProjector } from '../dist/word/word-projector.js';
@@ -155,9 +155,9 @@ test('original DOC body and field resources work independently of Office normali
    const native=graph();native.source={format:'doc',origin:'original-binary',sha256:digest,originalSha256:digest};
    native.objects[0].route='body/paragraphs/1';native.objects[1].route='body/objects/1';
    native.objects[1].kind='object';native.representations[0].kind='latex';native.representations[0].text='1\\leq x_i\\leq9';
-   native.legacy={objects:[],fieldEvidence:fields};const data=binaryGraphBytes(native);
-   await writeFile(join(args.outputDir,'word-graph.json'),data);
-   await writeFile(join(args.outputDir,'manifest.json'),jsonBytes({schemaVersion:'word-manifest',files:[{path:'word-graph.json',bytes:data.length,sha256:hash(data)}]}));
+   native.legacy={objects:[],fieldEvidence:fields};const data=fixtureGraphBytes(native);
+   await writeFile(join(args.outputDir,'word-graph.jsonl'),data);
+   await writeFile(join(args.outputDir,'manifest.json'),jsonBytes({schemaVersion:'word-manifest',files:[{path:'word-graph.jsonl',bytes:data.length,sha256:hash(data)}]}));
    return{artifacts:{manifest:'manifest.json'}};
   }
   return previous(op,args);
@@ -186,10 +186,14 @@ test('original DOC body and field resources work independently of Office normali
  assert.ok(!field.references.some(ref=>ref.uri===field.root+'/issues.txt'||ref.uri===field.root+'/meta/source-map.json'));
  const report=await service.readResource({source:input,format:'doc',resourceUri:uri('meta/report.json'),limit:18});
  assert.ok(!report.lines.some(line=>line.text.includes('"normalization"')));
- const fieldWindow=await service.readResource({source:input,format:'doc',resourceUri:uri('binary/fields/reading.txt'),offset:5,limit:1});
+ const fieldWindow=await service.readResource({source:input,format:'doc',resourceUri:uri('binary/fields/reading.txt'),offset:4,limit:1});
  assert.ok(fieldWindow.lines[0].text.includes('1\\leq x_i\\leq9'));
  assert.ok(fieldWindow.references.some(ref=>ref.uri===fieldWindow.root+'/meta/objects/binary/fields/1/record.json'));
- assert.ok(fieldWindow.references.some(ref=>ref.uri===fieldWindow.root+'/binary/fields/1/latex.txt'));
+ assert.ok(!fieldWindow.references.some(ref=>ref.inline && ref.uri.endsWith('/latex.txt')));
+ const fieldIndex=await originalLeaf('binary/fields/index.txt');
+ assert.equal(fieldIndex.lines.length,3);
+ assert.match(fieldIndex.lines[2].text,/^binary\/fields\/1 · body CP 11–22/);
+ assert.doesNotMatch(fieldIndex.lines[2].text,/reading\.txt|latex\.txt|Resources/);
  const data=await service.readResource({source:input,format:'doc',resourceUri:uri('meta/objects/body/objects/1/record.json')});
  assert.ok(data.lines.some(line=>line.text.includes('body/objects/1')));
  const portable=await service.exportResource({source:input,format:'doc',resourceUri:uri('reading.txt'),exportFormat:'text',includeEvidence:true});
@@ -208,7 +212,7 @@ test('original DOC body and field resources work independently of Office normali
   input.set(`export-${route}`,`changed for export ${route}`);
   const revised=await service.exportResource({source:input,format:'doc',resourceUri:uri(route),exportFormat:'text'});
   assert.ok(revised.mainFiles[0].data.toString().includes('1\\leq x_i\\leq9'));
-  if(route.startsWith('legacy/'))assert.match(revised.mainFiles[0].data.toString(),/Original DOC main-story fields/);
+  if(route.startsWith('binary/fields/'))assert.match(revised.mainFiles[0].data.toString(),/DOC fields ·/);
  }
 });
 
@@ -222,16 +226,16 @@ async function setupNativePicture(t,mutate=()=>{}) {
   const {readFile}=await import('node:fs/promises'),bytes=await readFile(args.source),digest=hash(bytes),native=graph('NATIVE ');
   native.source={format:'doc',origin:'original-binary',sha256:digest,originalSha256:digest};
   native.stories[0].route='body';native.objects[0].route='body/paragraphs/1';native.objects[1].route='body/texts/1';
-  const artifact={path:'word-assets/native.png',sha256:hash(nativePicturePng),bytes:nativePicturePng.length,width:1,height:1};
+  const artifact={path:hash(nativePicturePng)+'.png',sha256:hash(nativePicturePng),bytes:nativePicturePng.length,width:1,height:1};
   native.objects[0].childIds.push('picture');
   native.objects.push({sourceId:'picture',kind:'picture',storyId:'body',parentId:'p',route:'body/figures/1',locator:{kind:'doc-binary-field',cpStart:10,cpEnd:20},childIds:[],
    attributes:{disposition:'represented',image:{...artifact},preview:{...artifact}},representationIds:['native-preview'],issueIds:['layout']});
   native.representations.push({id:'native-preview',sourceId:'picture',ownerId:'picture',kind:'static-image',role:'preview',status:'ready',admission:'accepted',artifact,
    provenance:{backend:'original-doc-cached-picture',activation:'none'}});
   native.issues.push({id:'layout',code:'DRAWING_LAYOUT_UNRESOLVED',severity:'warning',sourceId:'picture',knownLoss:false,message:'Saved pixels do not establish page layout.'});
-  const assets={'word-assets/native.png':nativePicturePng};
+  const assets={[artifact.path]:nativePicturePng};
   await mutate(native,assets);
-  const artifacts={'word-graph.json':binaryGraphBytes(native),...assets};
+  const artifacts={'word-graph.jsonl':fixtureGraphBytes(native),...assets};
   await mkdir(args.outputDir,{recursive:true});
   for(const [path,data] of Object.entries(artifacts)) {
    const target=join(args.outputDir,path);await mkdir(join(target,'..'),{recursive:true});await writeFile(target,data);
