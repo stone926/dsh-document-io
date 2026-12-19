@@ -19,7 +19,7 @@
 - PDFium 文本与渲染两条调度队列在空闲时可互借进程；开始非 PDF 解析、Word 线程时主动释放空闲 PDF 进程。
 - [ooxml-media.ts](../../src/office/ooxml-media.ts) 根据 DOCX 包内关系和 PPTX 的幻灯片关系登记内部音视频部件。容器检查按流读取文件头，MP3 跳过 ID3 标签后核对音频帧。原件地址受字节预算和容器标识约束，失效部件在目录中保留原因与原始位置。`media-resources.ts` 在 `media/index.txt` 中按部件合并重复引用，列出源文件名、长度、涉及的幻灯片与原件地址。幻灯片中的媒体标记引用 `slides/<N>/media/<K>.<ext>`，封面通过媒体记录关联。
 - PPTX 批注记录保留作者、创建时间和正文。正文为空而带有作者或日期的记录参与批注字段检索，幻灯片阅读按有文字的批注生成正文行。
-- PPTX 公式的保存预览按源图序号发布。解码完整的公式在正文显示数学内容，`slides/<N>/figures/<K>/image.png` 与 `meta/slides/<N>/figures/<K>/record.json` 保留预览和来源，单元格中的公式沿用表格证据路径。
+- PPTX 公式的保存预览按源图序号发布。解码完整的公式在正文显示数学内容，`read_image` 的 `slides/<N>/figures/<K>` 与 `meta/slides/<N>/figures/<K>/record.json` 保留预览和来源，单元格中的公式沿用表格证据路径。
 - [pdf-native-page-cache.ts](../../src/pdf/pdf-native-page-cache.ts) 在串行 PDF 子进程中按本次源文件 SHA-256 复用一份交叉引用、页树和结构文本索引。每次单页任务重新打开 PDFium 文档并建立独立的字体、CMap 和内容流解析状态。空闲期由 `workerIdleMs` 控制，堆与外部内存合计达到 `workerIdleMemoryMb`（默认 64 MiB）、配置为零、解析失败、切换文档或开始其他文档任务时释放索引。
 - [pdf-job.ts](../../src/pdf/pdf-job.ts) 为 PDF 页数检查、选页复制、附件和独立位图任务绑定输入快照与请求时限，并校验源版本及页数。`pdf_attachments` 读取附件流并生成带 SHA-256 的清单，`pdf_figure` 将指定图像写入独立临时目录。并行正文分片按原始数据、诊断、阅读文本、映射和元数据累计字节，合并时按最终文件再次检查总量。
 
@@ -44,7 +44,7 @@
 - [ppt-binary-directory.ts](../../src/pptx/ppt-binary-directory.ts) 按 [MS-PPT](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ppt/) 的 Current User、活动编辑链、持久对象目录与 SlideListWithText 定位源页。页面和演讲者备注的编号双向核对。文字按段落、字符区间、母版级别、字体槽和基线投影。记录保留字符偏移与流内范围。
 - [ppt-binary-shapes.ts](../../src/pptx/ppt-binary-shapes.ts) 读取 [MS-ODRAW](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/) 的组坐标、子形状、连接规则、表格标志和图片属性。表格由同组矩形完整铺排的行列边界生成。图片按 BStore 序号定位到记录或 Pictures 流，按声明长度解压，使用共享图片裁剪、预览和发布流程。[时序](../../src/pptx/ppt-binary-timing.ts) 按页面扩展记录中的层级输出动作。
 - [ppt-binary-media.ts](../../src/pptx/ppt-binary-media.ts) 分别索引活动文档的 SoundCollection 和 ExObjList。形状、切换、交互与动画引用按各自的标识空间解析，重复或不完整的编号保留未决状态。可读取的声音记录经容器头校验后与 PPTX 共用[媒体标记](../../src/pptx/pptx-media.ts)，原件导出按源文档、流内范围与摘要核对字节。外链视频在源页显示链接状态。
-- [ppt-binary-reader.ts](../../src/pptx/ppt-binary-reader.ts) 从形状绑定的 OLE 存储读取子文档与公式。[office-wmf-reading.ts](../../src/office/office-wmf-reading.ts) 可从只有文字绘制记录的 MathType 预览读取字符，字号和纵向位置标示上下标，原始预览保留独立图号。正文在对应行标注预览来源。单段内位置唯一、互不交叠的公式按等量空位插入投影，源文字和位置映射分别保留。原生解析测试见 [ppt-binary.test.js](../../test/ppt-binary.test.js) 与 [legacy-office.test.js](../../test/legacy-office.test.js)。
+- [ppt-binary-reader.ts](../../src/pptx/ppt-binary-reader.ts) 从形状绑定的 OLE 存储读取子文档与公式。[office-wmf-reading.ts](../../src/office/office-wmf-reading.ts) 可从只有文字绘制记录的 MathType 预览读取字符，字号和纵向位置标示上下标，原始预览保留独立图号。正文在对应行标注预览来源。[公式定位](../../src/pptx/pptx-positioned-math.ts) 用公式锚框与正文空白配对。单行短空白按行高核对，多段文字按纵向分带再按横坐标匹配，整组的空位与公式一一对应才插入正文。原始段落、公式和位置映射分别保留。无数学内容的公式在 WMF 也确认为空时省略。原生解析测试见 [ppt-binary.test.js](../../test/ppt-binary.test.js) 与 [legacy-office.test.js](../../test/legacy-office.test.js)。
 
 整篇演示稿的图片折叠在阅读投影阶段使用已发布的图片摘要、源摘要、裁剪参数、位置和无障碍文字。至少五页的文稿中，同一普通矩形图片出现于至少四页且覆盖半数幻灯片时，首次出现保留图片行，后续相邻重复项合为一行，注明首次出现页、两处图号和本页阅读入口。图片和祖先编组的可见性、外观效果及交互属性参与折叠资格判定。单页仍按源顺序分配 `slides/N/figures/K/image.png`。合并行的源映射保留各图片对象与位置，带资产的导出按该映射恢复每个出现位置。[折叠投影](../../src/pptx/pptx-repeated-figures.ts)
 

@@ -51,6 +51,10 @@ export function parseMtef(data: Buffer, sourceLayer?: RecoveryAssessment['source
   }
   if (preview && reader.pos === data.length) corroborateLegacySymbol(reader, nodes, preview);
   let text = renderMtef(nodes, reader);
+  // Equation Editor can save just FULL, END and the byte completing the DWORD.
+  // Require this exact record sequence. The blank preview is checked separately.
+  const emptyFullSize = version === 3 && header[2] === 1 && !nodes.length && !reader.diagnostics.length
+    && reader.pos === 7 && data.length === 8 && data[5] === 10 && data[6] === 0;
   let zeroTail: EquationRange | null = null;
   let dwordSlackTail: EquationRange | null = null;
   let trailingEmptyRecords = false;
@@ -60,7 +64,7 @@ export function parseMtef(data: Buffer, sourceLayer?: RecoveryAssessment['source
     const bytes = data.subarray(reader.pos);
     if (!bytes.some(Boolean)) {
       zeroTail = tail;
-    } else if (text.trim() && isEquationEditorDwordSlack(version, header[2]!, data.length, tail, nodes, reader)) {
+    } else if (emptyFullSize || text.trim() && isEquationEditorDwordSlack(version, header[2]!, data.length, tail, nodes, reader)) {
       dwordSlackTail = tail;
     } else {
       trailingEmptyRecords = version === 3 && header[2] === 1 && emptyV3Tail(bytes);
@@ -77,7 +81,7 @@ export function parseMtef(data: Buffer, sourceLayer?: RecoveryAssessment['source
   const sourceFullyParsed = reader.failureStart === undefined && data.length === reader.pos;
   let mathematicalContent = reader.diagnostics.length ? 'partial' : 'decoded';
   if (!text.trim()) {
-    const empty = sourceFullyParsed && !reader.diagnostics.length;
+    const empty = (sourceFullyParsed || emptyFullSize) && !reader.diagnostics.length;
     mathematicalContent = empty ? 'empty-source' : 'partial';
     reader.warn('MTEF_EMPTY_OUTPUT', empty ? 'Equation source contains no mathematical content' : 'Equation contains no decoded mathematical content',
       reader.pos, { reason: empty ? 'empty-source' : 'no-decoded-content', sourceFullyParsed, parsedRecordCount: Object.values(reader.records).reduce((a, b) => a + b, 0) });

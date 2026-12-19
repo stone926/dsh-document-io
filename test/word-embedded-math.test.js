@@ -309,3 +309,16 @@ test('MTEF spacing and the private medium dot require matching typeface and char
   const medium = bytes(2, 0, 152, 4, 235);
   assert.equal(parseMtef(v5(v5Line(v5Char('x'), medium, v5Char('y')))).text, 'x\\mspace{6mu}y');
 });
+
+test('v3 FULL and END with a single alignment byte preserve byte evidence and empty mathematical content', () => {
+  for (const slack of [0, 2, 0xef]) {
+    const result = parseMtef(bytes(3, 1, 1, 3, 1, 10, 0, slack));
+    assert.equal(result.provenance.mathematicalContent, 'empty-source');
+    assert.equal(result.provenance.sourceFullyParsed, false);
+    assert.equal((result.provenance.ignoredDwordSlackRange ?? result.provenance.ignoredZeroTailRange).offset, 7);
+    assert.deepEqual(result.diagnostics.map(d => d.code), ['MTEF_EMPTY_OUTPUT']);
+  }
+  for (const source of [bytes(3, 1, 1, 3, 1, 10, 0, 2, 2), bytes(3, 1, 0, 3, 1, 10, 0, 2)]) {
+    assert.equal(parseMtef(source).provenance.mathematicalContent, 'partial');
+  }
+});

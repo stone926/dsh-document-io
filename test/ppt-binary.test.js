@@ -187,3 +187,30 @@ test('WMF equation comments bind one bounded MathType or Design Science payload 
     assert.equal(wmfMathType(wmf(entries)), undefined);
   }
 });
+
+test('native equation overlays resolve short slots and multiple paragraphs only with unambiguous row geometry', () => {
+  const text = value => ({ text: value, sourceObject: 'shape', prov: [{}] });
+  const overlay = (x, y, value) => ({ binaryBox: [x, y, x + 20, y + 20], formula: text(value) });
+  const compact = { binaryBox: [0, 0, 100, 30], text: text('参数  和  的取值') };
+  assert.deepEqual(positionMath([compact, overlay(64, 4, 'b'), overlay(23, 5, 'a')]), [compact]);
+  assert.equal(compact.text.readingText, '参数 a 和 b 的取值');
+  const tall = { binaryBox: [0, 0, 100, 90], text: text('Definition:  a sequence') };
+  assert.equal(positionMath([tall, overlay(30, 55, 'n')]).length, 2);
+  assert.equal(tall.text.readingText, undefined);
+
+  const create = () => ({ binaryBox: [0, 0, 100, 72],
+    paragraphs: [text('title   subtitle'), text('x      y'), text('a       b       c')] });
+  const target = create();
+  const entries = [overlay(18, 55, 'M'), overlay(48, 15, 'R'), overlay(50, 56, 'N')];
+  assert.deepEqual(positionMath([target, ...entries]), [target]);
+  const [title, first, second] = target.paragraphs;
+  assert.equal(title.readingText, undefined);
+  assert.equal(first.readingText, 'x R y');
+  assert.equal(second.readingText, 'a M b N c');
+  assert.deepEqual(second.prov[0].readingPosition.formulas.map(x => [x.start, x.end]), [[1, 8], [9, 16]]);
+  for (const conflict of [overlay(22, 55, 'N'), overlay(60, 12, 'N'), overlay(50, 68, 'N')]) {
+    const fresh = create();
+    assert.equal(positionMath([fresh, ...entries.slice(0, 2), conflict]).length, 4);
+    assert.ok(fresh.paragraphs.every(p => !p.readingText));
+  }
+});

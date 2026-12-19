@@ -165,12 +165,12 @@ export class BinarySlideReader {
       if (items[0]?.label === 'title' && !shape.hidden) titles.push(...items);
       else if (items.length) {
         const block: Block = { box, items };
-        const item = items[0]!;
-        if (items.length === 1 && box && !shape.hidden && !props.values.get(4) && !(shape.flags & 0xc0)
-            && item.label === 'paragraph' && !item.text.includes('\n')) {
+        if (box && !shape.hidden && !props.values.get(4) && !(shape.flags & 0xc0)
+            && items.every((row): row is PptxText => row.label === 'paragraph' && !row.text.includes('\n'))) {
           block.binaryBox = box;
-          if (object?.equation && !object.partial) block.formula = item;
-          else if (!object && /[^ ] {3,}[^ ]/u.test(item.text)) block.text = item;
+          if (object?.equation && !object.partial && items.length === 1) block.formula = items[0]!;
+          else if (!object && items.length === 1 && /\S {2,}\S/u.test(items[0]!.text)) block.text = items[0]!;
+          else if (!object && items.length > 1 && items.some(row => /\S {3,}\S/u.test(row.text))) block.paragraphs = items;
         }
         blocks.push(block);
       }
