@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { Context } from '@deepseek-ai/cordis';
 import { OfficeKitError } from '@deepseek-ai/dsh-office-kit';
 import { OfficeHost } from '../dist/office/office-host.js';
+import { DocumentError } from '../dist/errors.js';
+import { prepareWorksheetRaster, renderCheckedWorksheet } from '../dist/xlsx/worksheet-range-input.js';
 import { OfficeRangeRenderer } from '../dist/office/office-range-renderer.js';
 import { Config, resolveAdapterCaps } from '../dist/config.js';
 import { DocumentService } from '../dist/document-service.js';
@@ -245,8 +247,57 @@ nativeOfficeTest('real shared range service renders the exact saved hidden works
   const selection = { sheet: 'Sheet1', range: 'A1:D6' };
   const visibleResult = await service.render({ source: before, format: 'xls', selection });
   const hiddenResult = await service.render({ source: hidden, format: 'xls', selection });
+  assert.equal(visibleResult.worksheetRenderPreparation.renderedSha256, visibleResult.worksheetRenderPreparation.inputSha256);
   assert.equal(hiddenResult.worksheetVisibility, 'veryHidden');
   assert.equal(hiddenResult.worksheetRenderPreparation.hiddenSheetRevealed, true);
   assert.deepEqual(hiddenResult.image, visibleResult.image);
   assert.equal(hash(await readFile(legacyFile)), hidden.version);
+});
+
+test('legacy area rendering keeps the verified XLS container and requires agreement with the normalized inventory', async () => {
+  const source = { file: 'source.xls', directory: '.', hash: 'raw' };
+  const saved = { ...source, file: 'checked.xls', hash: 'checked' };
+  const sheet = { name: 'sheet1', type: 'worksheet', state: 'visible', order: 1 };
+  const normalized = { ...sheet };
+  const service = {
+    config: {}, prepareLegacySnapshot: async () => saved, preparationWarnings: () => [],
+    inspectWorker: () => ({ request: async (_op, { source }) => {
+      assert.equal(source, saved.file);
+      return { format: 'xls', worksheet: sheet };
+    } }),
+    normalize: async () => ({ file: 'converted.xlsx', hash: 'normalized' }),
+    workbookWorker: { request: async (_op, { source }) => {
+      assert.equal(source, 'converted.xlsx');
+      return { format: 'xlsx', worksheet: normalized, sourceSha256: 'normalized',
+        worksheetRenderPreparation: { hiddenSheetRevealed: false, revealedRowRecords: 0, revealedColumnSpans: 0,
+          defaultRowsHidden: false, defaultColumnsHidden: false, worksheetFilterRemoved: false } };
+    } },
+  };
+  const render = () => prepareWorksheetRaster(service, {}, source, 'xls', { sheet: 'sheet1', range: 'A1:J4' });
+  const input = await render();
+  const { rasterSource, metadata } = input;
+  assert.equal(rasterSource.file, 'converted.xlsx');
+  const calls = [];
+  const signal = new AbortController().signal;
+  await assert.rejects(renderCheckedWorksheet(input, signal, async origin => {
+    calls.push(origin.file);
+    throw new DocumentError('DOCUMENT_INVALID_FORMAT', 'unrelated');
+  }), { code: 'DOCUMENT_INVALID_FORMAT' });
+  assert.deepEqual(calls, ['converted.xlsx']);
+  const rerendered = await renderCheckedWorksheet(input, signal, async origin => {
+    calls.push(origin.file);
+    if (origin !== saved) throw new DocumentError('DOCUMENT_INVALID_FORMAT', 'missing',
+      { diagnostic: 'worksheet-missing-or-not-visible' });
+    return 'matched';
+  });
+  assert.equal(rerendered, 'matched');
+  assert.deepEqual(calls, ['converted.xlsx', 'converted.xlsx', 'checked.xls']);
+  assert.equal(metadata.worksheetRenderPreparation.fallback, 'verified-xls');
+  assert.equal(metadata.worksheetRenderPreparation.sourceSha256, 'raw');
+  assert.equal(metadata.worksheetRenderPreparation.inputSha256, 'normalized');
+  assert.equal(metadata.worksheetRenderPreparation.renderedSha256, 'checked');
+  for (const change of [{ name: 'sheet1_2' }, { order: 2 }, { state: 'hidden' }]) {
+    Object.assign(normalized, sheet, change);
+    await assert.rejects(render(), { code: 'DOCUMENT_PAGE_MAPPING_UNAVAILABLE' });
+  }
 });

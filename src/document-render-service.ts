@@ -6,7 +6,7 @@ import { assertOfficeFileSource } from './office/host-office-files.js';
 import { cachedArtifact, readArtifact } from './cache.js';
 import { DocumentError, aborted, assertWorkerProtocol as protocol } from './errors.js';
 import { validateResult } from './validate-result.js';
-import { prepareWorksheetRaster } from './xlsx/worksheet-range-input.js';
+import { prepareWorksheetRaster, renderCheckedWorksheet, type WorksheetRasterInput } from './xlsx/worksheet-range-input.js';
 import { sourceSlideMap, slideMappingError } from './office/office-slide-map.js';
 import { paintOfficeSlide, paintOfficeSlides } from './office/office-slide-renderer.js';
 import { normalizeSelection } from './selection.js';
@@ -520,7 +520,7 @@ export async function renderWorksheetAreas(service: DocumentService, args: Servi
   try {
     const health = await service.rangeRenderer.health(signal);
     const key = fingerprint({
-      op: selection?.sheet ? 'worksheet-range-reveal' : 'worksheet-areas-all',
+      op: selection?.sheet ? 'worksheet-range-saved-or-revealed' : 'worksheet-areas-all',
       security: service.securityIdentity(args.source),
       source: snapshot.hash,
       format: args.format,
@@ -540,21 +540,16 @@ export async function renderWorksheetAreas(service: DocumentService, args: Servi
         const hit = await service.cache.get(key);
         aborted(sharedSignal);
         if (hit) return hit;
-        let rasterSource: SourceSnapshot = snapshot;
-        let prepMeta: Record<string, unknown> = {};
-        let prepWarnings: string[] = [];
+        let input: WorksheetRasterInput = { rasterSource: snapshot, metadata: {}, warnings: [] };
         if (selection?.sheet) {
-          const prepared = await prepareWorksheetRaster(service, args.source, snapshot, args.format, { ...selection, sheet: selection.sheet }, sharedSignal);
-          rasterSource = prepared.rasterSource;
-          prepMeta = prepared.metadata;
-          prepWarnings = prepared.warnings;
+          input = await prepareWorksheetRaster(service, args.source, snapshot, args.format, { ...selection, sheet: selection.sheet }, sharedSignal);
         } else if (args.format === 'xls') {
           const prepared = await service.prepareLegacySnapshot(snapshot, args.format, sharedSignal);
-          rasterSource = prepared;
-          prepWarnings = service.preparationWarnings(prepared.containerPreparation);
-          if (prepared.containerPreparation) prepMeta = { containerPreparation: prepared.containerPreparation };
+          input.rasterSource = prepared;
+          input.warnings = service.preparationWarnings(prepared.containerPreparation);
+          if (prepared.containerPreparation) input.metadata = { containerPreparation: prepared.containerPreparation };
         }
-        const rendered = await service.rangeRenderer.renderAreas(rasterSource, {
+        const rendered = await renderCheckedWorksheet(input, sharedSignal, source => service.rangeRenderer.renderAreas(source, {
           ...(selection?.sheet !== undefined ? { sheet: selection.sheet } : {}),
           ...(selection?.range !== undefined ? { range: selection.range } : {}),
           expectedGeneration: health.generation,
@@ -564,7 +559,7 @@ export async function renderWorksheetAreas(service: DocumentService, args: Servi
           dpi: jobConfig.renderDpi,
           maxImages: jobConfig.maxReadImages,
           maxTotalBytes: jobConfig.maxReadImageBytes,
-        });
+        }));
         const artifacts: Record<string, Buffer> = {};
         const imageEntries = rendered.images.map((item, index) => {
           const name = `area-${index + 1}.png`;
@@ -572,7 +567,7 @@ export async function renderWorksheetAreas(service: DocumentService, args: Servi
           return { artifact: name, width: item.width, height: item.height, sheet: item.sheet, range: item.range, imageSha256: item.imageSha256 };
         });
         const metadata: ParseMetadata = {
-          ...prepMeta,
+          ...input.metadata,
           sourceSha256: snapshot.hash,
           sourceVersion: snapshot.version,
           sourceFormat: args.format,
@@ -586,7 +581,7 @@ export async function renderWorksheetAreas(service: DocumentService, args: Servi
           dpi: rendered.dpi,
           missingFonts: rendered.missingFonts,
           imageEntries,
-          warnings: [...new Set([...rendered.warnings, ...prepWarnings])],
+          warnings: [...new Set([...rendered.warnings, ...input.warnings])],
         };
         aborted(sharedSignal);
         await service.cache.put(key, metadata, artifacts);
@@ -641,7 +636,7 @@ export async function renderRange(service: DocumentService, args: ServiceArgs): 
   let owned = false;
   try {
     const health = await service.rangeRenderer.health(signal);
-    const key = fingerprint({ op: 'worksheet-range-reveal', security: service.securityIdentity(args.source), source: snapshot.hash, format: args.format,
+    const key = fingerprint({ op: 'worksheet-range-saved-or-revealed', security: service.securityIdentity(args.source), source: snapshot.hash, format: args.format,
       selection, renderer: health.fingerprint, generation: health.generation, dpi: args.dpi ?? service.config.renderDpi, imageLimits: args.imageLimits ?? {},
       maxImageBytes: service.config.maxImageBytes, maxImagePixels: service.config.maxImagePixels });
     const pending = service.flights.run(key, async sharedSignal => {
@@ -651,7 +646,9 @@ export async function renderRange(service: DocumentService, args: ServiceArgs): 
         aborted(sharedSignal);
         if (hit) return hit;
         const prepared = await prepareWorksheetRaster(service, args.source, snapshot, args.format, { ...selection, sheet }, sharedSignal);
-        const rendered = await service.rangeRenderer.render(prepared.rasterSource, { ...selection, expectedGeneration: health.generation, format: args.format, signal: sharedSignal, imageLimits: args.imageLimits, dpi: args.dpi });
+        const rendered = await renderCheckedWorksheet(prepared, sharedSignal, source => service.rangeRenderer.render(source, {
+          ...selection, expectedGeneration: health.generation, format: args.format, signal: sharedSignal, imageLimits: args.imageLimits, dpi: args.dpi,
+        }));
         const { image, ...metadata } = rendered;
         const value = { metadata: { ...metadata, ...prepared.metadata, sourceSha256: snapshot.hash, sourceVersion: snapshot.version, sourceFormat: args.format, derivedId: key,
           generation: health.generation, selection, warnings: [...new Set([...metadata.warnings, ...prepared.warnings])] }, artifacts: { 'page.png': image } };

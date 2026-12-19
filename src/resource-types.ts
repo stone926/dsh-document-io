@@ -101,6 +101,7 @@ export interface PdfTextSelection {
 export interface Crop { coordOrigin: 'BOTTOMLEFT'; l: number; t: number; r: number; b: number }
 export type WorksheetVisibility = 'visible' | 'hidden' | 'veryHidden';
 export interface WorksheetRenderPreparation {
+  fallback?: 'verified-xls';
   hiddenSheetRevealed: boolean;
   revealedRowRecords: number;
   revealedColumnSpans: number;
