@@ -392,6 +392,7 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
     const resolveFormula = scope.length ? createWorkbookFormulaResolver(scope, record.name) : undefined;
     await readWorksheetDrawingText(archive, relationships, record.objects, range, budget, signal, {
       chart: {
+        maxChartCells: maxRangeCells,
         date1904: String(dateSystem) === '1904',
         resolveFormula,
       },

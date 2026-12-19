@@ -54,6 +54,7 @@ export interface WorksheetDrawingChart extends WorksheetDrawingAnchor {
   chartTypes?: string[];
   grouping?: string;
   axes?: import('./office/ooxml-charts.js').OoxmlChartAxisInfo[];
+  analysis?: import('./office/chart-analysis.js').ChartAnalysis;
   valueSource?: 'cache' | 'formula-fallback';
   formulas?: string[];
 }
@@ -213,6 +214,7 @@ export interface TableData { num_rows?: number; num_cols?: number; rowCount?: nu
 export type TableReconstruction = { method: 'shape-grid'; cells: number } | { method: 'chart-series-data' }
   | { method: 'positioned-overlay-grid'; nativeRows: { height: number; projectedRows: number }[] };
 export interface TableIR extends TableData {
+  chart?: Pick<import('./office/ooxml-charts.js').OoxmlChartData, 'analysis' | 'axes' | 'chartTypes' | 'grouping' | 'formulas'>;
   cellHeaderPolicy?: 'explicit';
   formulaCells?: number;
   formulaPreviews?: { row: number; column: number; picture: string }[];

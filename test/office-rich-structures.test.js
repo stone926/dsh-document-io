@@ -4,6 +4,7 @@ import test from 'node:test';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { Config, resolveConfig } from '../dist/config.js';
 import { DocumentService } from '../dist/document-service.js';
+import { chartDetailLines } from '../dist/office/chart-analysis.js';
 import { formatOoxmlChartSummary, ooxmlChartData, ooxmlChartTitle } from '../dist/office/ooxml-charts.js';
 import { ooxmlDiagramOutline } from '../dist/office/ooxml-diagrams.js';
 import { renderConnectionsMermaid, renderDiagramMermaid } from '../dist/mermaid-projection.js';
@@ -121,7 +122,7 @@ test('ooxmlChartData parses chartEx waterfall, combo charts with union categorie
     ['2024-02-01', '150', '25%'],
     ['2024-03-01', '', '12.5%'],
   ]);
-  assert.equal(formatOoxmlChartSummary(combo), 'stacked column+line; Y: Amount (billions); Y2: YoY');
+  assert.equal(formatOoxmlChartSummary(combo), 'column+line; left: Amount (billions); right: YoY');
 });
 
 test('ooxmlDiagramOutline extracts layoutKind and sibTrans, and Mermaid projection honors configurable limits', async () => {
@@ -208,7 +209,7 @@ test('Word projects chartEx with drawing image route, process SmartArt as Mermai
   assert.match(text, /Approved: \[x\] Rejected: \[ \]/u);
   assert.match(text, /Date: 2026-05-15/u);
   assert.match(text, /Legacy: \[x\] Option: High/u);
-  assert.match(text, /\[chart: Margin Bridge; waterfall; Y: Rate \(millions\); drawings\/1 — inspect figures\/1\/image\.png\]/u);
+  assert.match(text, /\[chart: Margin Bridge; waterfall; Y: Rate \(millions\); drawings\/1\]/u);
   assert.match(text, /\| Start \| 12\.5% \|/u);
   const exportData = await service.exportResource({ source, format: 'docx', exportFormat: 'csv',
     resourceUri: reading.root + '/drawings/1/reading.txt' });
@@ -304,7 +305,7 @@ test('Excel projects chartEx, SmartArt Mermaid, richData cell images, and direct
   const reading = await service.readResource({ source, format: 'xlsx', limit: 200 });
   const text = reading.lines.map(l => l.text).join('\n');
 
-  assert.match(text, /\[Chart 1 C2:F8 "Margin Bridge"; waterfall; Y: Rate \(millions\); sheets\/1\/charts\/1 — inspect sheets\/1\/ranges\/C2:F8\/image\.png\]/u);
+  assert.match(text, /\[Chart 1 C2:F8 "Margin Bridge"; waterfall; Y: Rate \(millions\); sheets\/1\/charts\/1\]/u);
   assert.match(text, /\| Start \| 12\.5% \|/u);
   const exportData = await service.exportResource({ source, format: 'xlsx', exportFormat: 'csv',
     resourceUri: reading.root + '/sheets/1/charts/1/reading.txt' });
@@ -328,4 +329,34 @@ test('Excel projects chartEx, SmartArt Mermaid, richData cell images, and direct
   });
   assert.equal(logoImg.width, 1);
   assert.deepEqual(logoImg.image, PNG_1X1);
+});
+
+test('axis identity survives reordering, missing data and repeated categories keep their original indices', async () => {
+  const cat = labels => `<c:cat><c:strLit>${labels.map((v,i) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`).join('')}</c:strLit></c:cat>`;
+  const axis = (id, pos) => `<c:valAx><c:axId val="${id}"/><c:crossAx val="1"/><c:axPos val="${pos}"/>
+    ${pos === 'r' ? '<c:numFmt formatCode="0%"/>' : ''}</c:valAx>`;
+  const combo = async (a,b) => ooxmlChartData(await parseXml(`<c:chartSpace xmlns:c="${C}"><c:chart><c:plotArea>
+    <c:barChart><c:barDir val="col"/><c:ser><c:tx><c:v>Amount</c:v></c:tx>${cat(['A','A','B','C'])}
+      <c:val><c:numRef><c:f>Sales!B1:B4</c:f><c:numCache><c:ptCount val="4"/><c:pt idx="0"><c:v>0</c:v></c:pt>
+      <c:pt idx="1"><c:v>99</c:v></c:pt><c:pt idx="3"><c:v/></c:pt></c:numCache></c:numRef></c:val>
+      <c:trendline><c:trendlineType val="linear"/><c:dispEq/><c:dispRSqr val="1"/></c:trendline>
+      </c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>
+    <c:lineChart><c:ser><c:tx><c:v>Rate</c:v></c:tx>${cat(['A','B'])}
+      <c:val><c:numLit><c:pt idx="0"><c:v>0.1</c:v></c:pt><c:pt idx="1"><c:v>0.3</c:v></c:pt></c:numLit></c:val>
+      <c:errBars><c:errDir val="y"/><c:errBarType val="both"/><c:errValType val="fixedVal"/><c:val val="0.02"/></c:errBars>
+      </c:ser><c:axId val="1"/><c:axId val="3"/></c:lineChart>
+    <c:catAx><c:axId val="1"/><c:crossAx val="2"/></c:catAx>${a}${b}</c:plotArea><c:dispBlanksAs val="gap"/>
+    </c:chart></c:chartSpace>`), { resolveFormula: () => ({ values: ['0','109','',''] }) });
+  const left = axis(2,'l'), right = axis(3,'r');
+  const original = await combo(left,right);
+  const details = chartDetailLines(original);
+  assert.deepEqual(details, chartDetailLines(await combo(right,left)));
+  assert.deepEqual(original.rows, [['A','0','0.1'],['A','99',''],['B','','0.3'],['C','','']]);
+  assert.match(details[0], /blanks=gap/);
+  assert.match(details[1], /Amount .*#2 left.*cache\/cell mismatch #1 99\/109.*linear trend show equation \+ R².*1 missing.*1 empty/);
+  assert.match(details[2], /Rate .*#3 right 0%.*Y error ±0\.02 \(±2 pp\)/);
+  assert.deepEqual(original.analysis.series[0].dimensions[1].points, [[0,'0'],[1,'99'],[3,'']]);
+  const invalid = chartDetailLines(await combo(left,left));
+  assert.match(invalid[1], /axis #2 unresolved/);
+  assert.match(invalid[2], /axis #3 unresolved/);
 });

@@ -14,6 +14,7 @@ export interface TableRecordCell {
   atomic?: TableReadingAtom[];
 }
 interface TableRecordOptions {
+  preamble?: readonly string[];
   rows: number; columns: number; cells: ReadonlyMap<string, TableRecordCell>;
   merges: readonly Rectangle[]; forceRecords: boolean; maxLineChars: number; maxCellCharacters: number;
   maxMergeChecks: number; maxViewBytes: number; cellPath?: (row: number, column: number) => string;
@@ -54,6 +55,11 @@ export function renderTableRecords(options: TableRecordOptions) {
     lines.push(line);
     attribution.push({ line: lines.length, row, columns: sourceColumns, ...(pictures.length ? { pictures } : {}) });
   };
+  for (const text of options.preamble ?? []) {
+    const line = tableVisibleText(text);
+    append(line.length <= maxLineChars ? line : line.slice(0, maxLineChars - 1) + '…', 0, []);
+  }
+  const prefix = lines.length, prefixBytes = bytes;
   const simple = !merges.length && !options.forceRecords;
   const recordCell = (ref: string, row: number, col: number, cell?: TableRecordCell) => {
     const scope = cell?.headerScope;
@@ -83,9 +89,9 @@ export function renderTableRecords(options: TableRecordOptions) {
       if (row === 1) append(separator, 0, []);
     }
     if (fits) return { lines, attribution, format: 'pipe' as const, cuts };
-    lines.length = 0;
-    attribution.length = 0;
-    bytes = 0;
+    lines.length = prefix;
+    attribution.length = prefix;
+    bytes = prefixBytes;
   }
   if (simple && columns === 1) {
     for (let row = 1; row <= rows; row++) {

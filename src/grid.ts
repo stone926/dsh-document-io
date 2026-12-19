@@ -9,6 +9,7 @@ import { mergeSweep } from './merge-sweep.js';
 import { renderTableRecords } from './table-records.js';
 import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableHeaderLayout, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
 import { renderDiagramMermaid } from './mermaid-projection.js';
+import { chartDetailLines } from './office/chart-analysis.js';
 import { formatOoxmlChartSummary } from './office/ooxml-charts.js';
 import { worksheetRangeSegment } from './selection.js';
 import { formulaLegend } from './formula-legend.js';
@@ -443,7 +444,7 @@ function worksheetRecords(
   const keepObject = (hidden?: boolean) => contentMode === 'all'
     || (contentMode === 'hidden' ? hiddenMeta.isHiddenSheet || Boolean(hidden) : revealSelected || !hidden);
   const shapeSets = (sheet?.objects ?? []).flatMap(item => {
-    const shapes = item.drawing?.textShapes.filter(shape => keepObject(shape.hidden));
+    const shapes = item.drawing?.textShapes?.filter(shape => keepObject(shape.hidden));
     return shapes?.length ? [shapes] : [];
   });
   const drawings = shapeSets.flatMap(shapes => {
@@ -451,7 +452,7 @@ function worksheetRecords(
     return shapes.filter(shape => !shape.connector && (!linked || !shape.shapeId) && shape.paragraphs.length);
   });
   const pictures = (sheet?.objects?.flatMap(item => item.drawing?.pictures ?? []) ?? []).filter(item => keepObject(item.hidden));
-  const charts = (sheet?.objects?.flatMap(item => item.drawing?.charts ?? []) ?? []).filter(item => keepObject(item.hidden));
+  const charts = sheet?.objects?.flatMap(item => item.drawing?.charts ?? []) ?? [];
   const diagrams = (sheet?.objects?.flatMap(item => item.drawing?.diagrams ?? []) ?? []).filter(item => keepObject(item.hidden));
   const imageHint = (item: WorksheetDrawingAnchor) => {
     if (sheet?.sourceChartSheet) return '';
@@ -548,6 +549,7 @@ function worksheetRecords(
   }
   const pipeCell = (value: string) => value.replace(/\r\n?|\n/g, ' ').replaceAll('|', '\\|').trim();
   for (const [chartIndex, chart] of charts.entries()) {
+    if (!keepObject(chart.hidden)) continue;
     const anchor = sheet?.sourceChartSheet ? '' : chart.range ? ` ${chart.range}` : chart.anchor === 'absolute' ? ' (absolute anchor)' : '';
     const titleText = chart.title ?? (chart.name && !/^Chart \d+$/iu.test(chart.name) ? chart.name : undefined);
     const titlePart = titleText ? ` ${quoteCell(titleText)}` : '';
@@ -556,7 +558,7 @@ function worksheetRecords(
     const summary = hasData ? formatOoxmlChartSummary({
       chartTypes: chart.chartTypes ?? [],
       grouping: chart.grouping,
-      axes: chart.axes,
+      axes: chart.axes, analysis: chart.analysis,
     }) : '';
     const summaryPart = summary ? `; ${summary}` : '';
     const sourcePart = chart.valueSource === 'formula-fallback'
@@ -566,11 +568,16 @@ function worksheetRecords(
         : '';
     const data = hasData ? summaryPart : '; no cached chart values';
     const chartGrid = hasData ? '; ' + worksheetChartRoute(index, chartIndex + 1, selection.range, prefix) : '';
-    const header = `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}${data}${sourcePart}${chartGrid}${imageHint(chart)}]`;
+    const header = `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}${data}${sourcePart}${chartGrid}${hasData ? '' : imageHint(chart)}]`;
     const compactHeader = '[Chart ' + (chartIndex + 1) + chartGrid + ']';
     reading.endLine = trackAppend(header.length <= maxLine ? header : compactHeader, `sheet:${index}:chart:${chartIndex + 1}:header`,
       [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     if (!hasData) continue;
+    for (const [n, detail] of chartDetailLines(chart).entries()) {
+      reading.endLine = trackAppend(detail.length <= maxLine ? detail : detail.slice(0, maxLine - 1) + '…',
+        'sheet:' + index + ':chart:' + (chartIndex + 1) + ':detail:' + n,
+        [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
+    }
     const cols = chart.columns!;
     const headRow = `| ${cols.map(pipeCell).join(' | ')} |`;
     const sepRow = `| ${cols.map(() => '---').join(' | ')} |`;
@@ -981,6 +988,7 @@ export function projectTable(table: TableIR, options: GridOptions = {}) {
       atomic: record.text === cell.text ? cell.readingAtoms : undefined }];
   }));
   const result = renderTableRecords({ rows, columns, cells: cellRecords, merges: sheet.merges,
+    preamble: table.chart && chartDetailLines(table.chart),
     forceRecords: headerRequiresRecords || repaired || issues.length > 0, maxLineChars: config.maxLineChars ?? 2000,
     maxCellCharacters: config.maxCellCharacters, maxViewBytes: config.maxViewBytes, maxMergeChecks: config.maxMergeChecks,
     cellPath: options.cellPath });

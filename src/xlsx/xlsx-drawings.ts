@@ -345,6 +345,7 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
         item.record.rows = data.rows;
         item.record.chartTypes = data.chartTypes;
         if (data.grouping) item.record.grouping = data.grouping;
+        if (data.analysis) item.record.analysis = data.analysis;
         if (data.axes?.length) item.record.axes = data.axes;
         if (data.valueSource) item.record.valueSource = data.valueSource;
         if (data.formulas?.length) item.record.formulas = data.formulas;

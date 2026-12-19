@@ -6,6 +6,7 @@ import { wordPackageMedia } from '../office/ooxml-media.js';
 import { createHash } from 'node:crypto';
 import { SHARP_UNAVAILABLE } from '../image/sharp-runtime.js';
 import { integer, WordContext } from './word-context.js';
+import { chartDetailLines } from '../office/chart-analysis.js';
 import { formatOoxmlChartSummary, ooxmlChartData, ooxmlChartTitle, collectOoxmlChartFormulas, type OoxmlChartData } from '../office/ooxml-charts.js';
 import { resolveEmbeddedChartWorkbookFormula } from '../office/ooxml-chart-fallback.js';
 import { enrichOoxmlDiagramWithDrawing, ooxmlDiagramDataModelDrawingRelId, ooxmlDiagramOutline } from '../office/ooxml-diagrams.js';
@@ -521,15 +522,16 @@ function materializeGraphText(builder: WordGraphBuilder, extra: Materialized, or
   materializeWordEquations(builder, extra);
 }
 
-function formatWordChartText(title: string, data: OoxmlChartData, route: string, imageRoute?: string): string {
+function formatWordChartText(title: string, data: OoxmlChartData, route: string): string {
   const cell = (value: string) => value.replace(/\r\n?|\n/gu, ' ').replaceAll('|', '\\|').trim();
   const summary = formatOoxmlChartSummary(data);
   const parts = [title ? `chart: ${title}` : 'chart'];
   if (summary) parts.push(summary);
   parts.push(wordObjectPath(route));
-  const head = imageRoute ? `[${parts.join('; ')} — inspect ${imageRoute}]` : `[${parts.join('; ')}]`;
+  const head = '[' + parts.join('; ') + ']';
   const lines = [
     head,
+    ...chartDetailLines(data),
     `| ${data.columns.map(cell).join(' | ')} |`,
     `| ${data.columns.map(() => '---').join(' | ')} |`,
     ...data.rows.map(row => `| ${row.map(cell).join(' | ')} |`),
@@ -584,14 +586,15 @@ async function materializeWordChartsAndDiagrams(
           columns: data.columns,
           rows: data.rows,
           chartTypes: data.chartTypes,
+          analysis: data.analysis,
+          formulas: data.formulas,
           ...(data.grouping ? { grouping: data.grouping } : {}),
           ...(data.axes?.length ? { axes: data.axes } : {}),
           ...(data.valueSource ? { valueSource: data.valueSource } : {}),
           ...(fallback.sourceWorkbookPart ? { sourceWorkbookPart: fallback.sourceWorkbookPart } : {}),
         };
         job.object.attributes.disposition = 'represented';
-        const imageRoute = job.object.attributes.drawingLocator ? wordObjectImageRoute(job.object) : undefined;
-        builder.representation(job.object, formatWordChartText(title, data, job.object.route, imageRoute));
+        builder.representation(job.object, formatWordChartText(title, data, job.object.route));
         continue;
       }
       const formulas = collectOoxmlChartFormulas(root);

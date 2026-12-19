@@ -1,3 +1,5 @@
+import { analysisFor, axisFacts, axisPosition, chartExSubtotals, seriesFacts, type ChartAnalysis, type ChartAxis,
+  type ChartDimension, type ChartSeriesFacts } from './chart-analysis.js';
 import { DEFAULT_CONFIG, positiveConfigValue } from '../config.js';
 import { A, C, CX, child, children, descendants, get, isNamespace, xmlInteger } from '../pptx/pptx-xml.js';
 import type { XmlNode } from '../word/word-xml.js';
@@ -60,11 +62,7 @@ export interface OoxmlChartOptions {
   resolveFormula?: OoxmlChartFormulaResolver;
 }
 
-export interface OoxmlChartAxisInfo {
-  role: 'category' | 'value' | 'secondary-value' | 'date' | 'series';
-  title?: string;
-  unit?: string;
-}
+export type OoxmlChartAxisInfo = ChartAxis;
 
 export interface OoxmlChartData {
   columns: string[];
@@ -73,17 +71,21 @@ export interface OoxmlChartData {
   chartTypes: string[];
   grouping?: string;
   axes?: OoxmlChartAxisInfo[];
+  analysis?: ChartAnalysis;
   valueSource?: 'cache' | 'formula-fallback';
   formulas?: string[];
 }
 
 interface Points {
+  raw?: Map<number, string>;
   count: number;
   values: Map<number, string>;
   formatCode?: string;
 }
 
 interface Series {
+  kind: string;
+  group: XmlNode;
   node: XmlNode;
   axis?: string;
 }
@@ -337,15 +339,17 @@ function indexedPoints(
   ns: string = C,
 ): Points | undefined {
   const values = new Map<number, string>();
+  const raw = formatCode ? new Map<number, string>() : undefined;
   let length = 0;
   for (const point of children(node, ns, 'pt')) {
     const index = xmlInteger(get(point, 'idx'));
     if (index === undefined || index < 0 || index >= (count ?? maxCells) || values.has(index)) return;
     const rawText = ns === CX ? (point.text ?? '') : (child(point, C, 'v')?.text ?? '');
+    raw?.set(index, rawText);
     values.set(index, formatCachedValue(rawText, formatCode, date1904));
     length = Math.max(length, index + 1);
   }
-  return { count: count ?? length, values, ...(formatCode ? { formatCode } : {}) };
+  return { count: count ?? length, values, raw, ...(formatCode ? { formatCode } : {}) };
 }
 
 interface PointsResolution {
@@ -369,12 +373,14 @@ function cachedPoints(
     const resolved = resolveFormula(formula, maxCells);
     if (!resolved || !resolved.values.length || resolved.values.length > maxCells) return;
     const values = new Map<number, string>();
+    const original = new Map<number, string>();
     for (let i = 0; i < resolved.values.length; i++) {
       const raw = resolved.values[i]!;
+      if (raw !== '') original.set(i, raw);
       if (raw !== '') values.set(i, formatCachedValue(raw, resolved.formatCode, date1904));
     }
     return {
-      points: { count: resolved.values.length, values, ...(resolved.formatCode ? { formatCode: resolved.formatCode } : {}) },
+      points: { count: resolved.values.length, raw: original, values, ...(resolved.formatCode ? { formatCode: resolved.formatCode } : {}) },
       fromFormula: true,
     };
   }
@@ -443,18 +449,13 @@ function extractTxTitle(
 function extractChartAxes(plot: XmlNode | undefined): OoxmlChartAxisInfo[] {
   if (!plot) return [];
   const axes: OoxmlChartAxisInfo[] = [];
-  let sawValueAxis = false;
   for (const node of plot.children) {
     if (!isNamespace(node.ns, C)) continue;
     let role: OoxmlChartAxisInfo['role'] | undefined;
     if (node.local === 'catAx') role = 'category';
     else if (node.local === 'dateAx') role = 'date';
     else if (node.local === 'serAx') role = 'series';
-    else if (node.local === 'valAx') {
-      const pos = get(child(node, C, 'axPos'), 'val');
-      role = sawValueAxis || pos === 'r' || pos === 't' ? (sawValueAxis ? 'secondary-value' : 'value') : 'value';
-      sawValueAxis = true;
-    }
+    else if (node.local === 'valAx') role = 'value';
     if (!role) continue;
     const title = extractTxTitle(child(child(node, C, 'title'), C, 'tx'), C) || undefined;
     const dispUnits = child(node, C, 'dispUnits');
@@ -464,9 +465,7 @@ function extractChartAxes(plot: XmlNode | undefined): OoxmlChartAxisInfo[] {
     const unit = customLabel
       ?? (builtIn ? (BUILTIN_UNIT_LABELS[builtIn] ?? builtIn) : undefined)
       ?? (customUnit ? `x${customUnit}` : undefined);
-    if (title || unit) {
-      axes.push({ role, ...(title ? { title } : {}), ...(unit ? { unit } : {}) });
-    }
+    axes.push({ role, ...axisFacts(node), title, unit });
   }
   return axes;
 }
@@ -474,16 +473,13 @@ function extractChartAxes(plot: XmlNode | undefined): OoxmlChartAxisInfo[] {
 function extractChartExAxes(plot: XmlNode | undefined): OoxmlChartAxisInfo[] {
   if (!plot) return [];
   const axes: OoxmlChartAxisInfo[] = [];
-  let sawValue = false;
   for (const axis of children(plot, CX, 'axis')) {
     const isVal = Boolean(child(axis, CX, 'valScaling'));
     const title = extractTxTitle(child(child(axis, CX, 'title'), CX, 'tx'), CX) || undefined;
     const rawUnit = get(child(axis, CX, 'units'), 'unit');
     const unit = rawUnit && rawUnit !== 'none' ? (BUILTIN_UNIT_LABELS[rawUnit] ?? rawUnit) : undefined;
-    if (!title && !unit) continue;
-    const role: OoxmlChartAxisInfo['role'] = isVal ? (sawValue ? 'secondary-value' : 'value') : 'category';
-    if (isVal) sawValue = true;
-    axes.push({ role, ...(title ? { title } : {}), ...(unit ? { unit } : {}) });
+    axes.push({ role: isVal ? 'value' : 'category', id: get(axis, 'id'), position: get(axis, 'pos'),
+      format: get(child(axis, CX, 'numFmt'), 'formatCode'), title, unit });
   }
   return axes;
 }
@@ -514,39 +510,78 @@ function alignCategorySeries(
     return columns;
   }
 
-  // Fallback for multi-series with differing category subsets: union categories in first-seen order.
-  const unionOrder: string[] = [];
-  const unionIndex = new Map<string, number>();
+  // Match the nth occurrence of a label to its nth occurrence in other
+  // series. Missing categories have no cross-series identity.
+  const slots = new Map<string, number[]>();
+  const captions = new Map<number, string>();
+  const columns: Column[] = [];
+  let rows = 0;
   for (const item of catSeries) {
-    const count = Math.max(item.cat?.count ?? 0, item.val.count);
-    for (let i = 0; i < count; i++) {
-      const label = item.cat?.values.get(i) ?? String(i + 1);
-      if (!unionIndex.has(label)) {
-        unionIndex.set(label, unionOrder.length);
-        unionOrder.push(label);
-        if ((unionOrder.length + 1) * (catSeries.length + 1) > maxCells) return undefined;
-      }
-    }
-  }
-  const catValues = new Map<number, string>(unionOrder.map((label, idx) => [idx, label]));
-  const columns: Column[] = [{ name: '', points: { count: unionOrder.length, values: catValues } }];
-  for (const item of catSeries) {
+    const occurrences = new Map<string, number>();
     const aligned = new Map<number, string>();
     const count = Math.max(item.cat?.count ?? 0, item.val.count);
     for (let i = 0; i < count; i++) {
-      const val = item.val.values.get(i);
-      if (val === undefined) continue;
-      const label = item.cat?.values.get(i) ?? String(i + 1);
-      const rowIdx = unionIndex.get(label);
-      if (rowIdx !== undefined && !aligned.has(rowIdx)) aligned.set(rowIdx, val);
+      const label = item.cat?.values.get(i);
+      let row: number | undefined;
+      if (label) {
+        const n = occurrences.get(label) ?? 0;
+        occurrences.set(label, n + 1);
+        const group = slots.get(label) ?? [];
+        row = group[n];
+        if (row === undefined) {
+          row = rows++;
+          group.push(row);
+          captions.set(row, label);
+          slots.set(label, group);
+        }
+      } else row = rows++;
+      if ((rows + 1) * (catSeries.length + 1) > maxCells) return undefined;
+      const value = item.val.values.get(i);
+      if (value !== undefined) aligned.set(row, value);
     }
-    columns.push({ name: item.name, points: { count: unionOrder.length, values: aligned } });
+    columns.push({ name: item.name, points: { count: rows, values: aligned } });
   }
-  return columns;
+  for (const column of columns) column.points.count = rows;
+  return [{ name: '', points: { count: rows, values: captions } }, ...columns];
+}
+
+function dimension(field: string, points: Points, source: ChartDimension['source'],
+  formula?: string, resolve?: OoxmlChartFormulaResolver): ChartDimension {
+  const raw = [...(points.raw ?? points.values)];
+  const result: ChartDimension = { field, count: points.count, points: raw, source, formula, format: points.formatCode };
+  const cells = source === 'cache' && formula && resolve?.(formula, points.count);
+  if (cells) {
+    for (const [index, cache] of raw) {
+      const cell = cells.values[index];
+      // A partial sheet lookup cannot distinguish a blank from an unrequested cell.
+      if (cell === undefined || cell === '' || cell === cache) continue;
+      if (NUMERIC_TEXT.test(cache) && NUMERIC_TEXT.test(cell) && Number.isFinite(+cell) && +cell === +cache) continue;
+      (result.differences ??= []).push({ index, cache, cell });
+    }
+  }
+  return result;
+}
+
+function recordDimension(item: ChartSeriesFacts, data: ChartDimension) {
+  (item.dimensions ??= []).push(data);
+  if (data.field !== 'val' && data.field !== 'yVal') return;
+  item.source = data.source;
+  const missing = data.count - data.points.length;
+  if (missing) item.missing = missing;
+  const empty = data.points.reduce((count, [, value]) => count + Number(value === ''), 0);
+  if (empty) item.empty = empty;
+}
+
+function seriesDimension(field: string, series: XmlNode, result: { points: Points; fromFormula?: boolean },
+  resolve?: OoxmlChartFormulaResolver) {
+  const node = child(series, C, field);
+  const literal = child(node, C, 'numLit') ?? child(node, C, 'strLit');
+  return dimension(field, result.points, result.fromFormula ? 'cells' : literal ? 'literal' : 'cache', fieldFormula(node), resolve);
 }
 
 function chartColumns(
   series: Series[],
+  facts: ChartSeriesFacts[],
   maxCells: number,
   date1904: boolean,
   resolveFormula?: OoxmlChartFormulaResolver,
@@ -556,8 +591,10 @@ function chartColumns(
   let pointRows = 1;
   let usedFormulaFallback = false;
 
-  for (const [index, { node, axis }] of series.entries()) {
+  for (const [index, { node, axis, kind, group }] of series.entries()) {
     const name = seriesName(node, maxCells, date1904, resolveFormula);
+    const item = seriesFacts(group, node, name, kind);
+    facts.push(item);
     if (axis) {
       const labelBase = name || `Series ${index + 1}`;
       const dimensions: [string, string][] = [['xVal', 'X'], ['yVal', 'Y']];
@@ -566,6 +603,7 @@ function chartColumns(
         const res = cachedPoints(child(node, C, field), maxCells, date1904, resolveFormula);
         if (!res) return undefined;
         if (res.fromFormula) usedFormulaFallback = true;
+        recordDimension(item, seriesDimension(field, node, res, resolveFormula));
         const points = res.points;
         pointRows = Math.max(pointRows, points.count + 1);
         if (pointRows * (pointColumns.length + catInputs.length + 2) > maxCells) return undefined;
@@ -579,6 +617,8 @@ function chartColumns(
       const valRes = cachedPoints(child(node, C, 'val'), maxCells, date1904, resolveFormula);
       if (!valRes) return undefined;
       if (valRes.fromFormula) usedFormulaFallback = true;
+      if (catRes) recordDimension(item, seriesDimension('cat', node, catRes, resolveFormula));
+      recordDimension(item, seriesDimension('val', node, valRes, resolveFormula));
       catInputs.push({ name, cat: catRes?.points, val: valRes.points });
     }
   }
@@ -617,11 +657,13 @@ function extractChartExDimension(
     const resolved = resolveFormula(f, maxCells);
     if (!resolved || !resolved.values.length || resolved.values.length > maxCells) return undefined;
     const values = new Map<number, string>();
+    const original = new Map<number, string>();
     for (let i = 0; i < resolved.values.length; i++) {
       const raw = resolved.values[i]!;
+      if (raw !== '') original.set(i, raw);
       if (raw !== '') values.set(i, formatCachedValue(raw, resolved.formatCode, date1904));
     }
-    return { points: { count: resolved.values.length, values }, fromFormula: true };
+    return { points: { count: resolved.values.length, raw: original, values }, fromFormula: true };
   }
   if (levels.length === 1) {
     const level = levels[0]!;
@@ -659,7 +701,7 @@ function extractChartExData(
   date1904: boolean,
   resolveFormula?: OoxmlChartFormulaResolver,
 ): OoxmlChartData | undefined {
-  const dataById = new Map<string, { cat?: Points; val?: Points; size?: Points }>();
+  const dataById = new Map<string, { cat?: Points; val?: Points; size?: Points; dimensions: ChartDimension[] }>();
   let usedFormulaFallback = false;
   const chartData = child(root, CX, 'chartData');
   for (const dataNode of children(chartData, CX, 'data')) {
@@ -668,6 +710,7 @@ function extractChartExData(
     let cat: Points | undefined;
     let val: Points | undefined;
     let size: Points | undefined;
+    const dimensions: ChartDimension[] = [];
     for (const dim of dataNode.children) {
       if (!isNamespace(dim.ns, CX)) continue;
       const type = get(dim, 'type');
@@ -675,23 +718,26 @@ function extractChartExData(
         const res = extractChartExDimension(dim, maxCells, date1904, resolveFormula);
         if (res) {
           cat = res.points;
+          dimensions.push(dimension('cat', res.points, res.fromFormula ? 'cells' : 'cache', child(dim, CX, 'f')?.text, resolveFormula));
           if (res.fromFormula) usedFormulaFallback = true;
         }
       } else if (dim.local === 'numDim') {
         const res = extractChartExDimension(dim, maxCells, date1904, resolveFormula);
         if (!res) continue;
         if (res.fromFormula) usedFormulaFallback = true;
+        dimensions.push(dimension(type || 'val', res.points, res.fromFormula ? 'cells' : 'cache', child(dim, CX, 'f')?.text, resolveFormula));
         if (type === 'cat' && !cat) cat = res.points;
         else if (type === 'size') size = res.points;
         else if (type === 'val' || !type || !val) val = res.points;
       }
     }
-    dataById.set(id, { ...(cat ? { cat } : {}), ...(val ? { val } : {}), ...(size ? { size } : {}) });
+    dataById.set(id, { dimensions, ...(cat ? { cat } : {}), ...(val ? { val } : {}), ...(size ? { size } : {}) });
   }
 
   const plot = child(child(root, CX, 'chart'), CX, 'plotArea');
   const region = child(plot, CX, 'plotAreaRegion');
   const chartTypes: string[] = [];
+  const facts: ChartSeriesFacts[] = [];
   const catSeries: { name: string; cat?: Points; val: Points }[] = [];
 
   for (const [index, series] of children(region, CX, 'series').entries()) {
@@ -701,6 +747,12 @@ function extractChartExData(
     const dataset = dataId ? dataById.get(dataId) : undefined;
     if (!dataset?.val) continue;
     const name = extractTxTitle(child(series, CX, 'tx'), CX, plainRichParagraph, resolveFormula) || `Series ${index + 1}`;
+    const subtotals = chartExSubtotals(series);
+    const item: ChartSeriesFacts = { name, kind: layoutId ?? 'chartEx', index: get(series, 'uniqueId') ?? dataId,
+      axes: children(series, CX, 'axisId').flatMap(axis => get(axis, 'val') ?? axis.text ?? []),
+      ...(subtotals.length && { subtotals }) };
+    for (const field of dataset.dimensions) recordDimension(item, field);
+    facts.push(item);
     catSeries.push({ name, cat: dataset.cat, val: dataset.val });
     if (dataset.size) {
       catSeries.push({ name: `${name} (Size)`, cat: dataset.cat, val: dataset.size });
@@ -725,6 +777,7 @@ function extractChartExData(
     columns: columns.map(column => column.name),
     rows,
     hasCategoryAxis: true,
+    analysis: { series: facts, date1904 },
     chartTypes: chartTypes.length ? chartTypes : ['chartEx'],
     ...(axes.length ? { axes } : {}),
     ...(usedFormulaFallback ? { valueSource: 'formula-fallback' as const } : {}),
@@ -743,22 +796,28 @@ export function ooxmlChartTitle(
 }
 
 export function formatOoxmlChartSummary(
-  data: Pick<OoxmlChartData, 'chartTypes' | 'grouping' | 'axes'> | undefined,
+  data: Pick<OoxmlChartData, 'chartTypes' | 'grouping' | 'axes' | 'analysis'> | undefined,
 ): string {
   if (!data) return '';
   const parts: string[] = [];
   if (data.chartTypes?.length) {
     const typeText = data.chartTypes.join('+');
-    const groupPrefix = data.grouping === 'stacked' || data.grouping === 'percentStacked'
+    const groupPrefix = data.chartTypes.length === 1 && (data.grouping === 'stacked' || data.grouping === 'percentStacked')
       ? `${data.grouping} `
       : '';
     parts.push(`${groupPrefix}${typeText}`);
   }
-  for (const axis of data.axes ?? []) {
+  const axes = data.axes ?? [];
+  const valueAxes = axes.filter(axis => axis.role === 'value');
+  const bound = new Set(data.analysis?.series.flatMap(item => item.axes));
+  const ids = new Set<string>(), repeated = new Set<string>();
+  for (const axis of axes) if (axis.id) (ids.has(axis.id) ? repeated : ids).add(axis.id);
+  for (const axis of axes) {
+    if (axis.role === 'value' && axis.id && bound.has(axis.id) && !repeated.has(axis.id)
+      && (!axis.cross || (bound.has(axis.cross) && ids.has(axis.cross) && !repeated.has(axis.cross)))) continue;
     const prefix = axis.role === 'category' || axis.role === 'date' ? 'X'
-      : axis.role === 'secondary-value' ? 'Y2'
-      : axis.role === 'series' ? 'Z'
-      : 'Y';
+      : axis.role === 'series' ? 'Z' : valueAxes.length === 1 ? 'Y'
+      : [axis.id && '#' + axis.id, axisPosition(axis)].filter(Boolean).join(' ') || 'value';
     if (axis.title && axis.unit) parts.push(`${prefix}: ${axis.title} (${axis.unit})`);
     else if (axis.title) parts.push(`${prefix}: ${axis.title}`);
     else if (axis.unit) parts.push(`${prefix}: ${axis.unit}`);
@@ -767,7 +826,7 @@ export function formatOoxmlChartSummary(
 }
 
 export function ooxmlChartData(root: XmlNode, options: OoxmlChartOptions = {}): OoxmlChartData | undefined {
-  const maxCells = positiveConfigValue(options.maxChartCells, Number.MAX_SAFE_INTEGER);
+  const maxCells = positiveConfigValue(options.maxChartCells, DEFAULT_CONFIG.maxRangeCells);
   const date1904 = options.date1904 === true;
   const resolveFormula = options.resolveFormula;
 
@@ -793,11 +852,12 @@ export function ooxmlChartData(root: XmlNode, options: OoxmlChartOptions = {}): 
     }
     for (const node of children(chart, C, 'ser')) {
       if (series.length >= maxCells) return;
-      series.push({ node, axis: POINT_CHARTS.has(chart.local) ? chart.local : undefined });
+      series.push({ node, group: chart, kind: label, axis: POINT_CHARTS.has(chart.local) ? chart.local : undefined });
     }
   }
   if (!series.length) return;
-  const resolved = chartColumns(series, maxCells, date1904, resolveFormula);
+  const facts: ChartSeriesFacts[] = [];
+  const resolved = chartColumns(series, facts, maxCells, date1904, resolveFormula);
   if (!resolved) return;
   const { columns, hasCategoryAxis, usedFormulaFallback } = resolved;
   let rowCount = 0;
@@ -813,6 +873,7 @@ export function ooxmlChartData(root: XmlNode, options: OoxmlChartOptions = {}): 
     columns: columns.map(column => column.name),
     rows,
     hasCategoryAxis,
+    analysis: { ...analysisFor(child(root, C, 'chart'), new Set(series.map(item => item.group)), facts), date1904 },
     chartTypes,
     ...(grouping ? { grouping } : {}),
     ...(axes.length ? { axes } : {}),

@@ -429,7 +429,8 @@ export class PptxSlideReader {
       ...(container && { container }), ...(chartSheet && { chartSheet }) };
     const sourceObject = `${part}#${path.length ? 'node-' + path.join('.') : 'root'}`;
     const previews = prior?.items?.filter(item => item.label === 'picture') ?? [];
-    const marker = (title: string) => this.text(slide, 'object_marker', `[${title} — inspect slides/${slide.page}/image.png]`,
+    const marker = (title: string, inspect = true) => this.text(slide, 'object_marker',
+      '[' + title + (inspect ? ' — inspect slides/' + slide.page + '/image.png' : '') + ']',
       node.box, sourceObject, 'body', { generated: true, xmlFragment });
     if (kind === 'chart') {
       if (relationshipId && this.pkg.archive.size(part) !== undefined) await this.relatedSymbols(slide, root, part);
@@ -442,7 +443,7 @@ export class PptxSlideReader {
       if (!table && chartSheet) this.warnings.add(`PPTX_EMBEDDED_DOCUMENT_UNAVAILABLE: slide ${slide.page} ${sourceObject} (chart cache has no readable values).`);
       else if (!table) this.optionalUnavailable(slide.page, 'chart cache', sourceObject);
       else Object.assign(table, { relatedPart: part, xmlFragment });
-      return { box: node.box, items: [marker(label), ...(table ? [this.table(slide, table)] : []), ...previews] };
+      return { box: node.box, items: [marker(label, !table), ...(table ? [this.table(slide, table)] : []), ...previews] };
     }
     if (kind === 'word-table') {
       const table = await this.embeddedWords.fragment(root, source, sha256, slide.page, node.box, locator, this.warnings);
@@ -537,7 +538,7 @@ export class PptxSlideReader {
         if (fallback.sourceWorkbookPart) sourceNotes.push(`workbook ${basenameOfTarget(fallback.sourceWorkbookPart)}`);
       }
       const extraSuffix = sourceNotes.length ? `; ${sourceNotes.join('; ')}` : '';
-      const marker = this.marker(slide, node, 'chart', `[chart${title ? ': ' + title : ''}${summary ? '; ' + summary : ''}${extraSuffix} — inspect slides/${slide.page}/image.png]`);
+      const marker = this.marker(slide, node, 'chart', `[chart${title ? ': ' + title : ''}${summary ? '; ' + summary : ''}${extraSuffix}${table ? '' : ' — inspect slides/' + slide.page + '/image.png'}]`);
       if (table) table.relatedPart = part;
       return { box: node.box, items: table ? [marker, this.table(slide, table)] : [marker] };
     }

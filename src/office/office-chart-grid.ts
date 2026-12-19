@@ -3,7 +3,7 @@ import type { GridOptions, TableIR, TableCell } from '../grid-types.js';
 import { gridCoverageAlert } from '../reading-semantics.js';
 import type { TextResource } from '../resource-types.js';
 
-interface Series {
+interface Series extends Partial<NonNullable<TableIR['chart']>> {
   columns: string[];
   rows: string[][];
   valueSource?: string;
@@ -28,6 +28,7 @@ function chartTableData(raw: unknown, source: string): TableIR | undefined {
     }
   }
   return { data: { num_rows: raw.rows.length + 1, num_cols: raw.columns.length, table_cells: cells },
+    chart: { axes: raw.axes, analysis: raw.analysis, chartTypes: raw.chartTypes ?? [], grouping: raw.grouping, formulas: raw.formulas },
     sourceObject: source, reconstruction: { method: 'chart-series-data' },
     cellHeaderPolicy: 'explicit', valueOrigin: raw.valueSource };
 }
