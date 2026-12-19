@@ -18,7 +18,7 @@ const officeContainers = [
 ];
 const wordAndOffice = [
   ...officeContainers, ...images, 'recovery-policy', 'word-worker', 'office-worker', 'word/word-*', 'doc/doc-*',
-  'font/{font-*,symbol-maps}', 'office/office-{math-*,image-*,static-*,bitmap,gdiplus,gdi-fonts,metafile*}',
+  'font/{font-*,symbol-maps}', 'office/office-{math-*,image-*,static-*,bitmap,gdiplus,gdi-fonts,metafile*,reading-order,wmf-reading}',
 ];
 const pdfium = [
   'pdf-worker', 'pdf/pdfium-{engine,engine-*,wasm-fonts,linux-fonts,system-font-files}',
@@ -30,7 +30,7 @@ const modules = {
     'office/office-{media-resources,chart-grid}', 'pptx/pptx-{ole-native,package,xml}',
   ],
   office: [
-    ...wordAndOffice, 'office/office-parse-identity', 'pptx/{pptx-*,ppt-binary-*}', 'office/office-wmf-reading', 'xlsx/xlsx-{zip*,xml*,budget,opc*}',
+    ...wordAndOffice, 'office/office-parse-identity', 'pptx/{pptx-*,ppt-binary-*}', 'xlsx/xlsx-{zip*,xml*,budget,opc*}',
     'image/picture-resources', 'table-semantics', 'table-records', 'grid', 'merge-sweep', 'line-escape',
     'cell-records', 'config', 'digest-file',
   ],

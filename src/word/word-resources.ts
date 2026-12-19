@@ -599,11 +599,9 @@ export class WordResources {
     const uri = (route: string) => this.readingUri(bound, route);
     const failure = state.failures.layout;
     const lines = [failure ? `Layout failed: ${failure.code}: ${diagnosticText(failure.message)}` : 'Layout has not failed or has not been requested',
-      `Source: ${state.source.sourcePath}`,
-      `Saved source: export ${JSON.stringify({file_path:uri(`original.${state.format}`),format:'original'})}`,
-      'The original is downloadable source evidence. It is not an image resource',
-      `Text and object recovery: ${uri('reading.txt')}`,
-      `Complete source issues: ${uri('issues.txt')}`];
+      `Source reading: ${uri('')}`,
+      `Issues: ${bound.args.modelRead ? 'issues.txt' : uri('issues.txt')}`,
+      `Saved file: export ${JSON.stringify({file_path:uri(`original.${state.format}`),format:'original'})}`];
     const references: TextResource['references'] = [];
     const graph = state.word?.graphArtifact ? await this.graph(state) : undefined;
     if (graph) {
@@ -614,11 +612,11 @@ export class WordResources {
         const preview = project(route);
         if (preview?.type !== 'image') continue;
         const address = uri(route);
-        lines.push(`Saved preview (${object.sourceId}; ${object.route}): ${address}`);
+        lines.push(`Saved preview · read_image ${bound.args.modelRead ? displayRoute(route, 'read_image') : address}`);
         references.push(printedReference(`Saved preview ${object.route}`,'image',address,lines.length));
       }
     }
-    if (!references.length) lines.push('No saved static previews are currently available. Export the original for a local document reader; no image recovery is claimed');
+    if (!references.length) lines.push('No saved previews in the current inventory');
     const resource = {...text(lines, {failure:failure ?? null}, failure ? [{code:failure.code,severity:'warning',message:failure.message}] : []), references};
     return this.graphLeaf(state, resource, graph);
   }

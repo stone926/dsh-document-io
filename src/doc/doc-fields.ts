@@ -4,7 +4,7 @@ import { DocEqFields } from './doc-eq.js';
 import { DocFieldAssets, docPictureLimit } from './doc-fields-assets.js';
 import { DocFieldIdentity, docDirectViewModifiers } from './doc-fields-identity.js';
 import { DocFieldError, DocFieldStructures, docFibFlags, fieldError, readDocPlc } from './doc-fields-structures.js';
-import type { DocFieldConfig, DocFieldEntry, DocFieldPair, DocFieldResult, DocFieldSource } from './doc-fields-types.js';
+import type { DocFieldConfig, DocFieldEntry, DocFieldPair, DocFieldResult, DocFieldScope, DocFieldSource } from './doc-fields-types.js';
 import { wordTokens } from '../word/word-text-space.js';
 
 export type { DocFieldConfig, DocFieldEntry, DocFieldResult, DocFieldSource } from './doc-fields-types.js';
@@ -71,10 +71,12 @@ function readControls(entries: DocFieldEntry[], cps: readonly number[], records:
   if (stack.length) throw fieldError('CONTROL_INVALID', 'Field list contains an unterminated field.');
 }
 
-function scanControls(document: Buffer, source: DocFieldSource, listed: ReadonlySet<number>, budget: number): number {
-  let scanned = 0, provedChars = 0;
+function scanControls(document: Buffer, source: DocFieldSource, listed: ReadonlySet<number>, budget: number, start: number): number {
+  let scanned = 0, provedChars = start;
   for (const piece of source.pieces) {
-    const { cpStart, cpEnd, width, offset } = piece, length = Math.min(cpEnd, source.mainChars) - cpStart;
+    const cpStart = Math.max(start, piece.cpStart), { cpEnd, width } = piece;
+    const offset = piece.offset + (cpStart - piece.cpStart) * width;
+    const length = Math.min(cpEnd, source.mainChars) - cpStart;
     if (length <= 0) continue;
     const allowed = Math.max(0, Math.min(length, budget - scanned));
     if (allowed) {
@@ -84,7 +86,7 @@ function scanControls(document: Buffer, source: DocFieldSource, listed: Readonly
         for (let position = raw.indexOf(pattern); position >= 0; position = raw.indexOf(pattern, position + 1)) {
           if (position % width) continue;
           const cp = cpStart + position / width;
-          if (!listed.has(cp)) throw fieldError('CONTROL_UNLISTED', 'Main story contains an unlisted field control; field nesting is not proved.', { cp });
+          if (!listed.has(cp)) throw fieldError('CONTROL_UNLISTED', 'Story contains an unlisted field control; field nesting is not proved.', { cp });
         }
       }
       scanned += allowed;
@@ -95,14 +97,15 @@ function scanControls(document: Buffer, source: DocFieldSource, listed: Readonly
   return source.mainChars;
 }
 
-export function readMainDocFieldControls(structures: DocFieldStructures, [raw, fieldMeta]: [Buffer, DocFieldPair],
-  config: DocFieldConfig, entries: DocFieldEntry[], codeAt: (cp: number) => number, scanWhenEmpty = false) {
+export function readDocFieldControls(structures: DocFieldStructures, [raw, fieldMeta]: [Buffer, DocFieldPair],
+  config: DocFieldConfig, entries: DocFieldEntry[], codeAt: (cp: number) => number, scanWhenEmpty = false, start = 0) {
   const maxFields = config.maxWordBinaryFields ?? config.maxWordObjects ?? DEFAULT_MAX_BINARY_FIELDS;
-  const [cps, records] = raw.length ? readDocPlc(raw, 2, config.maxWordFieldRecords ?? maxFields * 3, fieldError, 'PlcfldMom') : [[], []];
+  const [cps, records] = raw.length ? readDocPlc(raw, 2, config.maxWordFieldRecords ?? maxFields * 3, fieldError, start ? 'Plcfld' : 'PlcfldMom') : [[], []];
+  if (start) for (let i = 0; i < records.length; i++) cps[i] = cps[i]! + start;
   readControls(entries, cps, records, fieldMeta, config.maxWordFieldDepth ?? config.maxXmlDepth ?? 256, codeAt);
   const listed = new Set(cps.slice(0, -1));
   const provedChars = records.length || scanWhenEmpty ? scanControls(structures.document, structures.source, listed,
-    config.maxWordFieldControlScanCharacters ?? DEFAULT_FIELD_CONTROL_SCAN_CHARACTERS) : 0;
+    config.maxWordFieldControlScanCharacters ?? DEFAULT_FIELD_CONTROL_SCAN_CHARACTERS, start) : start;
   return { listed, provedChars };
 }
 
@@ -171,10 +174,11 @@ function fieldDiagnostic(error: DocFieldError) {
 }
 
 export function readDocFields(ole: CfbFile, document: Buffer, table: Buffer, parsed: DocFieldSource,
-  config: DocFieldConfig = {}, { decodeEquations = true } = {}): DocFieldResult {
-  const result: DocFieldResult = { entries: [], issues: [], story: 'body', mappingMethod: MAPPING_METHOD,
+  config: DocFieldConfig = {}, { decodeEquations = true, scope }: { decodeEquations?: boolean; scope?: DocFieldScope } = {}): DocFieldResult {
+  const method = scope ? 'Plcfld-CLX-PCD-CHPX-sprmCPicLocation' : MAPPING_METHOD;
+  const result: DocFieldResult = { entries: [], issues: [], story: scope?.part ?? 'body', mappingMethod: method,
     currentViewVisibility: 'unknown', currentViewAdmission: 'not-established',
-    boundaries: ['Only main-story PlcfldMom fields are mapped.',
+    boundaries: [scope ? 'Field coordinates are relative to the selected story.' : 'Only main-story PlcfldMom fields are mapped.',
       'Only zero PCD.PRM and verified fixed-length character SPRMs are supported.',
       'Nested, private, zombie and malformed fields retain diagnostics without storage binding.',
       'QUOTE (35) cached pictures require a single U+0001, direct picture identity, and a sole inline pib property; arguments are never evaluated.',
@@ -195,9 +199,9 @@ export function readDocFields(ole: CfbFile, document: Buffer, table: Buffer, par
     }
     const structures = new DocFieldStructures(document, table, parsed, fieldError, flags);
     const codeAt = (cp: number) => { visit(); return structures.code(cp); };
-    const fieldTable = structures.pair(16);
+    const fieldTable = structures.pair(scope?.pair ?? 16);
     result.fieldTable = fieldTable[1];
-    const { listed, provedChars } = readMainDocFieldControls(structures, fieldTable, config, entries, codeAt);
+    const { listed, provedChars } = readDocFieldControls(structures, fieldTable, config, entries, codeAt, false, scope?.start);
     if (!listed.size) return result;
     let prcCount = 0;
     const descriptors = structures.pieceProperties(() => {
@@ -282,6 +286,6 @@ export function readDocFields(ole: CfbFile, document: Buffer, table: Buffer, par
       entry.diagnostics.push(detail);
     }
   }
-  for (const entry of entries) entry.mapping = { status: entry.mappingStatus, method: MAPPING_METHOD };
+  for (const entry of entries) entry.mapping = { status: entry.mappingStatus, method };
   return result;
 }

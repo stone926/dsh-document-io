@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { openOfficeCompound } from '../../office/legacy-container.js';
+import { isPresentation } from '../../document-formats.js';
 import { EbookArchive } from '../../ebook/ebook-archive.js';
 import { basename } from 'node:path';
 import type { DocumentResources } from '../../document-resources.js';
@@ -16,7 +18,7 @@ export async function originalPackageMedia(owner: Pick<DocumentResources, 'confi
   const match = mediaOriginalRoute.exec(route)!;
   const [, slide, , extension] = match;
   let resource: PublishedResource | undefined;
-  if (slide && state.format === 'pptx') {
+  if (slide && isPresentation(state.format)) {
     const selected = state.resources[route] ? state : await owner.ensureSlide(bound, Number(slide), signal);
     resource = selected.resources[route];
     registry.verify(resource);
@@ -33,6 +35,24 @@ export async function originalPackageMedia(owner: Pick<DocumentResources, 'confi
     fail('RESOURCE_NOT_FOUND', 'No verified audio or video container at this address.');
   }
   checkedExportBytes(item.bytes, Math.min(config.maxArtifactBytes, config.maxInputBytes, config.maxUncompressedBytes));
+  if (state.format === 'ppt') {
+    const file = openOfficeCompound(await registry.bytes(state, 'source.bin'), config);
+    try {
+      const stream = file.stream('PowerPoint Document'), at = item.soundRecord?.offset;
+      if (!stream || at === undefined || !Number.isSafeInteger(at) || at < 0 || at + 8 + item.bytes > stream.size) {
+        fail('RESOURCE_REPRODUCTION_MISMATCH', 'Saved PPT sound location is unavailable.');
+      }
+      const header = stream.read(at, 8);
+      if (header.readUInt32LE() !== 0x07e70000 || header.readUInt32LE(4) !== item.bytes) {
+        fail('RESOURCE_REPRODUCTION_MISMATCH', 'Saved PPT sound record does not match its source.');
+      }
+      const data = stream.read(at + 8, item.bytes);
+      if (!matchesMediaContainer(data, item.extension) || createHash('sha256').update(data).digest('hex') !== item.sha256) {
+        fail('RESOURCE_REPRODUCTION_MISMATCH', 'PPT audio bytes differ from the verified source.');
+      }
+      return { data, fileName: safeExportStem(basename(item.part)) + '.' + extension, part: item.part };
+    } finally { file.close(); }
+  }
   if (state.format === 'epub') {
     const archive = new EbookArchive(await registry.bytes(state, 'source.bin'), config);
     const entry = archive.byName.get(item.part);

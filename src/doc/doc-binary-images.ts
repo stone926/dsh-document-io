@@ -1,10 +1,13 @@
+import { framedOfficeArtWmf } from '../office/office-metafile-blip.js';
 import { addressedDigestName } from '../addressed-files.js';
 import type { BinaryAssets } from './doc-binary-assets.js';
 import { DEFAULT_CONFIG } from '../config.js';
 import { DocumentError, memoryFailure } from '../errors.js';
 import { artBuffer, artRecord, binaryCrop, BinaryPictures, drawingProperties, type ArtProperties } from '../office/binary-art.js';
 import { planWordImage, wordImageArtifact } from '../word/word-images.js';
-import type { WordGraph, WordObject } from '../word/word-types.js';
+import { wmfEquationReading, wmfMathType } from '../office/office-wmf-reading.js';
+import type { BinaryBody } from './doc-binary-body.js';
+import type { WordObject } from '../word/word-types.js';
 import type { DocBinaryConfig, OriginalDocSource } from './doc-binary-source.js';
 import type { DocFormatRun } from './doc-binary-formatting.js';
 
@@ -23,7 +26,7 @@ export class BinaryImages {
   private readonly limits;
   private readonly cache = new Map<number, SourceBlip | EmptyFrame | null>();
 
-  constructor(source: OriginalDocSource, private readonly graph: WordGraph, readonly assets: BinaryAssets,
+  constructor(source: OriginalDocSource, private readonly body: BinaryBody, readonly assets: BinaryAssets,
     config: DocBinaryConfig) {
     this.store = new BinaryPictures(config.maxUncompressedBytes ?? DEFAULT_CONFIG.maxUncompressedBytes);
     this.document = artBuffer(source.document);
@@ -74,8 +77,17 @@ export class BinaryImages {
     object.locator.picture = locator;
     const crop = binaryCrop(props);
     if (crop === null) return 'invalid-crop';
-    const data = this.store.readSync(key, this.maxBytes);
-    const plan = await planWordImage(data, this.limits, true);
+    let data = this.store.readSync(key, this.maxBytes);
+    const original = data;
+    let plan = await planWordImage(data, this.limits, true);
+    if (plan.status === 'unavailable' && plan.details.failureReason === 'standard-wmf-frame-or-records-unverified') {
+      const alternate = framedOfficeArtWmf(data, this.store.wmfFrame(key));
+      if (alternate && alternate.data.length <= this.maxBytes) {
+        locator.originalBlip = { bytes: data.length, sha256: plan.details.sourceSha256, ...alternate.details };
+        data = alternate.data;
+        plan = await planWordImage(data, this.limits, true);
+      }
+    }
     if (plan.status === 'too-large') return 'image-budget';
     if (plan.status !== 'ready') return String(plan.details.failureReason ?? 'unavailable');
     const digest = String(plan.provenance.sourceSha256);
@@ -83,12 +95,25 @@ export class BinaryImages {
     if (!artifact) return 'invalid-crop';
     if (!this.assets.save(data, digest)) return 'image-budget';
     const id = object.sourceId + ':blip';
-    this.graph.representations.push({ id, sourceId: object.sourceId, ownerId: object.sourceId,
+    this.body.graph.representations.push({ id, sourceId: object.sourceId, ownerId: object.sourceId,
       kind: 'static-image', role: 'preview', origin: 'original-binary', status: 'ready', execution: 'ready',
       admission: 'accepted', sourceCoverage: 'accounted', correctness: 'not-independently-verified', artifact,
       provenance: { ...plan.provenance, ...locator, activation: 'none' } });
     object.representationIds.push(id);
     Object.assign(object.attributes, { image: artifact, disposition: 'represented', description: props.strings.get(0x381) });
+    if (!crop && !object.attributes.originalField && !object.attributes.embeddedDocument && this.store.wmfFrame(key)
+        && original.length >= 18 && original.length <= 65536) {
+      const wmf = original.subarray(0, original.readUInt32LE(6) * 2);
+      const math = wmfMathType(wmf);
+      const preview = !math && wmfEquationReading(wmf);
+      if (math || preview && preview.text) {
+        object.attributes.pictureText = true;
+        if (math) this.body.reading(object, 'latex', math.text, false, { ...math.provenance,
+          backend: 'wmf-mtef', offset: math.offset, bytes: math.length, image: id });
+        else if (preview) this.body.reading(object, 'text', preview.text, false, {
+          backend: 'wmf-positioned-text', runs: preview.runs, image: id });
+      }
+    }
   }
 }
 

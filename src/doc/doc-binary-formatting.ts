@@ -1,6 +1,6 @@
 import type { DocTextPieces } from './doc-binary-pieces.js';
 import type { DocBinaryConfig, OriginalDocSource } from './doc-binary-source.js';
-import { binaryProperties, characterSignature, simplePieceProperties, textStyle } from './doc-binary-properties.js';
+import { binaryProperties, CHARACTER_STYLE, characterSignature, simplePieceProperties, textStyle } from './doc-binary-properties.js';
 import { DocFieldError, DocFieldStructures, docFibFlags, docUpperBound, readDocPlc, visibilityError,
   type DocPrl } from './doc-fields-structures.js';
 import { DocFkp, type DocFkpKind } from './doc-styles-fkp.js';
@@ -173,7 +173,7 @@ export class BinaryFormatting {
 
   text(run: DocFormatRun, base: Style): Style {
     let style = base;
-    for (const prop of run.properties) if (Number(prop.opcode) === 0x4a30) {
+    for (const prop of run.properties) if (Number(prop.opcode) === CHARACTER_STYLE) {
       for (const item of this.styles(prop.value, 2).slice().reverse()) style = textStyle(style, item.characterProperties);
     }
     return textStyle(style, run.properties);

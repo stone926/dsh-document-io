@@ -398,7 +398,7 @@ function projectTableEntry(params: {
   }
   const directory = `${base ? base + '/' : ''}tables/${id}`;
   const route = `${directory}/reading.txt`, dataRoute = `meta/${directory}/record.json`;
-  if (slide && format === 'pptx') {
+  if (slide && isPresentation(format)) {
     const image = slideObjects?.imageForTable(table, slide);
     if (image) resources.push([directory + '/image.png', image]);
   }
@@ -631,7 +631,7 @@ function finalizePresentationProjection(
 ): void {
   const slides = raw as unknown as PptxStructure;
   for (const entry of presentationFields(slides, config, slidePage)) resources.push(entry);
-  if (format === 'pptx') {
+  if (isPresentation(format)) {
     const media = presentationMediaResources(slides, uri, { lineWidth: config.readMaxLineLength, maxViewBytes: config.maxArtifactBytes }, slidePage);
     for (const entry of media) resources.push(entry);
     if (media.length && slidePage === undefined) {

@@ -1,3 +1,5 @@
+import { framedOfficeArtWmf } from '../office/office-metafile-blip.js';
+import type { BinaryPictures } from '../office/binary-art.js';
 import { createHash } from 'node:crypto';
 import { open, writeFile, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -141,7 +143,7 @@ export class PptxPictures {
   private readonly maxPictures: number;
   private readonly limits;
 
-  constructor(private readonly archive: Pick<XlsxZip, 'size' | 'readSync' | 'physicalName'>, config: DocumentConfig, private readonly signal?: AbortSignal) {
+  constructor(private readonly archive: Pick<XlsxZip, 'size' | 'readSync' | 'physicalName'> & Partial<Pick<BinaryPictures, 'wmfFrame'>>, config: DocumentConfig, private readonly signal?: AbortSignal) {
     this.renderer = new WindowsMetafileRenderer(signal, METAFILE_CACHE_BYTES);
     const maxImageDimension = 65535;
     this.limits = { maxImageBytes: config.maxImageBytes, maxImagePixels: config.maxImagePixels, maxImageDimension };
@@ -268,10 +270,24 @@ export class PptxPictures {
     this.entries.push({ pictureIndex, source, reason });
   }
 
-  private async prepare(data: Buffer, hash: string, { crop, fillRect }: PictureGeometry): Promise<Picture | Extract<Result, { reason: string }>> {
+  private async prepare(data: Buffer, hash: string, { crop, fillRect, part }: Source): Promise<Picture | Extract<Result, { reason: string }>> {
     const original = crop || fillRect ? undefined : originalWithinBudget(data, this.limits);
     if (original) return originalPicture(data, hash, original);
-    const plan = await planStaticImage(data, this.limits, { metafileRenderer: this.metafileRenderer, allowResizeRaster: true, sourceSha256: hash, signal: this.signal });
+    const options = { metafileRenderer: this.metafileRenderer, allowResizeRaster: true, signal: this.signal };
+    let plan = await planStaticImage(data, this.limits, { ...options, sourceSha256: hash });
+    let recovered: Record<string, unknown> | undefined;
+    if (part && plan.status === 'unavailable' && plan.details.failureReason === 'standard-wmf-frame-or-records-unverified') {
+      const alternate = framedOfficeArtWmf(data, this.archive.wmfFrame?.(part));
+      if (alternate && alternate.data.length <= this.sourceLimit) {
+        const replacement = await planStaticImage(alternate.data, this.limits, options);
+        if (replacement.status === 'ready') {
+          recovered = { sourceFormat: 'WMF', sourceMediaType: 'image/wmf', sourceSha256: hash, sourceBytes: data.length,
+            renderInput: { ...alternate.details, sha256: replacement.provenance.sourceSha256, bytes: alternate.data.length } };
+          data = alternate.data;
+          plan = replacement;
+        }
+      }
+    }
     if (plan.status !== 'ready') {
       if (plan.status === 'too-large') return { reason: 'embedded-image-pixel-budget', evidence: { sourceBytes: data.length, sourceSha256: hash } };
       const reason = plan.details.failureReason === SHARP_UNAVAILABLE ? EMBEDDED_IMAGE_RENDERER_UNAVAILABLE :
@@ -279,7 +295,7 @@ export class PptxPictures {
         plan.details.sourceFormat === null ? 'embedded-image-format-not-supported' : INVALID;
       return { reason, evidence: plan.details };
     }
-    const evidence: Record<string, unknown> = { ...plan.provenance, imageKind: 'static-png', backend: plan.backend, ...(plan.orientation && { exifOrientation: plan.orientation }),
+    const evidence: Record<string, unknown> = { ...plan.provenance, ...recovered, imageKind: 'static-png', backend: plan.backend, ...(plan.orientation && { exifOrientation: plan.orientation }),
       ...(((plan.pages ?? 1) > 1 || plan.standaloneDefaultImage) && { frameCount: plan.pages,
         ...(plan.standaloneDefaultImage ? { renderedImage: 'default' } : { renderedFrame: 1 }) }) };
     let image;
@@ -330,7 +346,8 @@ export class PptxPictures {
         else store(pictureIndex, { pictureIndex, evidenceKind: 'embedded-asset', ...result.output, sourceImage: savedEvidence(result.evidence) });
       };
       if (entry.reason || !part) { failed({ reason: entry.reason ?? UNAVAILABLE }); continue; }
-      const key = (hash: string) => `${hash}:${source.crop?.join(',') ?? ''}:${source.fillRect?.join(',') ?? ''}`;
+      const frame = this.archive.wmfFrame?.(part);
+      const key = (hash: string) => `${hash}:${source.crop?.join(',') ?? ''}:${source.fillRect?.join(',') ?? ''}${frame ? ':' + JSON.stringify(frame) : ''}`;
       const known = hashes.get(part);
       let result = known ? results.get(key(known)) : undefined;
       if (result) { saved(result); continue; }

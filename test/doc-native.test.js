@@ -34,7 +34,7 @@ function fixture(segments, extra = {}) {
   for (const [i, [text, ...properties]] of segments.entries()) {
     fc += text.length * 2;
     page.writeUInt32LE(fc, 4 + i * 4);
-    const payload = Buffer.concat([Buffer.alloc(2), ...properties]);
+    const payload = Buffer.concat([Buffer.of(extra.paragraphStyle ?? 0, 0), ...properties]);
     page[4 * (segments.length + 1) + 13 * i] = pointer / 2;
     const size = (payload.length + 2) & ~1;
     if (payload.length & 1) page[pointer] = size / 2;
@@ -204,4 +204,28 @@ test('OfficeArt picture fills are independent of texture and pattern brushes', (
   for (const fill of [0, 1, 2, 4, 9]) assert.equal(get(fill), undefined);
   assert.equal(get(3), 4);
   assert.equal(get(1, 2), 2);
+});
+
+test('text box formula PLCs are local to their story and still use the verified source field identity', async t => {
+  const sample = (offset = 0) => {
+    const main = 'Body\r', box = '\x13 EMBED Equation.3 \x14\x01\x15\r\r';
+    const sep = box.indexOf('\x14');
+    const direct = new Map([[main.length + sep, Buffer.concat([flag(0x80a), flag(0x856), docSprm(0x6a03, u32(700))])]]);
+    const f = fixture([[main], [box.slice(0, -1)], ['\r']], { paragraphStyle: 2, types: [58], flags: [128], direct });
+    f.word.writeUInt32LE(main.length, 76);
+    f.word.writeUInt32LE(box.length, 100);
+    const boxes = Buffer.alloc(44);
+    boxes.writeUInt32LE(2048, 14);
+    pair(f, 16, 0, Buffer.alloc(0));
+    pair(f, 56, 1400, Buffer.concat([u32(0, box.length - 1, box.length + 1), boxes]));
+    pair(f, 57, 1500, Buffer.concat([u32(offset, sep, sep + 2, box.length + 1), Buffer.of(19, 58, 20, 0, 21, 128)]));
+    return f;
+  };
+  const { graph, text } = await read(t, sample());
+  assert.equal(text, '## Body\n## $\\mathrm{x}$');
+  const result = projectWordResource(graph, 'stories/textboxes/1/reading.txt', options);
+  assert.deepEqual(result.lines, ['## $\\mathrm{x}$']);
+  assert.equal(graph.objects.find(o => o.kind === 'equation').attributes.originalField.storagePath, 'ObjectPool/_700');
+  const wrong = await read(t, sample(1));
+  assert.equal(wrong.graph.objects.some(o => o.kind === 'equation'), false);
 });

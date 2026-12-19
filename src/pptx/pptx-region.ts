@@ -51,7 +51,8 @@ function tableImageRecipe(table: ExtractedTable, page: PptxPage, instance: Frame
   const source = table.sourceObject;
   if (!source) return;
   const bounds: PptxBox = [l, t, r, b];
-  if (!Number.isSafeInteger(instance.id) || instance.id <= 0 || instance.hidden || instance.kind !== 'graphicFrame'
+  const tableGroup = instance.kind === 'tableGroup' && table.reconstruction?.method === 'shape-grid';
+  if (!Number.isSafeInteger(instance.id) || instance.id <= 0 || instance.hidden || !tableGroup && instance.kind !== 'graphicFrame'
     || instance.viewport !== 'inside' || !bounds.every((value, index) => value === instance.bounds?.[index])) return;
   const overlay = !!(table.overlappingTables?.length || table.visualOverlays?.length || table.formulaOverlaySources?.length);
   const slideRegion = { page: number, sourceObject: source, bounds, width, height, overlay };

@@ -41,6 +41,15 @@ test('only an unambiguous, visible instance with aligned native table geometry c
   }
 });
 
+test('binary table groups require both a verified group frame and a reconstructed grid', () => {
+  const source = 'PowerPoint Document#slide-17';
+  const group = { ...shape, kind: 'tableGroup' };
+  const candidate = { ...table, sourceObject: source + '#shape-51/table' };
+  const resolver = tableImageResolver({ 3: { ...page, sourcePart: source, inventory: { shapes: [group] } } });
+  assert.equal(resolver(candidate, 3), undefined);
+  assert.deepEqual(resolver({ ...candidate, reconstruction: { method: 'shape-grid' } }, 3).slideRegion.bounds, bounds);
+});
+
 test('slide crops round outwards in actual raster coordinates and retain the parent fingerprint', async () => {
   const pixels = { left: 9, top: 3, width: 32, height: 19 };
   assert.deepEqual(regionPixels(frame, 50, 25), pixels);

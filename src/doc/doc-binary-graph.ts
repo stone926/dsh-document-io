@@ -1,5 +1,5 @@
 import { DocumentError } from '../errors.js';
-import { addInstructionEquation, addResultEquation, addResultPicture, admittedFields } from './doc-binary-results.js';
+import { addInstructionEquation, addResultEquation, addResultPicture, storyFields } from './doc-binary-results.js';
 import { BinaryAssets } from './doc-binary-assets.js';
 import { BinaryBody, type StreamRange } from './doc-binary-body.js';
 import { BinaryLists } from './doc-binary-lists.js';
@@ -42,7 +42,7 @@ function* textUnits(body: BinaryBody, parsed: DocTextPieces, range: StoryRange, 
 interface ReadingContext {
   body: BinaryBody;
   parsed: DocTextPieces;
-  fields: ReturnType<typeof admittedFields>;
+  fields: ReturnType<typeof storyFields>;
   config: DocBinaryConfig;
   formatting: BinaryFormatting;
   images: BinaryImages;
@@ -310,10 +310,10 @@ export async function scanBinaryDoc(source: OriginalDocSource, parsed: DocTextPi
     const formatting = new BinaryFormatting(source, parsed, config);
     const stories = new BinaryStories(parsed, formatting);
     const assets = new BinaryAssets(source, parts, config, depth);
-    const images = new BinaryImages(source, body.graph, assets, config);
+    const images = new BinaryImages(source, body, assets, config);
     const drawings = new BinaryDrawings(body, formatting, images, stories);
     const context = { body, parsed, formatting, config, images, stories, drawings, lists: new BinaryLists(formatting, source.table),
-      fields: admittedFields(legacy.fieldEvidence.entries, source.sha256) };
+      fields: storyFields(body, stories, parsed, config, legacy.fieldEvidence.entries) };
     await readStory(context, { story: body.story, start: 0, end: parsed.mainChars });
     for (const story of stories.extra) {
       body.startStory(story.story);

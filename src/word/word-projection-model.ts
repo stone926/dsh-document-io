@@ -1,3 +1,4 @@
+import { readingOrder, type OfficeBox } from '../office/office-reading-order.js';
 import { displayRoute } from '../resource-uri.js';
 import { graphSummary, shapeGraph, type ShapeNode, type ShapeConnector } from '../office/shape-graph.js';
 import { wordEvidencePath, wordObjectPath, wordStoryPath } from '../word/word-routes.js';
@@ -118,6 +119,22 @@ export function wordRelations(object: WordObject, ctx: Context) {
   return shapeGraph(nodes, connectors);
 }
 
+function drawingLabelList(group: ReadonlyMap<number, string>, keepPosition: boolean) {
+  const values = [...group.values()];
+  const compact = (text: string) => {
+    const plain = /^\$(?:\\(?:mathrm|text)\{([\p{L}\p{N} ]+)\}|([0-9]+))\$$/u.exec(text);
+    return JSON.stringify(plain?.[1] ?? plain?.[2] ?? text);
+  };
+  if (!keepPosition && values.length > 8) {
+    const counts = new Map<string, number>();
+    for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+    if (values.length - counts.size >= 3) {
+      return Array.from(counts, ([text, n]) => compact(text) + (n > 1 ? ' ×' + n : '')).join(', ');
+    }
+  }
+  return values.map(compact).join(', ');
+}
+
 function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGroups']> {
   if (ctx.drawingGroups) return ctx.drawingGroups;
   const result: NonNullable<Context['drawingGroups']> = { byDrawingId: new Map(), swallowedAnchors: new Set() };
@@ -160,7 +177,15 @@ function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGroups']>
       for (const { anchor } of anchors) if (typeof anchor.attributes.canvasId === 'number') register(stories, anchor.attributes.canvasId);
     }
     const labels = new Map<number, string>(), consumed: string[] = [];
-    for (const { story, anchor } of anchors) {
+    // A Word drawing's text stories are often stored in stacking order.
+    // Read its anchor boxes in spatial order (source twips to EMU).
+    const ordered = labelsOnly ? readingOrder(anchors.map(({ anchor }): OfficeBox | null => {
+      const shape = anchor.locator.shape;
+      const b = record(shape) && shape.bounds;
+      if (!Array.isArray(b) || b.length !== 4 || !b.every(Number.isFinite) || b[2] <= b[0] || b[3] <= b[1]) return null;
+      return [b[0] * 635, b[1] * 635, b[2] * 635, b[3] * 635];
+    }), 'rows').map(i => anchors[i]!) : anchors;
+    for (const { story, anchor } of ordered) {
       const id = anchor.attributes.canvasId;
       // A canvas label needs exactly one source object and one admitted story.
       // Keep any other story in the body, independent of its neighbours.
@@ -316,8 +341,8 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
   if (ctx.options.review && excluded(object) && object.kind === 'text' && typeof attr.text === 'string') {
     return [{ text: `[Excluded source${attr.fieldInstruction ? ' field instruction; not executed' : ''}: ${escapeWordText(attr.text)}]`, ids: [object.sourceId], generated: true }];
   }
+  if (attr.duplicatePreviewOf && !ctx.options.review) return [];
   if (typeof attr.storyRef === 'string') {
-    if (attr.duplicatePreviewOf && !ctx.options.review) return [];
     const story = ctx.stories.get(attr.storyRef);
     if (story) return story.kind === 'textbox' ? textboxSegments(object, story, ctx, next) : noteSegments(object, story, ctx);
     return marker(object, ctx, 'referenced source story is unavailable');
@@ -458,7 +483,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
       const details: string[] = [];
       const grouped = drawingLabelGroups(ctx).byDrawingId.get(object.sourceId);
       if (grouped?.size) {
-        details.push(`labels: ${[...grouped.values()].map(text => JSON.stringify(text)).join(', ')}`);
+        details.push(`labels: ${drawingLabelList(grouped, attr.wordPicture === true)}`);
       }
       if (renderableDrawing) {
         const imageRoute = displayRoute(wordObjectImageRoute(object), 'read_image');

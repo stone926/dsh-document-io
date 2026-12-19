@@ -144,10 +144,16 @@ export interface DocFieldEntry extends Record<string, unknown> {
   mapping?: { status: 'mapped' | 'unmapped'; method: string };
 }
 
+export interface DocFieldScope {
+  part: 'headers' | 'footnotes' | 'annotations' | 'endnotes' | 'textboxes' | 'headerTextboxes';
+  pair: number;
+  start: number;
+}
+
 export interface DocFieldResult extends Record<string, unknown> {
   entries: DocFieldEntry[];
   issues: DocFieldDiagnostic[];
-  story: 'body';
+  story: 'body' | DocFieldScope['part'];
   mappingMethod: string;
   currentViewVisibility: DocFieldVisibility;
   currentViewAdmission: DocFieldAdmission;

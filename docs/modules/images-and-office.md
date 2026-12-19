@@ -15,7 +15,7 @@
 
 - 虚拟图像叶统一使用 `image.png` 路由；模型查看受 `renderDpi`（`read_image` 的 `dpi` 可按次指定 24–600）、单图上限（`maxImageBytes`、`maxImagePixels`）及宿主附件服务 `imageLimits`（消息图数、消息总字节、单图限制）共同约束，任一项超限即原子拒绝。
 - 原生多图结果以总览头块与逐图 `[位置/尺寸/相对路径标签, 图像块]` 交替输出。模型程序的 `read_image` 绑定接收一个 `Image`；多图批次在同一轮选区解析、渲染、来源核验和预算检查后，由 [image-overview.ts](../../src/host/image-overview.ts) 送入附件编码工作线程。[overview.ts](../../src/image/overview.ts) 按渲染顺序从左到右逐行排列，标注页、幻灯片或工作表与选区，保持比例，按单图尺寸、像素和字节限制交付总览。`panels` 保存原图地址与标签。单图和 PNG 导出使用各自的原始图像路径。
-- [pptx-region.ts](../../src/pptx/pptx-region.ts) 为可唯一定位的 PPTX 原生表格登记 `slides/N/tables/K/image.png`。`read_image` 使用表格短地址获取幻灯片局部。核验条件包括源部件、形状编号、可见性、轴对齐变换、视口内边框、直绘页序与页数、实际画布比例。按渲染像素向外取整，登记父图尺寸、SHA-256 和裁剪矩形。图像保留同一位置的重叠图层，渲染后的行可能超出声明的框，表格文字来自源单元格。
+- [pptx-region.ts](../../src/pptx/pptx-region.ts) 为可唯一定位的 PPTX 原生表格和带表格标志、完整铺排的 PPT 形状组登记 `slides/N/tables/K/image.png`。`read_image` 使用表格短地址获取幻灯片局部。核验条件包括源部件、形状编号、可见性、轴对齐变换、视口内边框、直绘页序与页数、实际画布比例。按渲染像素向外取整，登记父图尺寸、SHA-256 和裁剪矩形。图像保留同一位置的重叠图层，渲染后的行可能超出声明的框，表格文字来自源单元格。
 - [worksheet-range-input.ts](../../src/xlsx/worksheet-range-input.ts) 按工作簿来源格式和选区校验名称、序号、可见性与原件摘要。XLS 使用 [biff-visibility.ts](../../src/xlsx/biff-visibility.ts) 在原格式副本上修改选中表和相关行列的可见性位，保留 BIFF 记录偏移和缓存值。XLSX 使用 [worksheet-reveal.ts](../../src/xlsx/worksheet-reveal.ts) 按工作表关系处理隐藏行列和筛选。两者均记录渲染输入和实际渲染副本的摘要。
 - 无需裁剪的受支持内嵌源图（PNG/JPEG/WebP/GIF）优先直传原始字节与实际 MIME；需要裁剪、应用 EXIF 方向或格式转换时按需加载 Sharp 生成 PNG；显式 PNG 导出直接写出渲染 PNG，不依赖模型视觉能力。
 
@@ -24,6 +24,8 @@
 - **PDF 物理页图**：原 PDF、Word 布局 PDF、演示稿布局 PDF 与工作簿打印 PDF 共用 PDFium 渲染管线（支持单页 `render_page` 与单文档句柄多页批量 `render_pages`，按屏幕语义绘制有效 CropBox、旋转、可见注释与静态表单）；单图超像素或字节预算时逐步缩小重试，多页渲染实时校验累计字节预算。通过 `font/font-catalog.ts` + `font/font-sfnt.ts` 跨平台发现经 cmap 校验的 CJK 与数学/符号回退字体，并在渲染前后核对缺失字体告警。
 - [pdfium-figure.ts](../../src/pdf/pdfium-figure.ts) 复用页面几何遍历顺序，按页和序号读取 PDFium 位图，以源像素尺寸转码 PNG。独立图像受像素和编码字节限制。图片资源表示独立解码结果，整页渲染包含页面裁剪、遮罩与叠加对象。
 - **WMF / EMF 静态预览**：`office/office-metafile.ts` 与 `office/office-static-image.ts` 校验标准/可放置 WMF（含前导 `META_SETMAPMODE(MM_ISOTROPIC/MM_ANISOTROPIC)` 及有界 `META_ESCAPE` 注释/PostScript 直通记录 `0x000F`/`0x0025`/`0x0026`）与 EMF（含递归校验嵌入 WMF 流的 `EMR_COMMENT_WINDOWS_METAFILE` 公有注释）；Windows x64/ARM64 上由 Office 子进程经可选 Koffi 绑定调用 GDI+（配合 `office/office-gdi-fonts.ts` 进程私有字体注册与缺失符号字体重写）；其他平台或显式选择 `metafile-svg` 时转为有界 SVG 经 Sharp 栅格化。BMP 由纯 TypeScript（`office/office-bitmap.ts`）解码。
+
+DOC 和 PPT 的 [OfficeArt 图元文件](../../src/office/office-metafile-blip.ts) 保存源摘要与画框。画框为正、边界可表示且宽高比与显示尺寸一致时，解析器按 WMF 声明长度隔离记录，核对结束位置，登记尾部字节和最大记录长度差异。对连续的 EMF 注释分块 核对块数、长度、剩余量和校验字，记录 EMF 异或取反或整个 WMF 的字和为零。重组内容通过独立 EMF 校验后进入播放流程。普通记录可使用 OfficeArt 边界构造可放置 WMF。
 
 标准 WMF 的逻辑画框由 `office/office-metafile-wmf-frame.ts` 从播放记录中确定。可验证注释之后、开始依赖窗口绘制之前，窗口原点和正尺寸可重新设定。对于跨阶段绘制，状态机核对成对的原点和范围、相等纵横比及设备上下文状态，将绘图阶段数写入 `rasterization.windowPhases`。SVG 播放器将各阶段坐标和逻辑笔宽映射到目标视口。
 

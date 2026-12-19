@@ -11,7 +11,8 @@ export function isStandardWmf(data: Buffer, at = 0): boolean {
 }
 
 export function visitWmf(data: Buffer, start: number, fail: (message: string) => never,
-  visit?: (position: number, type: number, words: number) => void): { end: number; padding: number } {
+  visit?: (position: number, type: number, words: number) => void,
+  officeArt?: { enhanced: (position: number, count: number) => void }): { end: number; padding: number; maximum: number } {
   if (data.length < start + 18 || !isStandardWmf(data, start)) return fail('WMF header is truncated or invalid.');
   const version = data.readUInt16LE(start + 4), words = data.readUInt32LE(start + 6);
   const maxRecord = data.readUInt32LE(start + 12), parameters = data.readUInt16LE(start + 16);
@@ -29,16 +30,20 @@ export function visitWmf(data: Buffer, start: number, fail: (message: string) =>
       if (type !== 0x0626 || size < 5) return fail('WMF escape record is truncated or noncanonical.');
       const escape = data.readUInt16LE(position + 6), count = data.readUInt16LE(position + 8);
       if (!ALLOWED_WMF_ESCAPES.has(escape) || 10 + count > size * 2 || size * 2 - (10 + count) > 1) return fail('WMF escape record is not a bounded comment.');
-      if (escape === 0x000f && count >= 4 && data.readUInt32LE(position + 10) === 0x43464d57) return fail('WMF comment contains an embedded enhanced metafile.');
+      if (escape === 0x000f && count >= 4 && data.readUInt32LE(position + 10) === 0x43464d57) {
+        if (!officeArt) return fail('WMF comment contains an embedded enhanced metafile.');
+        officeArt.enhanced(position, count);
+      }
     }
     visit?.(position, type, size);
     actualMax = Math.max(actualMax, size);
     position += size * 2;
     if (opcode !== 0) continue;
     const padding = data.length - position;
-    if (type || size !== 3 || actualMax !== maxRecord || padding > MAX_PADDING) return fail('WMF end record is invalid.');
+    if (type || size !== 3 || actualMax !== maxRecord && (!officeArt || maxRecord > words || position !== declaredEnd)
+      || padding > MAX_PADDING) return fail('WMF end record is invalid.');
     for (let at = position; at < data.length; at++) if (data[at]) return fail('WMF contains unverified trailing data.');
-    return { end: position, padding };
+    return { end: position, padding, maximum: actualMax };
   }
   return fail('WMF end record is missing.');
 }
@@ -49,12 +54,12 @@ function wmfChecksum(data: Buffer): number {
   return checksum;
 }
 
-export function placeableWmf(data: Buffer, bounds: readonly number[]): Buffer {
+export function placeableWmf(data: Buffer, bounds: readonly number[], units = 1000): Buffer {
   const wrapped = Buffer.allocUnsafe(data.length + 22);
   wrapped.fill(0, 0, 22);
   wrapped.writeUInt32LE(0x9ac6cdd7);
   bounds.forEach((coordinate, index) => wrapped.writeInt16LE(coordinate, 6 + index * 2));
-  wrapped.writeUInt16LE(1000, 14);
+  wrapped.writeUInt16LE(units, 14);
   wrapped.writeUInt16LE(wmfChecksum(wrapped), 20);
   data.copy(wrapped, 22);
   wrapped.writeUInt32LE(data.length / 2, 28);

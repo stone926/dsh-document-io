@@ -190,7 +190,8 @@ function buildExploreResources(
     const unread = resource.unreadSheets?.length;
     if (unread) tags.push(`${unread} unread/hidden`);
     if (isPresentation(state.format) && Object.keys(state.resources).some(k => k.endsWith('/notes.txt'))) tags.push('speaker notes');
-    if (isWord(state.format)) tags.push('outline');
+    if (isWord(state.format) && resource.blocks?.some(block =>
+      block.heading || block.label === 'title' || block.label === 'section_header')) tags.push('outline');
     const outside = accounting?.externalStoryCount;
     if (outside) tags.push(`${outside} external ${outside === 1 ? 'story' : 'stories'}`);
     const hiddenOnly = splitRouteBases(route).contentBasis === 'hidden';

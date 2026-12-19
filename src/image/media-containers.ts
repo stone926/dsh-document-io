@@ -1,5 +1,6 @@
 export interface MediaPart {
   sha256?: string;
+  soundRecord?: { offset: number; id: number };
   unavailable?: 'invalid container' | 'byte limit exceeded';
   part: string;
   bytes: number;
@@ -15,6 +16,9 @@ export const mediaContentTypes: Readonly<Record<string, string>> = Object.freeze
   '.ogv': 'video/ogg',
   '.webm': 'video/webm',
   '.wav': 'audio/wav',
+  '.aiff': 'audio/aiff',
+  '.aif': 'audio/aiff',
+  '.aifc': 'audio/aiff',
   '.wmv': 'video/x-ms-wmv',
   '.wma': 'audio/x-ms-wma',
   '.avi': 'video/x-msvideo',
@@ -73,6 +77,11 @@ export function matchesMediaContainer(bytes: Uint8Array, extension: string, tota
     && (data[4]! & 0x7f) === 0 && data.readUIntBE(5, 3) === 34;
   if (extension === 'aac') return data.length > 7 && data[0] === 0xff && (data[1]! & 0xf6) === 0xf0
     && (data[2]! & 0x3c) !== 0x3c && ((data[3]! & 3) << 11 | data[4]! << 3 | data[5]! >> 5) <= data.length;
+  if (extension === 'aiff' || extension === 'aif' || extension === 'aifc') {
+    const kind = data.toString('latin1', 8, 12);
+    return data.length >= 12 && data.toString('latin1', 0, 4) === 'FORM'
+      && (kind === 'AIFF' || kind === 'AIFC') && data.readUInt32BE(4) + 8 <= total;
+  }
   if (extension === 'wav') return data.length >= 12 && data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WAVE' && data.readUInt32LE(4) + 8 <= total ? true : undefined;
   if (extension === 'ogg' || extension === 'ogv') {
     if (data.length < 27 || data.toString('ascii', 0, 4) !== 'OggS' || data[4] !== 0 || !data[26] || 27 + data[26]! > data.length) return;

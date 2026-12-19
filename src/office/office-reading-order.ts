@@ -1,4 +1,4 @@
-import type { PptxBox } from './pptx-types.js';
+export type OfficeBox = readonly [left: number, top: number, right: number, bottom: number];
 
 const CUT_INSET = 0.15;
 const CONTAINER_SHARE = 0.6;
@@ -8,9 +8,9 @@ const ROW_TOLERANCE = 45720;
 const HORIZONTAL = 0, VERTICAL = 1;
 type Axis = typeof HORIZONTAL | typeof VERTICAL;
 
-interface Placed { index: number; box: PptxBox }
+interface Placed { index: number; box: OfficeBox }
 
-function unionBoxes(boxes: Iterable<PptxBox | null>): PptxBox | null {
+function unionBoxes(boxes: Iterable<OfficeBox | null>): OfficeBox | null {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const box of boxes) {
     if (!box) continue;
@@ -58,7 +58,7 @@ function rows(items: Placed[]): Placed[] {
   return ordered.concat(row.sort(byAxis(HORIZONTAL)));
 }
 
-function area(box: PptxBox) { return Math.max(0, box[2] - box[0]) * Math.max(0, box[3] - box[1]); }
+function area(box: OfficeBox) { return Math.max(0, box[2] - box[0]) * Math.max(0, box[3] - box[1]); }
 
 function gap(runs: Placed[][], axis: Axis): number {
   const end = axis === HORIZONTAL ? 2 : 3;
@@ -123,12 +123,13 @@ function order(items: Placed[], result: Placed[], depth: number): void {
   for (const item of rows(items)) result.push(item);
 }
 
-export function readingOrder(boxes: readonly (PptxBox | null)[]): number[] {
+export function readingOrder(boxes: readonly (OfficeBox | null)[], mode: 'regions' | 'rows' = 'regions'): number[] {
   const placed: Placed[] = [], ordered: Placed[] = [], unplaced: number[] = [];
   for (const [index, box] of boxes.entries()) {
     if (box) placed.push({ index, box });
     else unplaced.push(index);
   }
+  if (mode === 'rows') return rows(placed).map(item => item.index).concat(unplaced);
   order(placed, ordered, 0);
   return ordered.map(item => item.index).concat(unplaced);
 }

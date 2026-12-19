@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_CONFIG } from '../dist/config.js';
-import { wmfEquationReading } from '../dist/office/office-wmf-reading.js';
+import { framedOfficeArtWmf } from '../dist/office/office-metafile-blip.js';
+import { validatePlaceableWmf, visitWmf } from '../dist/office/office-metafile.js';
+import { blueEmf } from './office-image-fixtures.js';
+import { wmfEquationReading, wmfMathType } from '../dist/office/office-wmf-reading.js';
 import { parseBinaryPresentation } from '../dist/pptx/ppt-binary-parser.js';
 import { positionMath } from '../dist/pptx/pptx-positioned-math.js';
 import { binaryConnections, binaryTables } from '../dist/pptx/ppt-binary-shapes.js';
@@ -89,4 +92,91 @@ test('only tagged tiled groups become tables and unattached lines do not generat
   rule.writeUInt32LE(1, 4);
   rule.writeUInt32LE(2, 8);
   assert.equal(binaryConnections(shapes, [rule], labels).edges.length, 1);
+});
+
+function comment(payload) {
+  const data = payload.length % 2 ? Buffer.concat([payload, Buffer.of(0)]) : payload;
+  return [0x626, 15, payload.length, ...Array.from({ length: data.length / 2 }, (_, i) => data.readUInt16LE(i * 2))];
+}
+const invalid = message => { throw new Error(message); };
+
+test('OfficeArt framing keeps source bytes isolated and validates every record before standalone playback', () => {
+  const frame = { width: 2100, height: 1050, bounds: [0, 0, 200, 100] };
+  const saved = wmf([[0x103, 8], [0x20b, 100, 0], [0x20c, -100, 200], [0x41b, 90, 190, 10, 10]]);
+  const original = Buffer.concat([saved, Buffer.from('unrelated')]);
+  original.writeUInt32LE(12, 12);
+  const source = Buffer.from(original);
+  const result = framedOfficeArtWmf(original, frame);
+  assert.deepEqual(original, source);
+  assert.equal(result.details.trailingBytes, 9);
+  assert.equal(result.details.actualMaximumWords, 7);
+  assert.equal(validatePlaceableWmf(result.data, invalid), saved.length + 22);
+  assert.equal(result.data.includes(Buffer.from('unrelated')), false);
+  assert.throws(() => visitWmf(source, 0, invalid));
+  assert.equal(framedOfficeArtWmf(original, { ...frame, height: 2000 }), undefined);
+  assert.equal(framedOfficeArtWmf(wmf([[0x626, 3, 0]]), frame), undefined);
+  const invalidRecord = Buffer.from(saved);
+  invalidRecord.writeUInt32LE(100, 18);
+  assert.equal(framedOfficeArtWmf(invalidRecord, frame), undefined);
+});
+
+test('enhanced metafile comments require consecutive complete chunks, a checksum and an independently valid EMF', () => {
+  const frame = { width: 1000, height: 600, bounds: [0, 0, 100, 60] };
+  const wrap = (emf, corrupt = false) => {
+    let xor = 0xffff;
+    for (let i = 0; i < emf.length; i += 2) xor ^= emf.readUInt16LE(i);
+    const chunks = [emf.subarray(0, 72), emf.subarray(72)];
+    return chunks.map((data, i) => {
+      const header = Buffer.alloc(34);
+      header.write('WMFC');
+      header.writeUInt32LE(1, 4);
+      header.writeUInt32LE(0x10000, 8);
+      header.writeUInt16LE(i ? 0 : xor ^ Number(corrupt), 12);
+      header.writeUInt32LE(2, 18);
+      header.writeUInt32LE(data.length, 22);
+      header.writeUInt32LE(i ? 0 : chunks[1].length, 26);
+      header.writeUInt32LE(emf.length, 30);
+      return comment(Buffer.concat([header, data]));
+    });
+  };
+  const data = blueEmf(), parts = wrap(data);
+  const result = framedOfficeArtWmf(wmf(parts), frame);
+  assert.deepEqual(result.data, data);
+  assert.equal(result.details.integrity, 'emf-xor-complement');
+  const balanced = wmf(parts);
+  const offset = 18 + 22;
+  balanced.writeUInt16LE(0, offset);
+  let wordSum = 0;
+  for (let at = 0; at < balanced.length; at += 2) wordSum += balanced.readUInt16LE(at);
+  balanced.writeUInt16LE((-wordSum) & 0xffff, offset);
+  const recovered = framedOfficeArtWmf(balanced, frame);
+  assert.equal(recovered.details.integrity, 'wmf-word-sum-zero');
+  assert.deepEqual(recovered.data, data);
+  balanced[offset] ^= 1;
+  assert.equal(framedOfficeArtWmf(balanced, frame), undefined);
+  const bad = Buffer.from(data);
+  bad.writeUInt32LE(105, 108);
+  for (const broken of [parts.slice(1), [parts[0]], [parts[0], [0x102, 0], parts[1]], wrap(data, true), wrap(bad)]) {
+    assert.equal(framedOfficeArtWmf(wmf(broken), frame), undefined);
+  }
+});
+
+test('WMF equation comments bind one bounded MathType or Design Science payload and reject competing or opaque data', () => {
+  const data = Buffer.from([5, 1, 0, 6, 0, 0x44, 0x53, 0x4d, 0x54, 0x36, 0, 0, 1, 0, 2, 0, 0x82, 0x78, 0, 0, 0]);
+  const marker = comment(Buffer.from('MathType\0\0' + '0\0'));
+  const mt = comment(Buffer.concat([Buffer.from('MathTypeUU'), Buffer.of(data.length, 0), data]));
+  const prefix = Buffer.alloc(18);
+  prefix.write('AppsMFCC');
+  prefix.writeUInt16LE(1, 8);
+  prefix.writeUInt32LE(data.length, 10);
+  prefix.writeUInt32LE(data.length, 14);
+  const other = comment(Buffer.concat([prefix, Buffer.from('Design Science, Inc.\0'), data]));
+  for (const entry of [mt, other]) {
+    const bytes = wmf([marker, entry]), value = wmfMathType(bytes);
+    assert.equal(value.text, '\\mathrm{x}');
+    assert.deepEqual(bytes.subarray(value.offset, value.offset + value.length), data);
+  }
+  for (const entries of [[mt], [marker, mt, other], [marker, mt.slice(0, -1)], [marker, comment(Buffer.from('MathTypeUU'))]]) {
+    assert.equal(wmfMathType(wmf(entries)), undefined);
+  }
 });

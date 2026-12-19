@@ -68,7 +68,8 @@ export function binaryCrop(props: ArtProperties) {
     Math.round(((props.values.get(id) ?? 0) | 0) * OFFICE_CROP_UNITS / 65536)));
 }
 
-type Blip = { stream: ArtStream; offset: number; size: number; packed: number; deflate: boolean; type: number };
+export interface OfficeArtFrame { bounds: number[]; width: number; height: number }
+type Blip = { frame?: OfficeArtFrame; stream: ArtStream; offset: number; size: number; packed: number; deflate: boolean; type: number };
 
 const kinds = new Map([
   [0xf01a, 0x3d4], [0xf01b, 0x216], [0xf01c, 0x542], [0xf01d, 0x46a],
@@ -93,7 +94,9 @@ function blip(stream: ArtStream, at: number, length: number): Blip | undefined {
   const size = meta.readUInt32LE(0), packed = meta.readUInt32LE(28), compression = meta[32]!;
   if (!size || start + 34 + packed !== at + length || compression !== 0 && compression !== 0xfe
     || compression === 0xfe && size !== packed) return;
-  return { stream, type, offset: start + 34, size, packed, deflate: compression === 0 };
+  const frame = meta[33] === 0xfe ? { bounds: [4, 8, 12, 16].map(i => meta.readInt32LE(i)),
+    width: meta.readInt32LE(20), height: meta.readInt32LE(24) } : undefined;
+  return { stream, type, offset: start + 34, size, packed, deflate: compression === 0, frame };
 }
 
 // Keep the 1-based BStore order, including invalid entries. Resolve delayed
@@ -132,6 +135,10 @@ export class BinaryPictures {
   part(index: number) { return this.entries[index - 1]; }
   physicalName(key: string) { return this.parts.has(key) ? key : undefined; }
   size(key: string) { return this.parts.get(key)?.size; }
+  wmfFrame(key: string) {
+    const part = this.parts.get(key);
+    if (part?.type === 0xf01b) return part.frame;
+  }
   equationWmf(key: string) {
     const part = this.parts.get(key);
     if (!part || part.type !== 0xf01b || part.size > 64 * 1024) return;

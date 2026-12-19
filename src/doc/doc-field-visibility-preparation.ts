@@ -7,7 +7,7 @@ import { DEFAULT_CONFIG } from '../config.js';
 import type { DocBinaryConfig } from './doc-binary-source.js';
 import { DOC_FIB_PAIRS, DocBinaryTextError, readDocPieces } from './doc-binary-pieces.js';
 import { DocFieldError, DocFieldStructures, docFibFlags, docSprmSize, docUpperBound, fieldError, readDocPlc } from './doc-fields-structures.js';
-import { readMainDocFieldControls } from './doc-fields.js';
+import { readDocFieldControls } from './doc-fields.js';
 import type { DocFieldEntry } from './doc-fields-types.js';
 import { DocFkp } from './doc-styles-fkp.js';
 import { DocumentError } from '../errors.js';
@@ -61,7 +61,7 @@ function fieldVisibilityEdits(document: Buffer, table: Buffer, flags: number, co
     if (endCp > parsed.mainChars) return false;
     if (!fieldRanges) {
       const entries: DocFieldEntry[] = [];
-      const { provedChars } = readMainDocFieldControls(structures, structures.pair(16), config, entries, cp => structures.code(cp), true);
+      const { provedChars } = readDocFieldControls(structures, structures.pair(16), config, entries, cp => structures.code(cp), true);
       const outer = entries.filter(entry => !entry.depth);
       fieldRanges = { starts: outer.map(entry => entry.beginCp), ends: outer.map(entry => entry.endCp! + 1), provedChars };
     }

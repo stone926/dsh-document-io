@@ -1,5 +1,6 @@
 import type { CfbFile, CfbStream } from '../cfb/cfb-file.js';
 import { DocumentError } from '../errors.js';
+import { BinaryMedia } from './ppt-binary-media.js';
 import { BinaryPictures } from '../office/binary-art.js';
 import { corruptLegacy, encryptedLegacy } from '../office/legacy-office-errors.js';
 import type { DocumentConfig } from '../service-types.js';
@@ -35,6 +36,7 @@ export function binaryDirectory(file: CfbFile, config: DocumentConfig, selected?
   if (current && current.size >= 16 && current.read(12, 4).readUInt32LE(0) === 0xf3d1c4df) {
     encryptedLegacy('Encrypted PowerPoint files are unsupported.');
   }
+  const media = new BinaryMedia(stream, Math.min(config.maxInputBytes, config.maxArtifactBytes, config.maxUncompressedBytes));
   const figures = new BinaryPictures(config.maxUncompressedBytes);
   const pictures = file.stream('Pictures');
   const text = new PptTextEvidenceReader(stream, selected);
@@ -52,6 +54,7 @@ export function binaryDirectory(file: CfbFile, config: DocumentConfig, selected?
       text.document(document, descend);
       ole.document(document, descend, lookup);
       for (const entry of descend(document)) {
+        media.collect(entry, descend);
         if (entry.kind === 0x3e9 && entry.end - entry.body >= 8) {
           const dims = stream.read(entry.body, 8);
           const width = toEmu(dims.readInt32LE(0)), height = toEmu(dims.readInt32LE(4));
@@ -110,7 +113,7 @@ export function binaryDirectory(file: CfbFile, config: DocumentConfig, selected?
     }
     return { ...selected, master, body, speaker, notesUnverified: !!notesId && !speaker };
   }
-  return { stream, figures, children, mapping, text, notes, ole, size, page };
+  return { stream, figures, media, children, mapping, text, notes, ole, size, page };
 }
 
 export type BinaryDirectory = ReturnType<typeof binaryDirectory>;

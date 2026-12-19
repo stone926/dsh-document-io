@@ -79,25 +79,34 @@ const toggles = new Map([[0x0800, 'deletedRevision'], [0x0801, 'insertedRevision
 
 type Style = Record<string, unknown>;
 
+export const CHARACTER_STYLE = 0x4a30;
+const RESET = 0x2a33;
+const eastAsiaLanguages = new Map([[0x804, 'zh-CN'], [0x404, 'zh-TW'], [0x411, 'ja-JP'], [0x412, 'ko-KR']]);
+function language(style: Style, { value }: DocPrl) {
+  const eastAsia = eastAsiaLanguages.get(value);
+  if (eastAsia) style.languages = { eastAsia };
+}
+
+const modifiers = new Map<number, (style: Style, property: DocPrl) => void>([
+  [0x2a48, (s, { value }) => { s.vertAlign = value === 1 ? 'superscript' : value === 2 ? 'subscript' : undefined; }],
+  [0x2a3e, (s, { value }) => { s.underline = underline.get(value); }],
+  [0x2a34, (s, { value }) => { s.emphasisMark = emphasis[value]; }],
+  [0x2a42, (s, { value }) => { s.color = colors[value]; }],
+  [0x6870, (s, { value, operandHex }) => { s.color = value >>> 24 ? undefined : operandHex.slice(0, 6); }],
+  [0x2a0c, (s, { value }) => { s.highlight = highlight[value]; }],
+  [0x4874, language], [0x486e, language],
+]);
+
 export function textStyle(base: Style, properties: readonly DocPrl[]): Style {
   let style = { ...base };
-  for (const { opcode, value, operandHex } of properties) {
-    const op = Number(opcode);
+  for (const property of properties) {
+    const op = Number(property.opcode), { value } = property;
     const key = toggles.get(op);
     if (key) {
       if (value === 0 || value === 1) style[key] = Boolean(value);
       else if (value === 128 || value === 129) style[key] = Boolean(base[key]) !== (value === 129);
-    } else if (op === 0x2a33) style = { ...base };
-    else if (op === 0x2a48) style.vertAlign = value === 1 ? 'superscript' : value === 2 ? 'subscript' : undefined;
-    else if (op === 0x2a3e) style.underline = underline.get(value);
-    else if (op === 0x2a34) style.emphasisMark = emphasis[value];
-    else if (op === 0x2a42) style.color = colors[value];
-    else if (op === 0x6870) style.color = value >>> 24 ? undefined : operandHex.slice(0, 6);
-    else if (op === 0x2a0c) style.highlight = highlight[value];
-    else if (op === 0x4874 || op === 0x486e) {
-      const eastAsia = ({ 0x804: 'zh-CN', 0x404: 'zh-TW', 0x411: 'ja-JP', 0x412: 'ko-KR' } as Record<number, string>)[value];
-      if (eastAsia) style.languages = { eastAsia };
-    }
+    } else if (op === RESET) style = { ...base };
+    else modifiers.get(op)?.(style, property);
   }
   return style;
 }
@@ -108,8 +117,7 @@ export function characterSignature(properties: readonly DocPrl[]) {
   let key = '';
   for (const { opcode, value } of properties) {
     const op = Number(opcode);
-    if (toggles.has(op) || op === 0x4a30 || op === 0x2a33 || op === 0x2a48 || op === 0x2a3e || op === 0x2a34
-        || op === 0x2a42 || op === 0x6870 || op === 0x2a0c || op === 0x4874 || op === 0x486e) key += opcode + ':' + value + ',';
+    if (toggles.has(op) || modifiers.has(op) || op === CHARACTER_STYLE || op === RESET) key += opcode + ':' + value + ',';
   }
   return key;
 }

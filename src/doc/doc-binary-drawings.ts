@@ -167,6 +167,8 @@ export class BinaryDrawings {
     const { stories, objects } = this.body.graph;
     const byStory = new Map(stories.map(s => [s.id, s]));
     const byId = new Map(objects.map(o => [o.sourceId, o]));
+    const math = new Map(this.body.graph.representations.flatMap(r => r.kind === 'latex' && r.role === 'reading'
+      && r.sourceCoverage === 'accounted' && r.admission === 'accepted' && r.text ? [[r.sourceId, r.text] as const] : []));
     const same = (a: WordObject, b: WordObject) => {
       const left = a.attributes.image as Record<string, unknown> | undefined;
       const right = b.attributes.image as Record<string, unknown> | undefined;
@@ -181,9 +183,14 @@ export class BinaryDrawings {
         return root.kind === 'paragraph' ? root.childIds.map(k => byId.get(k)!) : [root];
       }).filter(item => !item.attributes.excludedFromDefault &&
         (item.kind !== 'text' || String(item.attributes.text).trim()));
-      if (content.length !== 1 || content[0]!.kind !== 'picture' || !same(image, content[0]!)) continue;
-      textbox.attributes.duplicatePreviewOf = image.sourceId;
-      image.locator.textboxPicture = content[0]!.locator;
+      if (content.length !== 1) continue;
+      const other = content[0]!;
+      const formula = math.get(image.sourceId);
+      const sameMath = !!formula && formula === math.get(other.sourceId);
+      if (!sameMath && (other.kind !== 'picture' || !same(image, other))) continue;
+      if (sameMath || other.attributes.pictureText && image.attributes.pictureText) image.attributes.duplicatePreviewOf = textbox.sourceId;
+      else textbox.attributes.duplicatePreviewOf = image.sourceId;
+      image.locator.textboxContent = other.locator;
     }
   }
 }

@@ -1,7 +1,9 @@
 import { decodeGdiText, GDI_CHARSET_SYMBOL } from '../font/font-charset.js';
 import { decodeSymbol, isPuaCode } from '../font/symbol-maps.js';
 import { inspectWmf, type WmfTextRecord } from './office-metafile-inspect.js';
-import { visitWmf } from './office-metafile.js';
+import { EquationError } from '../word/word-equation-stream.js';
+import { parseMtef } from '../word/word-mtef.js';
+import { isStandardWmf, visitWmf } from './office-metafile.js';
 import { standardWmfFrame } from './office-metafile-wmf-frame.js';
 
 const modes = new Set([0, 0x102, 0x103, 0x104, 0x106, 0x107, 0x108, 0x12e, 0x201, 0x209,
@@ -68,5 +70,43 @@ export function wmfEquationReading(data: Buffer) {
     if (text.trim()) return { text, scripts, runs };
   } catch (error) {
     if (error !== invalid) throw error;
+  }
+}
+
+// A MathType picture may carry its own MTEF in a structured WMF
+// META_ESCAPE/MFCOMMENT. Match only a single length-delimited equation,
+// never an application string found by scanning the compressed payload.
+export function wmfMathType(data: Buffer) {
+  if (data.length > 65536 || data.length < 18 || !isStandardWmf(data)) return;
+  let marker = false, offset = 0, length = 0;
+  try {
+    visitWmf(data, 0, reject, (position, type) => {
+      if (type !== 0x626 || data.readUInt16LE(position + 6) !== 15) return;
+      const start = position + 10, size = data.readUInt16LE(position + 8);
+      const name = data.toString('latin1', start, start + Math.min(size, 8));
+      let header = 0, bytes = 0;
+      if (name === 'MathType' && size >= 12) {
+        const tag = data.readUInt16LE(start + 8);
+        if (!tag && size === 12) { marker = true; return; }
+        if (tag !== 0x5555) reject();
+        header = 12;
+        bytes = data.readUInt16LE(start + 10);
+      } else if (name === 'AppsMFCC') {
+        if (size < 39 || data.readUInt16LE(start + 8) !== 1 ||
+          data.toString('latin1', start + 18, start + 39) !== 'Design Science, Inc.\0') reject();
+        header = 39;
+        bytes = data.readUInt32LE(start + 10);
+        if (data.readUInt32LE(start + 14) !== bytes) reject();
+      } else return;
+      if (offset || bytes < 5 || bytes + header !== size) reject();
+      offset = start + header;
+      length = bytes;
+    });
+    if (!marker || !offset) return;
+    const decoded = parseMtef(data.subarray(offset, offset + length), 'original');
+    if (decoded.sourceCoverage !== 'accounted' || decoded.diagnostics.length || !decoded.text.trim()) return;
+    return { text: decoded.text, offset, length, provenance: decoded.provenance };
+  } catch (error) {
+    if (error !== invalid && !(error instanceof EquationError)) throw error;
   }
 }

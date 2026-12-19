@@ -38,11 +38,13 @@ export function binaryShapes(directory: BinaryDirectory, slide: PptRecord, page:
     const id = fsp.readUInt32LE(0), flags = fsp.readUInt32LE(4);
     if (flags & 8 || !id) continue;
     const props = binaryArtProperties(stream, fields);
-    const bounds = pptSmallShapeAnchor(stream, record, children, flags, transform)?.bounds;
+    const tableGroup = !!(flags & 1 && (props.values.get(0x39f) ?? 0) & 1);
+    const bounds = tableGroup && !props.values.get(4) ? transform?.outer
+      : pptSmallShapeAnchor(stream, record, children, flags, transform)?.bounds;
     const box: PptxBox | null = bounds ? [toEmu(bounds[0]), toEmu(bounds[1]), toEmu(bounds[2]), toEmu(bounds[3])] : null;
     const type = data.flags >>> 4;
     const picture = binaryPicture(props);
-    const kind = flags & 1 ? 'grpSp' : flags & 16 ? 'ole' : picture ? 'pic' : flags & 256 ? 'cxnSp' : 'sp';
+    const kind = tableGroup ? 'tableGroup' : flags & 1 ? 'grpSp' : flags & 16 ? 'ole' : picture ? 'pic' : flags & 256 ? 'cxnSp' : 'sp';
     const owner = flags & 1 ? parentGroupOffset : groupOffset;
     const order = shapes.length + 1, parent = owner === undefined ? undefined : groups.get(owner);
     if (flags & 1 && groupOffset !== undefined) groups.set(groupOffset, order);

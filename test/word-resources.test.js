@@ -171,8 +171,7 @@ test('original DOC body and field resources work independently of Office normali
  assert.equal(result.diagnosticsRoute,'issues.txt');
  assert.equal(`${result.root}/${result.diagnosticsRoute}`,resourceUri(bound.state.alias,'issues.txt',bound.version));
  assert.ok(!result.alerts.some(alert=>alert.code==='WORD_ORIGINAL_BINARY_SOURCE'));
- assert.ok(result.explore.some(item=>item.route==='index.txt'));
- assert.ok(!result.explore.some(item=>['binary/reading.txt','binary/index.txt','review/reading.txt'].includes(item.route)));
+ assert.deepEqual(result.explore ?? [], [], 'A lone formula has no headings or external stories to explore');
  const originalLeaf=route=>service.readResource({source:input,format:'doc',resourceUri:uri(route)});
  const index=await originalLeaf('index.txt');
  const indexText=index.lines.map(line=>line.text).join('\n');
@@ -937,6 +936,11 @@ test('layout failure recovery is readable and never retries the failed renderer'
  const recovery=await service.readResource({source:input,format:'docx',resourceUri:error.details.recovery.file_path});
  assert.equal(conversions,1);assert.match(recovery.lines.map(line=>line.text).join('\n'),/Synthetic Office failure/);
  assert.match(recovery.lines.map(line=>line.text).join('\n'),/"format":"original"/);
+ const concise=await service.readResource({source:input,format:'docx',resourceUri:error.details.recovery.file_path,modelRead:true});
+ assert.equal(conversions,1);
+ assert.equal(concise.lines[1].text,`Source reading: ${concise.root}`);
+ assert.equal(concise.lines[2].text,'Issues: issues.txt');
+ assert.equal(concise.lines[4].text,'No saved previews in the current inventory');
 });
 
 test('rendered Word PNG export uses unified page naming and audit evidence when requested',async t=>{

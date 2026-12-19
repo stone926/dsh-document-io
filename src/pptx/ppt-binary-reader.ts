@@ -1,5 +1,5 @@
 import type { DocumentConfig } from '../service-types.js';
-import { wmfEquationReading } from '../office/office-wmf-reading.js';
+import { wmfEquationReading, wmfMathType } from '../office/office-wmf-reading.js';
 import { graphSummary } from '../office/shape-graph.js';
 import { binaryCrop } from '../office/binary-art.js';
 import type { OriginalPptOlePlacement } from './legacy-ppt-ole.js';
@@ -7,13 +7,14 @@ import { pptSourceRange } from './legacy-ppt-text.js';
 import type { BinaryDirectory } from './ppt-binary-directory.js';
 import { binaryConnections, binaryShapes, binaryTables } from './ppt-binary-shapes.js';
 import { binaryParagraphs } from './ppt-binary-text.js';
+import { mediaMarker } from './pptx-media.js';
 import { binaryTiming } from './ppt-binary-timing.js';
 import { originalPptOleMathText } from './pptx-ppt-source-ole.js';
 import { PptxOleMath } from './pptx-ole-math.js';
 import type { PptxOleDocuments } from './pptx-ole-documents.js';
 import type { PptxPictures } from './pptx-pictures.js';
 import { positionMath, type PositionedReading } from './pptx-positioned-math.js';
-import { readingOrder } from './pptx-reading-order.js';
+import { readingOrder } from '../office/office-reading-order.js';
 import { pptxProvenance, type PptxBox, type PptxItem, type PptxPage,
   type PptxPicture, type PptxStructure, type PptxText } from './pptx-types.js';
 
@@ -54,6 +55,11 @@ export class BinarySlideReader {
       audit.evidence = math.evidence;
       if (!text && previewPart) {
         const bytes = this.directory.figures.equationWmf(previewPart);
+        const formula = bytes && wmfMathType(bytes);
+        if (formula) {
+          audit.preview = { ...formula, part: previewPart };
+          return { text: '$' + formula.text + '$', equation: true, preview: true, method: 'saved-wmf-mtef' };
+        }
         const reading = bytes && wmfEquationReading(bytes);
         if (reading) {
           audit.preview = { ...reading, part: previewPart };
@@ -123,20 +129,24 @@ export class BinarySlideReader {
       blocks.push({ box, items: [table] });
       for (const cell of cells) tableShapes.add(cell.id);
     }
+    const media = directory.media.slide(page, directory.children);
     const objects = this.ole.get(number);
     let uncovered = 0;
     for (const shape of shapes) {
       const { id, box, props, source, picture } = shape;
       if (tableShapes.has(id) || shape.flags & 1) continue;
       const items: PptxItem[] = [...itemsByShape.get(id) ?? []];
-      const placement = objects?.get(id);
+      const clip = media.shape(shape.record, shape.hidden);
+      const placement = !clip ? objects?.get(id) : undefined;
       const crop = binaryCrop(props);
       const sourceImage = picture && crop !== null ? directory.figures.part(picture) : undefined;
       const object = placement && await this.object(placement, number, !crop ? sourceImage : undefined);
       const layer = shape.hidden ? 'hidden' : 'body';
       const prov = [{ ...pptxProvenance(number, box), record: pptSourceRange(shape.record) }];
       let previewPicture: string | undefined;
-      if (picture && (!object?.equation || object.partial || object.preview)) {
+      if (clip) items.push(addText({ text: mediaMarker(clip), media: clip, label: 'object_marker',
+        generated: true, content_layer: layer, sourceObject: source, prov }));
+      else if (picture && (!object?.equation || object.partial || object.preview)) {
         const preview: PptxPicture = { self_ref: '#/pictures/' + this.pictures++, label: 'picture', content_layer: layer,
           sourceObject: source, prov, sourceOrdinal: structure.pictures.length + 1, description: props.strings.get(0x381),
           shapeName: props.strings.get(0x380), ...(object?.equation && { equationPreview: object.preview ? 'text' as const : 'partial' as const }) };
@@ -147,7 +157,7 @@ export class BinarySlideReader {
       }
       if (object && placement && !object.empty) items.push(addText({ text: object.text, label: object.equation ? 'paragraph' : 'object_marker',
         generated: !object.equation, content_layer: layer, sourceObject: placement.sourceId,
-        prov: previewPicture ? [{ ...prov[0]!, previewPicture, method: 'saved-wmf-text' }] : prov,
+        prov: previewPicture ? [{ ...prov[0]!, previewPicture, method: object.method ?? 'saved-wmf-text' }] : prov,
         ...(previewPicture && { previewText: true as const }),
         ...(object.partial && { visualDetail: true as const }) }));
       else if (placement && !picture) items.push(addText({ text: '[embedded object · unreadable]', label: 'object_marker',
@@ -164,7 +174,8 @@ export class BinarySlideReader {
         }
         blocks.push(block);
       }
-      else if (!object?.empty && !shape.hidden && box && !(shape.flags & 0x400) && !(shape.flags & 0x100)) uncovered++;
+      else if (!object?.empty && !shape.hidden && box && !(shape.flags & 0x500)
+          && !(shape.type === 202 && itemsByShape.has(id))) uncovered++;
     }
     const items: PptxItem[] = [...titles];
     const positioned = positionMath(blocks);
@@ -178,7 +189,11 @@ export class BinarySlideReader {
       marker(`[diagram · ${graphSummary(graph)} · slides/${number}/relations.txt]`, 'connections');
     }
     if (uncovered >= 2) marker(`[${uncovered} drawings]`, 'drawings', true);
-    const timing = binaryTiming(directory.stream, record, directory.children, new Set(byId.keys()), this.config.maxNestingDepth);
+    const timing = binaryTiming(directory.stream, record, directory.children, new Set(byId.keys()), this.config.maxNestingDepth, media.effect);
+    for (const [i, sound] of media.additional(record).entries()) {
+      items.push(addText({ text: mediaMarker(sound), media: sound, label: 'object_marker', generated: true,
+        content_layer: 'body', sourceObject: part + '/sound-' + (i + 1), prov: [pptxProvenance(number)] }));
+    }
     if (timing) {
       page.timing = timing;
       marker(`[animation · ${timing.effects} actions · slides/${number}/timing.txt]`, 'timing');

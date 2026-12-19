@@ -19,6 +19,7 @@ import { parsePresentation } from '../dist/pptx/pptx-parser.js';
 import { A, A14, M, P, R } from '../dist/pptx/pptx-xml.js';
 import { readXmlTree, XmlBudget } from '../dist/word/word-xml.js';
 import { compoundFile, END, ROOT, rootWith } from './cfb-fixture.js';
+import { hostHarness } from './host-document-fixture.js';
 import { namedOlePackage } from './pptx-ole-fixture.js';
 import { docx, relationships, zip } from './word-docx-fixture.js';
 
@@ -251,7 +252,7 @@ test('PPT render prep changes only the latest live hidden-slide flag and keeps s
 
 const sourceSymbolText = 'x 😀\uf0ce\ue0ce1 y';
 
-function pptTextEvidenceFixture({ brokenRuns = false } = {}) {
+function pptTextEvidenceFixture({ brokenRuns = false, media = Buffer.alloc(0), objects = [] } = {}) {
   const container = (type, ...atoms) => ppt(type, Buffer.concat(atoms), 0xf);
   const fontTable = name => {
     const bytes = Buffer.alloc(68);
@@ -265,12 +266,12 @@ function pptTextEvidenceFixture({ brokenRuns = false } = {}) {
     ref ? container(0xf00d, ppt(0x0f9e, ints(0))) :
       container(0xf00d, ppt(0x0f9f, ints(4)), ppt(0x0fa8, Buffer.from([0x41, 0x8e, 0xff]))));
   const slide = id => container(0x03ee, container(0x040c, container(0xf002, container(0xf003,
-    shape(id, true), shape(id + 1, false)))));
+    shape(id, true), shape(id + 1, false), ...objects))));
   const paragraph = Buffer.concat([ints(sourceSymbolText.length + 1), words(0), ints(0x4aa1),
     words(1, 0x2022), ints(0), words(0, 0)]);
   const characters = Buffer.concat([ints(4, 0), ints(3, 0x00800000), words(0),
     ints(sourceSymbolText.length - 6 + Number(brokenRuns), 0)]);
-  const document = (font, text, id) => container(0x03e8, fontTable(font),
+  const document = (font, text, id) => container(0x03e8, fontTable(font), media,
     container(0x0ff0, ppt(0x03f3, ints(2, 0, 1, id, 0)), ppt(0x0f9f, ints(1)),
       ppt(0x0fa0, Buffer.from(text, 'utf16le')), ppt(0x0fa1, Buffer.concat([paragraph, characters]))),
     ppt(0x0ff0, ppt(0x0fa0, Buffer.from('\uf056', 'utf16le')), 0x2f));
@@ -597,4 +598,38 @@ test('native PPT decodes compressed source equations without a normalized counte
   assert.equal(entry.persistId, 3);
   assert.equal(entry.evidence.decoder.provenance.equationContentAccounted, true);
   assert.deepEqual(result.warnings, []);
+});
+
+test('binary slide media follows live sound IDs, excludes poster substitutions and exports exact audio bytes', async t => {
+  const h = await hostHarness(t);
+  const container = (type, ...atoms) => ppt(type, Buffer.concat(atoms), 15);
+  const wave = Buffer.from('524946462800000057415645666d74201000000001000100401f0000401f000001000800646174610400000081828384', 'hex');
+  const sound = id => container(0x7e6, ppt(0xfba, Buffer.from('tone.wav', 'utf16le')),
+    ppt(0xfba, Buffer.from('.WAV', 'utf16le'), 16), ppt(0xfba, Buffer.from(String(id), 'utf16le'), 32), ppt(0x7e7, wave));
+  const collection = ids => ppt(0x7e4, Buffer.concat([ppt(0x7e5, ints(8)), ...ids.map(sound)]), 0x5f);
+  const links = container(0x409, ppt(0x40a, ints(9)),
+    container(0x100f, ppt(0x1004, ints(7, 0)), ppt(0x1013, ints(3, 900), 0x11)),
+    container(0x1006, container(0x1005, ppt(0x1004, ints(5, 0)))));
+  const shape = (id, extra) => container(0xf004, ppt(0xf00a, ints(1030 + id, 0xa00), 0x4b2),
+    ppt(0xf010, words(100, 200, 600, 700)), container(0xf011, ppt(0xbc1, ints(id)), extra));
+  const animation = container(0x1014, ppt(0xff1, ints(0, 16, 3, 0, 0, 0, 0), 1));
+  const input = ids => pptTextEvidenceFixture({ media: Buffer.concat([collection(ids), links]),
+    objects: [shape(7, animation), shape(5, Buffer.alloc(0))] });
+  const file_path = 'sound.ppt';
+  await writeFile(join(h.directory, file_path), input([2, 3]));
+  const first = await h.call('read', { file_path, pages: '1' });
+  assert.equal(first.isError, false, JSON.stringify(first.error));
+  const text = first.content[0].text;
+  assert.match(text, /\[audio slides\/1\/media\/1\.wav · export only\]/u);
+  assert.match(text, /\[video · external\]/u);
+  assert.equal(text.match(/\[audio /gu).length, 1);
+  assert.doesNotMatch(text, /\[figure |media\/2/);
+  const uri = first.value.root + '/slides/1/media/1.wav';
+  const original = await h.call('export', { file_path: uri, format: 'original', output: 'tone.wav' });
+  assert.equal(original.isError, false, JSON.stringify(original.error));
+  assert.deepEqual(await readFile(original.value.file.path), wave);
+  await writeFile(join(h.directory, 'duplicate.ppt'), input([3, 3]));
+  const duplicate = await h.call('read', { file_path: 'duplicate.ppt', pages: '1' });
+  assert.match(duplicate.content[0].text, /\[audio · original unavailable\]/);
+  assert.doesNotMatch(duplicate.content[0].text, /media\/1\.wav/);
 });

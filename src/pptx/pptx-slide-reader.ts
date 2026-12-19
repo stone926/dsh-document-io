@@ -1,3 +1,4 @@
+import { mediaMarker } from './pptx-media.js';
 import { slideInventory } from '../office/object-coverage.js';
 import { slideTiming } from './pptx-timing.js';
 import { diagramPointText } from '../office/ooxml-diagrams.js';
@@ -30,7 +31,7 @@ import { leafPptxShapes, originalPptOleEvidence, originalPptOleMathText, positio
   standalonePptxEquation } from './pptx-ppt-source-ole.js';
 import { matchOriginalPptSlide, matchOriginalPptText, MIN_PPT_SLIDE_PAIRING_TEXT, type OriginalPptSlide } from './pptx-ppt-source-text.js';
 import { placeholderOf, placeholderType, shapeNonvisual, shapeTreeElement } from './pptx-placeholders.js';
-import { readingOrder } from './pptx-reading-order.js';
+import { readingOrder } from '../office/office-reading-order.js';
 import { detectShapeGrid } from './pptx-shape-grid.js';
 import { PptxStyleParts } from './pptx-style-parts.js';
 import { PptxSymbolAudit } from './pptx-symbol-audit.js';
@@ -53,10 +54,6 @@ const MAX_PARAGRAPH_PREVIEWS_PER_SLIDE = 8;
 const OPTIONAL_COMMENT_NAMES = new Set(['cm', 'comment', 'reply']);
 const AUTHOR_NAMES = new Set(['cmAuthor', 'author']);
 type Grid = NonNullable<ReturnType<typeof detectShapeGrid>>;
-function mediaMarker(media: NonNullable<PptxText['media']>): string {
-  return media.route ? `[${media.kind} ${media.route} · export only]`
-    : `[${media.kind} · ${media.external ? 'external' : media.unavailable ?? 'original unavailable'}]`;
-}
 
 type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'visualDetail' | 'xmlFragment' | 'formulaColumnRows' | 'media'>>;
 
@@ -295,7 +292,7 @@ export class PptxSlideReader {
     const rel = relId ? slide.relationships.get(relId) : undefined;
     const kind: 'audio' | 'video' = videoNode ? 'video'
       : audioNode ? 'audio'
-      : (rel?.type.toLowerCase().includes('audio') || /\.(?:mp3|wav|m4a|wma|ogg|aac|flac)$/iu.test(rel?.target ?? '')) ? 'audio' : 'video';
+      : (rel?.type.toLowerCase().includes('audio') || /\.(?:mp3|wav|aif[fc]?|m4a|wma|ogg|aac|flac)$/iu.test(rel?.target ?? '')) ? 'audio' : 'video';
     const rawTarget = rel?.target?.trim();
     const target = rel?.part && !rel.external ? this.pkg.archive.physicalName(rel.part) : undefined;
     const bound = target ? slide.media.get(target) : undefined;

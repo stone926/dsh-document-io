@@ -1,4 +1,4 @@
-export type PptxBox = readonly [left: number, top: number, right: number, bottom: number];
+export type PptxBox = import('../office/office-reading-order.js').OfficeBox;
 
 export interface PptxOverlayShape {
   sourceObject: string;

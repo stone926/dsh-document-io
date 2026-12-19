@@ -24,6 +24,7 @@ interface TimingNode {
   transition?: string;
   target?: string;
   targetName?: string;
+  mediaRoute?: string;
   unresolved?: true;
   conditions?: Trigger[];
   branch?: 'sub';
@@ -111,7 +112,7 @@ export function* timingLines(timing: SlideTiming): Generator<string> {
     const label = ['#' + n.ordinal, n.parent && 'in #' + n.parent, n.branch, n.kind, n.id && 'id=' + n.id,
       n.role, n.preset, n.concurrent && 'concurrent=' + n.concurrent, n.effect, n.transition,
       n.duration && 'duration=' + duration(n.duration), n.repeat && 'repeat=' + n.repeat,
-      n.target && 'shape #' + n.target, n.unresolved && 'unresolved', n.targetName && JSON.stringify(n.targetName)];
+      n.mediaRoute, n.target && 'shape #' + n.target, n.unresolved && 'unresolved', n.targetName && JSON.stringify(n.targetName)];
     yield label.filter(Boolean).join(' ');
     for (const c of n.conditions ?? []) {
       yield ['  ' + c.phase, c.event, c.shape && 'shape #' + c.shape, c.node && 'node id=' + c.node,
