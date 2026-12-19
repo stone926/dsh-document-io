@@ -127,6 +127,7 @@ jobs:
       matrix:
         target:
           - { runner: windows-latest, arch: x64 }
+          - { runner: windows-11-arm, arch: arm64 }
           - { runner: ubuntu-latest, arch: x64 }
           - { runner: ubuntu-26.04-arm, arch: arm64 }
           - { runner: macos-latest, arch: arm64 }
@@ -137,6 +138,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node }}
+          architecture: ${{ matrix.target.arch }}
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Verify native Node architecture
