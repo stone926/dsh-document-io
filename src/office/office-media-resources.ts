@@ -30,7 +30,7 @@ function catalog(files: MediaFile[], uri: Uri, limits: Limits): TextResource {
 }
 
 function handle(file: MediaFile, limits: Limits): TextResource {
-  const lines = safeLines([summary(file), EXPORT_ORIGINAL], limits.lineWidth).lines;
+  const lines = safeLines([summary(file) + ' · ' + EXPORT_ORIGINAL], limits.lineWidth).lines;
   return { ...common, alerts: [], lines, references: [], representation: 'office-media-original', selection: file.path, raw: file.item };
 }
 
@@ -55,7 +55,6 @@ export function presentationMediaResources(raw: PptxStructure, uri: Uri, limits:
       if (known) known.slides!.push(number);
       else byPart.set(file.item.part, { ...file, slides: [number] });
     }
-    resources.push(['slides/' + number + '/media/index.txt', catalog(files, uri, limits)]);
   }
   if (page === undefined && byPart.size) resources.push(['media/index.txt', catalog([...byPart.values()], uri, limits)]);
   return resources;

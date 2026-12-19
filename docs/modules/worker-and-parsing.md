@@ -17,7 +17,7 @@
 - [reader-thread.ts](../../src/reader-thread.ts) 管理各工作区 Word、工作簿和电子书解析线程的空闲复用。成功返回后 V8 已用堆与外部内存之和低于 `workerIdleMemoryMb`（默认 64 MiB）时，线程最多保留 `workerIdleMs`（默认 2000 毫秒）。任一配置为零、请求失败、取消、工作区释放或电子书解析指纹变化时回收线程。电子书图像处理使用单独线程。
 - 文本任务传递已绑定的阅读恢复模式，PDF 全文提取的分页线程沿用同一模式。Word、XLSX 和电子书线程在处理各自任务时使用对应的模式。文本后端指纹纳入模式与所用映射资源。
 - PDFium 文本与渲染两条调度队列在空闲时可互借进程；开始非 PDF 解析、Word 线程或旧 Office 归一化时主动释放空闲 PDF 进程。
-- [ooxml-media.ts](../../src/office/ooxml-media.ts) 根据 DOCX 包内关系和 PPTX 的幻灯片关系登记内部音视频部件。`office/office-media-resources.ts` 在 `media/index.txt` 中按部件合并重复引用，列出源文件名、长度、涉及的幻灯片与原件地址。演示稿单页阅读同时提供 `slides/<N>/media/index.txt`。
+- [ooxml-media.ts](../../src/office/ooxml-media.ts) 根据 DOCX 包内关系和 PPTX 的幻灯片关系登记内部音视频部件。`office/office-media-resources.ts` 在 `media/index.txt` 中按部件合并重复引用，列出源文件名、长度、涉及的幻灯片与原件地址。幻灯片中的媒体标记引用 `slides/<N>/media/<K>.<ext>`，封面通过媒体记录关联。
 - PPTX 批注记录保留作者、创建时间和正文。正文为空而带有作者或日期的记录参与批注字段检索，幻灯片阅读按有文字的批注生成正文行。
 - PPTX 公式的保存预览按源图序号发布。解码完整的公式在正文显示数学内容，`slides/<N>/figures/<K>/image.png` 与 `meta/slides/<N>/figures/<K>/record.json` 保留预览和来源，单元格中的公式沿用表格证据路径。
 - [pdf-native-page-cache.ts](../../src/pdf/pdf-native-page-cache.ts) 在串行 PDF 子进程中按本次源文件 SHA-256 复用一份交叉引用、页树和结构文本索引。每次单页任务重新打开 PDFium 文档并建立独立的字体、CMap 和内容流解析状态。空闲期由 `workerIdleMs` 控制，堆与外部内存合计达到 `workerIdleMemoryMb`（默认 64 MiB）、配置为零、解析失败、切换文档或开始其他文档任务时释放索引。

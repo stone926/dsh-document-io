@@ -14,14 +14,15 @@ test('Word and presentation media originals preserve bytes and deduplicate inter
     await writeFile(join(h.directory, path), file);
     const root = 'docio://' + path + '/versions/1/';
     const body = await h.call('read', { file_path: path });
-    assert.match(body.content[0].text, /media\/index\.txt/);
+    assert.match(body.content[0].text, /media\/1\.wav/);
+    assert.doesNotMatch(body.content[0].text, /media\/index\.txt/u);
     const list = await h.call('read', { file_path: root + 'media/index.txt' });
     assert.equal(list.isError, false, JSON.stringify(list.error));
     const text = list.content[0].text;
     assert.doesNotMatch(text, /orphan|external|example\.org|\.mp4/);
-    assert.equal(text.match(/original\.wav/gu)?.length, 1);
+    assert.equal(text.match(/media\/1\.wav/gu)?.length, 1);
     if (ext === 'pptx') assert.match(text, /Slides 1, 2/);
-    const route = text.match(/(?:slides\/\d+\/)?media\/1\/original\.wav/u)[0];
+    const route = text.match(/(?:slides\/\d+\/)?media\/1\.wav/u)[0];
     const file_path = root + route;
     assert.deepEqual(validFileExtensions('original', ext, route), ['.wav']);
     const leaf = await h.call('read', { file_path });
@@ -29,7 +30,7 @@ test('Word and presentation media originals preserve bytes and deduplicate inter
     const exported = await h.call('export', { file_path, format: 'original', output: ext + '.wav' });
     assert.equal(exported.isError, false, JSON.stringify(exported.error));
     assert.deepEqual(await readFile(exported.value.file.path), wave());
-    for (const bad of [file_path.replace('.wav', '.mp4'), file_path.replace('/media/1/', '/media/2/')]) {
+    for (const bad of [file_path.replace('.wav', '.mp4'), file_path.replace('/media/1.', '/media/2.')]) {
       const badResult = await h.call('export', { file_path: bad, format: 'original' });
       assert.equal(badResult.isError, true);
     }
@@ -44,8 +45,8 @@ test('media handles bind to a known revision, reject malformed streams and leave
   const path = join(h.directory, file_path);
   await writeFile(path, slidesWithMedia());
   const slide = await h.call('read', { file_path, pages: '2' });
-  assert.match(slide.content[0].text, /slides\/2\/media\/index\.txt/);
-  const select = version => 'docio://sound.pptx/versions/' + version + '/slides/2/media/1/original.wav';
+  assert.match(slide.content[0].text, /slides\/2\/media\/1\.wav/);
+  const select = version => 'docio://sound.pptx/versions/' + version + '/slides/2/media/1.wav';
   assert.throws(() => parseResourceUri(select(1).replace('.wav', '.exe')));
   await writeFile(path, slidesWithMedia(Buffer.from('file with wrong signature')));
   await h.call('read', { file_path, pages: '2' });

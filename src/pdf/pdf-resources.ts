@@ -158,9 +158,13 @@ const pdfExportImageName = (page: number) => `page-${String(page).padStart(4, '0
 
 const PDF_IMAGE_NOTE_REASONS = new Set(['masked-raster-regions', 'sparse-text-over-image', 'visual-graphics-note', 'figure-text-start', PDF_VECTOR_NOTE_REASON]);
 
-function exportedPdfLine(line: string, source: SourceMapLine, includeAssets: boolean, assetLinkPrefix: string): string {
+export function bindPdfImageNote(line: string, source: SourceMapLine, address: string): string {
   if (source.origin !== 'generated' || !source.reason || !PDF_IMAGE_NOTE_REASONS.has(source.reason)) return line;
-  return line.replace(new RegExp(`(?:[Ss]ee )?pages/${source.page}/${IMAGE_RESOURCE_LEAF_PATTERN}`), () => includeAssets
+  return line.replace(new RegExp(`(?:[Ss]ee )?pages/${source.page}/${IMAGE_RESOURCE_LEAF_PATTERN}`), () => address);
+}
+
+function exportedPdfLine(line: string, source: SourceMapLine, includeAssets: boolean, assetLinkPrefix: string): string {
+  return bindPdfImageNote(line, source, includeAssets
     ? `See ${joinAssetLink(assetLinkPrefix, pdfExportImageName(source.page))}` : 'page image omitted');
 }
 

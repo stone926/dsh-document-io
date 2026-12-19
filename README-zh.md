@@ -87,7 +87,7 @@ PDF 附件清单位于 `embedded-documents/index.txt`。清单中的 URI 可直�
 
 将图表旁的数据 URI 交给 `export` 并指定 `format="csv"` 或 `format="tsv"`，可导出系列标签和数据，空数据点保留为空字段。
 
-DOCX 和 PPTX 的内嵌音视频列在 `media/index.txt`，幻灯片还提供 `slides/3/media/index.txt` 等单页清单。同一部件的多次引用在整篇清单中合并。将所列 URI 交给 `export` 并指定 `format="original"`，可保存包内原件。
+内嵌音视频通过 `media/1.mp3`（DOCX）或 `slides/3/media/1.mp4`（PPTX）等地址访问，整篇清单为 `media/index.txt`。同一部件的多次引用在整篇清单中合并。将所列 URI 交给 `export` 并指定 `format="original"`，可保存包内原件。
 
 ```text
 # 普通文本、按页筛选及跨工作表定位

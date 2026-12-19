@@ -204,18 +204,28 @@ export function buildWorkbookIndex(
     const idx = i + 1;
     const visibility = sheet.state ?? 'visible';
     const rootInfo = byIndex.get(idx);
-    const range = rootInfo?.range ?? sheet.selectedRange ?? sheet.contentRange ?? sheet.storedRange ?? 'empty';
+    if (sheet.type === 'chartsheet') {
+      lines.push(`- Chart sheet ${idx} ${quote(sheet.name, 80)} | ${visibility} | unparsed`);
+      continue;
+    }
+    const range = rootInfo?.range ?? sheet.selectedRange ?? sheet.contentRange ?? sheet.storedRange
+      ?? (sheet.expanded === false ? 'unexpanded' : sheet.objects?.length ? 'no cell records' : 'empty');
     const location = rootInfo ? `lines ${rootInfo.startLine}-${rootInfo.endLine}` : 'unread';
     const features: string[] = [];
     if (rootInfo?.hasFormulas || sheet.cells?.some(c => c.kind === 'formula')) features.push('formulas');
     if (sheet.pivotTables?.length) features.push(`${sheet.pivotTables.length} pivot table${sheet.pivotTables.length === 1 ? '' : 's'}`);
     if (sheet.tables?.length) features.push(`${sheet.tables.length} table${sheet.tables.length === 1 ? '' : 's'}`);
     const drawings = sheet.objects?.filter(o => o.type !== 'tablePart' && o.type !== 'pivotTablePart').length ?? 0;
-    if (drawings > 0) features.push(`${drawings} drawing/object${drawings === 1 ? '' : 's'} (inspect ${prefix}sheets/${idx}/image.png)`);
+    if (drawings > 0) features.push(`${drawings} drawing/object${drawings === 1 ? '' : 's'}`);
+    const pictures = sheet.objects?.flatMap(item => item.drawing?.pictures ?? []) ?? [];
+    const picture = pictures.length === 1 && !pictures[0]!.hidden ? pictures[0] : undefined;
     const route = `${prefix}sheets/${idx}/reading.txt`;
     const featureText = features.length ? ` | ${features.join(', ')}` : '';
-    lines.push(`- Sheet ${idx} ${quote(sheet.name, 80)} | ${visibility} | ${range} | ${location}${featureText} | range=${JSON.stringify(sheetReference(sheet.name))}`);
-    addRef(route, `Sheet ${idx} ${sheet.name}`, 'text', lines.length);
+    const direct = drawings === 1 && !rootInfo?.range && !sheet.cells?.length && sheet.expanded && !sheet.sourceChartSheet && picture?.figureRoute;
+    const target = direct ? 'read_image ' + direct : 'range=' + JSON.stringify(sheetReference(sheet.name));
+    lines.push(`- Sheet ${idx} ${quote(sheet.name, 80)} | ${visibility} | ${range} | ${location}${featureText} | ${target}`);
+    if (direct) addRef(direct, 'Sheet image', 'image', lines.length);
+    else addRef(route, `Sheet ${idx} ${sheet.name}`, 'text', lines.length);
   }
   const rawDefinedNames = Array.isArray(book.definedNames) ? book.definedNames as Record<string, unknown>[] : [];
   const userDefinedNames = rawDefinedNames.filter(item => {
@@ -241,11 +251,11 @@ export function buildWorkbookIndex(
   lines.push('[Sub-resources]');
   const hidden = workbookHiddenSummary(book);
   if (hidden.count > 0) {
-    lines.push(`- Hidden content (${hidden.summary ?? hidden.count}): ${prefix}hidden/reading.txt | ${prefix}all/reading.txt (or pass content="hidden" / content="all")`);
+    lines.push(`- Hidden content (${hidden.summary ?? hidden.count}): ${prefix}hidden`);
     addRef(`${prefix}hidden/reading.txt`, 'Hidden workbook content', 'text', lines.length);
   }
   if (hasFormulas && !prefix) {
-    lines.push('- Recalculate formulas: recalculated/reading.txt (recalculate=true)');
+    lines.push('- Recalculate formulas: recalculate=true');
     addRef('recalculated/reading.txt', 'Recalculated workbook', 'text', lines.length);
   }
   lines.push(`- Issues: ${prefix}issues.txt`);

@@ -33,9 +33,9 @@ export function wordPackageMedia(pkg: Pick<WordPackage, 'relationships' | 'partM
 }
 
 const extensions = Object.keys(mediaContentTypes).map(ext => ext.slice(1)).join('|');
-export const mediaOriginalRoute = new RegExp('^(?:slides/([1-9]\\d*)/)?media/([1-9]\\d*)/original\\.(' + extensions + ')$');
-export const mediaIndexRoute = /^(?:slides\/[1-9]\d*\/)?media\/index\.txt$/u;
+export const mediaOriginalRoute = new RegExp('^(?:slides/([1-9]\\d*)/)?media/([1-9]\\d*)\\.(' + extensions + ')$');
+export const mediaIndexRoute = /^media\/index\.txt$/u;
 
 export function mediaPath(item: MediaPart, ordinal: number, page?: number) {
-  return (page ? 'slides/' + page + '/' : '') + 'media/' + ordinal + '/original.' + item.extension;
+  return (page ? 'slides/' + page + '/' : '') + 'media/' + ordinal + '.' + item.extension;
 }

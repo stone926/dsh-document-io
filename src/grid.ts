@@ -840,10 +840,17 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
   const explicitSheet = Boolean(selection.sheet);
   const explicitRange = Boolean(selection.sheet && selection.range);
   const unreadSheets = raw.sheets
-    .filter(sheet => sheet.expanded === false || selection.sheet && selection.sheet !== sheet.name)
+    .filter(sheet => sheet.type !== 'chartsheet' && (sheet.expanded === false || selection.sheet && selection.sheet !== sheet.name))
     .map(sheet => sheet.name);
-  const unavailable = raw.sheets.flatMap((sheet, i) => sheet.expanded === false || selection.sheet && selection.sheet !== sheet.name
+  const unavailable = raw.sheets.flatMap((sheet, i) => sheet.type !== 'chartsheet' && (sheet.expanded === false || selection.sheet && selection.sheet !== sheet.name)
     ? [`${i + 1} ${quoteCell(sheet.name)}${sheet.state && sheet.state !== 'visible' ? ` ${sheet.state}` : ''}`] : []);
+  if (!explicitSheet) {
+    for (const [i, sheet] of raw.sheets.entries()) {
+      if (sheet.type !== 'chartsheet') continue;
+      const label = `[Chart sheet ${i + 1} ${quoteCell(sheet.name)}; unparsed]`;
+      append(label.length <= width ? label : `[Chart sheet ${i + 1}; unparsed]`, `sheet:${i + 1}:chart-sheet`);
+    }
+  }
   if (!explicitSheet && unavailable.length && (route === 'reading.txt' || route === 'recalculated/reading.txt')) {
     const names = unavailable.slice(0, 8);
     const inventory = () => `[Workbook: ${raw.sheets.length} sheets; not read: ${names.join(', ')}`
@@ -852,8 +859,17 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
     while (names.length && inventory().length > width) names.pop();
     append(inventory(), 'workbook:inventory');
   }
-  const hasFormulas = sheets.some(sheet => sheet.expanded && sheet.auditCells.some(cell =>
-    'kind' in cell && cell.kind === 'formula'));
+  const hasFormulas = sheets.some(sheet => {
+    if (!sheet.expanded) return false;
+    const meta = sheetHiddenMeta(sheet.sheet);
+    const reveal = explicitSheet && (explicitRange || meta.isHiddenSheet);
+    for (const { cell, row, col } of sheet.records.values()) {
+      if (!('kind' in cell) || cell.kind !== 'formula') continue;
+      const hidden = meta.isHiddenSheet || !!rowHiddenKind(meta, row) || isColHidden(meta, col);
+      if (options.content === 'all' || (options.content === 'hidden' ? hidden : reveal || !hidden)) return true;
+    }
+    return false;
+  });
   if (hasFormulas && !explicitSheet) {
     const converted = options.workbookFormat === 'xls' || raw.valueOrigin === 'normalized-file';
     append('[' + formulaLegend({ recalculated: !!raw.recalculation, converted, workbook: true }) + ']', 'workbook:formula-legend');

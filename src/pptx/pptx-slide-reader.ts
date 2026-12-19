@@ -1,4 +1,4 @@
-import { officeMedia } from '../office/ooxml-media.js';
+import { mediaPath, officeMedia } from '../office/ooxml-media.js';
 import { DEFAULT_CONFIG } from '../config.js';
 import { renderConnectionsMermaid, renderDiagramMermaid } from '../mermaid-projection.js';
 import { resolveEmbeddedChartWorkbookFormula } from '../office/ooxml-chart-fallback.js';
@@ -48,6 +48,11 @@ const MAX_PARAGRAPH_PREVIEWS_PER_SLIDE = 8;
 const OPTIONAL_COMMENT_NAMES = new Set(['cm', 'comment', 'reply']);
 const AUTHOR_NAMES = new Set(['cmAuthor', 'author']);
 type Grid = NonNullable<ReturnType<typeof detectShapeGrid>>;
+function mediaMarker(media: NonNullable<PptxText['media']>): string {
+  return media.route ? `[${media.kind} ${media.route} · export only]`
+    : `[${media.kind} · ${media.external ? 'external' : 'original unavailable'}]`;
+}
+
 type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'xmlFragment' | 'formulaColumnRows' | 'media'>>;
 
 interface Block extends PositionedReading {
@@ -285,9 +290,14 @@ export class PptxSlideReader {
       : audioNode ? 'audio'
       : (rel?.type.toLowerCase().includes('audio') || /\.(?:mp3|wav|m4a|wma|ogg|aac|flac)$/iu.test(rel?.target ?? '')) ? 'audio' : 'video';
     const rawTarget = rel?.target?.trim();
+    const target = rel?.part && !rel.external ? this.pkg.archive.physicalName(rel.part) : undefined;
+    const files = slide.structure.pages[slide.page]?.media;
+    const index = target && files ? files.findIndex(file => file.part === target) : -1;
+    const file = files?.[index];
     const name = rawTarget ? basenameOfTarget(rawTarget) : undefined;
     return {
-      kind,
+      kind: file?.kind ?? kind,
+      ...(file && { route: mediaPath(file, index + 1, slide.page) }),
       ...(name ? { name } : {}),
       ...(rel?.external ? { external: true } : {}),
       ...(rawTarget ? { target: cleanLinkTarget(rawTarget) } : {}),
@@ -361,7 +371,7 @@ export class PptxSlideReader {
       if (!last.text.includes(shapeLink)) last.text = `${last.text} ${shapeLink}`;
     }
     if (media) {
-      const mediaLabel = `[media ${media.kind}${media.name ? `: ${media.name}` : ''}${media.external ? ' (external)' : ''}]`;
+      const mediaLabel = mediaMarker(media);
       items.push(this.text(slide, 'object_marker', mediaLabel, node.box, `${locator}/media`, 'body', { generated: true, media }));
     }
     if (!items.length) return;
@@ -384,11 +394,10 @@ export class PptxSlideReader {
     this.pictures.add(node.element, slide.relationships, slide.part, record);
     slide.structure.pictures.push(record);
     this.layers.add('body');
-    const items: PptxItem[] = [record];
+    const items: PptxItem[] = media ? [] : [record];
     if (media) {
       const mediaMeta = { ...media, previewPicture: record.self_ref };
-      const previewRoute = `slides/${slide.page}/figures/${record.sourceOrdinal}/image.png`;
-      const mediaLabel = `[media ${media.kind}${media.name ? `: ${media.name}` : ''}${media.external ? ' (external)' : ''}; preview ${previewRoute}]`;
+      const mediaLabel = mediaMarker(media);
       items.push(this.text(slide, 'object_marker', mediaLabel, node.box, `${locator}/media`, 'body', { generated: true, media: mediaMeta }));
     } else if (shapeLink) {
       items.push(this.text(slide, 'object_marker', shapeLink, node.box, `${locator}/link`, 'body', { generated: true }));
@@ -924,6 +933,16 @@ export class PptxSlideReader {
       }
       if (record.diagramShapes?.length) this.warnings.add(
         `PPTX_DIAGRAM_LAYOUT: slide ${page} contains diagram shapes and positioned text; inspect the slide image.`);
+    }
+    if (record.media) {
+      const linked = new Set(structure.texts.map(item => item.media?.route));
+      for (const [i, file] of record.media.entries()) {
+        const route = mediaPath(file, i + 1, page);
+        if (linked.has(route)) continue;
+        const media = { kind: file.kind, route };
+        items.push(this.text(slide, 'object_marker', mediaMarker(media), null,
+          `slide:${page}/media/${i + 1}`, 'body', { generated: true, media }));
+      }
     }
     const notes = await this.notes(slide);
     slide.bullets.finish();

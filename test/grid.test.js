@@ -549,3 +549,13 @@ test('a serial table with matching multiline columns degrades to explicit coordi
   assert.equal(clean.coverage.projection, 'table-pipe');
   assert.deepEqual(clean.warnings, []);
 });
+
+test('chart sheets do not generate worksheet actions and hidden-only views exclude unrelated formulas', () => {
+  const raw = book([cell('A1', 'formula', undefined, { formula: '=1' })]);
+  raw.sheets.push({ name: 'ChartOnly', type: 'chartsheet', expanded: false });
+  const root = projectWorkbook(raw);
+  assert.match(root.text, /Chart sheet 2 "ChartOnly"; unparsed/);
+  assert.doesNotMatch(root.text, /read one with range/);
+  assert.deepEqual(root.unreadSheets, []);
+  assert.doesNotMatch(projectWorkbook(raw, { content: 'hidden' }).text, /Formulas shown/);
+});

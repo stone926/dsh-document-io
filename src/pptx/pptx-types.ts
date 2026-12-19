@@ -79,6 +79,7 @@ export interface PptxText {
     external?: boolean;
     target?: string;
     previewPicture?: string;
+    route?: string;
   };
 }
 

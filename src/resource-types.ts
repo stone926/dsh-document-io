@@ -189,7 +189,7 @@ export type PreparedPicture = PictureEvidence & (
 );
 export interface SourceAccounting {
   scope: string; responsibilityCount: number | null; represented: number | null; unresolved: number | null;
-  formCount?: number; hiddenCount?: number; hiddenSummary?: string; commentCount?: number; mediaCount?: number;
+  formCount?: number; hiddenCount?: number; hiddenSummary?: string; commentCount?: number; mediaCount?: number; mediaEntry?: string;
   unexplainedPartCount: number | null; issueCount: number; issueKinds: number;
   accountingBasis?: string; unexplainedPartCountBasis?: string; knownLossCount?: number; knownLossCountBasis?: string; reportedKnownLossIssueCount?: number;
   readingImpact?: { blocking: number; degraded: number; 'deferred-visual': number; none: number }; semanticQuality?: string;

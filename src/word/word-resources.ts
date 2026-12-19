@@ -41,7 +41,7 @@ import { wordAccounting } from './word-export.js';
 import { exportWordContent, type WordLegacyObjectEvidence as LegacyObjectEvidence } from './word-resource-export.js';
 import { legacyFieldResource, type LegacyFieldInventory } from './word-legacy-fields.js';
 import { distinctLeafAlerts, lineRange } from '../reading-facts.js';
-import { pdfPageAlerts, type PdfTextDiagnostics } from '../pdf/pdf-resources.js';
+import { bindPdfImageNote, pdfPageAlerts, type PdfTextDiagnostics } from '../pdf/pdf-resources.js';
 import { EXPORT_ORIGINAL, safeLines, split } from '../resource-projection-utils.js';
 
 function fail(code: string, message: string): never { throw new DocumentError(`DOCUMENT_${code}`, message); }
@@ -746,7 +746,7 @@ export class WordResources {
       const references: ResourceReference[] = [];
       for (let page = 1; page <= layout.pageCount; page++) {
         const image = wordLayoutImageRoute(page), reading = `layout/pages/${page}/reading.txt`;
-        lines.push(`Page ${page} — ${display(image)} | ${display(reading)}`);
+        lines.push(bound.args.modelRead ? `layout/pages/${page}` : `Page ${page} — ${display(image)} | ${display(reading)}`);
         references.push(printedReference(`Rendered page ${page}`, 'image', uri(image), lines.length),
           printedReference(`Derived page ${page} reading`, 'text', uri(reading), lines.length));
       }
@@ -785,6 +785,15 @@ export class WordResources {
       const body = raw ? safeLines(split((raw.nativeText ?? raw.text).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f؜‎‏‪-‮⁦-⁩￾￿]/gu, character =>
         `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`)), this.service.config.readMaxLineLength).lines
         : split(result.artifacts['reading.txt']!.toString('utf8')).slice(1);
+      if (!native) {
+        const map = JSON.parse(result.artifacts['source-map.json']!.toString('utf8')) as {
+          lines: { line: number; page: number; origin?: string; reason?: string }[];
+        };
+        for (const entry of map.lines) {
+          const index = entry.line - 2; // The page heading was removed above.
+          if (body[index] !== undefined) body[index] = bindPdfImageNote(body[index]!, entry, `layout/pages/${page}`);
+        }
+      }
       const pageAlerts = pdfPageAlerts(detail.alerts, page);
       const resource = text([wordLayoutPageIntro(page, native), ...body, `Image recovery: ${imageRoute}`],
         raw, [...alerts, ...warnings.map(alert), ...pageAlerts]);

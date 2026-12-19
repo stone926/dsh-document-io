@@ -421,7 +421,7 @@ test('PPTX supports sections in outline/index, text & jump hyperlinks, media mar
 
   assert.match(text, /Docs Portal \[link "https:\/\/example\.org\/docs"\]/);
   assert.match(text, /Go Flow \[link -> slide 2\]/);
-  assert.match(text, /\[media video: demo\.mp4; preview slides\/1\/figures\/1\/image\.png\]/);
+  assert.match(text, /\[video slides\/1\/media\/1\.mp4 · export only\]/);
   // Strict mode does not emit geometrically snapped unbound arrows.
   assert.doesNotMatch(text, /\[connections\]/);
   assert.doesNotMatch(text, /\[inferred/);

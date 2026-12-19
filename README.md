@@ -89,7 +89,7 @@ PDF attachments are listed in `embedded/index.txt`. Follow the returned URI to r
 
 To export chart series, pass the table or chart URI shown next to the chart to `export` with `format="csv"` or `format="tsv"`. The file contains the series labels and values, including empty data points.
 
-For embedded audio and video, open `media/index.txt` on a DOCX or PPTX, or `slides/3/media/index.txt` on slide 3. Pass the listed URI to `export` with `format="original"` to save the packaged file. The index groups repeated references to the same media part.
+Embedded audio and video use paths such as `media/1.mp3` in DOCX and `slides/3/media/1.mp4` in PPTX. For the full inventory, read `media/index.txt`. Pass the listed URI to `export` with `format="original"` to save the packaged file. The index groups repeated references to the same media part.
 
 ```text
 # Text files, selected pages and worksheet ranges

@@ -1125,10 +1125,10 @@ test('Word layout reading and original native text share PDF page extraction and
  const listing=index.lines.map(line=>line.text).join('\n');
  assert.equal(listing.match(/mapping unknown/gu).length,1);
  assert.doesNotMatch(listing,/docio:\/\//u);
- assert.match(listing,/Page 2 — layout\/pages\/2\/image\.png \| layout\/pages\/2\/reading\.txt/u);
+ assert.match(listing,/^layout\/pages\/2$/mu);
  const links=index.references.filter(item=>item.uri.includes('/layout/pages/2/'));
  assert.deepEqual(links.map(item=>item.kind),['image','text']);
- for(const item of links)assert.equal(item.lines[0].start,index.lines.find(line=>line.text.startsWith('Page 2 ')).number);
+ for(const item of links)assert.equal(item.lines[0].start,index.lines.find(line=>line.text === 'layout/pages/2').number);
  assert.ok(blank.alerts.some(alert=>alert.code==='PDF_NO_NATIVE_TEXT'));
  assert.equal(blank.diagnosticsRoute,'issues.txt');
  const diagnostics=await service.readResource({source:input,format:'docx',resourceUri:uri('meta/layout/pages/3/report.json')});
@@ -1498,4 +1498,12 @@ test('Streaming Word index.txt and worker pre-projected index.txt match full-bod
   const plainGraph = await svc.resources.word.graph(plainState);
   const expected = projectWordResource(plainGraph, 'index.txt', svc.resources.word.options(plainState));
   assert.deepEqual(plainIndex.lines.map(line => line.text), expected.lines);
+});
+
+test('derived diagram addresses bind to the layout only for generated PDF markers', async () => {
+  const { bindPdfImageNote } = await import('../dist/pdf/pdf-resources.js');
+  const line = '[2 vector diagram regions, pages/6/image.png]';
+  const source = { page: 6, line: 2, reason: 'vector-diagram-note', origin: 'generated' };
+  assert.equal(bindPdfImageNote(line, source, 'layout/pages/6'), '[2 vector diagram regions, layout/pages/6]');
+  assert.equal(bindPdfImageNote(line, { ...source, origin: 'source' }, 'layout/pages/6'), line);
 });

@@ -636,8 +636,8 @@ function finalizePresentationProjection(
   if (format === 'pptx') {
     const media = presentationMediaResources(slides, uri, { lineWidth: config.readMaxLineLength, maxViewBytes: config.maxArtifactBytes }, slidePage);
     for (const entry of media) resources.push(entry);
-    if (media.length) {
-      const path = slidePage ? 'slides/' + slidePage + '/media/index.txt' : 'media/index.txt';
+    if (media.length && slidePage === undefined) {
+      const path = 'media/index.txt';
       view.references.push({ ...ref(uri(path), 'Embedded audio and video'), inline: false, role: 'navigation' });
     }
   }

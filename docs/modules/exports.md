@@ -22,7 +22,7 @@
 - **`recalculate` 与 `recalculated/` 路由**：适用于 XLS 与 XLSX 工作簿（转换族的 `xlsx`/`ods`/`pdf` 及提取族的 `csv`/`tsv`/`text`/`markdown`/`html`/`json`）。提取格式重算统一经 `recalculateResourceWorkbook` 与 `mergeRecalculatedWorkbook` 保留源表达式/原缓存并合并 Office 引擎重算结果（`valueOrigin: "recalculated-file"`）；`docio://<alias>/recalculated/...` 在未显式传 `recalculate=false` 时自动按需重算。
 - 工作表 CSV/TSV 的 `DELIMITED_FORMULA_LEGEND` 注记区分存储公式与重算值，重算值缺失时保留存储表达式。回执的 `representation` 对重算导出使用 `delimited-recalculated-values`。
 - Office 图表的系列可通过正文给出的表格资源导出 CSV 或 TSV。Word 使用图形对象地址，PowerPoint 使用幻灯片表格地址，Excel 使用工作表或选区下的图表地址。`exportDelimited` 编码已解析的系列列名、格式化值与空字段，证据中的 `valueOrigin` 标记缓存或单元格回退来源。
-- `format="original"` 支持 DOCX 的 `media/<K>/original.<ext>` 和 PPTX 的 `slides/<N>/media/<K>/original.<ext>`。`export/producers/office-media.ts` 按注册的部件名从固定版本的源 ZIP 读取一个成员，核对字节数、CRC 与 `image/media-containers.ts` 识别的格式，输出成员原字节。读出量受输入、制品和解压上限约束。
+- `format="original"` 支持 DOCX 的 `media/<K>.<ext>` 和 PPTX 的 `slides/<N>/media/<K>.<ext>`。`export/producers/office-media.ts` 按注册的部件名从固定版本的源 ZIP 读取一个成员，核对字节数、CRC 与 `image/media-containers.ts` 识别的格式，输出成员原字节。读出量受输入、制品和解压上限约束。
 
 - `pages` 通过 `view/intervals.ts` 与 `view/pages.ts` 解析和归并页码。PDF 和演示稿内容提取对 `1-` 使用整篇资源。部分选区以 `N-` 结尾且源页数未知时，从选中的起始页取得页数，再按选区提取。PNG 导出在图像管线中解析末页。
 
