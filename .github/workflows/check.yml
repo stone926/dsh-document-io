@@ -19,22 +19,46 @@ permissions:
 
 jobs:
   check:
-    name: Check (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: Check (${{ matrix.target.runner }}, ${{ matrix.target.arch }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.target.runner }}
     timeout-minutes: 25
-    strategy:
+    strategy: &test_strategy
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        target:
+          - { runner: windows-latest, arch: x64 }
+          - { runner: windows-11-arm, arch: arm64 }
+          - { runner: ubuntu-latest, arch: x64 }
+          - { runner: ubuntu-26.04-arm, arch: arm64 }
+          - { runner: macos-latest, arch: arm64 }
+          - { runner: macos-26-intel, arch: x64 }
+        node: ['22', '24', '26']
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v6
+      - &setup_matrix_node
+        uses: actions/setup-node@v6
         with:
-          node-version: '24'
+          node-version: ${{ matrix.node }}
+          architecture: ${{ matrix.target.arch }}
           cache: npm
           cache-dependency-path: package-lock.json
+      - &verify_matrix_node
+        name: Verify Node version and architecture
+        shell: bash
+        env:
+          EXPECTED_NODE: ${{ matrix.node }}
+          EXPECTED_ARCH: ${{ matrix.target.arch }}
+        run: |
+          node --input-type=module -e '
+            import assert from "node:assert/strict";
+            const { EXPECTED_NODE, EXPECTED_ARCH, RUNNER_ARCH } = process.env;
+            console.log("Runner", RUNNER_ARCH, "Node", process.version, process.platform, process.arch);
+            assert.equal(process.versions.node.split(".")[0], EXPECTED_NODE);
+            assert.equal(RUNNER_ARCH.toLowerCase(), EXPECTED_ARCH);
+            assert.equal(process.arch, EXPECTED_ARCH);
+          '
       - run: npm ci --ignore-scripts
       - name: Typecheck plugin source and public declarations
         run: npm run typecheck
@@ -45,7 +69,7 @@ jobs:
       - name: Validate packed plugin and declarations
         run: npm run test:package
       - name: Report production bundle footprint
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.target.runner == 'ubuntu-latest' && matrix.node == '24'
         run: |
           node --input-type=module -e '
             import { readdirSync, statSync } from "node:fs";
@@ -77,23 +101,6 @@ jobs:
             console.log(lines.join("\n"));
           ' >> "$GITHUB_STEP_SUMMARY"
 
-  node-compat:
-    name: Node 22 LTS compatibility
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - run: npm ci --ignore-scripts
-      - name: Typecheck on Node 22
-        run: npm run typecheck
-      - name: Run unit tests on Node 22
-        run: npm run test:unit
-
   real-pdf:
     name: Public PDFium reading and rendering
     runs-on: ubuntu-latest
@@ -122,37 +129,11 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.run_real_backends
     runs-on: ${{ matrix.target.runner }}
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        target:
-          - { runner: windows-latest, arch: x64 }
-          - { runner: windows-11-arm, arch: arm64 }
-          - { runner: ubuntu-latest, arch: x64 }
-          - { runner: ubuntu-26.04-arm, arch: arm64 }
-          - { runner: macos-latest, arch: arm64 }
-          - { runner: macos-26-intel, arch: x64 }
-        node: ['22', '24', '26']
+    strategy: *test_strategy
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: ${{ matrix.node }}
-          architecture: ${{ matrix.target.arch }}
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - name: Verify native Node architecture
-        shell: bash
-        env:
-          EXPECTED_ARCH: ${{ matrix.target.arch }}
-        run: |
-          node --input-type=module -e '
-            import assert from "node:assert/strict";
-            const { EXPECTED_ARCH, RUNNER_ARCH } = process.env;
-            console.log("Runner", RUNNER_ARCH, "Node", process.version, process.platform, process.arch);
-            assert.equal(RUNNER_ARCH.toLowerCase(), EXPECTED_ARCH);
-            assert.equal(process.arch, EXPECTED_ARCH);
-          '
+      - *setup_matrix_node
+      - *verify_matrix_node
       - run: npm ci --ignore-scripts
       - run: npm run build:dev
       - name: Require shared Host Office integration with the native engine
