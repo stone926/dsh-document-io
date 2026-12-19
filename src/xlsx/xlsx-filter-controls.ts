@@ -6,7 +6,7 @@ import type { XlsxRelationship } from './xlsx-opc.js';
 import type { XlsxZip } from './xlsx-zip.js';
 
 type Relations = ReadonlyMap<string, XlsxRelationship>;
-type Sheet = { record: WorksheetIR & { sheetId?: string }; relationships: Relations };
+type Sheet = { record: WorksheetIR; relationships: Relations };
 const slicer = 'http://schemas.microsoft.com/office/2007/relationships/slicer';
 const timeline = 'http://schemas.microsoft.com/office/2010/relationships/Timeline';
 const child = (node: XmlNode | undefined, local: string) => node?.children.find(n => n.local === local && n.ns === node.ns);

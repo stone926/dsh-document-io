@@ -364,12 +364,40 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
   const embeddedFiles = new Map<string, Buffer>();
   for (const [sheetOffset, { part, ...sheet }] of sheets.entries()) {
     budget.check();
-    const expanded = sheet.type === 'worksheet' && (chosen.sheet === undefined ? allWorksheets || sheet.state === 'visible' : chosen.sheet === sheet.name);
+    const expanded = chosen.sheet === undefined ? allWorksheets || sheet.state === 'visible' : chosen.sheet === sheet.name;
     if (!expanded) {
       records.push(unselectedWorksheet(sheet));
       continue;
     }
     const relationships = await readRelationships(archive, part, budget, signal);
+    if (sheet.type === 'chartsheet') {
+      if (range) throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Chart sheets have no cell ranges.', {
+        stage: 'parse-workbook', reason: 'invalid-range', backend: 'workbook',
+      });
+      const objects: WorksheetObject[] = [];
+      let depth = 0;
+      await readOfficeXml(archive, part, budget, {
+        open(tag) {
+          if (++depth === 1 && (!isSpreadsheetNamespace(tag.uri) || tag.local !== 'chartsheet')) xlsxCorrupt('Invalid chart sheet root.');
+          if (depth === 2 && isSpreadsheetNamespace(tag.uri) && tag.local === 'drawing') {
+            const id = relationshipId(tag);
+            const rel = id && relationships.get(id);
+            if (rel && !rel.external && relationshipKind(rel) === 'drawing' && rel.part && archive.has(rel.part)) {
+              objects.push({ type: 'drawing', relationship: rel.id, coverage: 'not-interpreted' });
+              budget.add('objects', 1);
+            }
+          }
+        },
+        close() { depth--; },
+      }, signal);
+      if (!objects.length) records.push({ ...unselectedWorksheet(sheet), coverage: 'chartsheet-unresolved' });
+      else {
+        const record: SheetRecord = { ...sheet, expanded, sourceChartSheet: true, coverage: 'chartsheet-drawings', objects };
+        records.push(record);
+        expandedMeta.push({ record, part, sheetIndex: sheetOffset + 1, relationships, commentAddresses: new Set() });
+      }
+      continue;
+    }
     const comments = await readWorksheetComments(archive, relationships, persons, chosen.range, budget, signal);
     const commentAddresses = new Set<string>();
     for (const [address, annotations] of comments) {

@@ -32,7 +32,7 @@ test('a converted chart sheet keeps chart values without advertising a synthetic
   }
   for (const raw of [input, load([{ name: 'Other', order: 1 }]), load([{ name: 'Chart1', order: 2 }])]) {
     const text = projectWorkbook(raw).text;
-    assert.match(text, /Chart 1 A2:J38.*sheets\/1\/charts\/1/u);
+    assert.match(text, /Chart 1 A2:J38.*Growth/u);
     assert.doesNotMatch(text, /inspect sheets\//u);
   }
 });

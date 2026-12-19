@@ -446,7 +446,7 @@ async function publishWorksheets(owner: WorkbookSelectionResources, bound: Bound
         await freezeWorksheet(owner, current, book, selection, '', metadata, signal, embeddedById);
       }
     } else {
-      current.workbook.chartSheets = book.sheets.flatMap((sheet, i) => sheet.type === 'chartsheet' ? [i + 1] : []);
+      current.workbook.chartSheets = book.sheets.flatMap((sheet, i) => sheet.type === 'chartsheet' && !sheet.expanded ? [i + 1] : []);
       const shared: SharedSheetFiles = new WeakMap();
       const general = new Set(workbookWarnings(book));
       const common = (metadata.warnings ?? []).filter(warning => !general.has(warning));

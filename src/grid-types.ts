@@ -227,6 +227,7 @@ export interface WorksheetObject {
   embeddedDocument?: WorksheetEmbeddedDocument;
 }
 export interface WorksheetIR {
+  sheetId?: string;
   type?: 'worksheet' | 'chartsheet';
   coverage?: string;
   sourceChartSheet?: true;

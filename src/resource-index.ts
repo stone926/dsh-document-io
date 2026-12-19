@@ -204,8 +204,13 @@ export function buildWorkbookIndex(
     const idx = i + 1;
     const visibility = sheet.state ?? 'visible';
     const rootInfo = byIndex.get(idx);
-    if (sheet.type === 'chartsheet') {
-      lines.push(`- Chart sheet ${idx} ${quote(sheet.name, 80)} | ${visibility} | unparsed`);
+    if (sheet.type === 'chartsheet' || sheet.sourceChartSheet) {
+      const charts = sheet.objects?.flatMap(obj => obj.drawing?.charts ?? []) ?? [];
+      const direct = charts.length === 1 && charts[0]?.rows?.length && !charts[0].hidden;
+      const path = prefix + 'sheets/' + idx + (direct ? '/charts/1' : '');
+      const status = !sheet.expanded ? (sheet.coverage === 'not-selected' ? 'unexpanded' : 'unparsed') : 'read ' + path;
+      lines.push('- Chart sheet ' + idx + ' ' + quote(sheet.name, 80) + ' | ' + visibility + ' | ' + status);
+      if (sheet.expanded) addRef(path + '/reading.txt', 'Chart sheet ' + idx, 'text', lines.length);
       continue;
     }
     const range = rootInfo?.range ?? sheet.selectedRange ?? sheet.contentRange ?? sheet.storedRange

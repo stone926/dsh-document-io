@@ -214,7 +214,13 @@ export interface ChartLookupCell {
   address: string;
   value?: unknown;
   cachedValue?: unknown;
+  cached?: { value?: unknown };
+  recalculated?: { value?: unknown };
   numberFormat?: string;
+}
+
+export function chartLookupValue(cell?: ChartLookupCell) {
+  return cell?.recalculated?.value ?? cell?.value ?? cell?.cached?.value ?? cell?.cachedValue;
 }
 
 export interface ChartLookupSheet {
@@ -271,14 +277,14 @@ export function createWorkbookFormulaResolver(
         const parts: string[] = [];
         for (let c = parsed.firstCol; c <= parsed.lastCol; c++) {
           const cell = cells.get(`${colName(c)}${r}`);
-          const val = cell?.value !== undefined ? cell.value : cell?.cachedValue;
+          const val = chartLookupValue(cell);
           if (val !== undefined && val !== null && String(val) !== '') parts.push(String(val));
         }
         values.push(parts.join(' / '));
       } else {
         for (let c = parsed.firstCol; c <= parsed.lastCol; c++) {
           const cell = cells.get(`${colName(c)}${r}`);
-          const val = cell?.value !== undefined ? cell.value : cell?.cachedValue;
+          const val = chartLookupValue(cell);
           if (!formatCode && typeof cell?.numberFormat === 'string' && cell.numberFormat && cell.numberFormat !== 'General') {
             formatCode = cell.numberFormat;
           }

@@ -305,7 +305,7 @@ test('Excel projects chartEx, SmartArt Mermaid, richData cell images, and direct
   const reading = await service.readResource({ source, format: 'xlsx', limit: 200 });
   const text = reading.lines.map(l => l.text).join('\n');
 
-  assert.match(text, /\[Chart 1 C2:F8 "Margin Bridge"; waterfall; Y: Rate \(millions\); sheets\/1\/charts\/1\]/u);
+  assert.match(text, /\[Chart 1 C2:F8 "Margin Bridge"; waterfall; Y: Rate \(millions\)\]/u);
   assert.match(text, /\| Start \| 12\.5% \|/u);
   const exportData = await service.exportResource({ source, format: 'xlsx', exportFormat: 'csv',
     resourceUri: reading.root + '/sheets/1/charts/1/reading.txt' });

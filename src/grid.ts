@@ -11,7 +11,7 @@ import { renderTableRecords } from './table-records.js';
 import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableHeaderLayout, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
 import { renderDiagramMermaid } from './mermaid-projection.js';
 import { chartDetailLines } from './office/chart-analysis.js';
-import { formatOoxmlChartSummary } from './office/ooxml-charts.js';
+import { chartLookupValue, formatOoxmlChartSummary, parseChartFormulaRange } from './office/ooxml-charts.js';
 import { worksheetRangeSegment } from './selection.js';
 import { formulaLegend } from './formula-legend.js';
 import { RECALCULATED_WORKBOOK, worksheetAuditRoute, worksheetChartRoute, worksheetDataRoute } from './xlsx/workbook-routes.js';
@@ -99,7 +99,7 @@ function worksheetObjectsInRange(objects: WorksheetObject[] | undefined, range: 
       ...object,
       drawing: {
         part: object.drawing.part,
-        textShapes: object.drawing.textShapes.filter(shape => worksheetDrawingInRange(shape, range)),
+        textShapes: (object.drawing.textShapes ?? []).filter(shape => worksheetDrawingInRange(shape, range)),
         ...(pictures?.length ? { pictures } : {}),
         ...(charts?.length ? { charts } : {}),
         ...(diagrams?.length ? { diagrams } : {}),
@@ -423,6 +423,27 @@ function markerAttributes(projected: ProjectedSheet, selection: import('./grid-t
   return attributes;
 }
 
+function chartAlreadyInCells(chart: import('./grid-types.js').WorksheetDrawingChart, sheet: ProjectedSheet,
+  visible: (row: number, column: number) => boolean): boolean {
+  if (!chart.analysis?.series.length || !sheet.box || sheet.merges.length) return false;
+  return chart.analysis.series.every(series => series.dimensions?.length && series.dimensions.every(d => {
+    const range = d.formula && parseChartFormulaRange(d.formula);
+    if (!range || (range.sheet && range.sheet !== sheet.name) || d.differences?.length) return false;
+    const vertical = range.firstCol === range.lastCol;
+    if (!vertical && range.firstRow !== range.lastRow) return false;
+    if (d.count !== 1 + (vertical ? range.lastRow - range.firstRow : range.lastCol - range.firstCol)) return false;
+    const points = new Map(d.points);
+    for (let i = 0; i < d.count; i++) {
+      const row = range.firstRow + (vertical ? i : 0), col = range.firstCol + (vertical ? 0 : i);
+      if (!contains(sheet.box!, row, col) || !visible(row, col)) return false;
+      const cell = sheet.records.get(row + ':' + col)?.cell as WorkbookCell | undefined;
+      const value = chartLookupValue(cell);
+      if (String(value ?? '') !== (points.get(i) ?? '')) return false;
+    }
+    return true;
+  }));
+}
+
 type AppendRecord = (line: string, id?: string, locations?: GridLocation[]) => number;
 
 function worksheetRecords(
@@ -568,17 +589,25 @@ function worksheetRecords(
         ? `; refs: ${chart.formulas.slice(0, 3).join(', ')}`
         : '';
     const data = hasData ? summaryPart : '; no cached chart values';
-    const chartGrid = hasData ? '; ' + worksheetChartRoute(index, chartIndex + 1, selection.range, prefix) : '';
+    const inCells = hasData && chartAlreadyInCells(chart, projected, (r, c) => contentMode === 'all' || revealSelected
+      || (contentMode === 'visible' && !rowHiddenKind(hiddenMeta, r) && !isColHidden(hiddenMeta, c)));
+    const details = chartDetailLines(chart);
+    const defer = hasData && (inCells || chart.rows!.length > 40 || details.length > 8
+      || [chart.columns!, ...chart.rows!].some(row => row.reduce((n, v) => n + pipeCell(v).length + 3, 1) > maxLine)
+      || details.some(line => line.length > maxLine));
+    const chartGrid = defer ? '; ' + worksheetChartRoute(index, chartIndex + 1, selection.range, prefix) : '';
     const header = `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}${data}${sourcePart}${chartGrid}${hasData ? '' : imageHint(chart)}]`;
     const compactHeader = '[Chart ' + (chartIndex + 1) + chartGrid + ']';
     reading.endLine = trackAppend(header.length <= maxLine ? header : compactHeader, `sheet:${index}:chart:${chartIndex + 1}:header`,
       [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     if (!hasData) continue;
-    for (const [n, detail] of chartDetailLines(chart).entries()) {
+    if (details.length > 8) continue;
+    for (const [n, detail] of details.entries()) {
       reading.endLine = trackAppend(detail.length <= maxLine ? detail : detail.slice(0, maxLine - 1) + '…',
         'sheet:' + index + ':chart:' + (chartIndex + 1) + ':detail:' + n,
         [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     }
+    if (defer) continue;
     const cols = chart.columns!;
     const headRow = `| ${cols.map(pipeCell).join(' | ')} |`;
     const sepRow = `| ${cols.map(() => '---').join(' | ')} |`;
@@ -882,7 +911,7 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
     ? [`${i + 1} ${quoteCell(sheet.name)}${sheet.state && sheet.state !== 'visible' ? ` ${sheet.state}` : ''}`] : []);
   if (!explicitSheet) {
     for (const [i, sheet] of raw.sheets.entries()) {
-      if (sheet.type !== 'chartsheet') continue;
+      if (sheet.type !== 'chartsheet' || sheet.expanded) continue;
       const label = `[Chart sheet ${i + 1} ${quoteCell(sheet.name)}; unparsed]`;
       append(label.length <= width ? label : `[Chart sheet ${i + 1}; unparsed]`, `sheet:${i + 1}:chart-sheet`);
     }

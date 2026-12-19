@@ -18,7 +18,7 @@ test('Office series expose an address and export unescaped chart data including 
     await writeFile(join(h.directory, path), data);
     const parent = await h.call('read', { file_path: path });
     assert.equal(parent.isError, false, JSON.stringify(parent.error));
-    const route = parent.content[0].text.match(/(?:(?:slides|sheets)\/1\/)?(?:drawings|tables|charts)\/1(?=[; \]])/u)?.[0];
+    const route = ext === 'xlsx' ? 'sheets/1/charts/1' : parent.content[0].text.match(/(?:(?:slides|sheets)\/1\/)?(?:drawings|tables|charts)\/1(?=[; \]])/u)?.[0];
     assert.ok(route, parent.content[0].text);
     const file_path = 'docio://' + path + '/versions/1/' + route;
     const grid = await h.call('read', { file_path });
@@ -37,10 +37,27 @@ test('worksheet chart ordinals are scoped to the selected range and reject missi
   await writeFile(join(h.directory, 'range.xlsx'), chartFiles().xlsx);
   const parent = await h.call('read', { file_path: 'range.xlsx', range: 'Sheet1!D1:G6' });
   const route = 'sheets/1/ranges/D1:G6/charts/1';
-  assert.ok(parent.content[0].text.includes(route), parent.content[0].text);
+  assert.ok(!parent.content[0].text.includes(route), parent.content[0].text);
+  assert.match(parent.content[0].text, /Q3 .*101/);
   const file_path = 'docio://range.xlsx/versions/1/' + route;
   const result = await h.call('export', { file_path, format: 'csv', output: 'range.csv' });
   assert.equal(result.isError, false, JSON.stringify(result.error));
   assert.deepEqual(await readFile(result.value.file.path), Buffer.from(expected.csv));
   assert.equal((await h.call('export', { file_path: file_path.replace('charts/1', 'charts/2'), format: 'csv' })).isError, true);
+});
+
+test('a native chartsheet resolves through its own drawing and uses no worksheet or synthetic range action', async t => {
+  const h = await hostHarness(t);
+  const { chartWorkbook } = await import('./pptx-ole-fixture.js');
+  const { bytes, sheet } = chartWorkbook();
+  await writeFile(join(h.directory, 'chart.xlsx'), bytes);
+  const root = (await h.call('read', { file_path: 'chart.xlsx' })).content[0].text;
+  assert.match(root, /chart sheet.*\n.*Quarterly revenue/i);
+  assert.doesNotMatch(root, /unparsed|range=|image\.png/);
+  const base = 'docio://chart.xlsx/versions/1/';
+  const index = (await h.call('read', { file_path: base + 'index.txt' })).content[0].text;
+  assert.ok(index.includes(sheet));
+  assert.match(index, /read sheets\/1\/charts\/1/);
+  const data = await h.call('read', { file_path: base + 'sheets/1/charts/1' });
+  assert.match(data.content[0].text, /\| Q2 \| 8 \|/);
 });

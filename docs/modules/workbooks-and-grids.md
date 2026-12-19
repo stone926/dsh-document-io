@@ -14,7 +14,7 @@
 - 核心容量预算取自宿主 `Config`（`maxInputBytes`、`maxArchiveEntries`、`maxUncompressedBytes`、`maxNestingDepth`、`maxRangeCells`、`maxArtifactBytes`、`readMaxLineLength`、`maxImageBytes`、`maxImagePixels`、`maxEmbeddedDepth`）。
 - 样式与共享字符串严格按工作簿 OPC 关系解析；`xlsx/xlsx-sheet.ts` 统一识别 `hidden="1"`、零行高 `ht="0"`、零列宽 `width="0"` 与 `<sheetFormatPr>` 默认全隐属性；`xlsx/workbook-hidden.ts` 集中判定隐藏行列、筛选行与隐藏绘图。默认 `content="visible"` 展开可见工作表并折叠隐藏/筛选行、省略隐藏列单元格与隐藏绘图（显式指名隐藏表或窄矩形选区时直接呈现并标注 `[hidden]`/`[filtered]`）；`content="hidden"` 稀疏提取隐藏表与隐藏行列绘图；`content="all"` 展开全部工作表与隐藏行列。闭合 A1 `range` 受 Excel 边界（`XFD1048576`）与 `maxRangeCells` 约束。
 - 页字段保留项序号、共享项索引、隐藏状态和声明总数。有效选择、冲突及不完整记录分开标注，截断列表指向所选范围的 IR。值字段区分源字段、显示名、聚合及显示方式。工作表自动筛选、透视表配置与条件格式各自展示。切片器和时间线由 [xlsx-filter-controls.ts](../../src/xlsx/xlsx-filter-controls.ts) 按工作簿引用、缓存和工作表标识匹配，[缓存与透视表的关系](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/24e77636-2133-42cc-9e74-60497618a5d5) 使用工作表 ID 和透视表名，[切片器项](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/369b3e9c-afa7-4792-ac78-c6f0ed44fd6f) 保留选中索引，[时间线](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/c4d5b4aa-8ca5-4ff9-886e-d85d4ac83954) 按同一组标识绑定所选时间范围。
-- `range="*"` 在同一个解析任务内展开可见、`hidden` 和 `veryHidden` 非图表工作表（`read` 的正文、搜索及 `read_image` 均支持），归一化、ZIP 读取与共享字符串解析由整批共用。OOXML 图表页保留目录位置。`xlsx/xlsx-projections.ts` 按工作表划分单表证据，其他表仅以目录记录出现。`xlsx/workbook-resources.ts` 在同一次注册表写入中发布各表的正文、JSON、源映射和诊断，`xlsx/workbook-evidence.ts` 在该批次复用相同的目录记录文件。图表的单表公式回退范围与显式选表一致。隐藏表在单元标题中标明 `[hidden]` 或 `[veryHidden]`。
+- `range="*"` 在同一个解析任务内展开可见、`hidden` 和 `veryHidden` 非图表工作表（`read` 的正文、搜索及 `read_image` 均支持），归一化、ZIP 读取与共享字符串解析由整批共用。OOXML 独立图表页通过图表页的 drawing 关系读取系列数据和图表属性，索引指向已有的系列或单元。`xlsx/xlsx-projections.ts` 按工作表划分单表证据，其他表仅以目录记录出现。`xlsx/workbook-resources.ts` 在同一次注册表写入中发布各表的正文、JSON、源映射和诊断，`xlsx/workbook-evidence.ts` 在该批次复用相同的目录记录文件。图表的单表公式回退范围与显式选表一致。隐藏表在单元标题中标明 `[hidden]` 或 `[veryHidden]`。
 
 ## 正文投影、文档表格与资源路由
 
@@ -22,7 +22,7 @@
 
 - [legacy-xls.ts](../../src/xlsx/legacy-xls.ts) 依据 BIFF 的 `BOUNDSHEET` 类型和同版本子流 `BOF` 类型识别独立图表页。归一化元数据的 `sourceChartSheets` 记录名称与顺序，`takeWorkbookStructure` 对照转换后的工作表身份设置 `sourceChartSheet`。整本、选表和重算阅读保留图表数据并标注 `chart sheet`，普通工作表截图提示仅用于具备工作表坐标的对象。
 - [xlsx-drawings.ts](../../src/xlsx/xlsx-drawings.ts) 分别记录绘图锚点 `range` 和可选的 `previewRange`。两格锚点按实际矩形生成图片地址。单格锚点依据 DrawingML 尺寸和偏移量，按 96 DPI、64×20 像素的名义单元格及一格边距计算估算预览区。显示时标为 `estimated preview`，选区相交检查与位置记录仍使用原始锚点。预览地址受工作表范围读图开关、表格边界和单元格数量预算约束。图片已有 `figureRoute` 时在图片清单中直接显示资源路径。
-- 工作簿索引区分未展开表、无单元格记录的绘图表、未解析的独立图表页与空表。单幅图片可直接引用源图。系列数据完整的图表在标题行给出 `sheets/<N>/charts/<K>`。闭合选区的图表地址包含 `ranges/<A1>:<B2>/`，序号对应该选区中的绘图顺序。[workbook-resource-detail.ts](../../src/xlsx/workbook-resource-detail.ts) 从冻结的单表证据读取系列。[office-chart-grid.ts](../../src/office/office-chart-grid.ts) 将列名与数据行投影为 `TableIR`，使用表格阅读与导出的同一套单元格处理函数。
+- 工作簿索引区分未展开表、无单元格记录的绘图表、未解析的独立图表页与空表。单幅图片可直接引用源图。小图表直接展示系列数据。逐点对应当前可见单元格的系列、超长表格和复杂系列在标题行给出 `sheets/<N>/charts/<K>`。闭合选区的图表地址包含 `ranges/<A1>:<B2>/`，序号对应该选区中的绘图顺序。[workbook-resource-detail.ts](../../src/xlsx/workbook-resource-detail.ts) 从冻结的单表证据读取系列。[office-chart-grid.ts](../../src/office/office-chart-grid.ts) 将列名与数据行投影为 `TableIR`，使用表格阅读与导出的同一套单元格处理函数。
 
 - `read.range` 与 `read_image.range` 支持表名、`Sales!$B$2:$F$18`、`'Q 1'!C:C`、`'O''Brien'!2:8`、数组及 `"*"`；`export.range` 支持单个表名或区域字符串。可与单元格混淆的表名用单引号表示。省略表名的地址按工作表 URI 或唯一可见 worksheet 解析，多候选时返回表名提示。
 - `workbook_inventory` 按需检查行列范围。`parseWorksheet` 的坐标扫描覆盖值、公式、内联文本、合并区域和链接。批注与绘图的位置也计入边界。`xlsx/xlsx-areas.ts` 按相交的记录确定开放维度的起止坐标，空选区以首个坐标生成空范围读数。确定的区域使用闭合 A1 资源路由。
