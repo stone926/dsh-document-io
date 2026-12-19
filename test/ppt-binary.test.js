@@ -10,6 +10,7 @@ import { validatePlaceableWmf, visitWmf } from '../dist/office/office-metafile.j
 import { blueEmf } from './office-image-fixtures.js';
 import { wmfEquationReading, wmfMathType } from '../dist/office/office-wmf-reading.js';
 import { parseBinaryPresentation } from '../dist/pptx/ppt-binary-parser.js';
+import { originalPptOleMathText } from '../dist/pptx/pptx-ppt-source-ole.js';
 import { positionMath } from '../dist/pptx/pptx-positioned-math.js';
 import { binaryConnections, binaryTables } from '../dist/pptx/ppt-binary-shapes.js';
 
@@ -26,6 +27,12 @@ test('native PPT maps the selected slide and its own speaker notes', async t => 
   assert.match(text, /# This is a test title/);
   assert.match(text, /\[notes\]/);
   assert.doesNotMatch(text, /\[Slide 2\]/);
+});
+
+test('PPT trims ordinary formula spacing while preserving a terminal control space', () => {
+  const value = text => originalPptOleMathText({ status: 'decoded', text, evidence: {} }).text;
+  assert.equal(value('\\bigcup_{x\\in A} '), '\\bigcup_{x\\in A}');
+  assert.equal(value('\\text{由于}\\ '), '\\text{由于}\\ ');
 });
 
 function wmf(records) {

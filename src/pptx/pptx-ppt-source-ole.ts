@@ -14,7 +14,10 @@ export function originalPptOleEvidence(placement: OriginalPptOlePlacement): Reco
 export function originalPptOleMathText(math: OleMathResult): { text?: string; verifiedEquation: boolean } {
   const decoder = math.evidence.decoder as { provenance?: { equationContentAccounted?: boolean } } | undefined;
   const accounted = decoder?.provenance?.equationContentAccounted === true;
-  const text = accounted ? math.text?.replace(/\\text\{\[MTEF\\ trailing\\ data\]\}$/u, '').trim() : math.text;
+  const source = accounted ? math.text?.replace(/\\text\{\[MTEF\\ trailing\\ data\]\}$/u, '') : math.text;
+  const trimmed = source?.trim();
+  // A final TeX control space must not turn into an escape of the closing $.
+  const text = trimmed?.endsWith('\\') ? source : trimmed;
   return { text, verifiedEquation: math.status === 'decoded' || accounted };
 }
 

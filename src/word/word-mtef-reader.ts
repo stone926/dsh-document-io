@@ -1,12 +1,13 @@
 import { currentRecoveryMode, recoveryAssessment, type RecoveryAssessment } from '../recovery-policy.js';
-import { legacyLiteral, legacyTemplate } from './word-mtef-v3.js';
+import { legacyBracketPieces, legacyLiteral, legacyTemplate } from './word-mtef-v3.js';
 import { canonicalSymbolFont, decodeSymbol } from '../font/symbol-maps.js';
 import { EquationError, EquationReader, equationRange } from './word-equation-stream.js';
 import type { EquationFacts, EquationRange } from './word-equation-stream.js';
 
 export type MtefNode = { tag: 'unknown'; text: string } | { tag: 'line' | 'pile'; children: Node[] }
+  | { tag: 'gap' }
   | { tag: 'char'; code: number | null; face: number; fontPosition: number | null; functionStart?: boolean;
-    fontCharacter?: string; legacySpace?: 'small' | 'medium'; embellishments: Node[] }
+    fontCharacter?: string; legacySpace?: boolean; embellishments: Node[] }
   | { tag: 'template'; selector: number; variation: number; options: number; children: Node[] }
   | { tag: 'cases'; rows: [Node, Node][] }
   | { tag: 'matrix'; rows: number; columns: number; children: Node[] }
@@ -168,9 +169,7 @@ export class MtefReader extends EquationReader {
           const unknown = !legacyLiteral(face, font, glyph);
           const fontCharacter = unknown ? this.fontCharacter(face, glyph, start) : undefined;
           if (unknown && fontCharacter === undefined) this.warn('MTEF_CHAR_ENCODING', `Legacy character ${glyph} uses an unresolved symbolic font position`, start, { typeface: face, fontName: font });
-          let legacySpace: 'small' | 'medium' | undefined;
-          if (face === 24 && glyph === 0xeb04) legacySpace = 'medium';
-          if (face === 24 && glyph === 0xeb02 && !flags) legacySpace = 'small';
+          const legacySpace = face === 24 && !flags && [0xeb01, 0xeb02, 0xeb04, 0xeb05, 0xeb08].includes(glyph);
           return { tag: 'char', face, code: unknown ? null : glyph, fontPosition: unknown ? glyph : null,
             fontCharacter, legacySpace, embellishments: flags & 2 ? sub() : [] };
         }
@@ -180,7 +179,8 @@ export class MtefReader extends EquationReader {
         if (ambiguousPosition) this.warn('MTEF_CHAR_ENCODING', 'Both 8- and 16-bit font positions are present', start, { bytePosition, wordPosition });
         const fontPosition = ambiguousPosition ? null : bytePosition ?? wordPosition;
         const fontCharacter = code === null && fontPosition !== null ? this.fontCharacter(face, fontPosition, start) : undefined;
-        return { tag: 'char', face, code, fontPosition, fontCharacter, functionStart: !!(flags & 2), embellishments: flags & 1 ? sub() : [] };
+        return { tag: 'char', face, code, fontPosition, fontCharacter, legacySpace: !flags && face === 24 && code === 0xeb04,
+          functionStart: !!(flags & 2), embellishments: flags & 1 ? sub() : [] };
       }
       case 3: {
         const selector = this.u8();
@@ -233,24 +233,19 @@ export class MtefReader extends EquationReader {
 
   private legacyTemplate(selector: number, variation: number, options: number, children: Node[], start: number): MtefNode {
     let canonical = legacyTemplate(selector, variation, children);
-    // Equation Editor stores the drawn lower bracket pieces as
-    // secondary glyphs after the semantic floor slot. Consume only
-    // this exact pair. Unrelated private characters stay diagnostic.
-    if (canonical && selector === 6 && children.length === 3 && children[0]?.tag === 'line'
-      && children.slice(1).every((glyph, index) => glyph.tag === 'char' && glyph.face === 22
-        && glyph.code === (index ? 0xf8fb : 0xf8f0) && !glyph.embellishments.length)) {
+    if (canonical && legacyBracketPieces(selector, children)) {
       children.length = 1;
-      this.layoutNotes.push('MTEF v3 floor includes the paired lower bracket glyphs F8F0 and F8FB.');
+      this.layoutNotes.push('MTEF v3 ' + (selector === 6 ? 'floor includes F8F0 and F8FB.' : 'ceiling includes F8EE and F8F9.'));
+    }
+    if (selector === 42 && variation < 2 && !options && children.length === 4 && children.every(n =>
+      n.tag === 'line' && n.children.every(item => item.tag === 'gap'))) {
+      this.layoutNotes.push('Empty operator slots at offset ' + start + ' represented by a gap.');
+      return { tag: 'gap' };
     }
     if (canonical && selector >= 18 && selector <= 20) {
       const glyph = children[1], empty: Node = { tag: 'line', children: [] };
       if (glyph?.tag !== 'char' || glyph.code !== [0x2190, 0x2192, 0x2194][selector - 18]) canonical = undefined;
       else children.splice(variation ? 0 : 1, 0, empty);
-    }
-    if (canonical && selector === 42) {
-      let glyph = children[3];
-      if (glyph?.tag === 'line' && glyph.children.length === 1) glyph = glyph.children[0];
-      if (glyph?.tag !== 'char') canonical = undefined;
     }
     if (!canonical) {
       canonical = [100 + selector, variation];

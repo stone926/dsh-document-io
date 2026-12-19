@@ -163,6 +163,7 @@ export function buildSymbolTerminators(symbolValues: Iterable<string>): Readonly
     ...MATH_FUNCTIONS,
     ...[...symbolValues].filter(command => !LARGE_OPERATORS.has(command)),
     ...ARROW_SYNONYMS,
+    'centerdot',
     'll',
     'gg',
   ]);

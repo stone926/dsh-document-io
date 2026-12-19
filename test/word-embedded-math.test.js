@@ -251,3 +251,61 @@ test('v3 floor consumes its exact bracket extensions and leaves unrelated privat
   assert.equal(result.text, '\\lfloor n\\rfloor');
   assert.equal(parseMtef(floor(0xff)).sourceCoverage, 'partial');
 });
+
+const legacyExpression = (...parts) => parseMtef(packet(bytes(3, 1, 1, 3, 10), v3Line(...parts), bytes(0)));
+const legacyBox = (id, variant, ...children) => packet(bytes(3, id, variant, 0), ...children, bytes(0));
+const legacyGlyph = (code, face = 22) => bytes(2, 128 + face, code & 255, code >> 8);
+
+test('v3 slash fractions, ceilings, half-open intervals and horizontal braces verify their slots and decorations', () => {
+  const x = v3Line(v3Char('x')), n = v3Line(v3Char('n'));
+  for (const variation of [0, 1, 2]) {
+    const result = legacyExpression(legacyBox(41, variation, x, n));
+    assert.equal(result.sourceCoverage, 'accounted');
+    assert.equal(result.text, '\\frac{x}{n}');
+  }
+  const ceiling = end => legacyExpression(legacyBox(7, 0, x, legacyGlyph(0xf8ee), legacyGlyph(end)));
+  assert.equal(ceiling(0xf8f9).sourceCoverage, 'accounted');
+  assert.equal(ceiling(0xf8f9).text, '\\lceil x\\rceil');
+  const interval = (start, end) => legacyExpression(legacyBox(11, 0, v3Line(v3Char('0'), v3Char(','), v3Char('x')),
+    legacyGlyph(start), legacyGlyph(end)));
+  assert.equal(interval(91, 41).text, '[0,x)');
+  const under = sign => legacyExpression(legacyBox(28, 0, x, n, sign));
+  assert.equal(under(legacyGlyph(0xfe38)).text, '\\underbrace{x}_n');
+  for (const bad of [legacyExpression(legacyBox(41, 1, n)), ceiling(0xf8f0), interval(40, 41),
+    under(legacyGlyph(0xfe37)), under(legacyGlyph(0xfe38, 5))]) assert.equal(bad.sourceCoverage, 'partial');
+});
+
+test('v3 custom operators keep the sign and limit on one atom and distinguish empty layout gaps', () => {
+  const empty = v3Line(), n = v3Line(v3Char('n')), i = v3Line(v3Char('i'));
+  const lim = v3Line(...[...'lim'].map(x => legacyGlyph(x.charCodeAt(0), 2)));
+  const toLimit = legacyExpression(legacyBox(43, 1, empty, n, empty, lim), v3Char('x'));
+  assert.equal(toLimit.text, '\\lim_n x');
+  const product = legacyExpression(legacyBox(43, 2, empty, i, n, v3Line(legacyGlyph(0x220f, 6))), v3Char('x'));
+  assert.equal(product.text, '\\prod_i^n x');
+  const pad = legacyBox(42, 1, empty, empty, empty, empty);
+  const spaced = legacyExpression(v3Char('a'), pad, v3Char('b'));
+  assert.equal(spaced.text, 'a\\quad b');
+  assert.match(spaced.provenance.layoutNotes.at(-1), /gap/);
+  assert.equal(legacyExpression(pad).provenance.mathematicalContent, 'empty-source');
+  for (const bad of [legacyBox(43, 1, empty, i, n, lim), legacyBox(43, 2, empty, i, n, empty),
+    legacyBox(42, 1, empty, n, empty, empty), legacyBox(43, 0, empty, empty, i, v3Line(v3Char('x'), v3Char('y')))]) {
+    assert.equal(legacyExpression(bad).sourceCoverage, 'partial');
+  }
+});
+
+test('MTEF spacing and the private medium dot require matching typeface and character evidence', () => {
+  const dot = (face, position) => parseMtef(v5(v5Line(v5Char('i'), bytes(2, 4, 128 + face, 0x8f, 0xe9, position))));
+  assert.equal(dot(11, 0x67).text, 'i\\centerdot');
+  assert.match(dot(11, 0x67).provenance.characterMappings[0].basis, /E98F/);
+  for (const bad of [dot(11, 0x75), dot(3, 0x67), legacyExpression(legacyGlyph(0xe98f, 11)),
+    legacyExpression(legacyGlyph(0xeb05, 3)), legacyExpression(bytes(0x12, 152, 5, 235))]) {
+    assert.equal(bad.sourceCoverage, 'partial');
+  }
+  for (const [code, gap] of [[0xeb01, ''], [0xeb05, '\\quad '], [0xeb08, '\\ ']]) {
+    const result = legacyExpression(v3Char('a'), legacyGlyph(code, 24), v3Char('b'));
+    assert.equal(result.text, 'a' + gap + 'b');
+    assert.equal(result.sourceCoverage, 'accounted');
+  }
+  const medium = bytes(2, 0, 152, 4, 235);
+  assert.equal(parseMtef(v5(v5Line(v5Char('x'), medium, v5Char('y')))).text, 'x\\mspace{6mu}y');
+});

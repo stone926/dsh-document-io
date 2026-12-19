@@ -3,6 +3,9 @@ import type { MtefReader, Node } from './word-mtef-reader.js';
 
 const pointSpaceCode = 0xef08;
 const spaces: Record<number, string> = { 0xef02: '\\,', 0xef03: '\\:', 0xef04: '\\mspace{6mu}', 0xef05: '\\quad ', 0xef06: '\\qquad ', [pointSpaceCode]: '', 0xef22: '\\!' };
+const v3Spaces: Record<number, string> = {
+  0xeb01: '', 0xeb02: '\\,', 0xeb04: '\\:', 0xeb05: '\\quad ', 0xeb08: '\\ ',
+};
 const accents: Record<number, string> = { 2: 'dot', 3: 'ddot', 4: 'dddot', 8: 'tilde', 9: 'hat', 10: 'not', 11: 'overrightarrow', 12: 'overleftarrow',
   13: 'overleftrightarrow', 17: 'overline', 24: 'ddddot', 29: 'underline' };
 const masks: Record<number, number> = { 9: 0x33, 10: 1, 11: 7, 12: 1, 13: 1, 14: 63, 15: 0x17f, 23: 0x71, 24: 1, 25: 1, 27: 1, 28: 1, 29: 1, 31: 15, 32: 0, 33: 0, 34: 0, 37: 31 };
@@ -26,7 +29,13 @@ export function renderMtef(nodes: Node[], reader: MtefReader): string {
     const pieces: string[] = [];
     for (let i = 0; i < items.length; i++) {
       const item = items[i]!;
-      if (isPointSpace(item)) {
+      if (item.tag === 'gap') {
+        let end = i + 1;
+        while (items[end]?.tag === 'gap') end++;
+        const next = items[end];
+        if (pieces.at(-1) && next && !isAttachedScript(next)) pieces.push(end === i + 1 ? '\\quad ' : '\\qquad ');
+        i = end - 1;
+      } else if (isPointSpace(item)) {
         let end = i + 1;
         while (isPointSpace(items[end])) end++;
         const next = items[end], width = end - i;
@@ -63,16 +72,22 @@ export function renderMtef(nodes: Node[], reader: MtefReader): string {
   }
 
   function render(node: Node): string {
+    if (node.tag === 'gap') return '';
     if (node.tag === 'unknown') return marker(node.text);
     if (node.tag === 'line') return content(node.children);
     if (node.tag === 'char') {
       const code = node.code;
       let value: string;
-      if (node.legacySpace === 'small') {
-        value = '\\,';
-        reader.sourceSpacing.push({ start: node.start, end: node.end, typeface: node.face, basis: 'MTEF v3 EB02' });
-      } else if (node.legacySpace === 'medium') value = '\\:';
-      else if (node.fontCharacter !== undefined) {
+      if (node.legacySpace && code !== null) {
+        value = reader.version === 3 ? v3Spaces[code]! : spaces[0xef04]!;
+        reader.sourceSpacing.push({ start: node.start, end: node.end, typeface: node.face,
+          basis: 'MTEF v' + reader.version + ' ' + code.toString(16).toUpperCase() });
+      } else if (reader.version === 5 && code === 0xe98f && node.face === 11
+        && (node.fontPosition === null || node.fontPosition === 0x67) && !node.functionStart) {
+        value = '\\centerdot{}';
+        reader.characterMappings.push({ start: node.start, end: node.end, typeface: node.face,
+          fontPosition: node.fontPosition, basis: 'MTCode E98F medium dot operator', value });
+      } else if (node.fontCharacter !== undefined) {
         value = latexText(node.fontCharacter);
         if (/^\\[a-z]+$/i.test(value)) value += '{}';
       }
@@ -155,6 +170,11 @@ export function renderMtef(nodes: Node[], reader: MtefReader): string {
         const count = v & 3, loop = v & 12;
         if (loop >= 8 && count > 1) return partial('MTEF oriented integral multiplicity ' + count);
         operator = loop >= 8 ? (loop === 8 ? '∲' : '∳') : (loop === 4 ? ['\\oint','\\oint','∯','∰'] : ['\\int','\\int','\\iint','\\iiint'])[count]!;
+      }
+      if ((s === 21 || s === 22) && (opt(1) || opt(2))) {
+        // A character terminator before a script would take the limit itself.
+        const command = /^(\\[a-zA-Z]+)(?:\{\})?$/.exec(operator);
+        operator = command?.[1] ?? scriptBase(operator);
       }
       const signs = reader.version === 3 && s === 15 ? v & 3 : 1;
       return operator + suffix(opt(1), '_') + suffix(opt(2), '^') + ' ' + slot(0) + extra(3 + signs);
