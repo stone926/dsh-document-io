@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createRequire } from 'node:module';
+import { createRequire, findPackageJSON } from 'node:module';
 import { tmpdir } from 'node:os';
 import { copyFile, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -62,7 +62,8 @@ try {
   await writeFile(join(consumer, 'package.json'), JSON.stringify({ name: 'docio-package-consumer', private: true, type: 'module' }));
   npm(['install', '--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', candidate], consumer);
   const installed = join(consumer, 'node_modules', sourceManifest.name);
-  const manifest = JSON.parse(await readFile(join(installed, 'package.json'), 'utf8'));
+  const installedManifest = join(installed, 'package.json');
+  const manifest = JSON.parse(await readFile(installedManifest, 'utf8'));
   assert.equal(manifest.name, sourceManifest.name);
   assert.equal(typeof manifest.version, 'string');
   if (!args.length) assert.equal(manifest.version, sourceManifest.version);
@@ -168,19 +169,38 @@ void provider;
   await writeFile(join(consumer, 'workspace', 'installed.xlsx'), fixtureWorkbook([{ name: 'Budget', rows: [
     { cells: ['Item', 'Amount', 'Tax'] }, { cells: ['Equipment', 1000, { formula: 'B2*0.13', cache: 130 }] },
   ] }]));
-  const nativeBinding = JSON.parse(node(['-e', `require('sharp'); console.log(JSON.stringify(Object.keys(require.cache).find(file => file.endsWith('.node')) ?? null))`], consumer));
-  const sharpCases = { 'missing-package': join(consumer, 'node_modules', 'sharp') };
-  if (nativeBinding) sharpCases['missing-binding'] = nativeBinding;
+  const sharpEntry = createRequire(installedManifest).resolve('sharp');
+  const sharpManifest = findPackageJSON('sharp', installedManifest);
+  assert.ok(sharpManifest, 'Expected a package manifest for the installed Sharp entry');
+  // Load in a child so Windows releases the native library before we move it.
+  const bindings = JSON.parse(node(['-e', `
+    require(process.argv[1]);
+    console.log(JSON.stringify(Object.keys(require.cache).filter(file => file.endsWith('.node'))));
+  `, sharpEntry], consumer));
+  // Some npm layouts also install Sharp's working WebAssembly fallback.
+  try {
+    bindings.push(createRequire(sharpEntry).resolve('@img/sharp-wasm32/sharp.node'));
+  } catch (error) {
+    if (error.code !== 'MODULE_NOT_FOUND') throw error;
+  }
+  assert.ok(bindings.length, 'Expected a native or WebAssembly binding for Sharp');
+  const sharpCases = { 'missing-package': [dirname(sharpManifest)], 'missing-binding': bindings };
   const textWithoutSharp = [];
-  for (const [failure, path] of Object.entries(sharpCases)) {
-    const inside = relative(join(consumer, 'node_modules'), path);
-    assert.ok(inside && !inside.startsWith('..') && !isAbsolute(inside), 'Expected Sharp inside the test installation');
-    const held = join(directory, failure);
-    await rename(path, held);
+  for (const [failure, paths] of Object.entries(sharpCases)) {
+    const moved = [];
     try {
+      for (const path of paths) {
+        const inside = relative(join(consumer, 'node_modules'), path);
+        assert.ok(inside && !inside.startsWith('..') && !isAbsolute(inside), 'Expected Sharp inside the test installation');
+        const held = join(directory, `${failure}-${moved.length}`);
+        await rename(path, held);
+        moved.push({ held, path });
+      }
       const output = node(['host-smoke.mjs', failure], consumer, { ...process.env, PATH: dirname(process.execPath) });
       textWithoutSharp.push(JSON.parse(output.trim().split(/\r?\n/).at(-1)));
-    } finally { await rename(held, path); }
+    } finally {
+      for (const { held, path } of moved.reverse()) await rename(held, path);
+    }
   }
   assert.equal(hash(await readFile(candidate)), sha256, 'The installed candidate changed during acceptance');
   assert.equal(hash(await readFile(tarball)), sha256, 'The supplied tarball changed during acceptance');

@@ -66,7 +66,15 @@ async function runHostChecks() {
     });
     return batch.results[0].result;
   };
+  const pluginRequire = createRequire(createRequire(import.meta.url).resolve('dsh-document-io/package.json'));
   if (sharpFailure) {
+    if (sharpFailure === 'missing-package') {
+      assert.throws(() => pluginRequire.resolve('sharp'), { code: 'MODULE_NOT_FOUND' });
+    } else {
+      assert.equal(sharpFailure, 'missing-binding');
+      assert.doesNotThrow(() => pluginRequire.resolve('sharp'));
+      assert.throws(() => pluginRequire('sharp'), 'Sharp still has a usable binding');
+    }
     const cases = [
       ['word-images.docx', /Installed Word ⊆/],
       ['word-math.docx', /\\frac\{x\}\{y\}/],
@@ -106,7 +114,6 @@ async function runHostChecks() {
   assert.equal(match.isError, false, JSON.stringify(match));
   assert.equal(match.value.lines[0].role, 'hit');
   assert.match(JSON.stringify(ordinary), /installed package ordinary text fixture/);
-  const pluginRequire = createRequire(createRequire(import.meta.url).resolve('dsh-document-io/package.json'));
   const { zipSync, strToU8 } = pluginRequire('fflate');
   const epub = zipSync({
     mimetype: [strToU8('application/epub+zip'), { level: 0 }],

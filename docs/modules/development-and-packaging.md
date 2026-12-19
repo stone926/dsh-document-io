@@ -21,7 +21,7 @@
 - [check.yml](../../.github/workflows/check.yml) 在 Windows、Ubuntu 和 macOS 的 x64、ARM64 环境中分别使用 Node 22、24、26 验证类型、构建、单元测试和安装包。每个作业核对 Node 主版本、运行器架构和 Node 架构。Ubuntu x64 的 Node 24 作业生成生产包体积摘要，另有独立的 PDFium 读图和文本测试。
 - 手动触发并启用 `run_real_backends` 时，原生 OfficeKit 测试使用与常规检查相同的矩阵，覆盖 DOC、XLS、PPT 转换、工作表区域渲染和宿主工具调用。每个组合单独上传 JUnit 报告。
 - 宿主测试和原生 OfficeKit 测试使用 [workspace-temporary.js](../../test/workspace-temporary.js) 清理临时目录。递归删除遇到可重试的文件系统错误时，Node 最多重试 3 次，最终失败会传递给测试运行器。
-- [test-package.mjs](../../scripts/test-package.mjs) 在系统临时目录的真实路径下建立隔离安装目录。原生模块位置、安装边界和清理范围共用这一物理路径。npm 请求的超时为 20 秒，临时网络错误可重试一次。
+- [test-package.mjs](../../scripts/test-package.mjs) 在系统临时目录的真实路径下建立隔离安装目录。原生模块位置、安装边界和清理范围共用这一物理路径。验收分别模拟 Sharp 包缺失和绑定缺失。后者临时移走原生绑定及可用的 WebAssembly 后备入口，检查文本读取和图像错误。npm 请求的超时为 20 秒，临时网络错误可重试一次。
 - [supervisor.test.js](../../test/supervisor.test.js) 在子进程报告进程号后推进超时时钟，按空闲期限触发回收并等待停止操作完成。[pdfium-public-reading.test.js](../../test/pdfium-public-reading.test.js) 分别核对 PDFium 原生字符范围和文档 `ActualText` 声明的逻辑字符范围。
 
 ## 常用验证命令
