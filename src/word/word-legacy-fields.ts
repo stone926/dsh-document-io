@@ -2,6 +2,7 @@ import { diagnosticText } from '../diagnostic-text.js';
 import type { ResourceAlert, ResourceReference, TextResource } from '../resource-types.js';
 import { DocumentError } from '../errors.js';
 import { wordHyperlinkAddress, type WordHyperlink } from './word-hyperlink.js';
+import { wordStoryPath } from './word-routes.js';
 import { displayRoute } from '../resource-uri.js';
 import { lineRange } from '../reading-facts.js';
 
@@ -32,23 +33,28 @@ export function legacyFieldResource(inventory: LegacyFieldInventory | undefined,
     selection:selectedScope,sealed:true,processedUnits:1,totalUnits:1,representation:'original-doc-field-evidence',semanticQuality:'not-verified'});
   const caption = (field: LegacyFieldEvidence) => {
     const type = field.fieldTypeName ?? field.sourceKind ?? ('field ' + (field.fieldType ?? '?'));
-    const position = `${field.story ?? 'body'} CP ${field.beginCp}–${field.endCp ?? '?'}`;
+    const story = typeof field.storyRoute === 'string' ? displayRoute(wordStoryPath(field.storyRoute) + 'reading.txt')
+      : field.story === 'headers' ? 'header/footer stream' : field.story ?? 'body';
+    const position = `${story} CP ${field.beginCp}–${field.endCp ?? '?'}`;
     const view = field.resultSourceId ? 'result in reading'
       : `${field.currentViewVisibility ?? 'visibility unknown'}, admission=${field.currentViewAdmission ?? 'not-established'}`;
-    return `${position} · ${type} · ${field.mappingStatus}, ${view}`;
+    const absent = field.sourceKind === 'saved-field' && (field.resultStatus === 'missing' || field.resultStatus === 'empty');
+    const status = absent ? 'saved result ' + field.resultStatus : `${field.mappingStatus}, ${view}`;
+    return `${position} · ${type} · ${status}`;
   };
   const formula = (field: LegacyFieldEvidence, latexOnly = false) => {
+    if (field.emptyPreview) return ['Empty equation and saved preview'];
     const equation=field.equation;
     const lines: string[]=[];
-    if (typeof equation?.text === 'string' && equation.text) lines.push(latexOnly ? equation.text : `$${equation.text}$`);
+    const target = field.resultSourceId && field.fieldType === 88
+      ? wordHyperlinkAddress(field.hyperlink?.target, field.hyperlink?.anchor) : undefined;
+    if (typeof equation?.text === 'string' && equation.text) lines.push(latexOnly || /^[①-⑳]$/u.test(equation.text) ? equation.text : `$${equation.text}$`);
     else if (equation || field.sourceKind === 'eq-instruction') lines.push('Equation unavailable');
     else if (field.picture) lines.push('Saved picture');
     else if (field.sourceKind === 'saved-field' && typeof field.savedText === 'string') {
-      lines.push('Saved · ' + JSON.stringify(field.savedText));
+      lines.push(target && target === field.savedText ? 'Saved link · ' + target : 'Saved · ' + JSON.stringify(field.savedText));
     }
-    if (field.resultSourceId && field.fieldType === 88) {
-      lines.push(wordHyperlinkAddress(field.hyperlink?.target, field.hyperlink?.anchor) || 'Link target unverified');
-    }
+    if (target !== undefined && (!target || target !== field.savedText)) lines.push(target || 'Link target unverified');
     for (const diagnostic of [...(field.diagnostics ?? []),...(equation?.diagnostics ?? []),...(equation?.code ? [equation] : [])]) {
       lines.push(`${latexOnly ? '% ' : ''}${diagnostic.code ?? 'DOC_FIELD_DIAGNOSTIC'}: ${diagnosticText(diagnostic.message ?? 'Uninterpreted original source')}`);
     }
@@ -82,7 +88,7 @@ export function legacyFieldResource(inventory: LegacyFieldInventory | undefined,
       if (!index) lines.push(...formula(field));
       references.push({ status: 'available', uri: uri('meta/objects/' + field.route + '/record.json'),
         label: 'Field evidence', kind: 'data', reason: null, inline: false, role: 'evidence' });
-      if (field.equation?.text) references.push({ status: 'available', uri: uri(field.route + '/latex.txt'),
+      if (field.equation?.text && !field.emptyPreview) references.push({ status: 'available', uri: uri(field.route + '/latex.txt'),
         label: 'Field LaTeX', kind: 'text', reason: null, inline: false, role: 'evidence' });
       if (index) references.push({ status: 'available', uri: uri(path),
         label: 'Original DOC field', kind: 'text', reason: null, inline: true });
@@ -95,7 +101,7 @@ export function legacyFieldResource(inventory: LegacyFieldInventory | undefined,
   if (!field) throw new DocumentError('DOCUMENT_RESOURCE_NOT_FOUND','This original DOC field is not inventoried.');
   if (match![2]==='record.json') return result(JSON.stringify(field,null,2).split('\n'),field,field.route);
   const latexOnly=match![2]==='latex.txt';
-  if (latexOnly && !field.equation?.text) throw new DocumentError('DOCUMENT_RESOURCE_UNAVAILABLE','The original DOC field has no decoded equation; inspect its data resource.');
+  if (latexOnly && (!field.equation?.text || field.emptyPreview)) throw new DocumentError('DOCUMENT_RESOURCE_UNAVAILABLE','The original DOC field has no decoded equation; inspect its data resource.');
   const lines=[`${latexOnly ? '% ' : ''}${caption(field)}`,...formula(field,latexOnly)];
   for (const path of [field.route, field.storageRoute]) {
     if (path) references.push({ status: 'available', uri: uri('meta/objects/' + path + '/record.json'),

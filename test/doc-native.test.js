@@ -263,7 +263,7 @@ test('a cached field image in a text box resolves the same evidence after native
   assert.equal(picture.isError, false, JSON.stringify(picture.error));
   assert.match(picture.content[0].text, /2x3 px/);
   const proof = await h.call('read', { file_path: root + '/binary/fields/1' });
-  assert.match(proof.content[0].text, /textboxes CP 5/);
+  assert.match(proof.content[0].text, /textboxes\/1 CP 5/);
 });
 
 test('binary hyperlinks publish literal targets only for visible results, including saved TOC entries', async t => {
@@ -308,7 +308,7 @@ test('only a single, completely bound EMBED in a hyperlink result supplies an eq
 });
 
 test('HFD hyperlink records must agree with the instruction, including the optional URLMoniker suffix', async t => {
-  const address = 'https://example.org/abc';
+  const address = 'https://example.org';
   const field = '\x13 HYPERLINK "' + address + '" \x01\x14caption\x15';
   const raw = field + ' ' + field + '\r';
   const spec = Buffer.concat([flag(0x855), flag(0x806), docSprm(0x6a03, u32(0))]);
@@ -328,11 +328,38 @@ test('HFD hyperlink records must agree with the instruction, including the optio
   assert.deepEqual(valid.lines, ['[binary/fields/1 · also fields 2] ' + address]);
   assert.equal(valid.itemCount, 2);
   assert.equal(graph.legacy.fieldEvidence.entries[0].provenance.hyperlink.matched, true);
-  for (const file of [sample(address + 'x'), sample(address, true)]) {
+  const rootPath = await read(t, sample(address + '/'));
+  assert.equal(rootPath.graph.legacy.fieldEvidence.entries[0].provenance.hyperlink.match, 'http-root');
+  assert.deepEqual(projectWordResource(rootPath.graph, 'links.txt', options).lines, valid.lines);
+  for (const file of [sample(address + 'x'), sample(address + '/elsewhere'), sample(address, true)]) {
     const other = await read(t, file);
     assert.equal(other.text, text);
     const unresolved = projectWordResource(other.graph, 'links.txt', options);
     assert.equal(unresolved.itemCount, 0);
     assert.ok(unresolved.alerts.some(alert => alert.code === 'WORD_LINK_TARGET_UNRESOLVED'));
   }
+});
+
+test('header slots keep absent page results distinct from instruction-only text box equations', async t => {
+  const main = 'Body\r', header = '\x13 PAGE \x15\r\r', box = '\x13 eq \\o\\ac(○,1)\x15\r\r';
+  const f = fixture([[main], [header.slice(0, -1)], ['\r'], [box.slice(0, -1)], ['\r']], { paragraphStyle: 2, types: [33, 49], flags: [0, 0] });
+  f.word.writeUInt32LE(main.length, 76);
+  f.word.writeUInt32LE(header.length, 84);
+  f.word.writeUInt32LE(box.length, 100);
+  const boxes = Buffer.alloc(44);
+  boxes.writeUInt32LE(2024, 14);
+  pair(f, 11, 1200, u32(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, header.length - 1, header.length - 1, header.length - 1, header.length + 2));
+  pair(f, 16, 0, Buffer.alloc(0));
+  pair(f, 17, 1300, Buffer.concat([u32(0, header.indexOf('\x15'), header.length + 1), Buffer.of(19, 33, 21, 0)]));
+  pair(f, 56, 1400, Buffer.concat([u32(0, box.length - 1, box.length + 1), boxes]));
+  pair(f, 57, 1500, Buffer.concat([u32(0, box.indexOf('\x15'), box.length + 1), Buffer.of(19, 49, 21, 0)]));
+  const { graph } = await read(t, f);
+  const { entries, issues } = graph.legacy.fieldEvidence;
+  assert.deepEqual(entries.map(e => e.fieldType), [33, 49]);
+  assert.equal(entries[0].resultStatus, 'missing');
+  assert.equal(entries[0].storyRoute, undefined);
+  assert.ok(!issues.some(e => e.code === 'DOC_FIELD_STORY_BOUNDARY'));
+  assert.equal(entries[1].storyRoute, 'textboxes/1');
+  assert.equal(entries[1].equation?.text, '①', JSON.stringify(entries[1].diagnostics));
+  assert.match(projectWordResource(graph, 'stories/textboxes/1/reading.txt', options).lines.join(' '), /①/);
 });

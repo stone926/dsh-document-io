@@ -45,6 +45,8 @@ export function bindSavedField(entry: DocFieldEntry, structures: DocFieldStructu
   if (!name || entry.endCp === null) return false;
   entry.sourceKind = 'saved-field';
   entry.fieldTypeName = name;
+  entry.resultStatus = entry.separatorCp === null ? 'missing'
+    : entry.separatorCp + 1 === entry.endCp ? 'empty' : 'saved';
   entry.provenance.identity = 'source-field-control-range';
   const { beginCp, separatorCp, endCp } = entry;
   if (separatorCp !== null && !(entry.endFlags! & 0x22)) {
@@ -61,8 +63,13 @@ export function bindSavedField(entry: DocFieldEntry, structures: DocFieldStructu
           const stored = lookup(suffix);
           if (stored) {
             const { address, source } = stored;
-            const matched = (address.target ?? '') === link.target && address.location === link.anchor;
-            entry.provenance.hyperlink = { source, matched, cp: suffix };
+            const literal = address.target ?? '';
+            // A serialized HTTP origin can contain the root slash
+            // omitted in the field. Keep both source spellings.
+            const rootPath = /^https?:\/\/[a-z0-9.-]+(?::\d{1,5})?$/iu.test(link.target) && literal === link.target + '/';
+            const matched = (literal === link.target || rootPath) && address.location === link.anchor;
+            entry.provenance.hyperlink = { source, matched, cp: suffix,
+              ...(rootPath && { storedTarget: literal, match: 'http-root' }) };
             if (matched) entry.hyperlink = link;
           }
         }

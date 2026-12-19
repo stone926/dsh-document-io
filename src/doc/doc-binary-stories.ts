@@ -25,6 +25,9 @@ export function storyPlc(format: BinaryFormatting, pair: number, size: number): 
 
 export class BinaryStories {
   readonly extra: StoryRange[] = [];
+  // A PAGE field can have an instruction and no saved text. Its PLC slot
+  // remains valid evidence even when there is no reading to publish.
+  readonly slots: { part: DocPart; start: number; end: number; story?: WordStory }[] = [];
   readonly notes = new Map<number, WordStory>();
   readonly textboxes = new Map<string, WordStory | null>();
   readonly missing = new Set<DocPart>();
@@ -60,11 +63,17 @@ export class BinaryStories {
     const code = (cp: number) => this.format.structures.code(cp);
     while (end > start + 1 && code(end - 1) === 13 && code(end - 2) === 13) end--;
     if (start === end) return;
+    const slot = { part, start, end, story: undefined as WordStory | undefined };
+    this.slots.push(slot);
     let text = false, instruction = false;
     for (let cp = start; cp < end; cp++) {
       const n = code(cp);
-      if (n === 19) instruction = true;
-      else if (n === 20 || n === 21) instruction = false;
+      if (n === 19) {
+        // An equation-only box can derive all its content from an
+        // instruction, without a separator or any cached result.
+        if (kind === 'textbox') { text = true; break; }
+        instruction = true;
+      } else if (n === 20 || n === 21) instruction = false;
       else if (!instruction && (n > 32 || n === 1 || n === 7 || n === 8)) { text = true; break; }
     }
     if (!text) return;
@@ -72,6 +81,7 @@ export class BinaryStories {
     this.counters.set(kind, id);
     const story: WordStory = { kind, id: 'binary-' + kind + '-' + id, route: wordGroup(kind) + '/' + id, rootIds: [],
       attributes: { ...attrs, origin: 'original-binary', part, cpStart: start, cpEnd: end } };
+    slot.story = story;
     this.extra.push({ story, start, end });
     return story;
   }

@@ -3,6 +3,10 @@ import type { DocTextPieces } from './doc-binary-pieces.js';
 import { DEFAULT_MAX_BINARY_FIELDS, readDocFields } from './doc-fields.js';
 import { applyDocFieldVisibility } from './doc-styles.js';
 import { bindOriginalFields, docFieldLink, type OriginalDocInventory } from './doc-binary-inventory.js';
+import type { BinaryFormatting } from './doc-binary-formatting.js';
+import { imageFailure, type BinaryImages, type SourceBlip } from './doc-binary-images.js';
+import { equationHash, EquationError } from '../word/word-equation-stream.js';
+import { decodeEquationNative } from '../word/word-mtef.js';
 import type { BinaryBody, StreamRange } from './doc-binary-body.js';
 import type { DocBinaryConfig } from './doc-binary-source.js';
 import { DocArtifactBudgetError } from './doc-binary-artifacts.js';
@@ -26,7 +30,6 @@ export function storyFields(body: BinaryBody, stories: BinaryStories, parsed: Do
   const { entries: main, issues, ...primary } = inventory.fieldEvidence;
   const fields: DocFieldEntry[] = [], tables = [];
   const diagnostics: { code: string; message: string; story?: DocFieldScope['part'] }[] = [...issues];
-  const ranges = [...stories.extra].sort((a, b) => a.start - b.start);
   const max = config.maxWordBinaryFields ?? config.maxWordObjects ?? DEFAULT_MAX_BINARY_FIELDS;
   const parts = Object.keys(fieldTables) as DocFieldScope['part'][];
   for (const part of parts.sort((a, b) => stories.start[a] - stories.start[b])) {
@@ -35,17 +38,20 @@ export function storyFields(body: BinaryBody, stories: BinaryStories, parsed: Do
     const scope = { part, start, pair }, source = { ...parsed, mainChars: start + length };
     const { entries, issues: localIssues, ...details } = readDocFields(file, document, table, source, config, { scope, decodeEquations: false });
     if (!details.fieldTable?.byteLength) continue;
-    let index = 0;
+    const ranges = stories.slots.filter(slot => slot.part === part);
+    let index = 0, outside = 0;
     const withinStory = entries.filter(entry => {
       if (entry.endCp === null) return false;
       while (index < ranges.length && ranges[index]!.end <= entry.beginCp) index++;
       const range = ranges[index];
-      return range && range.start <= entry.beginCp && entry.endCp < range.end;
+      if (!range || range.start > entry.beginCp || entry.endCp >= range.end) { outside++; return false; }
+      if (range.story) entry.storyRoute = range.story.route;
+      return true;
     });
     if (main.length + fields.length + withinStory.length > max) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Word fields exceed their document budget.');
     for (const issue of localIssues) diagnostics.push({ ...issue, story: part });
-    if (withinStory.length !== entries.length) diagnostics.push({ code: 'DOC_FIELD_STORY_BOUNDARY',
-      message: `${part}: ${entries.length - withinStory.length} field(s) outside a verified story range.` });
+    if (outside) diagnostics.push({ code: 'DOC_FIELD_STORY_BOUNDARY',
+      message: `${part}: ${outside} field(s) outside a verified story range.` });
     tables.push({ ...details, start, length, count: withinStory.length });
     if (!withinStory.length) continue;
     for (const issue of applyDocFieldVisibility(document, table, source, withinStory, config)) diagnostics.push({ ...issue, story: part });
@@ -106,11 +112,56 @@ export function addInstructionEquation(body: BinaryBody, parent: WordObject, fie
   else if (!hidden) body.issue('EQ_FIELD_PARTIAL', 'Original EQ instruction has no complete static interpretation; its source position and evidence are retained.', marker);
 }
 
-export function addResultEquation(body: BinaryBody, parent: WordObject, unit: ResultUnit, field: DocFieldEntry, equation: DocFieldEquation, text: string) {
-  const partial = Boolean(equation.diagnostics?.length || equation.status === 'partial' || equation.sourceCoverage === 'partial');
+function verifiedEquation(body: BinaryBody, field: DocFieldEntry, equation: DocFieldEquation,
+  preview: NonNullable<ReturnType<BinaryImages['equationPreview']>>) {
+  const original = equation.provenance;
+  if (original.mtefVersion !== 3 || !field.storagePath || !original.sourceFullyParsed
+    || !equation.diagnostics?.some(issue => issue.code === 'MTEF_CHAR_ENCODING')) return;
+  const source = body.source.file.stream(field.storagePath + '/Equation Native');
+  if (!source || source.size > 65536) return;
+  const stream = source.read(0, source.size);
+  if (equationHash(stream) !== original.streamSha256) return;
+  const decoded = decodeEquationNative(stream, 'original', { ...preview, sha256: equationHash(preview.data) });
+  if (decoded.diagnostics.length || !decoded.text.trim() || decoded.sourceCoverage !== 'accounted') return;
+  return { ...equation, ...decoded, status: 'ready' as const, provenance: { ...original, ...decoded.provenance } };
+}
+
+export async function addResultEquation(body: BinaryBody, parent: WordObject, unit: ResultUnit, field: DocFieldEntry,
+  equation: DocFieldEquation, images: BinaryImages, formatting: BinaryFormatting) {
+  let partial = Boolean(equation.diagnostics?.length || equation.status === 'partial' || equation.sourceCoverage === 'partial');
+  let blip: SourceBlip | undefined;
+  if (partial) {
+    try {
+      const { offset, byteLength, pieceIndex } = unit.range;
+      const saved = images.inline(formatting.character(unit.cp, offset, byteLength, pieceIndex));
+      if (saved?.key) {
+        blip = saved;
+        const preview = images.equationPreview(blip);
+        if (preview?.blank && equation.provenance.mathematicalContent === 'empty-source' && equation.provenance.sourceFullyParsed) {
+          const marker = body.object('field', undefined, [unit.range], unit.cp, unit.cp + 1, parent);
+          marker.attributes.originalField = docFieldLink(field);
+          field.emptyPreview = { ...blip.locator, sha256: equationHash(preview.data) };
+          body.reading(marker, 'text', `[empty equation · ${field.route}]`, false, { ...equation.provenance, emptyPreview: field.emptyPreview });
+          return;
+        }
+        const resolved = preview?.text && verifiedEquation(body, field, equation, preview);
+        if (resolved) {
+          field.equation = resolved;
+          equation = resolved;
+          partial = false;
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof EquationError)) imageFailure(error);
+    }
+  }
   const marker = body.object('equation', undefined, [unit.range], unit.cp, unit.cp + 1, parent, { partial });
   Object.assign(marker.attributes, { originalField: docFieldLink(field), embeddedMath: [equation] });
-  body.reading(marker, 'latex', text, partial, equation.provenance);
+  body.reading(marker, 'latex', equation.text!, partial, equation.provenance);
+  if (blip) {
+    try { await images.save(marker, blip); }
+    catch (error) { imageFailure(error); }
+  }
   if (partial) body.issue('DOC_FIELD_MATH_PARTIAL', 'The original field equation is only partially decoded; its source identity and diagnostics are retained.', marker);
 }
 

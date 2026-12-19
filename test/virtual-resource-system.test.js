@@ -389,6 +389,10 @@ test('reading containers expand to canonical leaves and reject unscoped evidence
       assert.equal(isMetaRoute(parsed.route), false);
     }
   }
+  for (const route of ['equations/1', 'stories/textboxes/2/equations/1']) {
+    assert.equal(parseResourceUri(mount + route).route, route + '/latex.txt');
+    assert.equal(parseResourceUri(mount + route, { preferImage: true }).route, route + '/image.png');
+  }
   for (const route of ['meta/ir.json', 'meta/source-map.json', 'meta/report.json',
     'meta/objects/body/paragraphs/1/record.json', 'meta/objects/binary/fields/1/record.json',
     'meta/objects/headers/2/tables/1/cells/r1c2/source.xml', 'meta/layout/pages/1/native.txt',

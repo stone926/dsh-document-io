@@ -3,6 +3,7 @@ import type { RecoveryAssessment } from '../recovery-policy.js';
 import { EquationError, equationHash, equationRange } from './word-equation-stream.js';
 import type { DecodedEquation, EquationDiagnostic, EquationRange } from './word-equation-stream.js';
 import { MtefReader, type Node } from './word-mtef-reader.js';
+import { corroborateLegacySymbol, type MathPreview } from './word-mtef-preview.js';
 import { renderMtef } from './word-mtef-render.js';
 
 function emptyV3Tail(bytes: Buffer): boolean {
@@ -34,7 +35,7 @@ function isEquationEditorDwordSlack(
     && tail.byteLength <= 3;
 }
 
-export function parseMtef(data: Buffer, sourceLayer?: RecoveryAssessment['sourceLayer']): DecodedEquation {
+export function parseMtef(data: Buffer, sourceLayer?: RecoveryAssessment['sourceLayer'], preview?: MathPreview): DecodedEquation {
   if (data.length > 1_000_000) throw new EquationError('MTEF_BUDGET_EXCEEDED', 'MTEF exceeds the 1 MB object budget');
   const reader = new MtefReader(data, sourceLayer);
   const header = reader.take(5), version = header[0]!;
@@ -48,6 +49,7 @@ export function parseMtef(data: Buffer, sourceLayer?: RecoveryAssessment['source
     reader.warn('MTEF_HEADER_OPTIONS', 'Unknown equation option bits ' + bits, reader.pos);
     nodes.push({ tag: 'unknown', text: 'MTEF equation option bits ' + bits });
   }
+  if (preview && reader.pos === data.length) corroborateLegacySymbol(reader, nodes, preview);
   let text = renderMtef(nodes, reader);
   let zeroTail: EquationRange | null = null;
   let dwordSlackTail: EquationRange | null = null;
@@ -98,13 +100,13 @@ export function parseMtef(data: Buffer, sourceLayer?: RecoveryAssessment['source
       fonts: reader.fonts, styles: reader.styles, encodings: reader.encodings, characterMappings: reader.characterMappings } };
 }
 
-export function decodeEquationNative(stream: Buffer, sourceLayer?: RecoveryAssessment['sourceLayer']): DecodedEquation {
+export function decodeEquationNative(stream: Buffer, sourceLayer?: RecoveryAssessment['sourceLayer'], preview?: MathPreview): DecodedEquation {
   if (stream.length > 1_000_028) throw new EquationError('MTEF_BUDGET_EXCEEDED', 'Equation Native stream exceeds its interpretation budget');
   if (stream.length < 28) throw new EquationError('MTEF_INVALID_DATA', 'Equation Native header is truncated');
   const offset = stream.readUInt16LE(0), size = stream.readUInt32LE(8);
   if (offset < 28 || offset > stream.length || size > stream.length - offset) throw new EquationError('MTEF_INVALID_DATA', 'Equation Native header range exceeds the stored stream');
   let result: DecodedEquation;
-  try { result = parseMtef(stream.subarray(offset, offset + size), sourceLayer); }
+  try { result = parseMtef(stream.subarray(offset, offset + size), sourceLayer, preview); }
   catch (error) {
     if (error instanceof EquationError) error.streamOffset = offset + error.offset;
     throw error;

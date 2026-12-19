@@ -218,3 +218,36 @@ test('embedded OLE diagnostics resolve ChemDraw CLSID when OOXML ProgID is Unkno
   assert.ok(graph.issues.some(issue => issue.code === 'EMBEDDED_OBJECT_UNINTERPRETED' && issue.message.includes('ChemDraw.Document')));
 });
 
+test('v3 text faces admit printable ASCII while symbolic positions require declared or corroborated mappings', () => {
+  const glyph = (face, lo, hi = 0) => packet(bytes(8, 1, 0), Buffer.from(face, 'latin1'), bytes(0, 2, 127, lo, hi));
+  const expression = (...parts) => packet(bytes(3, 1, 1, 3, 0), v3Line(...parts), bytes(0));
+  assert.equal(parseMtef(expression(glyph('MingLiU', 73))).text, 'I');
+  assert.equal(parseMtef(expression(glyph('\xcb\xce\xcc\xe5', 45))).text, '-');
+  assert.equal(parseMtef(expression(glyph('Unlisted', 73))).sourceCoverage, 'partial');
+  const source = expression(v3Char('z'), glyph('Webdings', 0x79, 0xf7));
+  const letter = { text: 'z', font: 'Times New Roman', pos: 20 };
+  const symbol = { text: '⊖', font: 'Webdings', pos: 42, symbolByte: 0x79 };
+  const preview = { text: 'z⊖', runs: [letter, symbol], sha256: 'c'.repeat(64) };
+  const result = parseMtef(source, 'original', preview);
+  assert.equal(result.text, 'z⊖');
+  assert.equal(result.sourceCoverage, 'accounted');
+  assert.equal(result.provenance.characterMappings[0].previewSha256, preview.sha256);
+  assert.equal(result.provenance.characterMappings[0].fontPosition, 0xf779);
+  for (const bad of [undefined, { ...preview, text: 'z<sub>⊖</sub>' }, { ...preview, runs: [symbol, letter] },
+    { ...preview, runs: [letter, { ...symbol, font: 'Wingdings' }] },
+    { ...preview, runs: [letter, { ...symbol, symbolByte: 0x78 }] },
+    { ...preview, runs: [letter, symbol, symbol] }]) {
+    const unknown = parseMtef(source, 'original', bad);
+    assert.equal(unknown.sourceCoverage, 'partial');
+    assert.equal(unknown.provenance.characterMappings.length, 0);
+  }
+});
+
+test('v3 floor consumes its exact bracket extensions and leaves unrelated private glyphs unresolved', () => {
+  const floor = (right = 0xfb) => packet(bytes(3, 1, 1, 3, 0), v3Line(bytes(3, 6, 0, 0), v3Line(v3Char('n')),
+    bytes(2, 150, 0xf0, 0xf8, 2, 150, right, 0xf8, 0)), bytes(0));
+  const result = parseMtef(floor());
+  assert.equal(result.sourceCoverage, 'accounted');
+  assert.equal(result.text, '\\lfloor n\\rfloor');
+  assert.equal(parseMtef(floor(0xff)).sourceCoverage, 'partial');
+});

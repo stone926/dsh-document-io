@@ -20,6 +20,8 @@ test('EQ renders complete fractions, roots, bars, arrows, arrays and brackets', 
     [eq`EQ \b\bc\[(x)`, eq`[x]`],
     [eq`EQ \b\lc\(\rc\)(\a\vs4\al\co1(1－\f(1,i)))`, eq`\left(\begin{array}{l}1-\frac{1}{i}\end{array}\right)`],
     [eq`EQ \f(\,\(\),2)`, eq`\frac{,()}{2}`],
+    [eq`EQ \f(M,2(m+M))`, eq`\frac{M}{2(m+M)}`],
+    [eq`EQ \S(3,1)`, eq`{}^3_1`],
     [eq`EQ \a(label(x\,y),z)`, eq`\begin{array}{c}label(x,y) \\ z\end{array}`],
   ]) {
     const result = convertEq(instruction);

@@ -40,22 +40,26 @@ export class EqParser {
 
   constructor(private readonly source: readonly string[], private index: number) {}
 
-  sequence(depth = 0, grouped = false, arrayLiterals = false): EqNode[] {
+  sequence(depth = 0, group?: Switch): EqNode[] {
     if (depth > 32) this.fail('EQ_DEPTH_LIMIT', 'EQ nesting exceeds the static profile depth budget.');
     const items: EqNode[] = [];
     let parentheses = 0, literal: EqLiteral | undefined;
     while (this.index < this.source.length) {
       const char = this.source[this.index]!;
-      if (grouped && (char === ',' || char === ';' || char === ')') && !parentheses) break;
+      if (group && (char === ',' || char === ';' || char === ')') && !parentheses) break;
       if (char === '(' || char === ')') {
-        if (!arrayLiterals || char === ')' && !parentheses) {
-          this.fail('EQ_UNESCAPED_PARENTHESIS', 'Literal parentheses must be escaped outside array labels.');
+        // Some saved fractions have an unescaped factor, such as
+        // 2(m+M). Require a coefficient, balanced delimiters and no
+        // ambiguous argument separators inside the factor.
+        const factor = group === 'f' && (parentheses > 0 || char === '(' && EQ_DIGIT.test(literal?.characters.at(-1) ?? ''));
+        if (group !== 'a' && !factor || char === ')' && !parentheses) {
+          this.fail('EQ_UNESCAPED_PARENTHESIS', 'Literal parentheses require escaped or unambiguous grouping.');
         }
         parentheses += char === '(' ? 1 : -1;
-        if (parentheses > 32) this.fail('EQ_DEPTH_LIMIT', 'EQ array label nesting exceeds the static profile depth budget.');
+        if (parentheses > 32) this.fail('EQ_DEPTH_LIMIT', 'EQ literal nesting exceeds the static profile depth budget.');
       }
       if (parentheses && (char === ',' || char === ';')) {
-        this.fail('EQ_SEPARATOR_AMBIGUOUS', 'Separators within array label parentheses must be escaped.');
+        this.fail('EQ_SEPARATOR_AMBIGUOUS', 'Separators within literal parentheses must be escaped.');
       }
       if (char === '\\') {
         const escaped = this.source[this.index + 1];
@@ -73,7 +77,7 @@ export class EqParser {
       literal.characters.push(this.source[this.index]!);
       literal.positions.push(this.index++);
     }
-    if (parentheses) this.fail('EQ_UNESCAPED_PARENTHESIS', 'Array label parentheses are unbalanced.');
+    if (parentheses) this.fail('EQ_UNESCAPED_PARENTHESIS', 'Literal parentheses are unbalanced.');
     const first = items[0], last = items.at(-1);
     if (first?.kind === 'literal') {
       let from = 0;
@@ -93,6 +97,7 @@ export class EqParser {
     if (++this.nodes > 4096) this.fail('EQ_NODE_LIMIT', 'EQ switches exceed the static profile node budget.');
     const name = this.takeName('EQ_SWITCH_INVALID', 'Invalid EQ switch.');
     if (!SWITCHES.has(name)) this.fail('EQ_SWITCH_UNSUPPORTED', 'Unsupported EQ switch: \\' + name);
+    const kind = name as Switch;
     const options: EqOption[] = [];
     this.spaces();
     while (this.source[this.index] === '\\') {
@@ -115,14 +120,14 @@ export class EqParser {
     this.index++;
     const args: EqNode[][] = [], separators = new Set<string>();
     while (true) {
-      args.push(this.sequence(depth, true, name === 'a'));
+      args.push(this.sequence(depth, kind));
       if (this.index >= this.source.length) this.fail('EQ_ARGUMENTS_UNTERMINATED', 'EQ arguments have no closing delimiter.');
       const delimiter = this.source[this.index++]!;
       if (delimiter === ')') break;
       separators.add(delimiter);
     }
     if (separators.size > 1) this.fail('EQ_SEPARATOR_AMBIGUOUS', 'Mixed EQ argument separators require source locale evidence.');
-    return { kind: name as Switch, options, arguments: args };
+    return { kind, options, arguments: args };
   }
 
   private takeName(code: string, message: string): string {

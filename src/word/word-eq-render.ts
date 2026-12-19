@@ -171,6 +171,13 @@ function renderCommand(node: EqCommand, styles: EqStyles, render: Render): strin
   const { kind, arguments: args, options } = node;
   const [first, second] = args;
   switch (kind) {
+    case 's':
+      // Without position switches a pair of EQ script elements is
+      // stacked, in source order. Keep both attached to an empty base.
+      if (!options.length && args.length === 2 && literal(first!) !== '' && literal(second!) !== '') {
+        return '{}^{' + render(first!) + '}_{' + render(second!) + '}';
+      }
+      break;
     case 'f':
       if (!options.length && args.length === 2 && literal(first!) !== '' && literal(second!) !== '') {
         return '\\frac{' + render(first!) + '}{' + render(second!) + '}';

@@ -72,6 +72,15 @@ export class BinaryImages {
     return item;
   }
 
+  equationPreview(blip: SourceBlip) {
+    if (binaryCrop(blip.props) !== undefined || !this.store.wmfFrame(blip.key)) return;
+    if ((this.store.size(blip.key) ?? Infinity) > this.maxBytes) return;
+    const data = this.store.equationWmf(blip.key);
+    if (!data) return;
+    const reading = wmfEquationReading(data);
+    if (reading) return { ...reading, data };
+  }
+
   async save(object: WordObject, blip: SourceBlip) {
     const { key, props, locator } = blip;
     object.locator.picture = locator;

@@ -233,6 +233,15 @@ export class MtefReader extends EquationReader {
 
   private legacyTemplate(selector: number, variation: number, options: number, children: Node[], start: number): MtefNode {
     let canonical = legacyTemplate(selector, variation, children);
+    // Equation Editor stores the drawn lower bracket pieces as
+    // secondary glyphs after the semantic floor slot. Consume only
+    // this exact pair. Unrelated private characters stay diagnostic.
+    if (canonical && selector === 6 && children.length === 3 && children[0]?.tag === 'line'
+      && children.slice(1).every((glyph, index) => glyph.tag === 'char' && glyph.face === 22
+        && glyph.code === (index ? 0xf8fb : 0xf8f0) && !glyph.embellishments.length)) {
+      children.length = 1;
+      this.layoutNotes.push('MTEF v3 floor includes the paired lower bracket glyphs F8F0 and F8FB.');
+    }
     if (canonical && selector >= 18 && selector <= 20) {
       const glyph = children[1], empty: Node = { tag: 'line', children: [] };
       if (glyph?.tag !== 'char' || glyph.code !== [0x2190, 0x2192, 0x2194][selector - 18]) canonical = undefined;

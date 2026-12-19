@@ -24,7 +24,7 @@ export function isStoredWordLeaf(route: string): boolean {
 
 export function hasOriginalFieldEquations(graph: WordGraph): boolean {
   const fields = (graph.legacy as { fieldEvidence?: LegacyFieldInventory } | undefined)?.fieldEvidence;
-  return !!fields?.entries.some(field => typeof field.equation?.text === 'string' && field.equation.text);
+  return !!fields?.entries.some(field => !field.emptyPreview && typeof field.equation?.text === 'string' && field.equation.text);
 }
 
 export function wordReadingHasText(graph: WordGraph): boolean {

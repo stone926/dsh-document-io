@@ -4,7 +4,10 @@ import type { Node } from './word-mtef-reader.js';
 // In v3, a text face stores a Unicode character, a symbol face can store
 // a byte or glyph position. Only admit wide symbol values corroborated by
 // the declared font's character map. Byte positions use the symbol decoder.
-const textFaces = new Set(['times new roman', 'bookman old style']);
+// The v3 font record is byte-preserving. Some writers use the local
+// CP936 face name for SimSun (宋体) instead of its ASCII name.
+const simSun936 = Buffer.from('cbcecce5', 'hex').toString('latin1');
+const textFaces = new Set(['times new roman', 'bookman old style', 'mingliu', 'simsun', simSun936.toLowerCase()]);
 const repertoire = new WeakMap<SymbolFontTable, Set<string>>();
 
 function hasSymbol(font: string | null, code: number) {

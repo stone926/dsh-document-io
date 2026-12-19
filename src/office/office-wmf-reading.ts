@@ -25,7 +25,8 @@ function chunk(data: Buffer, record: WmfTextRecord) {
     }
   } else text = decodeGdiText(bytes, font.charset, font.faceName);
   if (!text || /[\u0000-\u001f\ufffd]/u.test(text) || [...text].some(ch => isPuaCode(ch.codePointAt(0)!))) reject();
-  return { x, y, height, text, font: font.faceName, pos };
+  return { x, y, height, text, font: font.faceName, pos,
+    ...(font.canonicalSymbol && bytes.length === 1 && { symbolByte: bytes[0]! }) };
 }
 
 // A saved MathType preview is a source of positioned characters. Reject
