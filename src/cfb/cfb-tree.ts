@@ -14,7 +14,7 @@ export interface CfbEntry {
   readonly parentId: number | null;
 }
 
-interface CfbDirectoryRecord extends CfbEntry {
+export interface CfbDirectoryRecord extends CfbEntry {
   readonly start: number;
   readonly left: number;
   readonly right: number;
@@ -176,6 +176,15 @@ export class CfbTree {
         }
       }
     }
+  }
+
+  children(storage: CfbEntry): readonly CfbDirectoryRecord[] {
+    if (this.entries.get(storage.id) !== storage) return [];
+    return Array.from(this.names.get(storage.id)?.values() ?? []);
+  }
+
+  record(entry: CfbEntry) {
+    return this.allocation.source.read(this.position(entry.id), ENTRY_SIZE);
   }
 
   position(id: number): number {

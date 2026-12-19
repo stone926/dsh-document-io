@@ -1,6 +1,7 @@
 import { CfbAllocation, CFB_END, CFB_FREE, CFB_MINI_SIZE, type CfbProofLimits } from './cfb-allocation.js';
 import { extendCfbAllocation, type CfbAppendLimits, type CfbExtension } from './cfb-append.js';
 import { CfbProofError, CfbSource, cfbBudget, type CfbMode } from './cfb-source.js';
+import { packageStorage } from './cfb-storage.js';
 import { CfbTree, type CfbEntry } from './cfb-tree.js';
 
 export type { CfbEntry } from './cfb-tree.js';
@@ -160,6 +161,11 @@ export class CfbFile {
   stream(entryOrPath: CfbEntry | string | readonly string[]): CfbStream | undefined {
     const entry = typeof entryOrPath === 'object' && 'id' in entryOrPath ? entryOrPath : this.entry(entryOrPath);
     return entry && this.tree.entries.get(entry.id) === entry ? this.streams.get(entry.id) : undefined;
+  }
+
+  storageBytes(path: string | readonly string[], maximum: number) {
+    const root = this.tree.entry(path);
+    if (root?.type === 'storage') return packageStorage(this.tree, root, entry => this.stream(entry), maximum);
   }
 
   appendStream(

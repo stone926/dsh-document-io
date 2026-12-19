@@ -36,7 +36,7 @@ async function prepareSource(source: string, output: string, config: DocBinaryCo
 }
 
 export async function docBinaryOperation(operation: 'word_binary' | 'word_legacy' | 'word_prepare_doc', source: string,
-  output: string, config: DocBinaryConfig, failure?: Record<string, unknown>, originalDocSha256?: string): Promise<WorkerResult> {
+  output: string, config: DocBinaryConfig, depth = 0, originalDocSha256?: string): Promise<WorkerResult> {
   const previous = recentFields;
   recentFields = undefined;
   const limit = config.maxArtifactBytes ?? DOC_ARTIFACT_LIMIT;
@@ -63,7 +63,7 @@ export async function docBinaryOperation(operation: 'word_binary' | 'word_legacy
       return await prepareSource(source, output, config, limit, legacy.fieldEvidence.entries, legacy.originalSha256);
     }
     const parts = new Map<string, Buffer>();
-    const graph = await scanBinaryDoc(original, pieces, legacy, config, parts);
+    const graph = await scanBinaryDoc(original, pieces, legacy, config, parts, depth);
     return publishDocBinaryGraph(output, limit, graph, parts);
   } catch (error) {
     throw memoryFailure(error) ?? error;

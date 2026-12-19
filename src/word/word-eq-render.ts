@@ -109,6 +109,30 @@ function renderBracket(options: readonly EqOption[], args: readonly EqNode[][], 
   return mathFence(TEX_DELIMITERS.get(left) ?? left, render(args[0]!), TEX_DELIMITERS.get(right) ?? right);
 }
 
+// An explicit circle and a baseline digit are often centered by lowering
+// the glyph or raising the number slightly (Word positions are half-points).
+// Keep true script styles, split digits and larger displacements distinct.
+function circledNumber(base: EqNode[], overlay: EqNode[], styles: EqStyles) {
+  const digit = literal(overlay);
+  if (literal(base) !== '○' || !digit || !/^(?:[1-9]|1\d|20)$/u.test(digit)) return;
+  const position = (nodes: EqNode[]) => {
+    let shift: number | undefined;
+    for (const n of nodes) {
+      if (n.kind !== 'literal') return;
+      for (const pos of n.positions) {
+        const style = styles[pos];
+        const value = eqDisplaced(style) ? Number(style?.position) : 0;
+        if (eqScript(style) !== 'baseline' || !Number.isSafeInteger(value) || shift !== undefined && value !== shift) return;
+        shift = value;
+      }
+    }
+    return shift;
+  };
+  const circle = position(base), number = position(overlay);
+  if (circle === undefined || number === undefined || circle > 0 || number < 0 || number - circle > 4) return;
+  return String.fromCharCode(0x245f + Number(digit));
+}
+
 function renderOverstrike(options: readonly EqOption[], args: readonly EqNode[][], styles: EqStyles, render: Render): string | undefined {
   if (args.length !== 2) return undefined;
   const base = args[0]!, overlay = args[1]!;
@@ -126,16 +150,12 @@ function renderOverstrike(options: readonly EqOption[], args: readonly EqNode[][
     }
   }
   if (options.length && !singleOption(options, 'ac')) return undefined;
-  const digit = literal(overlay);
-  if (literal(base) === '○' && digit && /^(?:[1-9]|1\d|20)$/u.test(digit)
-      && [...base, ...overlay].every(n => n.kind === 'literal' &&
-        n.positions.every(pos => !eqDisplaced(styles[pos]) && eqScript(styles[pos]) === 'baseline'))) {
-    return String.fromCharCode(0x245f + Number(digit));
-  }
+  const circled = circledNumber(base, overlay, styles);
+  if (circled) return circled;
   const accents = overlay.filter(node => node.kind !== 'literal' || hasNonspace(node.characters.join('')));
   const accent = accents[0];
   if (accents.length !== 1 || accent?.kind !== 's' || literal(base) === '') {
-    unsupported('Only the centered base/raised-arrow EQ overstrike pattern is admitted.');
+    unsupported('EQ overstrike has no verified script, circled number or raised arrow.');
   }
   if (accent.arguments.length !== 1 || literal(accent.arguments[0]!) !== '→' || accent.options.length !== 1) {
     unsupported('EQ overstrike accent is outside the raised-arrow profile.');

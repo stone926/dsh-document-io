@@ -1,5 +1,5 @@
 import type { WordObject } from '../word/word-types.js';
-import { artBuffer, artChildren, artRecord, drawingConnectors, drawingProperties,
+import { artBuffer, artChildren, artRecord, binaryPicture, drawingConnectors, drawingProperties,
   type ArtRecord, type ArtStream } from '../office/binary-art.js';
 import type { BinaryBody, StreamRange } from './doc-binary-body.js';
 import type { BinaryFormatting, DocFormatRun } from './doc-binary-formatting.js';
@@ -12,6 +12,9 @@ interface Anchor { id: number; bounds: number[]; layer: number }
 type Shape = NonNullable<ReturnType<typeof drawingProperties>> & { source: string; offset: number; group?: number };
 
 export class BinaryDrawings {
+  readonly wordPicture: boolean;
+  private readonly pictureShapes: Shape[] = [];
+  private picture?: WordObject;
   private readonly anchors = new Map<number, Anchor>();
   private readonly shapes = new Map<string, Shape[] | null>();
   private readonly rules = new Map<number, Buffer[]>();
@@ -20,6 +23,9 @@ export class BinaryDrawings {
 
   constructor(private readonly body: BinaryBody, format: BinaryFormatting,
     private readonly images: BinaryImages, private readonly stories: BinaryStories) {
+    // Word.Picture.8 stores a single drawing as a document containing
+    // independent anchors. Other Word documents may contain many canvases.
+    this.wordPicture = body.source.file.rootClsid === '00020907-0000-0000-C000-000000000046';
     try {
       for (const layer of [0, 1]) {
         const spa = storyPlc(format, 40 + layer, 26);
@@ -95,28 +101,25 @@ export class BinaryDrawings {
     const key = layer + ':' + root;
     const shapes = this.shapes.get(key);
     if (!shapes?.length) return;
+    const picture = this.wordPicture && layer === 0;
     const objects: WordObject[] = [];
     const located = (kind: string, shape: Shape, partial = false) => {
       const item = this.body.object(kind, undefined, [range], cp, cp + 1, parent, { partial });
       item.locator.shape = { ...anchor, id: shape.id, anchorId: root, record: shape.offset, stream: this.body.source.tableName };
       Object.assign(item.attributes, { layout: { kind: 'floating', anchorParagraphId: parent.sourceId },
-        drawingLocator: key, canvasId: shape.id, ...(shape.hidden && { hidden: true, excludedFromDefault: true }) });
+        drawingLocator: picture ? 'Word.Picture.8' : key, canvasId: shape.id, ...(shape.hidden && { hidden: true, excludedFromDefault: true }) });
       objects.push(item);
       return item;
     };
-    const group = shapes.length > 1;
-    const hasVisual = group || shapes.some(shape => !this.stories.textboxes.has(layer + ':' + shape.id)
-      && !shape.props.values.get(0x104) && !shape.props.values.get(0x186));
-    if (hasVisual) {
-      const drawing = located('drawing', shapes[0]!, true);
-      const { ids, connectors } = drawingConnectors(shapes, this.rules.get(layer) ?? []);
-      if (connectors.length) drawing.attributes.canvas = {
-        nodes: shapes.filter(s => !s.hidden && !(s.flags & 1) && !ids.has(s.id))
-          .map(s => ({ sourceObject: s.source, id: s.id, group: s.group })), connectors,
-      };
-      drawing.attributes.sourceShapes = shapes.map(s => ({ id: s.id, type: s.type, offset: s.offset, group: s.group }));
-      this.body.issue('DRAWING_CONTENT_UNSUPPORTED', 'Floating drawing at its source anchor. Inspect page layout for geometry.', drawing);
-    }
+    const hasVisual = shapes.length > 1 || shapes.some(shape =>
+      !this.stories.textboxes.has(layer + ':' + shape.id) && !binaryPicture(shape.props));
+    if (picture) {
+      if (!this.picture && shapes.some(s => !s.hidden)) {
+        this.picture = located('drawing', shapes[0]!, true);
+        this.picture.attributes.wordPicture = true;
+      }
+      for (const shape of shapes) this.pictureShapes.push(shape);
+    } else if (hasVisual) this.describe(located('drawing', shapes[0]!, true), shapes, layer);
     for (const shape of shapes) {
       let textbox: WordObject | undefined;
       const story = this.stories.textboxes.get(layer + ':' + shape.id);
@@ -126,7 +129,7 @@ export class BinaryDrawings {
         textbox = item;
         Object.assign(story.attributes!, { anchorId: item.sourceId, ...(shape.hidden && { excludedFromDefault: true }) });
       }
-      const picture = shape.props.values.get(0x104) || shape.props.values.get(0x186);
+      const picture = binaryPicture(shape.props);
       if (!picture) continue;
       const image = this.images.store.part(picture);
       const item = located('picture', shape, true);
@@ -141,9 +144,25 @@ export class BinaryDrawings {
     return objects;
   }
 
+  private describe(drawing: WordObject, shapes: Shape[], layer: number) {
+    const { ids, connectors } = drawingConnectors(shapes, this.rules.get(layer) ?? []);
+    if (connectors.length) drawing.attributes.canvas = {
+      nodes: shapes.filter(s => !s.hidden && !(s.flags & 1) && !ids.has(s.id))
+        .map(s => ({ sourceObject: s.source, id: s.id, group: s.group })), connectors,
+    };
+    drawing.attributes.sourceShapes = shapes.map(s => ({ id: s.id, type: s.type, offset: s.offset, group: s.group,
+      fillType: s.props.values.get(0x180), fillBlip: s.props.values.get(0x186) }));
+    this.body.issue('DRAWING_CONTENT_UNSUPPORTED', 'Drawing geometry is represented by its source shapes.', drawing);
+  }
+
   // A picture in a shape's textbox can be the exact BLIP used to paint
   // that shape. Keep both locators, but project the shared pixels only once.
   reconcile() {
+    if (this.picture) {
+      this.picture.locator.anchors = [...this.anchors.entries()].filter(([, a]) => !a.layer)
+        .map(([cp, a]) => ({ cp, id: a.id, bounds: a.bounds }));
+      this.describe(this.picture, this.pictureShapes, 0);
+    }
     if (!this.previews.size) return;
     const { stories, objects } = this.body.graph;
     const byStory = new Map(stories.map(s => [s.id, s]));

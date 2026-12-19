@@ -12,7 +12,7 @@ import { isPngOf, verifyWordImageSource } from './word-preview.js';
 import type { WordImageSource, WordStoredFile } from './word-reader-types.js';
 import type { WordResources } from './word-resources.js';
 import { hasSourceXml } from './word-source-xml.js';
-import type { WordGraph, WordObject, WordPreviewPlan } from './word-types.js';
+import type { WordEmbeddedDocumentInfo, WordGraph, WordObject, WordPreviewPlan } from './word-types.js';
 import type { WorkerRequestData } from '../worker-types.js';
 
 function unavailable(message: string, reason: string): never {
@@ -52,6 +52,20 @@ export class WordSourceEvidence {
 
   async parts(state: ResourceState, graph: WordGraph, names: readonly string[], signal?: AbortSignal): Promise<{ sha256?: string; bytes: Map<string, Buffer> }> {
     const bytes = new Map<string, Buffer>(), unique = [...new Set(names)];
+    if (graph.source?.origin === 'original-binary') {
+      const needed = new Set(unique);
+      for (const object of graph.objects) {
+        const doc = object.attributes.embeddedDocument as WordEmbeddedDocumentInfo | undefined;
+        if (!doc || !needed.delete(doc.part)) continue;
+        aborted(signal);
+        const data = await this.registry.bytes(state, doc.sha256 + '.bin');
+        if (data.length !== doc.bytes || hash(data) !== doc.sha256) {
+          throw new DocumentError('DOCUMENT_RESOURCE_REPRODUCTION_MISMATCH', 'Embedded Word document data has changed.');
+        }
+        bytes.set(doc.part, data);
+      }
+      return { sha256: state.source.sourceHash, bytes };
+    }
     const stored = unique.length ? await this.package(state, graph) : undefined;
     if (!stored) return { bytes };
     const found = await this.service.wordReader.parts(stored, unique, signal);

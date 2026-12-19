@@ -1,3 +1,6 @@
+import { DocumentError } from '../errors.js';
+import { addInstructionEquation, addResultEquation, addResultPicture, admittedFields } from './doc-binary-results.js';
+import { BinaryAssets } from './doc-binary-assets.js';
 import { BinaryBody, type StreamRange } from './doc-binary-body.js';
 import { BinaryLists } from './doc-binary-lists.js';
 import { BinaryStories, type StoryRange } from './doc-binary-stories.js';
@@ -5,38 +8,16 @@ import { BinaryDrawings } from './doc-binary-drawings.js';
 import { BinaryImages, imageFailure } from './doc-binary-images.js';
 import { BinaryFormatting, type DocFormatRun } from './doc-binary-formatting.js';
 import { arrangeBinaryTables, type DocParagraph } from './doc-binary-tables.js';
-import { DocArtifactBudgetError } from './doc-binary-artifacts.js';
 import type { OriginalDocInventory } from './doc-binary-inventory.js';
 import { decodeDocCompressedByte, DocBinaryTextError, type DocTextPieces } from './doc-binary-pieces.js';
 import { DOC_ARTIFACT_LIMIT, type DocBinaryConfig, type OriginalDocSource } from './doc-binary-source.js';
 import { createDocBinarySymbolResolver, type DocBinarySymbolResolver } from './doc-binary-symbols.js';
-import { publishDocFieldPicture } from './doc-field-picture.js';
-import type { DocFieldEntry, DocFieldEquation } from './doc-fields-types.js';
-import { DocumentError, memoryFailure } from '../errors.js';
 import { isPuaCode, symbolMarker } from '../font/symbol-maps.js';
-import { CachedWordPictureError } from '../word/word-cached-picture.js';
 import type { WordGraph, WordObject } from '../word/word-types.js';
 
 interface TextUnit { cp: number; code: number; compressed: boolean; range: StreamRange }
 
 const hex = (value: number, length: number) => value.toString(16).toUpperCase().padStart(length, '0');
-
-function admittedFields(entries: readonly DocFieldEntry[], sha256: string) {
-  const mappedResults = new Map<number, DocFieldEntry | null>(), mappedEq = new Map<number, DocFieldEntry | null>();
-  for (const field of entries) {
-    if (field.originalSha256 !== sha256 || field.mappingStatus !== 'mapped'
-      || (field.currentViewAdmission !== 'accepted' && field.currentViewAdmission !== 'excluded')) continue;
-    const span = field.cachedResultCpRange;
-    if (Array.isArray(span) && span.length === 2 && span[1] === span[0] + 1 && field.separatorCp === span[0] - 1 && field.endCp === span[1]) {
-      mappedResults.set(span[0], mappedResults.has(span[0]) ? null : field);
-    }
-    if (field.sourceKind === 'eq-instruction' && field.fieldType === 49 && field.depth === 0 && field.separatorCp === null
-      && Number.isInteger(field.beginCp) && Number.isInteger(field.endCp)) {
-      mappedEq.set(field.beginCp, mappedEq.has(field.beginCp) ? null : field);
-    }
-  }
-  return { mappedResults, mappedEq };
-}
 
 function* textUnits(body: BinaryBody, parsed: DocTextPieces, range: StoryRange, formatting: BinaryFormatting): Generator<TextUnit> {
   const { document } = body.source;
@@ -55,47 +36,6 @@ function* textUnits(body: BinaryBody, parsed: DocTextPieces, range: StoryRange, 
       const code = piece.compressed ? document[offset]! : document.readUInt16LE(offset);
       yield { cp, code, compressed: piece.compressed, range: { pieceIndex: piece.index, offset, byteLength: piece.width } };
     }
-  }
-}
-
-function addInstructionEquation(body: BinaryBody, parent: WordObject, field: DocFieldEntry) {
-  const equation = field.equation, hidden = field.currentViewAdmission === 'excluded';
-  const complete = Boolean(equation?.text && equation.status === 'ready' && equation.sourceCoverage === 'accounted' && !equation.diagnostics?.length);
-  const marker = body.object('field', undefined, [], field.beginCp, field.endCp! + 1, parent, { excluded: hidden, partial: !complete });
-  marker.locator.originalField = field.locator;
-  Object.assign(marker.attributes, { originalField: field, embeddedMath: [equation ?? {}], fieldType: 'EQ', fieldClass: 'math',
-    instruction: field.instruction ?? '', resultStatus: 'missing' });
-  if (complete && !hidden) body.reading(marker, 'latex', equation!.text!, false, equation!.provenance);
-  else if (!hidden) body.issue('EQ_FIELD_PARTIAL', 'Original EQ instruction has no complete static interpretation; its source position and evidence are retained.', marker);
-}
-
-function addResultEquation(body: BinaryBody, parent: WordObject, unit: TextUnit, field: DocFieldEntry, equation: DocFieldEquation, text: string) {
-  const partial = Boolean(equation.diagnostics?.length || equation.status === 'partial' || equation.sourceCoverage === 'partial');
-  const marker = body.object('equation', undefined, [unit.range], unit.cp, unit.cp + 1, parent, { partial });
-  Object.assign(marker.attributes, { originalField: field, embeddedMath: [equation] });
-  body.reading(marker, 'latex', text, partial, equation.provenance);
-  if (partial) body.issue('DOC_FIELD_MATH_PARTIAL', 'The original field equation is only partially decoded; its source identity and diagnostics are retained.', marker);
-}
-
-async function addResultPicture(body: BinaryBody, parent: WordObject, unit: TextUnit, field: DocFieldEntry,
-  config: DocBinaryConfig) {
-  const marker = body.object('picture', undefined, [unit.range], unit.cp, unit.cp + 1, parent);
-  marker.attributes.originalField = field;
-  try {
-    await publishDocFieldPicture(body.graph, marker, field, config);
-    body.issue('DRAWING_LAYOUT_NOT_RECONSTRUCTED',
-      'The saved preview retains cached pixels and the OfficeArt source crop. Drawing effects and page placement remain in the source evidence.', marker, {}, false);
-  } catch (error) {
-    const exhausted = memoryFailure(error);
-    if (exhausted) throw exhausted;
-    if (error instanceof DocArtifactBudgetError || error instanceof DocumentError && error.code === 'DOCUMENT_WORKER_PROTOCOL'
-      || !(error instanceof CachedWordPictureError || error instanceof DocumentError)) throw error;
-    marker.attributes.disposition = 'unresolved';
-    body.issue('DOC_FIELD_PICTURE_UNAVAILABLE', 'Verified original cached picture could not be published as source pixels.', marker,
-      { errorType: error.code === 'DOCUMENT_TOO_LARGE' || error.code === 'DOCUMENT_BACKEND_UNAVAILABLE' ? 'DocumentError' : 'ValueError',
-        failureCode: error.code ?? null, ...(error.code === 'DOCUMENT_BACKEND_UNAVAILABLE' && {
-          failureReason: error instanceof CachedWordPictureError ? error.detail : error.reason, retryable: true,
-        }) });
   }
 }
 
@@ -120,7 +60,7 @@ async function readStory(context: ReadingContext, story: StoryRange): Promise<vo
   let paragraph = body.object('paragraph', undefined, [], story.start, story.start);
   let buffered: string[] = [], ranges: StreamRange[] = [], groupStart = 0, groupEnd = 0, groupExcluded = false, groupPartial = false;
   let symbolFacts: Record<string, unknown>[] = [];
-  const fields: boolean[] = [], { mappedResults, mappedEq } = context.fields;
+  const fields: boolean[] = [], { mappedResults, mappedEq, frames } = context.fields;
   const unmappedSymbols = new Set<string>();
   const getSymbols = () => {
     if (context.symbols === undefined) {
@@ -147,7 +87,9 @@ async function readStory(context: ReadingContext, story: StoryRange): Promise<vo
     if (format) {
       paragraph.locator.papx = format.offset;
       if (!format.row && format.ilfo) context.lists.attach(paragraph, format);
-      if (format.outlineLvl !== undefined) paragraph.attributes.outlineLvl = format.outlineLvl;
+      if (format.outlineLvl !== undefined && !(drawings.wordPicture && story.story.kind === 'textbox')) {
+        paragraph.attributes.outlineLvl = format.outlineLvl;
+      }
       if (format.istd) paragraph.attributes.styleIndex = format.istd;
     }
     for (const { object, run } of spans) {
@@ -260,20 +202,43 @@ async function readStory(context: ReadingContext, story: StoryRange): Promise<vo
         const run = formatting.character(cp, range.offset, range.byteLength, range.pieceIndex);
         if (code === 8) {
           const items = await drawings.add(paragraph, cp, range, run);
-          if (items?.length) {
+          if (items) {
             for (const object of items) spans.push({ object, run });
             continue;
           }
         }
+        let blip: ReturnType<BinaryImages['inline']>, reason: string | undefined;
+        try { if (code === 1) blip = images.inline(run); }
+        catch (error) { reason = imageFailure(error); }
+        const frame = blip?.key === null && fields.length === 1 ? frames.get(cp) : undefined;
+        const anchor = spans.at(-1)?.object;
+        if (frame?.fieldType === 95 && anchor?.locator.cpStart === cp - 1 && anchor.locator.shape) {
+          anchor.locator.resultFrame = { ...blip!.locator, cp, range, field: frame.locator };
+          continue;
+        }
         const marker = body.object('picture', undefined, [range], cp, cp + 1, paragraph, { partial: true });
-        if (field) marker.attributes.originalField = field;
+        if (frame?.fieldType === 67) {
+          marker.locator.resultFrame = { ...blip!.locator, field: frame.locator };
+          marker.attributes.linkedPicture = true;
+          reason = 'linked-picture-no-cache';
+        }
+        if (field) {
+          marker.attributes.originalField = field;
+          if (field.storagePath && field.currentViewAdmission === 'accepted' && !equation) {
+            const child = await images.assets.document(field.storagePath);
+            if (child) {
+              marker.attributes.embeddedDocument = child;
+              marker.locator.storage = { path: field.storagePath, wrapper: child.wrapper, sha256: child.sha256 };
+              marker.attributes.disposition = 'represented';
+            }
+          }
+        }
         spans.push({ object: marker, run });
-        let reason: string | undefined;
-        try {
-          const blip = code === 1 && images.inline(run);
-          reason = blip ? await images.save(marker, blip) : 'source-unavailable';
-        } catch (error) { reason = imageFailure(error); }
-        if (reason) body.issue('DOC_INLINE_OBJECT_UNMAPPED',
+        if (!reason) {
+          try { reason = blip?.key ? await images.save(marker, blip) : 'source-unavailable'; }
+          catch (error) { reason = imageFailure(error); }
+        }
+        if (reason && !marker.attributes.embeddedDocument) body.issue('DOC_INLINE_OBJECT_UNMAPPED',
           'Embedded object has no verified preview. Its source position is retained.', marker, { reason });
       }
     } else if ((code === 30 || code === 31) && !excluded) {
@@ -327,7 +292,7 @@ async function readStory(context: ReadingContext, story: StoryRange): Promise<vo
 }
 
 export async function scanBinaryDoc(source: OriginalDocSource, parsed: DocTextPieces | DocBinaryTextError | DocumentError,
-  legacy: OriginalDocInventory, config: DocBinaryConfig, parts = new Map<string, Buffer>()): Promise<WordGraph> {
+  legacy: OriginalDocInventory, config: DocBinaryConfig, parts = new Map<string, Buffer>(), depth = 0): Promise<WordGraph> {
   if (source.document.length < 12) throw new DocumentError('DOCUMENT_CORRUPT', 'Original DOC FIB is truncated.');
   if (source.encrypted) throw new DocumentError('DOCUMENT_ENCRYPTED', 'Encrypted binary Word text is unavailable.');
   if (parsed instanceof DocumentError) throw parsed;
@@ -344,7 +309,8 @@ export async function scanBinaryDoc(source: OriginalDocSource, parsed: DocTextPi
     Object.assign(body.graph.inventory as object, { textPieces: pieces });
     const formatting = new BinaryFormatting(source, parsed, config);
     const stories = new BinaryStories(parsed, formatting);
-    const images = new BinaryImages(source, body.graph, parts, config);
+    const assets = new BinaryAssets(source, parts, config, depth);
+    const images = new BinaryImages(source, body.graph, assets, config);
     const drawings = new BinaryDrawings(body, formatting, images, stories);
     const context = { body, parsed, formatting, config, images, stories, drawings, lists: new BinaryLists(formatting, source.table),
       fields: admittedFields(legacy.fieldEvidence.entries, source.sha256) };

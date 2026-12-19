@@ -107,6 +107,20 @@ function runs(instruction, spans) {
   return [...output, { start: offset, end: Array.from(instruction).length, style: {} }];
 }
 
+test('EQ overstrikes use circled numbers only for centered, baseline digits', () => {
+  const one = eq`EQ \o\ac(○,1)`;
+  assert.equal(convertEq(one).text, '①');
+  assert.equal(convertEq(eq`EQ \o(○,20)`).text, '⑳');
+  for (const invalid of [eq`EQ \o(○,0)`, eq`EQ \o(○,21)`, eq`EQ \o\al(○,1)`, eq`EQ \o(○,01)`]) {
+    assert.equal(convertEq(invalid).status, 'partial', invalid);
+  }
+  assert.equal(convertEq(one, runs(one, [[11, 12, { position: '2' }]])).text, '①');
+  assert.equal(convertEq(one, runs(one, [[9, 10, { position: '-4' }]])).text, '①');
+  for (const style of [{ vertAlign: 'subscript' }, { position: '8' }, { position: '-1' }]) {
+    assert.equal(convertEq(one, runs(one, [[11, 12, style]])).status, 'partial');
+  }
+});
+
 test('EQ binds script styles to source ranges and distinguishes literal and structural diagnostics', () => {
   const overstrike = eq`EQ \o\al(n,1)`;
   const superscript = { vertAlign: 'superscript' }, subscript = { vertAlign: 'subscript' };

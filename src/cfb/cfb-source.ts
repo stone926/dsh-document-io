@@ -1,12 +1,12 @@
 import { closeSync, fstatSync, openSync, readSync, writeSync } from 'node:fs';
 import { DocumentError, sizeBudgetError } from '../errors.js';
 
-const SIGNATURE = Buffer.from('d0cf11e0a1b11ae1', 'hex');
+export const CFB_SIGNATURE = Buffer.from('d0cf11e0a1b11ae1', 'hex');
 const CACHE_BLOCK = 64 * 1024;
 const CACHE_BLOCKS = 8;
 
 export function hasCfbSignature(bytes: Uint8Array): boolean {
-  return SIGNATURE.every((byte, position) => bytes[position] === byte);
+  return CFB_SIGNATURE.every((byte, position) => bytes[position] === byte);
 }
 
 export type CfbMode = 'directory' | 'streams' | 'padding' | 'append-proof';

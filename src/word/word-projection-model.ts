@@ -147,7 +147,8 @@ function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGroups']>
   for (const [locator, anchors] of anchorsByLocator) {
     const drawing = drawingByLocator.get(locator)!;
     const canvas = drawing.attributes.canvas as { nodes: ShapeNode[]; connectors: ShapeConnector[] } | undefined;
-    if (!canvas && anchors.length < 2) continue;
+    const labelsOnly = drawing.attributes.wordPicture === true;
+    if (!canvas && !labelsOnly && anchors.length < 2) continue;
     const shapes = new Set<number>(), stories = new Set<number>(), ambiguous = new Set<number>();
     const register = (set: Set<number>, id: number) => {
       if (set.has(id)) ambiguous.add(id);
@@ -177,11 +178,11 @@ function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGroups']>
         content.push(short.map(part => part.text).join('').trim());
       }
       const text = content.join(' ');
-      if (!plain || !text || text.length > ctx.width || !canvas && content.length !== 1) continue;
+      if (!plain || !text || text.length > ctx.width || !canvas && !labelsOnly && content.length !== 1) continue;
       labels.set(canvas && typeof id === 'number' ? id : -1 - labels.size, text);
       consumed.push(anchor.sourceId);
     }
-    if (!labels.size || !canvas && labels.size !== anchors.length) continue;
+    if (!labels.size || !canvas && !labelsOnly && labels.size !== anchors.length) continue;
     result.byDrawingId.set(drawing.sourceId, labels);
     for (const id of consumed) result.swallowedAnchors.add(id);
   }
@@ -427,6 +428,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
       const formula = reasons.some(isFormulaIssue) || Array.isArray(attr.embeddedMath) && attr.embeddedMath.length > 0;
       return wrapFloating([previewMarker(object, ctx, reasons.length ? { message: reasons.join(' | '), formula } : undefined)]);
     }
+    if (attr.linkedPicture) return wrapFloating(marker(object, ctx, 'The linked picture has no stored pixels.', '[linked image unavailable]'));
     if (reasons.length) return wrapFloating(marker(object, ctx, reasons.join(' | ')));
   }
   if (object.kind === 'equation' || object.kind === 'symbol') {

@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
+import { wordEmbeddedDocument } from './word-embedded-info.js';
 import { DEFAULT_CONFIG } from '../config.js';
-import { chooseEmbeddedSemanticName, detectEmbeddedDocumentPayload, isStandaloneBiffChart } from '../office/embedded-document-payload.js';
+import { detectEmbeddedDocumentPayload, isStandaloneBiffChart } from '../office/embedded-document-payload.js';
 import { equationHash } from './word-equation-stream.js';
 import { EMBEDDED_OBJECT_LIMIT, readEmbeddedObject, type EmbeddedResult } from './word-embedded-object.js';
 import { DocumentError } from '../errors.js';
@@ -77,28 +77,7 @@ export async function materializeEmbeddedObjects(builder: WordGraphBuilder, embe
                 ...(detected.seriesLabels?.length ? { seriesLabels: detected.seriesLabels } : {}),
               };
             } else if (detected && detected.format) {
-              const docSha256 = createHash('sha256').update(detected.data).digest('hex');
-              const hostTitle = typeof record.hostTitle === 'string' ? record.hostTitle : undefined;
-              const semanticName = chooseEmbeddedSemanticName({
-                format: detected.format,
-                digest: docSha256,
-                originalFilename: detected.originalFilename,
-                documentTitle: detected.documentTitle,
-                hostTitle,
-                sheetNames: detected.sheetNames,
-              });
-              docInfo = {
-                format: detected.format,
-                part,
-                sha256: docSha256,
-                bytes: detected.data.length,
-                ...(detected.wrapper ? { wrapper: detected.wrapper } : {}),
-                ...(detected.originalFilename ? { originalFilename: detected.originalFilename } : {}),
-                ...(detected.documentTitle ? { documentTitle: detected.documentTitle } : {}),
-                ...(hostTitle ? { hostTitle } : {}),
-                ...(detected.sheetNames?.length ? { sheetNames: detected.sheetNames } : {}),
-                semanticName,
-              };
+              docInfo = wordEmbeddedDocument(part, detected, typeof record.hostTitle === 'string' ? record.hostTitle : undefined);
             }
           } catch (error) {
             if (!(error instanceof DocumentError) || error.code === 'FS_ABORTED') throw error;

@@ -56,6 +56,13 @@ export function binaryArtProperties(stream: ArtStream, records: Iterable<ArtReco
   return { values, strings };
 }
 
+// A patterned or tiled fill can reference a tiny brush in the same BStore.
+// It is part of the shape's appearance, not a standalone picture.
+export function binaryPicture({ values }: ArtProperties) {
+  const index = values.get(0x104) || (values.get(0x180) === 3 && values.get(0x186));
+  return index && index !== 0xffffffff ? index : undefined;
+}
+
 export function binaryCrop(props: ArtProperties) {
   return officeImageCrop([0x102, 0x100, 0x103, 0x101].map(id =>
     Math.round(((props.values.get(id) ?? 0) | 0) * OFFICE_CROP_UNITS / 65536)));

@@ -1,4 +1,4 @@
-import { binaryArtProperties, drawingConnectors, type ArtProperties } from '../office/binary-art.js';
+import { binaryArtProperties, binaryPicture, drawingConnectors, type ArtProperties } from '../office/binary-art.js';
 import { visibility, type SlideInventory } from '../office/object-coverage.js';
 import { shapeGraph } from '../office/shape-graph.js';
 import { pptDrawingShapeEntries, pptSingletonRecord, pptSlideDrawing, pptSmallShapeAnchor } from './legacy-ppt-text.js';
@@ -41,7 +41,7 @@ export function binaryShapes(directory: BinaryDirectory, slide: PptRecord, page:
     const bounds = pptSmallShapeAnchor(stream, record, children, flags, transform)?.bounds;
     const box: PptxBox | null = bounds ? [toEmu(bounds[0]), toEmu(bounds[1]), toEmu(bounds[2]), toEmu(bounds[3])] : null;
     const type = data.flags >>> 4;
-    const picture = props.values.get(0x104) || props.values.get(0x186);
+    const picture = binaryPicture(props);
     const kind = flags & 1 ? 'grpSp' : flags & 16 ? 'ole' : picture ? 'pic' : flags & 256 ? 'cxnSp' : 'sp';
     const owner = flags & 1 ? parentGroupOffset : groupOffset;
     const order = shapes.length + 1, parent = owner === undefined ? undefined : groups.get(owner);

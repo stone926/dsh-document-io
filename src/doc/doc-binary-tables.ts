@@ -3,10 +3,12 @@ import type { BinaryBody } from './doc-binary-body.js';
 import type { ParagraphFormat } from './doc-binary-formatting.js';
 
 export interface DocParagraph { object: WordObject; format?: ParagraphFormat; mark?: number }
-interface Cell { content: WordObject[]; vertical: number; horizontal: number; width?: number }
+interface TablePlan { rows: Row[]; locator: { cpStart: number; cpEnd: number } }
+type Content = WordObject | TablePlan;
+interface Cell { content: Content[]; vertical: number; horizontal: number; width?: number }
 interface Row { cells: Cell[]; format: ParagraphFormat; before: number; after: number }
-const cp = (o: WordObject) => Number(o.locator.cpStart);
-const end = (o: WordObject) => Number(o.locator.cpEnd);
+const cp = (o: Content) => Number(o.locator.cpStart);
+const end = (o: Content) => Number(o.locator.cpEnd);
 
 function layout(row: Row) {
   const { cells } = row;
@@ -64,16 +66,16 @@ function tableGeometry(rows: Row[]) {
   return { widths: grid.slice(1).map((x, i) => x - grid[i]!), rows: bounds.map(row => row.map(x => columns.get(x)!)) };
 }
 
-function attach(parent: WordObject, content: WordObject[]) {
-  for (const item of content) {
+function attach(body: BinaryBody, parent: WordObject, content: Content[]) {
+  for (const element of content) {
+    const item = 'sourceId' in element ? element : build(body, element);
     parent.childIds.push(item.sourceId);
     item.parentId = parent.sourceId;
   }
 }
 
-function build(body: BinaryBody, rows: Row[]) {
-  const first = rows[0]!.cells[0]!.content[0]!, last = rows.at(-1)!.cells.at(-1)!.content.at(-1)!;
-  const table = body.object('table', undefined, [], cp(first), end(last));
+function build(body: BinaryBody, { rows, locator }: TablePlan) {
+  const table = body.object('table', undefined, [], locator.cpStart, locator.cpEnd);
   const geometry = tableGeometry(rows);
   const records: Record<string, unknown>[] = [];
   Object.assign(table.attributes, { rows: records, coordinateBase: 1, gridWidths: geometry?.widths ?? [] });
@@ -96,12 +98,12 @@ function build(body: BinaryBody, rows: Row[]) {
       const attr = cell.attributes;
       Object.assign(attr, { tableId: table.sourceId, row: y + 1, column, rowSpan: 1, columnSpan: span,
         gridBefore: before, gridAfter: after });
-      attach(cell, content);
+      attach(body, cell, content);
       for (let k = start + 1; k < i; k++) {
         const extra = row.cells[k]!.content;
-        if (extra.some(o => o.childIds.length)) body.issue('TABLE_HMERGE_UNSUPPORTED',
+        if (extra.some(o => !('sourceId' in o) || o.childIds.length)) body.issue('TABLE_HMERGE_UNSUPPORTED',
           'A horizontal continuation contains separate source text.', cell);
-        attach(cell, extra);
+        attach(body, cell, extra);
       }
       const key = column + ':' + span;
       if (physical.vertical === 3) {
@@ -128,9 +130,12 @@ function build(body: BinaryBody, rows: Row[]) {
 export function arrangeBinaryTables(body: BinaryBody, paragraphs: DocParagraph[]) {
   const roots: WordObject[] = [];
   let pos = 0;
-  function consume(depth: number): WordObject | undefined {
+  function consume(depth: number): TablePlan | undefined {
+    // A complete nested row may still belong to an incomplete outer row.
+    // Defer graph mutation until the whole enclosing row has been verified.
+    const start = pos;
     const rows: Row[] = [];
-    let cells: Cell[] = [], content: WordObject[] = [], complete = pos;
+    let cells: Cell[] = [], content: Content[] = [], complete = pos;
     while (pos < paragraphs.length) {
       const { format, object } = paragraphs[pos]!;
       if (!format || format.depth < depth) break;
@@ -159,13 +164,15 @@ export function arrangeBinaryTables(body: BinaryBody, paragraphs: DocParagraph[]
       }
     }
     pos = complete;
-    return rows.length ? build(body, rows) : undefined;
+    if (rows.length) return { rows, locator: {
+      cpStart: cp(paragraphs[start]!.object), cpEnd: end(paragraphs[complete - 1]!.object),
+    } };
   }
   while (pos < paragraphs.length) {
     const para = paragraphs[pos]!;
     if (para.format?.depth === 1) {
       const table = consume(1);
-      if (table) { roots.push(table); continue; }
+      if (table) { roots.push(build(body, table)); continue; }
       body.issue('TABLE_STRUCTURE_UNSUPPORTED', 'Incomplete binary table. Paragraphs follow in source order.', para.object);
       while (pos < paragraphs.length && paragraphs[pos]!.format?.depth) roots.push(paragraphs[pos++]!.object);
     } else {

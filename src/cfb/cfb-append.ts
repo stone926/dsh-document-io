@@ -16,7 +16,6 @@ export interface CfbExtension {
 export function extendCfbAllocation(allocation: CfbAllocation, chain: number[], totalStreamBytes: number, limits: CfbAppendLimits): CfbExtension {
   const { sectorSize, sectorCount, source } = allocation;
   const values = sectorSize / 4;
-  const difatSlots = values - 1;
   const appendedSectors = Math.ceil(totalStreamBytes / sectorSize) - chain.length;
   if (appendedSectors > (limits.maxAppendedSectors ?? 4096)) {
     throw new CfbProofError('DOC_BOOKMARK_FAT_CAPACITY', 'Table expansion exceeds its sector budget.', { additionalSectors: appendedSectors });
@@ -24,17 +23,7 @@ export function extendCfbAllocation(allocation: CfbAllocation, chain: number[], 
   const afterData = sectorCount + appendedSectors;
   const originalFatCount = allocation.fatIds.length;
   const originalDifatCount = allocation.difatIds.length;
-  let fatCount = originalFatCount;
-  let difatCount = originalDifatCount;
-  let total: number;
-  while (true) {
-    total = afterData + fatCount - originalFatCount + difatCount - originalDifatCount;
-    const requiredFat = Math.ceil(total / values);
-    const requiredDifat = Math.max(0, Math.ceil((requiredFat - HEADER_FAT_SLOTS) / difatSlots));
-    if (requiredFat <= fatCount && requiredDifat <= difatCount) break;
-    fatCount = Math.max(fatCount, requiredFat);
-    difatCount = Math.max(difatCount, requiredDifat);
-  }
+  const { fatCount, difatCount, total } = allocationSize(afterData, sectorSize, originalFatCount, originalDifatCount);
   if (total > (allocation.proof.maxSectors ?? 200000)) {
     throw new CfbProofError('DOC_BOOKMARK_BUDGET_EXCEEDED', 'Prepared CFB sector count exceeds its budget.', { sectorCount: total });
   }
@@ -65,9 +54,32 @@ export function extendCfbAllocation(allocation: CfbAllocation, chain: number[], 
   }
   for (const id of fatIds.slice(originalFatCount)) setFat(id, FAT_SECTOR);
   for (const id of difatIds.slice(originalDifatCount)) setFat(id, DIFAT_SECTOR);
-  bytes.writeUInt32LE(fatCount, 44);
+  indexAllocation(bytes, sectorSize, fatIds, difatIds);
+  return { bytes, appendedSectors, appendedFatSectors: fatCount - originalFatCount, appendedDifatSectors: difatCount - originalDifatCount };
+}
+
+export function allocationSize(afterData: number, sectorSize: number, originalFatCount = 0, originalDifatCount = 0) {
+  const values = sectorSize / 4, difatSlots = values - 1;
+  let fatCount = originalFatCount;
+  let difatCount = originalDifatCount;
+  let total: number;
+  while (true) {
+    total = afterData + fatCount - originalFatCount + difatCount - originalDifatCount;
+    const requiredFat = Math.ceil(total / values);
+    const requiredDifat = Math.max(0, Math.ceil((requiredFat - HEADER_FAT_SLOTS) / difatSlots));
+    if (requiredFat <= fatCount && requiredDifat <= difatCount) break;
+    fatCount = Math.max(fatCount, requiredFat);
+    difatCount = Math.max(difatCount, requiredDifat);
+  }
+  return { fatCount, difatCount, total };
+}
+
+export function indexAllocation(bytes: Buffer, sectorSize: number, fatIds: readonly number[], difatIds: readonly number[]) {
+  const difatSlots = sectorSize / 4 - 1;
+  const sectorOffset = (id: number) => (id + 1) * sectorSize;
+  bytes.writeUInt32LE(fatIds.length, 44);
   bytes.writeUInt32LE(difatIds[0] ?? CFB_END, 68);
-  bytes.writeUInt32LE(difatCount, 72);
+  bytes.writeUInt32LE(difatIds.length, 72);
   for (let index = 0; index < HEADER_FAT_SLOTS; index++) {
     bytes.writeUInt32LE(fatIds[index] ?? CFB_FREE, 76 + index * 4);
   }
@@ -78,5 +90,4 @@ export function extendCfbAllocation(allocation: CfbAllocation, chain: number[], 
     }
     bytes.writeUInt32LE(difatIds[index + 1] ?? CFB_END, offset + difatSlots * 4);
   }
-  return { bytes, appendedSectors, appendedFatSectors: fatCount - originalFatCount, appendedDifatSectors: difatCount - originalDifatCount };
 }

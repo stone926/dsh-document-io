@@ -1,4 +1,5 @@
-import { addressedName } from '../addressed-files.js';
+import { addressedDigestName } from '../addressed-files.js';
+import type { BinaryAssets } from './doc-binary-assets.js';
 import { DEFAULT_CONFIG } from '../config.js';
 import { DocumentError, memoryFailure } from '../errors.js';
 import { artBuffer, artRecord, binaryCrop, BinaryPictures, drawingProperties, type ArtProperties } from '../office/binary-art.js';
@@ -13,17 +14,17 @@ export interface SourceBlip {
   locator: Record<string, unknown>;
 }
 
+interface EmptyFrame { key: null; locator: Record<string, unknown> }
 export class BinaryImages {
   readonly store;
   readonly document;
   private readonly data;
   private readonly maxBytes;
   private readonly limits;
-  private readonly cache = new Map<number, SourceBlip | null>();
-  private bytes = 0;
+  private readonly cache = new Map<number, SourceBlip | EmptyFrame | null>();
 
-  constructor(source: OriginalDocSource, private readonly graph: WordGraph, private readonly assets: Map<string, Buffer>,
-    private readonly config: DocBinaryConfig) {
+  constructor(source: OriginalDocSource, private readonly graph: WordGraph, readonly assets: BinaryAssets,
+    config: DocBinaryConfig) {
     this.store = new BinaryPictures(config.maxUncompressedBytes ?? DEFAULT_CONFIG.maxUncompressedBytes);
     this.document = artBuffer(source.document);
     this.data = source.file.stream('Data');
@@ -51,8 +52,15 @@ export class BinaryImages {
     const shape = artRecord(data, at + nameBytes, end);
     if (shape?.kind !== 0xf004 || (shape.flags & 15) !== 15) return;
     const fields = drawingProperties(data, shape);
+    if (!fields) return;
+    if (shape.end === end && fields.type === 75 && !fields.props.values.has(0x104) && !fields.props.values.has(0x186)) {
+      const frame: EmptyFrame = { key: null, locator: { kind: 'empty-picture-frame', stream: 'Data', offset, length,
+        shape: fields.id, chpx: run.offset } };
+      this.cache.set(offset, frame);
+      return frame;
+    }
     const image = artRecord(data, shape.end, end);
-    if (!fields || !image || image.end !== end || !fields.props.values.has(0x104) || fields.props.values.has(0x186)) return;
+    if (!image || image.end !== end || !fields.props.values.has(0x104) || fields.props.values.has(0x186)) return;
     const key = this.store.register(data, image);
     if (!key) return;
     const item = { key, props: fields.props, locator: { kind: 'inline', stream: 'Data', offset, length,
@@ -70,14 +78,10 @@ export class BinaryImages {
     const plan = await planWordImage(data, this.limits, true);
     if (plan.status === 'too-large') return 'image-budget';
     if (plan.status !== 'ready') return String(plan.details.failureReason ?? 'unavailable');
-    const part = addressedName(data, 'bin');
-    const artifact = wordImageArtifact(plan, { part }, this.limits, { crop });
+    const digest = String(plan.provenance.sourceSha256);
+    const artifact = wordImageArtifact(plan, { part: addressedDigestName(digest, 'bin') }, this.limits, { crop });
     if (!artifact) return 'invalid-crop';
-    if (!this.assets.has(part)) {
-      if (this.bytes + data.length > (this.config.maxArtifactBytes ?? DEFAULT_CONFIG.maxArtifactBytes)) return 'image-budget';
-      this.assets.set(part, data);
-      this.bytes += data.length;
-    }
+    if (!this.assets.save(data, digest)) return 'image-budget';
     const id = object.sourceId + ':blip';
     this.graph.representations.push({ id, sourceId: object.sourceId, ownerId: object.sourceId,
       kind: 'static-image', role: 'preview', origin: 'original-binary', status: 'ready', execution: 'ready',

@@ -3,6 +3,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { hostHarness } from './host-document-fixture.js';
+import { docBookmarkFixture } from './doc-bookmark-fixture.js';
+import { binaryPicture } from '../dist/office/binary-art.js';
 import { docPicfPngFixture, docSprm, fieldFixture } from './doc-fields-fixture.js';
 import { scanBinaryDoc } from '../dist/doc/doc-binary-graph.js';
 import { readDocPieces } from '../dist/doc/doc-binary-pieces.js';
@@ -87,6 +89,21 @@ test('binary Word table markers reconstruct rows, vertical merges and multiple p
   assert.ok(text.endsWith('After'));
 });
 
+test('an incomplete outer row leaves nested source paragraphs in order without phantom table owners', async t => {
+  const inside = flag(0x2416), inner = docSprm(0x6649, u32(2));
+  const child = [['Nested\r', inner, flag(0x244b)], ['\r', inner, flag(0x244c)]];
+  const { graph, text } = await read(t, fixture([['Before\r', inside], ...child, ['After\r']]));
+  assert.equal(text, 'Before\nNested\nAfter');
+  assert.deepEqual(graph.objects.filter(o => o.kind === 'table' || o.kind === 'cell'), []);
+  assert.ok(graph.issues.some(issue => issue.code === 'TABLE_STRUCTURE_UNSUPPORTED'));
+  assert.ok(graph.objects.filter(o => o.kind === 'paragraph').every(o => !o.parentId));
+  const good = await read(t, fixture([['Before\r', inside], ...child, ['\x07', inside], ['\x07', inside, flag(0x2417)], ['After\r']]));
+  const tables = good.graph.objects.filter(o => o.kind === 'table');
+  assert.equal(tables.length, 2);
+  assert.equal(tables[1].parentId, tables[0].childIds[0]);
+  assert.match(good.text, /Nested/);
+});
+
 test('native DOC keeps character styles, controls and hidden revisions separate from body text', async t => {
   const direct = new Map([[1, flag(0x2a48, 2)], [3, flag(0x2a3e)], [4, flag(0x83c)], [5, flag(0x800)]]);
   const { graph, text } = await read(t, fixture([['x2= AtZ\r']], { direct }));
@@ -145,4 +162,46 @@ test('ordinary reads of every legacy format avoid converter discovery, even with
     assert.doesNotMatch(result.content[0].text, /binary\/reading|via (?:DOCX|XLSX|PPTX)/u);
   }
   assert.deepEqual(calls, []);
+});
+
+test('a live ObjectPool child has its own native route and verified graph even without preview pixels', async t => {
+  const h = await hostHarness(t);
+  const { bytes, nativeStream, offset } = docBookmarkFixture({ equationName: 'WordDocument' });
+  const child = fixture([['Child only\r']]);
+  const entry = n => bytes.subarray(1024 + n * 128, 1024 + (n + 1) * 128);
+  const extra = entry(4);
+  extra.fill(0, 0, 64);
+  extra.write('0Table', 'utf16le');
+  extra.writeUInt16LE(14, 64);
+  entry(2).writeUInt32LE(0xffffffff, 68);
+  entry(6).writeUInt32LE(4, 68);
+  child.word.copy(bytes, offset(nativeStream.start));
+  child.table.copy(bytes, offset(extra.readUInt32LE(116)));
+  await writeFile(join(h.directory, 'outer.doc'), bytes);
+  const root = await h.call('read', { file_path: 'outer.doc' });
+  assert.equal(root.isError, false, JSON.stringify(root.error));
+  const uri = root.content[0].text.match(/\[embedded DOC (docio:\/\/[^;\]]+)\]/u)?.[1];
+  assert.match(uri ?? '', /\/embedded\/[^/]+\.doc\/versions\/1$/, root.content[0].text);
+  assert.doesNotMatch(root.content[0].text, /Child only|image unavailable/);
+  const nested = await h.call('read', { file_path: uri });
+  assert.equal(nested.isError, false, JSON.stringify(nested.error));
+  assert.match(nested.content[0].text, /1: Child only/);
+});
+
+test('no image is invented for an external INCLUDEPICTURE with an empty saved frame', async t => {
+  const { data } = docPicfPngFixture({ blipProperties: [] });
+  const picture = data.subarray(0, 76 + data.readUInt32LE(72));
+  picture.writeUInt32LE(picture.length);
+  const instruction = '\x13 INCLUDEPICTURE "private" \x14';
+  const direct = new Map([[instruction.length, Buffer.concat([flag(0x855), docSprm(0x6a03, u32(0))])]]);
+  const { graph, text } = await read(t, fixture([[instruction + '\x01\x15After\r']], { picture, direct, types: [67], flags: [0xac] }));
+  assert.equal(text, '[linked image unavailable]After');
+  assert.ok(graph.issues.some(i => i.details?.reason === 'linked-picture-no-cache'));
+});
+
+test('OfficeArt picture fills are independent of texture and pattern brushes', () => {
+  const get = (type, direct) => binaryPicture({ values: new Map([[0x104, direct], [0x180, type], [0x186, 4]]) });
+  for (const fill of [0, 1, 2, 4, 9]) assert.equal(get(fill), undefined);
+  assert.equal(get(3), 4);
+  assert.equal(get(1, 2), 2);
 });

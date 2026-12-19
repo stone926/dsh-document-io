@@ -34,7 +34,6 @@ export interface WorkerRequestData {
   crop?: object;
   imagePlan?: { bytes: number; sha256: string; width: number; height: number; backend?: StaticImageBackend } & WordPictureTransform;
   config?: Partial<DocumentConfig>;
-  failure?: Record<string,unknown>;
 }
 export interface WorkerRequestOptions { signal?: AbortSignal; timeoutMs?: number }
 export interface WorkerResult {

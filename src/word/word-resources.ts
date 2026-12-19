@@ -274,9 +274,14 @@ export class WordResources {
       const identity = hash(jsonBytes([parent.sourceIdentity, parentAlias, doc.format, address]));
       let uri = boundByIdentity.get(identity);
       if (!uri) {
-        const detected = await detectEmbeddedDocumentPayload(rawPart, this.service.config, signal);
-        if (!detected || isStandaloneBiffChart(detected) || !detected.format) continue;
-        const payload = detected.data;
+        // Binary parts already contain the identified payload. The graph
+        // reader checks the content address and byte count before binding.
+        let payload = rawPart;
+        if (graph.source?.origin !== 'original-binary') {
+          const detected = await detectEmbeddedDocumentPayload(rawPart, this.service.config, signal);
+          if (!detected || isStandaloneBiffChart(detected) || detected.format !== doc.format) continue;
+          payload = detected.data;
+        }
         const source: import('../resource-types.js').ResourceSource = {
           sourcePath: `${parent.sourcePath} — ${doc.originalFilename ?? doc.semanticName}`,
           sourceIdentity: identity,
@@ -427,6 +432,7 @@ export class WordResources {
           ordinal: item.ordinal,
           format: item.format,
           relatedPart: item.part,
+          ...(item.wrapper && { wrapper: item.wrapper }),
           sha256: item.sha256,
           bytes: item.bytes,
           uri: item.uri,

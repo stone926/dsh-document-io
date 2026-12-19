@@ -55,4 +55,5 @@
 
 - [word-scan.ts](../../src/word/word-scan.ts) 对 DOC 使用 `word_binary` 操作。[doc-binary-operations.ts](../../src/doc/doc-binary-operations.ts) 在 Office 子进程中打开同一份源快照，读取活动文本片段、生成字段与存储清单、构建 Word 源图。宿主核对图的来源、文件清单与每份媒体的长度及摘要，发布前复查源版本。
 - [doc-binary-source.ts](../../src/doc/doc-binary-source.ts) 按 FIB 选择 `0Table` 或 `1Table`。[doc-binary-pieces.ts](../../src/doc/doc-binary-pieces.ts) 对版本、字段目录、CP 顺序、压缩偏移、字符数和流边界逐项检查。只读 CFB 校验允许末扇区缺少经分配表和流长度验证的空闲字节。
+- [cfb-storage.ts](../../src/cfb/cfb-storage.ts) 将 `ObjectPool` 子存储的可达目录、类标识与有效流封装为独立 CFB。目录引用和分配链按子存储重建，未使用的流尾部清零。`cfb-substorage` 标识这种封装。子文档提取遵循 `maxEmbeddedDepth`、`maxInputBytes` 和产物字节预算。
 - [doc-field-visibility-preparation.ts](../../src/doc/doc-field-visibility-preparation.ts) 处理布局 PDF 所用的私有副本中普通文字上的 `sprmCFFldVanish=0`。独立的 `word_legacy` 和 `word_prepare_doc` 操作分别输出字段清单和带字段定位书签的副本。

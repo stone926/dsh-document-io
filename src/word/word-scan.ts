@@ -3,7 +3,7 @@ import type { DocumentService } from '../document-service.js';
 import type { ResourceRegistry } from '../resource-registry.js';
 import type { ResourceState } from '../resource-types.js';
 import type { ServiceArgs } from '../service-types.js';
-import type { WordEvidenceRoute, WordGraph } from './word-types.js';
+import type { WordEmbeddedDocumentInfo, WordEvidenceRoute, WordGraph } from './word-types.js';
 import { readArtifact } from '../cache.js';
 import { hash } from '../resource-registry.js';
 import { DocumentError, aborted } from '../errors.js';
@@ -65,26 +65,31 @@ async function collectBinary(service: DocumentService, target: WordScanTarget, d
     throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Binary Word graph does not belong to the input snapshot.');
   }
   const published = new Map<string, string>();
-  for (const rep of graph.representations) {
-    const image = rep.artifact;
-    if (!image) continue;
-    const source = image.source as { part?: string } | undefined;
-    const part = source?.part, name = part ?? image.path;
-    if (typeof name !== 'string') continue;
+  const publish = async (name: string, digest: unknown, size: unknown, addressed: boolean) => {
     const media = files.get(name);
-    if (!media || name === file.path || (part
-      ? media.sha256 !== image.sourceSha256 || media.bytes !== image.sourceBytes || name !== media.sha256 + '.bin'
-      : media.sha256 !== image.sha256 || media.bytes !== image.bytes)) {
+    if (!media || name === file.path || media.sha256 !== digest || media.bytes !== size ||
+        addressed && name !== media.sha256 + '.bin') {
       throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Word representation asset was omitted or changed.');
     }
     let stored = published.get(name);
     if (!stored) {
       const value = await readArtifact(directory, name, service.config.maxArtifactBytes);
-      if (value.length !== media.bytes || hash(value) !== media.sha256) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Word image failed integrity verification.');
-      stored = await registry.putBytes(state, value, part ? 'bin' : 'png');
+      if (value.length !== media.bytes || hash(value) !== media.sha256) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Word asset failed integrity verification.');
+      stored = await registry.putBytes(state, value, addressed ? 'bin' : 'png');
       published.set(name, stored);
     }
-    if (!part) image.path = stored;
+    return stored;
+  };
+  for (const rep of graph.representations) {
+    const image = rep.artifact;
+    if (!image) continue;
+    const source = image.source as { part?: string } | undefined;
+    if (source?.part) await publish(source.part, image.sourceSha256, image.sourceBytes, true);
+    else if (typeof image.path === 'string') image.path = await publish(image.path, image.sha256, image.bytes, false);
+  }
+  for (const object of graph.objects) {
+    const child = object.attributes.embeddedDocument as WordEmbeddedDocumentInfo | undefined;
+    if (child) await publish(child.sha256 + '.bin', child.sha256, child.bytes, true);
   }
   if (published.size !== files.size - 1) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Word manifest contains unbound assets.');
   for (const object of graph.objects) for (const key of ['image', 'preview']) {
@@ -102,7 +107,7 @@ export async function scanWord(service: DocumentService, target: WordScanTarget,
     let scan: WordScan;
     if (args.format === 'doc') {
       const result = await service.officeWorker.request('word_binary', { source: snapshot.file, format: 'doc', outputDir: snapshot.outputDir,
-        config: service.config }, { signal: args.signal, timeoutMs: service.config.totalTimeoutMs });
+        embeddedDepth: state.source?.embedding?.depth ?? 0, config: service.config }, { signal: args.signal, timeoutMs: service.config.totalTimeoutMs });
       const graph = await collectBinary(service, target, snapshot.outputDir!, result.artifacts?.manifest, snapshot.hash);
       scan = { graphArtifact: await registry.putBytes(state, encodeWordGraphStore(graph, service.config.maxArtifactBytes), WORD_GRAPH_SUFFIX),
         origin: 'original-binary' };

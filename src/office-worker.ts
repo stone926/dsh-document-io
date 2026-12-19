@@ -13,7 +13,7 @@ import type { WorkerRequestData } from './worker-types.js';
 interface Request extends WorkerFrame {
   format: string; config: DocumentConfig; source: string; outputDir?: string; page?: number; pageLimit?: boolean;
   parserFingerprint?: string; selection?: Selection; slidePages?: readonly number[];
-  imagePlan?: WorkerRequestData['imagePlan']; failure?: WorkerRequestData['failure'];
+  imagePlan?: WorkerRequestData['imagePlan'];
   originalDocSha256?: WorkerRequestData['originalDocSha256']; embeddedDepth?: number;
 }
 
@@ -27,6 +27,11 @@ await serveWorker('Office', (task: Request, root) => withSharpOperation(async ()
   if (input.size > config.maxInputBytes) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Office input exceeds the byte limit.', { stage: 'inspect' });
   const output = task.outputDir ? await ownedPath(root, task.outputDir, true) : undefined;
   if (output === source) throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Office artifacts require a separate directory.');
+  const embeddedDepth = task.embeddedDepth ?? 0;
+  const maxEmbeddedDepth = config.maxEmbeddedDepth ?? MAX_EMBEDDED_OFFICE_DEPTH;
+  if (!Number.isSafeInteger(embeddedDepth) || embeddedDepth < 0 || embeddedDepth > maxEmbeddedDepth) {
+    throw new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Invalid embedded document depth.', { stage: 'ipc' });
+  }
   if ((format === 'doc' || format === 'xls' || format === 'ppt') && (op === 'inspect' || op === 'prepare_legacy' || op === 'prepare_slide_pdf')) {
     return packOfficeResult(await legacyOfficeOperation(op, source, format, output, config, task.pageLimit !== false, task.selection, task.page), source);
   }
@@ -36,7 +41,7 @@ await serveWorker('Office', (task: Request, root) => withSharpOperation(async ()
   }
   if (format === 'doc' && output && (op === 'word_binary' || op === 'word_legacy' || op === 'word_prepare_doc')) {
     const { docBinaryOperation } = await import('./doc/doc-binary-operations.js');
-    return packOfficeResult(await docBinaryOperation(op, source, output, config, task.failure, task.originalDocSha256), source);
+    return packOfficeResult(await docBinaryOperation(op, source, output, config, embeddedDepth, task.originalDocSha256), source);
   }
   if (op === 'render_static_image' && format === 'docx' && output) {
     const plan = task.imagePlan;
@@ -54,11 +59,6 @@ await serveWorker('Office', (task: Request, root) => withSharpOperation(async ()
   }
   if ((format !== 'pptx' && format !== 'ppt') || op !== 'parse' || !output) throw new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Unsupported native Office worker operation.', { stage: 'ipc' });
   if (page !== undefined && slidePages !== undefined) throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Select a slide or a set of slides.', { stage: 'ipc' });
-  const embeddedDepth = task.embeddedDepth ?? 0;
-  const maxEmbeddedDepth = config.maxEmbeddedDepth ?? MAX_EMBEDDED_OFFICE_DEPTH;
-  if (!Number.isSafeInteger(embeddedDepth) || embeddedDepth < 0 || embeddedDepth > maxEmbeddedDepth) {
-    throw new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Invalid embedded presentation depth.', { stage: 'ipc' });
-  }
   const fingerprint = await officeParseFingerprint(config);
   if (task.parserFingerprint && fingerprint !== task.parserFingerprint) throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'Presentation parser changed before reading.', { retryable: true });
   const selection = slidePages ? { pages: slidePages } : page === undefined ? undefined : { start: page, end: page };
