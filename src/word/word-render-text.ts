@@ -1,4 +1,4 @@
-import { wordEvidencePath, wordObjectPath } from '../word/word-routes.js';
+import { wordEvidencePath } from '../word/word-routes.js';
 import displayWidth from 'string-width';
 import { DocumentError } from '../errors.js';
 import { quoteCell, tableCellRecord, type AtomicTextRange } from '../cell-records.js';
@@ -125,10 +125,7 @@ function emitRecordTable(table: WordProjectedTable, ctx: Context, flow: Flow, ur
     throw error;
   }
   const startLine = flow.lineCount + 1;
-  const legendNeeded = rendered.format === 'records' && !flow.generated.some(entry => entry.reason === 'table coordinate legend');
-  const tableMarker = legendNeeded
-    ? `[table ${wordObjectPath(object.route)}; ${rows}x${columns}; coordinate records (rNcM="text", rNcM:rPcQ=merged, omitted=empty)]`
-    : `[table ${rows}x${columns}]`;
+  const tableMarker = `[table ${rows}x${columns}]`;
   appendLine(flow, tableMarker, ctx);
   flow.generated.push({ startLine, endLine: startLine, reason: 'table dimensions' });
   let previousTextRow = 0;

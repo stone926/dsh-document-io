@@ -559,3 +559,22 @@ test('chart sheets do not generate worksheet actions and hidden-only views exclu
   assert.deepEqual(root.unreadSheets, []);
   assert.doesNotMatch(projectWorkbook(raw, { content: 'hidden' }).text, /Formulas shown/);
 });
+
+test('random table jumps keep grouped column tiers and omit unrelated first data rows', async () => {
+  const { readingContext } = await import('../dist/resource-window.js');
+  const records = (cells, extra = {}) => {
+    const grid = projectTable({ rowCount: 4, colCount: 3, cellHeaderPolicy: 'explicit', cells, ...extra });
+    return { lines: grid.lines, tableFormat: grid.format, tableWindow: grid.tableWindow, blocks: grid.index.blocks };
+  };
+  const grouped = records([
+    { row: 1, col: 1, rowSpan: 2, text: 'Week' }, { row: 1, col: 2, colSpan: 2, text: 'Sunday' },
+    { row: 2, col: 2, text: 'Lab' }, { row: 2, col: 3, text: 'Deadline' },
+    { row: 3, col: 1, text: '1' }, { row: 4, col: 1, text: '2' },
+  ]);
+  assert.deepEqual(readingContext(grouped, 4).lines.map(row => row.number), [1, 2]);
+  const dates = records([1, 2, 3, 4].map(row => ({ row, col: 1, text: '9.' + row })), { firstRowStyle: true });
+  assert.equal(readingContext(dates, 4), undefined);
+  const inline = { lines: ['Title', '[table]', ...grouped.lines],
+    blocks: [{ mapping: 'source-table-records', startLine: 2, endLine: 6, tableWindow: grouped.tableWindow }] };
+  assert.deepEqual(readingContext(inline, 6).lines.map(row => row.number), [2, 3, 4]);
+});

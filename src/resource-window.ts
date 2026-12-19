@@ -5,6 +5,7 @@ import type {
 } from './read-window-types.js';
 import type { FrozenReadingSummary } from './reading-navigation.js';
 import type { WorkbookIR } from './grid-types.js';
+import { TABLE_COORDINATE_LEGEND } from './table-semantics.js';
 import { extname } from 'node:path';
 import { clipUnits, distinctLeafAlerts, lineRange, mergeRanges, numberedLineBytes, pdfUnits, referenceInWindow } from './reading-facts.js';
 import { isEbook, isPresentation, isWord } from './document-formats.js';
@@ -78,38 +79,60 @@ export function tableContinuationPlan(
 
 export function tableContextNumbers(resource: TextResource, offset: number, total: number): number[] {
   if (offset <= 1 || offset > total) return [];
-  let first = resource.tableFormat ? 1 : 0;
-  let end = total;
-  let includeHeader = false;
-  for (const block of resource.blocks ?? []) {
+  let marker = 0, end = total, layout = resource.tableWindow, pipe = resource.tableFormat === 'pipe';
+  for (const block of resource.tableFormat ? [] : resource.blocks ?? []) {
     if (block.startLine >= offset || block.endLine < offset || !block.mapping?.startsWith('source-table-')) continue;
-    if (block.startLine >= first && block.endLine <= end) {
-      first = block.startLine;
+    if (block.startLine >= marker && block.endLine <= end) {
+      marker = block.startLine;
       end = block.endLine;
-      includeHeader = block.mapping === 'source-table-pipe' || block.mapping === 'source-table-markdown';
+      layout = block.tableWindow;
+      pipe = block.mapping === 'source-table-pipe' || block.mapping === 'source-table-markdown';
     }
   }
-  if (!first) return [];
-  return includeHeader && first + 1 < offset ? [first, first + 1] : [first];
+  return tableContextLines(marker, offset, layout, pipe);
+}
+
+function tableContextLines(marker: number, offset: number, layout: TextResource['tableWindow'], pipe = false) {
+  const result = marker ? [marker] : [];
+  if (layout && offset > marker + layout.lastRowLine) return [];
+  const first = marker + (layout?.firstRowLine ?? 1);
+  const count = layout?.headerLines ?? Number(pipe);
+  if (count > 0 && first + count <= offset) {
+    // Keep the heading when the chart's detailed preamble is wider than the
+    // context budget. Never substitute an arbitrary data row for a header.
+    for (let line = first; line < first + count && result.length < 128; line++) result.push(line);
+    for (let line = marker + 1; line < first && result.length < 128; line++) result.push(line);
+  }
+  return result;
+}
+
+function tableRecordRanges(resource: TextResource) {
+  const ranges: { start: number; end: number }[] = [];
+  if (resource.tableFormat === 'records' && resource.tableWindow) {
+    const { firstRowLine: start, lastRowLine: end } = resource.tableWindow;
+    if (start && end) ranges.push({ start, end });
+  } else if (!resource.tableFormat && !resource.workbookSheets) {
+    for (const block of resource.blocks ?? []) {
+      if (block.mapping !== 'source-table-records') continue;
+      const start = block.startLine + (block.tableWindow?.firstRowLine ?? 1);
+      if (start <= block.endLine) ranges.push({ start, end: block.endLine });
+    }
+  }
+  return ranges;
 }
 
 export function readingContext(resource: TextResource, offset: number): ReadingContext | undefined {
   const sheet = resource.workbookSheets?.find(item => item.startLine < offset && item.endLine >= offset);
   const chart = sheet?.chartContexts?.find(ctx => ctx.startLine < offset && ctx.endLine >= offset);
-  if (chart?.header && chart.header.endLine < offset) {
-    const lines: ReadingLine[] = [{ number: chart.startLine, text: resource.lines[chart.startLine - 1]! }];
-    for (let n = chart.header.startLine; n <= chart.header.endLine; n++) {
-      lines.push({ number: n, text: resource.lines[n - 1]! });
-    }
-    return { lines };
-  }
-  if (!sheet) {
+  if (!sheet || chart) {
     if (resource.lineWindow) {
       const lines = resource.lineWindow.context ?? [];
       const merges = resource.lineWindow.merges;
       return lines.length ? { lines, ...(merges?.length ? { merges } : {}) } : undefined;
     }
-    const plan = tableContinuationPlan(resource, offset, resource.lines.length);
+    const plan: ReturnType<typeof tableContinuationPlan> = chart
+      ? { lineNumbers: tableContextLines(chart.startLine, offset, chart.tableWindow) }
+      : tableContinuationPlan(resource, offset, resource.lines.length);
     if (!plan.lineNumbers.length) return undefined;
     const lines: ReadingLine[] = [{ number: plan.lineNumbers[0]!, text: resource.lines[plan.lineNumbers[0]! - 1]! }];
     let bytes = Buffer.byteLength(`${lines[0]!.number}: ${lines[0]!.text}\n`);
@@ -120,6 +143,7 @@ export function readingContext(resource: TextResource, offset: number): ReadingC
       bytes += nextBytes;
       lines.push({ number, text });
     }
+    lines.sort((a, b) => a.number - b.number);
     return { lines, ...(plan.merges?.length ? { merges: plan.merges } : {}) };
   }
   const lines = [{ number: sheet.startLine, text: resource.lines[sheet.startLine - 1]! }];
@@ -318,6 +342,8 @@ export function readingSummary(
   } : undefined;
   const leafUnits = pdf ?? resource.units ?? layoutUnits;
   const alerts = structuredClone(distinctLeafAlerts(resource.alerts));
+  const records = tableRecordRanges(resource);
+  if (records.length) alerts.push(alert('TABLE_COORDINATE_LEGEND', TABLE_COORDINATE_LEGEND, 'info', { lines: records }));
   const declaredFormat = extname(state.source.sourcePath).slice(1).toLowerCase();
   if (declaredFormat && declaredFormat !== state.format) {
     alerts.unshift(alert('DOCUMENT_FORMAT_DETECTED', 'The filename suffix differs from the detected format.', 'info',

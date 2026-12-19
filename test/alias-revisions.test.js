@@ -61,7 +61,7 @@ test('numbered DOC report lines stay fixed after lazy body materialization', asy
   }
   const binary = await service.readResource({ ...args, modelRead: true,
     resourceUri: 'docio://simple.doc/versions/1/binary/index.txt' });
-  assert.ok(binary.lines.some(({ text }) => text.includes('[Summary]') && text.includes('DOC document')));
+  assert.ok(binary.lines.some(({ text }) => /^\[Summary\] DOC · original binary · \d+ body lines · /u.test(text)));
 });
 
 test('a numbered presentation URL keeps the old slide and line offsets after the current alias changes', async t => {
@@ -171,12 +171,11 @@ test('an unnamed embedded presentation keeps its address across repeated verifie
   const args = { source, format: 'pptx' };
   const page = await service.readResource({ ...args, page: 1 });
   const firstChild = page.references.find(ref => ref.uri?.includes('/embedded/')).uri;
-  assert.match(firstChild, /^docio:\/\/report\.pptx\/embedded\/[a-f0-9]{6}\.pptx\/versions\/1\/reading\.txt$/u);
+  assert.match(firstChild, /^docio:\/\/report\.pptx\/embedded\/[a-f0-9]{6}\.pptx\/versions\/1$/u);
   const modelPage = await service.readResource({ ...args, page: 1, modelRead: true });
-  const stableChild = firstChild.replace('/versions/1/reading.txt', '');
-  assert.ok(modelPage.references.some(reference => reference.uri === stableChild));
-  assert.ok(modelPage.lines.some(line => line.text.includes(` ${stableChild}]`)));
-  assert.ok(!modelPage.lines.some(line => line.text.includes(firstChild)));
+  assert.ok(modelPage.references.some(reference => reference.uri === firstChild));
+  assert.ok(modelPage.lines.some(line => line.text.includes(` ${firstChild}]`)));
+  assert.ok(!modelPage.lines.some(line => line.text.includes(firstChild + '/reading.txt')));
   const firstReading = await service.readResource({ ...args, resourceUri: firstChild });
   assert.ok(firstReading.lines.some(line => line.text.includes('Embedded evidence')));
   for (const shapeId of [3, 4, 5, 6]) {

@@ -73,6 +73,7 @@ export interface TextResource {
   rubyLines?: Record<number, RubyLineSpan[]>;
   softHyphens?: Record<number, number[]>;
   tableFormat?: 'pipe' | 'text' | 'records';
+  tableWindow?: import('./grid-types.js').TableWindow;
   processedUnits?: number; totalUnits?: number | null; sealed?: boolean; raw?: unknown; digest?: string;
   coverage?: Record<string, unknown>;
   sourceAccounting?: SourceAccounting;

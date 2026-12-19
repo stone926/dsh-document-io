@@ -960,3 +960,24 @@ test('the host preserves table overlay cautions across cached and rescaled slide
   assert.deepEqual(renders, [96, 144]);
   assert.match((await h.call('read', { file_path })).content[0].text, /read_image\(pages="1"\)/);
 });
+
+test('table notation follows visible records across the slide and its table routes', async t => {
+  const parts = unzipSync(file());
+  parts['ppt/slides/first.xml'] = strToU8(slide(table(3, 200) + table(4, 210)));
+  const h = await hostHarness(t);
+  await writeFile(join(h.directory, 'records.pptx'), zipSync(parts));
+  const start = await h.call('read', { file_path: 'records.pptx', pages: '1', lines: '1-2' });
+  assert.equal(start.isError, false, JSON.stringify(start.error));
+  assert.match(start.content[0].text, /\[table /);
+  assert.doesNotMatch(start.content[0].text, /rNcM/);
+  const base = 'docio://records.pptx/versions/1/slides/1';
+  const record = await h.call('read', { file_path: base + '/tables/2', lines: '1' });
+  assert.equal(record.isError, false, JSON.stringify(record.error));
+  assert.match(record.content[0].text, /\(Note: rNcM="text".*merged/);
+  assert.match(record.content[0].text, /1: r1c1:r1c2="Merged heading"/);
+  const again = await h.call('read', { file_path: base, lines: '3-4,6-7' });
+  assert.equal(again.isError, false, JSON.stringify(again.error));
+  assert.match(again.content[0].text, /overlapping tables/);
+  assert.match(again.content[0].text, /3: r1c1:r1c2="Merged heading"/);
+  assert.doesNotMatch(again.content[0].text, /rNcM/);
+});

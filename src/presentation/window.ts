@@ -20,6 +20,7 @@ export interface DocumentDisclosureFlags extends ImageGuidance {
   explore: boolean;
   notes: boolean;
   formulaLegend?: boolean;
+  tableLegend?: boolean;
   allowOffice?: boolean;
   coveredLines?: (route: string, start: number, end: number) => boolean;
   coveredContext?: (route: string, offset: number, lines: readonly ReadingLine[]) => boolean;
@@ -126,6 +127,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       : undefined;
     const eligibleNotes = notesInWindow(pool, {
       first: offset, last, units, part, showDocument: showNotes, showFormulaLegend,
+      showTableLegend: options.disclosure?.tableLegend,
       visibleImageRoutes: options.disclosure?.visibleImageRoutes,
       visibleImageUnits: options.disclosure?.visibleImageUnits,
       imageLimit: options.disclosure?.imageLimit,

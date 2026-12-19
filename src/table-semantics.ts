@@ -1,4 +1,4 @@
-import type { TableCell, TableIR } from './grid-types.js';
+import type { Rectangle, TableCell, TableIR } from './grid-types.js';
 
 export function markdownTableCell(text: string, alreadyFormatted = false): string {
   const normalized = text.replace(/\r\n?/g, '\n').replace(/\t/g, '    ');
@@ -32,6 +32,31 @@ export function tableHeaderLayout(table: TableIR): 'unknown' | 'none' | 'first-r
   }
   if (!firstRow) return 'none';
   return firstRow === (data.num_cols ?? data.colCount) ? 'first-row' : 'other';
+}
+
+export function tableContextRows(headerLayout: ReturnType<typeof tableHeaderLayout>, format: 'pipe' | 'text' | 'records',
+  rows: number, merges: readonly Rectangle[],
+  cells: ReadonlyMap<string, { row: number; col: number; text: string }>): number {
+  // A visual first-row style alone does not establish column headings. Keep
+  // the first tiers of grouped labels as context when they cross actual rows.
+  let headerRows = format === 'pipe' || headerLayout === 'first-row' ? 1 : 0;
+  if (format === 'records' && rows > 2) {
+    const groupEnd = merges.reduce((end, area) =>
+      area.firstRow === 1 && area.lastRow <= 3 ? Math.max(end, area.lastRow) : end, 1);
+    if (groupEnd > 1 && groupEnd < rows) {
+      const lowerLabels = new Set<number>();
+      for (const cell of cells.values()) {
+        if (cell.row === groupEnd && /\p{L}/u.test(cell.text)) lowerLabels.add(cell.col);
+      }
+      if (lowerLabels.size >= 2 && merges.some(a => {
+        if (a.firstRow !== 1 || a.firstCol === a.lastCol) return false;
+        let count = 0;
+        for (let col = a.firstCol; col <= a.lastCol; col++) if (lowerLabels.has(col) && ++count === 2) return true;
+        return false;
+      })) headerRows = groupEnd;
+    }
+  }
+  return headerRows;
 }
 
 export function annotateTableSemantics(table: TableIR & {
@@ -68,5 +93,6 @@ export function tableVisualWarnings(table: TableIR): string[] {
 export const TABLE_MARKDOWN_CONTRACT = { format: 'markdown', syntheticHeader: false,
   sourceHeader: true, headerPolicy: 'first-source-row; semantic-header-role-unverified',
   latexEscaping: 'single-backslash-commands; markdown-punctuation-escaped', coordinates: 'table-data-and-source-map' };
+export const TABLE_COORDINATE_LEGEND = 'rNcM="text" · rNcM:rPcQ merged · omitted cells empty';
 export const TABLE_GRID_CONTRACT = { format: 'records', syntheticHeader: false, sourceHeader: false,
   coordinates: 'table-local rNcM', latexEscaping: 'quoted-record' };

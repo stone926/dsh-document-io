@@ -489,13 +489,13 @@ export class WordResources {
         return {
           state,
           resource: text([
-            '[Summary] DOC document (not yet normalized; original binary inventory ready)',
+            '[Summary] DOC · binary inventory',
             '[Units]',
-            '- Original unconverted DOC binary: binary/reading.txt',
+            '- ' + displayRoute('binary/reading.txt') + ' · original story',
             '[Sub-resources]',
-            ...(legacy.fieldEvidence ? ['- Original main-story field equations: binary/fields/reading.txt | binary/fields/index.txt'] : []),
-            '- Rendered page images & visual fallback: layout/index.txt',
-            `- Original bytes handle: original.doc`,
+            ...(legacy.fieldEvidence ? ['- ' + displayRoute('binary/fields/reading.txt') + ' · field equations'] : []),
+            '- ' + displayRoute('layout/index.txt') + ' · rendered pages',
+            '- original.doc · original bytes',
           ]),
         };
       }

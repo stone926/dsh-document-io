@@ -9,7 +9,7 @@ import { DocumentError } from './errors.js';
 import { hasStoredValue, quoteCell, quotedTextRecord, worksheetCellPortable, worksheetCellRecord, worksheetPortableValue } from './cell-records.js';
 import { mergeSweep } from './merge-sweep.js';
 import { renderTableRecords } from './table-records.js';
-import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableHeaderLayout, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
+import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableContextRows, tableHeaderLayout, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
 import { renderDiagramMermaid } from './mermaid-projection.js';
 import { chartDetailLines } from './office/chart-analysis.js';
 import { chartLookupValue, formatOoxmlChartSummary, parseChartFormulaRange } from './office/ooxml-charts.js';
@@ -629,7 +629,7 @@ function worksheetRecords(
         [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     }
     (reading.chartContexts ??= []).push({ startLine: chartStart, endLine: reading.endLine,
-      header: { startLine: columnLine, endLine: columnLine } });
+      tableWindow: { firstRowLine: columnLine - chartStart, lastRowLine: reading.endLine - chartStart, headerLines: 1 } });
   }
   for (const [diagIndex, diagram] of diagrams.entries()) {
     const anchor = diagram.range ? ` ${diagram.range}` : diagram.anchor === 'absolute' ? ' (absolute anchor)' : '';
@@ -1036,12 +1036,19 @@ export function projectTable(table: TableIR, options: GridOptions = {}) {
     headerPolicy: headerLayout === 'none' ? 'no-source-header'
       : format === 'pipe' ? 'first-source-row; explicit-column-headers' : 'explicit-cell-roles',
   };
+  const headerRows = repaired || issues.length ? 0 : tableContextRows(headerLayout, format, rows, sheet.merges, cellRecords);
+  const tableWindow = { firstRowLine: 0, lastRowLine: 0, headerLines: 0 };
   const blocks: LineBlock[] = [];
   let previewEnd = lines.length, shownRows = rows, bytes = 0;
   for (const { line, row, columns: cols, pictures } of attribution) {
-    if (row > 0) blocks.push({ blockId: `${sheet.id}:row:${row}`, startLine: line, endLine: line,
-      ...(pictures ? { tablePictures: pictures } : {}),
-      locations: [{ table: sheet.name, rows: [row, row], columns: cols, coordinateSpace: 'table-local' }] });
+    if (row > 0) {
+      tableWindow.firstRowLine ||= line;
+      tableWindow.lastRowLine = line;
+      if (row <= headerRows) tableWindow.headerLines = line - tableWindow.firstRowLine + 1;
+      blocks.push({ blockId: `${sheet.id}:row:${row}`, startLine: line, endLine: line,
+        ...(pictures ? { tablePictures: pictures } : {}),
+        locations: [{ table: sheet.name, rows: [row, row], columns: cols, coordinateSpace: 'table-local' }] });
+    }
     bytes += Buffer.byteLength(lines[line - 1]!) + 1;
     if (!repaired && !issues.length && (row > 40 || bytes > 8192) && previewEnd === lines.length) {
       let previous = line - 1;
@@ -1053,7 +1060,7 @@ export function projectTable(table: TableIR, options: GridOptions = {}) {
   return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', format, warnings,
     preview: { lines: lines.slice(0, previewEnd), shownRows, rows, columns },
     index: { totalLines: lines.length, blocks },
-    tableRows: attribution, cuts,
+    tableRows: attribution, tableWindow, cuts,
     coverage: { ...contract, ...headerCoverage, projection: `table-${format}`, displayEscaping: true,
       source: 'document-table-IR', recognitionAccuracy: 'unverified',
       merges: repaired ? 'anchor-spans-repaired' : sheet.merges.length ? 'anchor-spans' : 'none',

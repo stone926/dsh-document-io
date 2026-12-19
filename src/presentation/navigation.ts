@@ -177,13 +177,14 @@ function navigationNotes(
 ): { notes: NavigationNotes; explore: import('../read-window-types.js').ExploreResource[] } {
   const eligible = notesInWindow(pool, {
     first: 1, last: frozen.totalLines, part: frozen.part, units: frozen.units,
-    showDocument: disclosure.notes, showFormulaLegend: disclosure.formulaLegend,
+    showDocument: disclosure.notes, showFormulaLegend: disclosure.formulaLegend, showTableLegend: disclosure.tableLegend,
     selected: range => shown.some(line => line.number >= range.start && line.number <= range.end),
     visibleImageRoutes: disclosure.visibleImageRoutes,
     visibleImageUnits: disclosure.visibleImageUnits,
     imageLimit: disclosure.imageLimit,
     allowImageGuidance: disclosure.allowImageGuidance,
   }).filter(note => {
+    if (note.code === 'TABLE_COORDINATE_LEGEND') return !zeroMatches && selection.kind === 'docio-search';
     if (note.code === 'WORKBOOK_FORMULA_LEGEND' || note.code === 'WORKBOOK_FORMULA_ORIGIN') return !zeroMatches;
     if (note.code === 'SEARCH_UNREAD_SHEET_MATCH') return true;
     if (note.code === 'SEARCH_SCANNED_SHEETS') return true;
@@ -288,6 +289,7 @@ export async function planNavigation(
     allowImageGuidance: options.disclosure?.allowImageGuidance,
     seenNotice: options.disclosure?.seenNotice,
     formulaLegend: options.disclosure?.formulaLegend,
+    tableLegend: options.disclosure?.tableLegend,
   };
   const headerState = headerDisclosure(documentReading && !disclosure.header && !disclosure.notes);
   const headerValue = { ...frozen, ...headerState };

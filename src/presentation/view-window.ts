@@ -92,6 +92,7 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
   const pool = readingNotes({ ...evidence, alerts }, disclosure?.seenNotice);
   const page = part?.kind === 'page' || part?.kind === 'slide';
   const notes = notesInWindow(pool, { first, last, part, selected, showDocument: true,
+    showTableLegend: disclosure?.tableLegend,
     showFormulaLegend: disclosure?.formulaLegend !== false && !shown.has(FORMULA_LEGEND_NOTE_CODE),
     visibleImageRoutes: disclosure?.visibleImageRoutes,
     visibleImageUnits: page ? undefined : disclosure?.visibleImageUnits,
@@ -100,7 +101,7 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
     units: visible });
   const picked = selectNotes(notes, pool.diagnostics, evidence.diagnosticsRoute, undefined, false, explore);
   for (const note of picked.notes) {
-    if (note.code === FORMULA_LEGEND_NOTE_CODE || note.code === 'SEARCH_SCANNED_SHEETS'
+    if (note.code === 'TABLE_COORDINATE_LEGEND' || note.code === FORMULA_LEGEND_NOTE_CODE || note.code === 'SEARCH_SCANNED_SHEETS'
       || note.code === 'SEARCH_UNREAD_SHEET_MATCH') shown.add(sharedKey(note));
   }
   group.omitted = { ...picked.omitted, related: 0 };

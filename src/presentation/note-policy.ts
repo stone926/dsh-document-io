@@ -1,4 +1,5 @@
 import type { ReadingNote, ReadingPart } from '../read-window-types.js';
+import { TABLE_COORDINATE_LEGEND } from '../table-semantics.js';
 import { displayRoute } from '../resource-uri.js';
 import type { ResourceAlert } from '../resource-types.js';
 import { delimitedFormulaLegend, formulaLegend, formulaOrigin } from '../formula-legend.js';
@@ -165,6 +166,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
     'original and converted PowerPoint font bindings disagree')),
   PPT_BULLET_SYMBOL_UNMAPPED: reader('unit', note =>
     `${counted(note, 'unresolved bullet symbol uses', 'unresolved bullet symbols use')} a plain list marker`),
+  TABLE_COORDINATE_LEGEND: reader('located', () => TABLE_COORDINATE_LEGEND),
   TABLE_OVERLAY_SHAPES: reader('located', () => onImage(
     'drawings overlap the table')),
   TABLE_OVERLAP_DETECTED: reader('located', () => onImage(

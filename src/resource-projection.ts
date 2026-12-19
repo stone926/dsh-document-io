@@ -50,7 +50,7 @@ const TABLE_IMAGE_CODES = ['TABLE_VISUAL_ONLY', 'TABLE_IMAGE_CELLS'];
 const TABLE_LAYER_CODES = ['TABLE_OVERLAY_SHAPES', 'TABLE_OVERLAP_DETECTED'];
 const TABLE_LOSS_CODES = ['TABLE_SPAN_OVERLAP_REPAIRED', 'TABLE_STRUCTURE_UNVERIFIED', 'TABLE_FORMULA_CELLS_ATTACHED'];
 const INLINE_KNOWN_LOSS = 'Inline source objects were not fully extracted; local markers identify the affected source blocks.';
-function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof projectTable>, route: string, unverified: boolean, slide?: number, showRecordsLegend = false) {
+function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof projectTable>, route: string, unverified: boolean, slide?: number) {
   const { rows, columns, shownRows, lines: body } = grid.preview;
   const dimensions = `${rows}x${columns}`;
   const imageCells = table.imageCells?.length ?? 0;
@@ -62,9 +62,6 @@ function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof proje
     return { marker: `[table ${dimensions}]`, body, hasPath: false };
   }
   const attributes = [dimensions];
-  if (grid.format === 'records' && showRecordsLegend) {
-    attributes.push('coordinate records (rNcM="text", rNcM:rPcQ=merged, omitted=empty)');
-  }
   if (shortened) {
     const resume = shownRows > 0 && body.length < grid.lines.length ? `; rest at lines="${body.length + 1}-"` : '';
     attributes.push(shownRows ? `rows 1-${shownRows} of ${rows} shown${resume}` : `0 of ${rows} rows shown`);
@@ -254,6 +251,7 @@ interface LineReplacement {
   lines: string[];
   markerOffset: number;
   tableFormat?: TextResource['tableFormat'];
+  tableWindow?: TextResource['tableWindow'];
 }
 
 interface BoundReference {
@@ -346,7 +344,6 @@ function projectTableEntry(params: {
   maxLineChars: number;
   maxArtifactBytes: number;
   slideObjects: SlideObjects | undefined;
-  recordsLegendShown: boolean;
   evidenceText: EvidenceTextFn;
   uri: (route: string) => string;
   publishFigure: PublishFigureFn;
@@ -355,14 +352,13 @@ function projectTableEntry(params: {
   tableAlertsBySourceLine: Map<number, ResourceAlert[]>;
   replacement: Map<number, LineReplacement>;
   bind: (reference: ResourceReference, sourceLine: number) => void;
-}): boolean {
+}): void {
   const {
     entry, tableMatch, base, slide, raw, book, presentation, format, maxLineChars, maxArtifactBytes,
     slideObjects, evidenceText, uri, publishFigure, resources, alerts, tableAlertsBySourceLine, replacement, bind,
   } = params;
-  let { recordsLegendShown } = params;
   const source = raw.tables?.[Number(tableMatch[1])];
-  if (!source) return recordsLegendShown;
+  if (!source) return;
   const table = slideObjects?.table(source) ?? source;
   const fallbackId = Number(tableMatch[1]) + 1;
   const id = String(slideObjects?.ordinal(tableMatch[0], fallbackId) ?? fallbackId);
@@ -469,20 +465,18 @@ function projectTableEntry(params: {
     tableReferences.push({ ...ref(uri(base + '/reading.txt'), 'Slide text with positioned formulas'), inline: false, lines: gridLines });
     gridAlerts = gridAlerts.map(item => item.params?.positionedFormulaOverlay ? { ...item, lines: gridLines } : item);
   }
-  resources.push([route, { type: 'text', lines: [...grid.lines, ...children.map(child => child.line)], blocks: grid.index.blocks, tableFormat: grid.format, selection: `table ${id}`, representation: 'table-cell-records', raw: tableEvidence, references: tableReferences, alerts: gridAlerts, processedUnits: 1, totalUnits: 1 }]);
+  resources.push([route, { type: 'text', lines: [...grid.lines, ...children.map(child => child.line)], blocks: grid.index.blocks, tableFormat: grid.format, tableWindow: grid.tableWindow, selection: `table ${id}`, representation: 'table-cell-records', raw: tableEvidence, references: tableReferences, alerts: gridAlerts, processedUnits: 1, totalUnits: 1 }]);
   const evidence = book ? { lines: [] } : evidenceText(tableDataView);
   resources.push([dataRoute, { type: 'text', ...evidence, selection: `table ${id} data`, representation: 'table-ir', raw: tableDataView, references: previews, alerts: [], processedUnits: 1, totalUnits: 1 }]);
   const html = tableHtml(table, raw.tables);
   resources.push([`meta/${directory}/table.html`, { type: 'text', lines: split(html), selection: `table ${id} HTML`, representation: 'table-html', raw: tableEvidence,
     references: previewIndex ? [{ ...previewIndex, inline: false, role: 'evidence' }, ...previews] : [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
-  const showLegend = grid.format === 'records' && !recordsLegendShown;
-  if (showLegend) recordsLegendShown = true;
-  const { marker, body, hasPath } = tableReadingMarker(table, grid, directory, tableLoss, slide, showLegend);
+  const { marker, body, hasPath } = tableReadingMarker(table, grid, directory, tableLoss, slide);
   const compact = presentation && marker.length > maxLineChars;
   const { rows, columns } = grid.preview;
   const generated: LineReplacement = {
     end: entry.endLine, lines: [compact ? `[table ${id}; ${rows}x${columns}]` : marker],
-    markerOffset: 0, tableFormat: grid.format,
+    markerOffset: 0, tableFormat: grid.format, tableWindow: grid.tableWindow,
   };
   replacement.set(entry.startLine, generated);
   const tableReference = ref(uri(route), `Table ${id} full grid`, 'grid');
@@ -491,7 +485,6 @@ function projectTableEntry(params: {
   else bind({ ...tableReference, inline: false, role: 'evidence' }, entry.startLine);
   for (const preview of previews) bind({ ...preview }, entry.startLine);
   for (const line of body) generated.lines.push(line);
-  return recordsLegendShown;
 }
 
 function rebuildProjectedLines(params: {
@@ -556,6 +549,7 @@ function rebuildProjectedLines(params: {
       ...(sourceBlock?.sourceFurniture ? { sourceFurniture: sourceBlock.sourceFurniture } : {}),
       ...(sourceBlock?.knownLoss ? { knownLoss: true } : {}),
       ...(sourceBlock?.visualDetail && { visualDetail: true }),
+      ...(replacementBlock?.tableWindow && { tableWindow: replacementBlock.tableWindow }),
       startLine: start, endLine: lines.length, label: sourceBlock?.label ?? 'document block', mapping: replacementBlock?.tableFormat ? `source-table-${replacementBlock.tableFormat}`
           : sourceBlock?.repeatedFigures ? sourceBlock.mapping : sourceBlock ? 'source-block' : 'unavailable' });
   }
@@ -782,7 +776,6 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       resources.push([metaRoute, { type: 'text', ...evidenceText(meta), raw: meta, selection: 'figure ' + id + ' provenance', representation: 'figure-metadata', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
       return { id, imageRoute, metaRoute, reason };
     };
-    let recordsLegendShown = false;
     const bound: BoundReference[] = [];
     const bind = (reference: ResourceReference, sourceLine: number) => {
       bound.push({ reference, sourceLine, offset: replacement.get(sourceLine)!.lines.length - 1 });
@@ -852,9 +845,9 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
           }
         }
       } else if (tableMatch && (presentation ? entry.label === 'table' : /^\[Table /.test(first))) {
-        recordsLegendShown = projectTableEntry({
+        projectTableEntry({
           entry, tableMatch, base, slide, raw, book, presentation, format: state.format,
-          maxLineChars, maxArtifactBytes: owner.config.maxArtifactBytes, slideObjects, recordsLegendShown,
+          maxLineChars, maxArtifactBytes: owner.config.maxArtifactBytes, slideObjects,
           evidenceText, uri, publishFigure, resources, alerts, tableAlertsBySourceLine, replacement, bind,
         });
       } else if (pictureMatch && (presentation ? entry.label === 'picture' : /^\[(?:Figure|EquationPreview) /.test(first))) {

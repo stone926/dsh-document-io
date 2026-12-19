@@ -35,6 +35,7 @@ export interface NoteWindows extends ImageGuidance {
   part?: ReadingPart;
   showDocument: boolean;
   showFormulaLegend?: boolean;
+  showTableLegend?: boolean;
 }
 
 function matchesWindow(alert: ResourceAlert, window: NoteWindows, visibleUnits: ReadonlySet<number>): boolean {
@@ -281,6 +282,7 @@ export function notesInWindow(pool: NotePool, window: NoteWindows): ReadingNote[
   const merged = new Map<string, ReadingNote>();
   const ordered: ReadingNote[] = [];
   for (const { alert, scope } of pool.groups) {
+    if (alert.code === 'TABLE_COORDINATE_LEGEND' && window.showTableLegend === false) continue;
     let visible: boolean;
     if (isQueryScopedNote(alert.code)) {
       visible = true;

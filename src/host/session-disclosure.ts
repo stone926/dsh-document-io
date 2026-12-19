@@ -1,3 +1,4 @@
+import { TABLE_COORDINATE_LEGEND } from '../table-semantics.js';
 import { CACHED_LEGEND, RECALCULATED_LEGEND } from '../formula-legend.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
@@ -53,6 +54,7 @@ interface SessionFacts {
   explores: Set<string>;
   notes: Set<string>;
   notices: Map<string, true>;
+  tableLegend: boolean;
   formulaLegend: boolean;
   recalcFormulaLegend: boolean;
   seenVersions: Map<string, Set<number>>;
@@ -108,6 +110,7 @@ function emptyFacts(): SessionFacts {
     explores: new Set(),
     notes: new Set(),
     notices: new Map(),
+    tableLegend: false,
     formulaLegend: false,
     recalcFormulaLegend: false,
     seenVersions: new Map(),
@@ -323,6 +326,7 @@ function absorbFromPending(
 function absorbLegends(facts: SessionFacts, text: string, receipt?: PendingDelivery['receipt']) {
   for (const line of text.split('\n')) {
     if (!line.startsWith('(Note: ') || (receipt && !receipt.hints.has(line))) continue;
+    if (line === '(Note: ' + TABLE_COORDINATE_LEGEND + ')') facts.tableLegend = true;
     if (line.includes(CACHED_LEGEND)) facts.formulaLegend = true;
     if (line.includes(RECALCULATED_LEGEND)) facts.recalcFormulaLegend = true;
   }
@@ -460,6 +464,7 @@ export class SessionDisclosureTracker {
       explore,
       notes,
       formulaLegend,
+      tableLegend: !facts?.tableLegend,
       coveredLines,
       ...(adjacent && {
         coveredContext(leaf, offset, lines) {

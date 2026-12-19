@@ -296,7 +296,15 @@ export interface SlideProse {
   paragraph: number;
   emuPerEm?: number;
 }
+// Relative to a table's own reading lines, excluding any inline marker.
+export interface TableWindow {
+  firstRowLine: number;
+  lastRowLine: number;
+  headerLines: number;
+}
+
 export interface LineBlock {
+  tableWindow?: TableWindow;
   blockId?: string; mergedBlockIds?: string[]; startLine: number; endLine: number; locations?: GridLocation[];
   prose?: SlideProse;
   heading?: boolean;
@@ -326,7 +334,7 @@ export interface WorksheetReading {
   index: number; name: string; startLine: number; endLine: number; range?: string;
   header?: { startLine: number; endLine: number };
   rows: WorksheetRowRun[]; merges: WorksheetMergeContext[]; hasFormulas: boolean;
-  chartContexts?: TableContinuationContext[];
+  chartContexts?: { startLine: number; endLine: number; tableWindow: TableWindow }[];
   drawingPreviews?: { line: number; route: string; estimated: boolean }[];
   formulaLines?: { start: number; end: number }[];
 }
