@@ -319,6 +319,7 @@ export interface WorksheetReading {
   index: number; name: string; startLine: number; endLine: number; range?: string;
   header?: { startLine: number; endLine: number };
   rows: WorksheetRowRun[]; merges: WorksheetMergeContext[]; hasFormulas: boolean;
+  formulaLines?: { start: number; end: number }[];
 }
 export interface TableReadingLine { line: number; row: number; columns: number[]; pictures?: TablePictureFact[] }
 export interface GridLimits {

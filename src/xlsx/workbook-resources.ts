@@ -117,10 +117,11 @@ function workbookGrid(config: DocumentConfig, state: ResourceState, book: Workbo
     workbookFormat: state.format === 'xlsx' ? 'xlsx' : 'xls', route,
     ...(embeddedById?.size ? { embeddedDocuments: embeddedById } : {}) });
   alerts.push(...grid.warnings.map(gridCoverageAlert));
-  if (selection.sheet && grid.hasFormulas) {
+  if (grid.hasFormulas) {
     const converted = state.format === 'xls' || book.valueOrigin === 'normalized-file';
     alerts.push({
       code: 'WORKBOOK_FORMULA_LEGEND',
+      lines: grid.sheets.flatMap(sheet => sheet.formulaLines ?? []),
       severity: 'info',
       message: formulaLegend({ recalculated: !!book.recalculation, converted }),
       params: {

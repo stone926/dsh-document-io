@@ -96,11 +96,9 @@ test('worksheet values preserve lexemes and every formula-cache state in closed 
     cell('B4', 'unusual', '[X]'),
   ]);
   const projected = projectWorkbook(raw);
-  assert.equal(projected.lines[0],
-    '[Formulas shown as cachedValue{=FORMULA}. Read recalculated/reading.txt to refresh]');
-  assert.equal(projectWorkbook(raw, { workbookFormat: 'xls' }).lines[0],
-    '[Formulas shown as cachedValue{=FORMULA} (converted XLSX). Read recalculated/reading.txt to refresh]');
-  assert.equal(projected.lines[2], 'A1=000 B1=FALSE C1=""');
+  assert.doesNotMatch(projected.text, /cachedValue\{=FORMULA\}/);
+  assert.deepEqual(projected.sheets[0].formulaLines, [{ start: 4, end: 4 }]);
+  assert.equal(projected.lines[1], 'A1=000 B1=FALSE C1=""');
   for (const token of ['A2=12345678901234567890.1e-22', 'C2=2024-01-01', 'D2=2024-01-01T00:00:00',
     'E2=date("1 day, 12:00:00")', 'F2=date(1.5)', 'A3=0{=1-1}', 'B3=FALSE{=FALSE()}',
     'D3={=1}', 'E3=?{=G2}', 'F3=50{=?}', 'G3=#DIV/0!{=1/0}',
@@ -303,10 +301,10 @@ test('sheet inventory, hidden runs, empty sheets and recalculated evidence are e
     { name: 'Empty', expanded: true, state: 'visible' });
   const projected = projectWorkbook(raw, { route: 'recalculated/reading.txt' });
   assert.match(projected.lines[0], /^\[Workbook: 3 sheets; not read: 2 "Hidden \\"Settings\\"" hidden/);
-  assert.equal(projected.lines[1], '[Formulas shown as recalculatedValue{=FORMULA} (Office)]');
-  assert.match(projected.lines[2], /hidden rows 55-57,300; hidden columns B,D-F; objects not interpreted: 1 drawing/);
-  assert.equal(projected.lines[3], 'A1=2{=1+1}[saved 4]');
-  assert.equal(projected.lines[4], '[Sheet 3/3 "Empty" empty]');
+  assert.deepEqual(projected.sheets[0].formulaLines, [{ start: 3, end: 3 }]);
+  assert.match(projected.lines[1], /hidden rows 55-57,300; hidden columns B,D-F; objects not interpreted: 1 drawing/);
+  assert.equal(projected.lines[2], 'A1=2{=1+1}[saved 4]');
+  assert.equal(projected.lines[3], '[Sheet 3/3 "Empty" empty]');
 });
 
 test('portable workbook export emits full per-sheet markup with spans and rejects dense giant extents', () => {

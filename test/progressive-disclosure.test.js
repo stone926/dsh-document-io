@@ -149,14 +149,15 @@ test('exact workbook range delivers cell data on line 1 even with limit=1 and de
   const firstCell = await callTool(agent, 'read', { file_path: 'calc.xlsx', range: 'Model!B2', limit: 1 });
   assert.equal(firstCell.res.isError, false, firstCell.text);
   assert.match(firstCell.text, /\n1: B2=.*\{=SUM\(B1:B1\)\}/u);
-  assert.match(firstCell.text, /Formulas shown as cachedValue\{=FORMULA\}/u);
+  assert.match(firstCell.text, /Saved cache · freshness unverified · cachedValue\{=FORMULA\}/u);
   assert.doesNotMatch(firstCell.text, /\[Workbook:/u);
   assert.doesNotMatch(firstCell.text, /\[Sheet 2\/2/u);
 
   const secondCell = await callTool(agent, 'read', { file_path: 'calc.xlsx', range: 'Model!B2', limit: 1 });
   assert.equal(secondCell.res.isError, false, secondCell.text);
   assert.match(secondCell.text, /\n1: B2=.*\{=SUM\(B1:B1\)\}/u);
-  assert.doesNotMatch(secondCell.text, /Formulas shown as cachedValue\{=FORMULA\}/u);
+  assert.match(secondCell.text, /Saved cache · freshness unverified/u);
+  assert.doesNotMatch(secondCell.text, /cachedValue\{=FORMULA\}/u);
 });
 
 test('tight-budget drop does not suppress Explore on subsequent short read', async t => {

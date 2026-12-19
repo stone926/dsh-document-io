@@ -261,12 +261,17 @@ test('Uncached charts fall back to worksheet cells in Excel and embedded workboo
        <Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/></Types>`,
     ),
   );
-  const xlRead = await service.readResource({ source: memorySource('xl-chart-fallback.xlsx', Buffer.from(zipSync(xlFiles))), format: 'xlsx', limit: 200 });
+  const xlSource = memorySource('xl-chart-fallback.xlsx', Buffer.from(zipSync(xlFiles)));
+  const xlRead = await service.readResource({ source: xlSource, format: 'xlsx', limit: 200 });
   const xlText = linesText(xlRead);
   assert.match(xlText, /Programmatic Sales/);
   assert.match(xlText, /from worksheet cells/);
-  assert.match(xlText, /\| Q1 \| 210 \|/);
-  assert.match(xlText, /\| Q2 \| 340 \|/);
+  assert.match(xlText, /sheets\/1\/charts\/1/);
+  assert.match(xlText, /A2="Q1" B2=210/);
+  assert.doesNotMatch(xlText, /\| Q1 \| 210 \|/);
+  const chart = await service.readResource({ source: xlSource, format: 'xlsx', resourceUri: xlRead.root + '/sheets/1/charts/1' });
+  assert.match(linesText(chart), /\| Q1 \| 210 \|/);
+  assert.match(linesText(chart), /\| Q2 \| 340 \|/);
 });
 
 test('Standalone BIFF8 chart stream extracts title and series labels instead of discarding them', async () => {

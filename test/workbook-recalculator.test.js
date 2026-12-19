@@ -156,8 +156,8 @@ test('formula legend and lazy details freeze recalculated root/cell/range with s
   await assert.rejects(h.service.exportResource({ ...args, resourceUri: recalculatedUri, exportFormat: 'json', recalculate: false }), { code: 'INVALID_ARGS' });
   assert.equal(h.calls.filter(([op]) => op === 'recalculate').length, 0);
   const body = first.lines.map(line => line.text).join('\n');
-  assert.match(body, /Formulas shown as cachedValue\{=FORMULA\}/);
-  assert.match(body, /recalculated\/reading\.txt/);
+  assert.doesNotMatch(body, /cachedValue\{=FORMULA\}/);
+  assert.deepEqual(first.alerts.find(a => a.code === 'WORKBOOK_FORMULA_LEGEND')?.lines, [{ start: 2, end: 2 }]);
   assert.match(body, /B1=11\{=A1\*2\}/);
   const registry = h.service.resources.registry;
   const rangeUri = registry.uri(first.source.mount, 'recalculated/meta/sheets/1/ranges/A1:B1/report.json');
@@ -194,7 +194,7 @@ test('a later window of the recalculated view reads the published set without re
   const args = { source: h.source, format: 'xlsx' };
   const first = await h.service.readResource({ ...args, limit: 200 });
   const recalculatedUri = first.root + '/recalculated/reading.txt';
-  const calculated = await h.service.readResource({ ...args, resourceUri: recalculatedUri, limit: 2 });
+  const calculated = await h.service.readResource({ ...args, resourceUri: recalculatedUri, limit: 1 });
   assert.match(calculated.resourceUri, /\/recalculated\/reading\.txt$/);
   assert.equal(calculated.source.version, first.source.version);
   assert.notEqual(calculated.resourceUri, first.resourceUri);
@@ -205,9 +205,9 @@ test('a later window of the recalculated view reads the published set without re
   resources.recalculate = async () => assert.fail('the published recalculated reading was recalculated again');
   registry.locked = async () => assert.fail('a window of the published recalculated reading took the mount lock');
   try {
-    const next = await h.service.readResource({ ...args, resourceUri: recalculatedUri, offset: 3, limit: 2 });
+    const next = await h.service.readResource({ ...args, resourceUri: recalculatedUri, offset: 2, limit: 2 });
     assert.equal(next.resourceUri, calculated.resourceUri);
-    assert.deepEqual(next.lines.map(line => line.number), [3]);
+    assert.deepEqual(next.lines.map(line => line.number), [2]);
     assert.equal(next.source.version, calculated.source.version);
   } finally {
     resources.recalculate = recalculate; registry.locked = locked;

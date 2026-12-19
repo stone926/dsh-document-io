@@ -176,15 +176,18 @@ function navigationNotes(
   pool: NotePool,
   compact: boolean,
   disclosure: DocumentDisclosureFlags,
+  shown: readonly NavigationLine[] = [],
   zeroMatches = false,
 ): { notes: NavigationNotes; explore: import('../read-window-types.js').ExploreResource[] } {
   const eligible = notesInWindow(pool, {
     first: 1, last: frozen.totalLines, part: frozen.part, units: frozen.units,
-    showDocument: disclosure.notes, showFormulaLegend: false,
+    showDocument: disclosure.notes, showFormulaLegend: disclosure.formulaLegend,
+    selected: range => shown.some(line => line.number >= range.start && line.number <= range.end),
     visibleImageUnits: disclosure.visibleImageUnits,
     imageLimit: disclosure.imageLimit,
     allowImageGuidance: disclosure.allowImageGuidance,
   }).filter(note => {
+    if (note.code === 'WORKBOOK_FORMULA_LEGEND' || note.code === 'WORKBOOK_FORMULA_ORIGIN') return !zeroMatches;
     if (note.code === 'SEARCH_UNREAD_SHEET_MATCH') return true;
     if (note.code === 'SEARCH_SCANNED_SHEETS') return zeroMatches || disclosure.notes;
     if (note.code === 'SEARCH_WORKBOOK_PROJECTION') return zeroMatches;
@@ -201,7 +204,7 @@ function navigationNotes(
   const explore = compact || !disclosure.explore ? [] : selectExplore(frozen.explore, Math.max(0, afterHeader));
   const exploreLine = renderExplore(explore);
   const exploreCost = exploreLine ? 1 + codePointLength(exploreLine) : 0;
-  const compactEligible = compact ? eligible.filter(note => note.code === 'SEARCH_UNREAD_SHEET_MATCH') : eligible;
+  const compactEligible = compact ? eligible.filter(note => note.code === 'SEARCH_UNREAD_SHEET_MATCH' || note.code.startsWith('WORKBOOK_FORMULA_')) : eligible;
   return {
     explore,
     notes: selectNotes(
@@ -285,6 +288,7 @@ export async function planNavigation(
     imageLimit: options.disclosure?.imageLimit,
     allowImageGuidance: options.disclosure?.allowImageGuidance,
     seenNotice: options.disclosure?.seenNotice,
+    formulaLegend: options.disclosure?.formulaLegend,
   };
   const headerState = headerDisclosure(frozen, documentReading && !disclosure.header && !disclosure.notes, disclosure.seenNotice);
   const headerValue = { ...frozen, ...headerState };
@@ -326,10 +330,11 @@ export async function planNavigation(
   }
 
   const zeroMatches = selection.kind === 'docio-search' && lines.length === 0;
-  const notes = navigationNotes(headerValue, selection, pool, false, disclosure, zeroMatches);
   let count = lines.length;
   for (;;) {
-    const fitted = attempt(lines.slice(0, count), notes, prefixBytes[count]!);
+    const shown = lines.slice(0, count);
+    const notes = navigationNotes(headerValue, selection, pool, false, disclosure, shown, zeroMatches);
+    const fitted = attempt(shown, notes, prefixBytes[count]!);
     if (fitted.value) {
       return fitted.value;
     }
@@ -339,7 +344,7 @@ export async function planNavigation(
     count = Math.max(1, Math.min(count - 1, fitPrefix(prefixBytes, fitted.room)));
   }
 
-  const deferred = navigationNotes(headerValue, selection, pool, true, disclosure, zeroMatches);
+  const deferred = navigationNotes(headerValue, selection, pool, true, disclosure, lines.slice(0, count), zeroMatches);
   const compact = attempt(lines.slice(0, count), deferred, prefixBytes[count]!);
   if (compact.value) {
     return compact.value;

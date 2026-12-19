@@ -13,7 +13,6 @@ import { renderDiagramMermaid } from './mermaid-projection.js';
 import { chartDetailLines } from './office/chart-analysis.js';
 import { chartLookupValue, formatOoxmlChartSummary, parseChartFormulaRange } from './office/ooxml-charts.js';
 import { worksheetRangeSegment } from './selection.js';
-import { formulaLegend } from './formula-legend.js';
 import { RECALCULATED_WORKBOOK, worksheetAuditRoute, worksheetChartRoute, worksheetDataRoute } from './xlsx/workbook-routes.js';
 import { isColHidden, rowHiddenKind, sheetHiddenMeta, type SheetHiddenMeta } from './xlsx/workbook-hidden.js';
 
@@ -836,7 +835,6 @@ function worksheetRecords(
           values++;
           if (cell.kind === 'string') strings++;
         }
-        if (cell.kind === 'formula') reading.hasFormulas = true;
         const path = `${prefix}meta/sheets/${index}/cells/${addr}.json`;
         const record = worksheetCellRecord(ref, cell, maxCell, path);
         cuts += Number(record.cut);
@@ -851,6 +849,14 @@ function worksheetRecords(
       if (line && line.length + 1 + token.length > maxLine) {
         reading.endLine = trackAppend(line);
         line = '';
+      }
+      if (cell?.kind === 'formula') {
+        reading.hasFormulas = true;
+        const n = reading.endLine + 1;
+        const spans = reading.formulaLines ??= [];
+        const last = spans.at(-1);
+        if (last && last.end + 1 >= n) last.end = n;
+        else spans.push({ start: n, end: n });
       }
       line += line ? ` ${token}` : token;
     }
@@ -924,21 +930,6 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
     while (names.length && inventory().length > width) names.pop();
     append(inventory(), 'workbook:inventory');
   }
-  const hasFormulas = sheets.some(sheet => {
-    if (!sheet.expanded) return false;
-    const meta = sheetHiddenMeta(sheet.sheet);
-    const reveal = explicitSheet && (explicitRange || meta.isHiddenSheet);
-    for (const { cell, row, col } of sheet.records.values()) {
-      if (!('kind' in cell) || cell.kind !== 'formula') continue;
-      const hidden = meta.isHiddenSheet || !!rowHiddenKind(meta, row) || isColHidden(meta, col);
-      if (options.content === 'all' || (options.content === 'hidden' ? hidden : reveal || !hidden)) return true;
-    }
-    return false;
-  });
-  if (hasFormulas && !explicitSheet) {
-    const converted = options.workbookFormat === 'xls' || raw.valueOrigin === 'normalized-file';
-    append('[' + formulaLegend({ recalculated: !!raw.recalculation, converted, workbook: true }) + ']', 'workbook:formula-legend');
-  }
   if (deferred.length) {
     warnings.push(`The selected cell budget retained the leading stored records of ${deferred.map(quoteCell).join(', ')}; their remaining stored rows are deferred to the canonical selection.`);
   }
@@ -979,7 +970,7 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
   if (cutCount) warnings.push('Long cells have explicitly marked previews. Full values and comments are available in the cell JSON resources.');
   if (drawingCutCount) warnings.push('Long drawing paragraphs have explicitly marked previews. Full text is available in the worksheet JSON resources.');
   if (followerCount) warnings.push(`Stored merged follower content remains in cell audit; ${followerCount} stored values are omitted from the reading.`);
-  return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', sheets: projected, unreadSheets, hasFormulas, embeddedLines,
+  return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', sheets: projected, unreadSheets, hasFormulas: projected.some(s => s.hasFormulas), embeddedLines,
     ...(selectionDetails.length ? { selectionDetails: selectionDetails.join('; ') } : {}),
     index: { totalLines: lines.length, blocks },
     warnings, coverage: { ...raw.coverage, projection: 'worksheet-cell-records',

@@ -7,6 +7,7 @@ import { readingAlertPriority } from '../reading-semantics.js';
 import { codePointLength } from './escape.js';
 import { resourceRoute } from './header.js';
 import { isWord } from '../document-formats.js';
+import { FORMULA_ORIGIN_NOTE_CODE } from '../formula-legend.js';
 import { asNote, FORMULA_LEGEND_NOTE_CODE, isQueryScopedNote, PDF_DECODING_NOTES, POLICIES, wordMaterial, type NoteContext } from './note-policy.js';
 import { formatNoteLines, noteLine } from './note-lines.js';
 
@@ -283,13 +284,14 @@ export function notesInWindow(pool: NotePool, window: NoteWindows): ReadingNote[
     if (isQueryScopedNote(alert.code)) {
       visible = true;
     } else if (alert.code === FORMULA_LEGEND_NOTE_CODE) {
-      visible = window.showFormulaLegend ?? true;
+      visible = !alert.lines?.length || matchesWindow(alert, window, visibleUnits);
     } else {
       visible = scope === 'document' ? window.showDocument
         : matchesWindow(alert, window, visibleUnits);
     }
     if (!visible) continue;
     const note = asNote(alert, scope);
+    if (note.code === FORMULA_LEGEND_NOTE_CODE && window.showFormulaLegend === false) note.code = FORMULA_ORIGIN_NOTE_CODE;
     const key = JSON.stringify([note.code, note.scope, note.unit ?? null, note.impact ?? null, note.params ?? null]);
     const existing = merged.get(key);
     if (existing) {

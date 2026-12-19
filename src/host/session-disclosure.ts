@@ -385,10 +385,10 @@ function absorbFromPending(
 }
 
 function absorbLegends(facts: SessionFacts, text: string) {
-  if (!/^\(xlsx? (?:workbook|text|literal|regex|outline)\b/mu.test(text)) return;
-  for (const match of text.matchAll(/^(?:\(Note: |[1-9]\d*: \[)(Formulas shown as [^\n]*)/gmu)) {
-    if (match[1]!.startsWith(CACHED_LEGEND)) facts.formulaLegend = true;
-    if (match[1]!.startsWith(RECALCULATED_LEGEND)) facts.recalcFormulaLegend = true;
+  for (const line of text.split('\n')) {
+    if (!line.startsWith('(Note: ')) continue;
+    if (line.includes(CACHED_LEGEND)) facts.formulaLegend = true;
+    if (line.includes(RECALCULATED_LEGEND)) facts.recalcFormulaLegend = true;
   }
 }
 

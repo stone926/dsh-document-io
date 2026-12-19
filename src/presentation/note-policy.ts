@@ -1,6 +1,6 @@
 import type { ReadingNote, ReadingPart } from '../read-window-types.js';
 import type { ResourceAlert } from '../resource-types.js';
-import { delimitedFormulaLegend, formulaLegend } from '../formula-legend.js';
+import { delimitedFormulaLegend, formulaLegend, formulaOrigin } from '../formula-legend.js';
 import { isPresentation } from '../document-formats.js';
 import { pdfUnknownGlyphMarker } from '../pdf/pdf-native-glyph-readings.js';
 import { sheetReference } from '../view/worksheet-reference.js';
@@ -210,7 +210,9 @@ const POLICY: Readonly<Record<string, Policy>> = {
     return `Excluded ${parts.join(' and ') || 'hidden content'}; pass content="all" to include them`;
   }),
   DELIMITED_FORMULA_LEGEND: reader('document', note => delimitedFormulaLegend(note.params?.recalculated === true)),
-  WORKBOOK_FORMULA_LEGEND: reader('document', note =>
+  WORKBOOK_FORMULA_ORIGIN: reader('located', note =>
+    formulaOrigin({ recalculated: note.params?.recalculated === true, converted: note.params?.converted === true })),
+  WORKBOOK_FORMULA_LEGEND: reader('located', note =>
     formulaLegend({ recalculated: note.params?.recalculated === true, converted: note.params?.converted === true })),
   WORKSHEET_SELECTION_DETAILS: reader('unit', note => {
     const details = textParam(note, 'details');
@@ -376,6 +378,7 @@ const NOTE_PARAMETERS: Readonly<Record<string, readonly string[]>> = {
   SYMBOL_PUA_CONFLICT: ['selected', 'alternatives'],
   DELIMITED_FORMULA_LEGEND: ['recalculated'],
   WORKBOOK_FORMULA_LEGEND: ['recalculated', 'converted'],
+  WORKBOOK_FORMULA_ORIGIN: ['recalculated', 'converted'],
   WORKSHEET_HIDDEN_CONTENT: ['sheet', 'visibility', 'rows', 'columns', 'defaultRowsHidden', 'defaultColumnsHidden', 'worksheetFilterRemoved'],
   WORKSHEET_HIDDEN_ROWS_EXCLUDED: ['rows', 'columns'],
   WORKSHEET_SELECTION_DETAILS: ['details'],

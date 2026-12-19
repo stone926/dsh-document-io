@@ -1,17 +1,16 @@
-import { RECALCULATED_WORKBOOK } from './xlsx/workbook-routes.js';
-
-// Both the workbook's numbered legend and the worksheet notice use this
-// vocabulary. A recalculated value is distinct from a converted XLS cache.
 export const FORMULA_LEGEND_NOTE_CODE = 'WORKBOOK_FORMULA_LEGEND';
-export const CACHED_LEGEND = 'Formulas shown as cachedValue{=FORMULA}';
-export const RECALCULATED_LEGEND = 'Formulas shown as recalculatedValue{=FORMULA}';
+export const FORMULA_ORIGIN_NOTE_CODE = 'WORKBOOK_FORMULA_ORIGIN';
+export const CACHED_LEGEND = 'cachedValue{=FORMULA}';
+export const RECALCULATED_LEGEND = 'recalculatedValue{=FORMULA}';
 
-export function formulaLegend({ recalculated, converted, workbook }: {
-  recalculated: boolean; converted: boolean; workbook?: boolean;
-}): string {
-  if (recalculated) return RECALCULATED_LEGEND + ' (Office)';
-  const refresh = workbook ? 'Read ' + RECALCULATED_WORKBOOK + 'reading.txt to refresh' : 'Refresh with recalculate=true';
-  return CACHED_LEGEND + (converted ? ' (converted XLSX)' : '') + '. ' + refresh;
+type FormulaSource = { recalculated: boolean; converted: boolean };
+
+export function formulaOrigin({ recalculated, converted }: FormulaSource): string {
+  return recalculated ? 'Office recalculation' : (converted ? 'Converted XLSX cache' : 'Saved cache') + ' · freshness unverified';
+}
+
+export function formulaLegend(source: FormulaSource): string {
+  return formulaOrigin(source) + ' · ' + (source.recalculated ? RECALCULATED_LEGEND : CACHED_LEGEND);
 }
 
 export function delimitedFormulaLegend(recalculated: boolean): string {
