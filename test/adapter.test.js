@@ -3,7 +3,6 @@ import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, readFile, rm, writeFile, mkdir, readdir, symlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { imageHasVariation } from './image-pixels.js';
@@ -29,6 +28,7 @@ import { normalizeSelection } from '../dist/selection.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
 import { epubFixture, mobiFixture } from './ebook-fixtures.js';
 import { nativeOfficeTest } from './native-office-scratch.js';
+import { removeTemporaryWorkspace, workspaceTemporary } from './workspace-temporary.js';
 import { DocumentResources } from '../dist/document-resources.js';
 import { hash } from '../dist/resource-registry.js';
 import { officeError } from '../dist/office/office-errors.js';
@@ -96,9 +96,9 @@ function admittedEntries(tools, step) {
 }
 
 async function harness(t, overrides = {}, config = {}, plugin) {
-  const directory = await mkdtemp(join(tmpdir(), 'dsh-document-adapter-'));
+  const directory = await workspaceTemporary('dsh-document-adapter-');
   const ctx = new Context();
-  t.after(async () => { await ctx.fiber.dispose(); await rm(directory, { recursive: true, force: true }); });
+  t.after(async () => { await ctx.fiber.dispose(); await removeTemporaryWorkspace(directory); });
   new SystemPrompt(ctx, SystemPrompt.Config({}));
   new ToolRuntime(ctx);
   applyNativeRegistry(ctx);

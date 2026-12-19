@@ -47,6 +47,33 @@ test('the ordinary Node entry works with no PowerShell on PATH or native scratch
   assert.equal(await readFile(marker, 'utf8'), 'existing file');
 });
 
+test('workspace cleanup removes nested directories after a transient Windows lock', { skip: process.platform !== 'win32' }, async t => {
+  const { scratch, run } = await fixture(t);
+  const result = await run(`
+    import assert from 'node:assert/strict';
+    import { mkdir, stat } from 'node:fs/promises';
+    import { join } from 'node:path';
+    import test from 'node:test';
+    import { removeTemporaryWorkspace } from ${JSON.stringify(workspace)};
+    test('release the working directory during cleanup', async () => {
+      const original = process.cwd();
+      const directory = join(original, 'workspace');
+      const resources = join(directory, '.agents', 'docio', 'resources');
+      await mkdir(resources, { recursive: true });
+      process.chdir(resources);
+      const release = setTimeout(() => process.chdir(original), 40);
+      try {
+        await removeTemporaryWorkspace(directory);
+        await assert.rejects(stat(directory), { code: 'ENOENT' });
+      } finally {
+        clearTimeout(release);
+        process.chdir(original);
+      }
+    });
+  `, scratch);
+  assert.equal(result.status, 0, result.output);
+});
+
 test('native Office scratch isolates temp paths, restores the environment, and retains the supplied directory', async t => {
   const { scratch, run } = await fixture(t);
   const result = await run(`

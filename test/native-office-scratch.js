@@ -1,7 +1,8 @@
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { removeTemporaryWorkspace } from './workspace-temporary.js';
 
 const tempVariables = ['TMPDIR', 'TEMP', 'TMP'];
 const accessCodes = new Set(['EACCES', 'EPERM', 'EROFS', 'DOCUMENT_STORAGE_UNAVAILABLE']);
@@ -53,7 +54,7 @@ export function nativeOfficeTest(name, options, run) {
           if (value === undefined) delete process.env[key];
           else process.env[key] = value;
         }
-        await rm(root, { recursive: true, force: true });
+        await removeTemporaryWorkspace(root);
       });
     }
   });

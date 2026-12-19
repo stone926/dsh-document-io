@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PDFDocument, StandardFonts } from '@cantoo/pdf-lib';
 import { strToU8, zipSync } from 'fflate';
@@ -19,6 +18,7 @@ import { DocumentSchema } from '../dist/index.js';
 import { mountAdapters } from '../dist/host/mount.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
 import { createSession } from './session-fixture.js';
+import { removeTemporaryWorkspace, workspaceTemporary } from './workspace-temporary.js';
 
 export async function makePdf(pages, { width = 360, height = 200, x = 24, y = 120, size = 16 } = {}) {
   const doc = await PDFDocument.create();
@@ -122,13 +122,13 @@ export function makePptx(slides) {
 }
 
 export async function hostHarness(t, { config = {}, attachmentConfig = {}, provider, modalities = ['text', 'image'], subagents, sessionId = 'session-phase1', prefix = 'dsh-host-' } = {}) {
-  const directory = await mkdtemp(join(tmpdir(), prefix));
+  const directory = await workspaceTemporary(prefix);
   const ctx = new Context();
   const service = new WorkspaceServices(config, { getOfficeProvider: () => provider });
   t.after(async () => {
     await ctx.fiber.dispose();
     await service.close();
-    await rm(directory, { recursive: true, force: true });
+    await removeTemporaryWorkspace(directory);
   });
   new SystemPrompt(ctx, SystemPrompt.Config({}));
   new ToolRuntime(ctx);
@@ -187,7 +187,7 @@ export async function hostHarness(t, { config = {}, attachmentConfig = {}, provi
 }
 
 export async function sessionHostHarness(t, { configOverrides = {}, attachmentConfig = {}, prefix = 'docio-session-', logged = false } = {}) {
-  const dir = await mkdtemp(join(tmpdir(), prefix));
+  const dir = await workspaceTemporary(prefix);
   const workspace = join(dir, 'workspace');
   const dshHome = join(dir, 'home');
   await mkdir(workspace, { recursive: true });
@@ -229,7 +229,7 @@ export async function sessionHostHarness(t, { configOverrides = {}, attachmentCo
   t.after(async () => {
     await ctx.fiber.dispose();
     await services.close();
-    await rm(dir, { recursive: true, force: true });
+    await removeTemporaryWorkspace(dir);
   });
 
   let turnCounter = 0;
