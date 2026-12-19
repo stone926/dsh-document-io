@@ -19,6 +19,7 @@
 ## 跨平台验证
 
 - [check.yml](../../.github/workflows/check.yml) 在 Windows、Ubuntu 和 macOS 上使用 Node 24 验证类型、构建、单元测试和安装包。Ubuntu 另有 Node 22 兼容性作业及独立的 PDFium 读图和文本测试。
+- 手动触发并启用 `run_real_backends` 时，Windows 和 macOS 分别在 Node 22、24、26 上运行原生 OfficeKit 测试，覆盖 DOC、XLS、PPT 转换、工作表区域渲染和宿主工具调用。每个系统与 Node 版本组合单独上传 JUnit 报告。Ubuntu 在 Node 24 上运行工作表区域测试。
 - [test-package.mjs](../../scripts/test-package.mjs) 在系统临时目录的真实路径下建立隔离安装目录。原生模块位置、安装边界和清理范围共用这一物理路径。npm 请求的超时为 20 秒，临时网络错误可重试一次。
 - [supervisor.test.js](../../test/supervisor.test.js) 在子进程报告进程号后推进超时时钟，按空闲期限触发回收并等待停止操作完成。[pdfium-public-reading.test.js](../../test/pdfium-public-reading.test.js) 分别核对 PDFium 原生字符范围和文档 `ActualText` 声明的逻辑字符范围。
 

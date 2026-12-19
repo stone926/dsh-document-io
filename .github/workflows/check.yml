@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       run_real_backends:
-        description: Require shared Host Office integration evidence in addition to default checks
+        description: Run native OfficeKit on Windows and macOS and worksheet range tests on Linux
         type: boolean
         default: false
 
@@ -118,11 +118,14 @@ jobs:
           path: real-pdf.xml
 
   native-office:
+    name: Native OfficeKit (${{ matrix.os }}, Node ${{ matrix.node }})
     if: github.event_name == 'workflow_dispatch' && inputs.run_real_backends
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
+      fail-fast: false
       matrix:
+        os: [windows-latest, macos-latest]
         node: ['22', '24', '26']
     steps:
       - uses: actions/checkout@v4
@@ -134,23 +137,22 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run build:dev
       - name: Require shared Host Office integration with the native engine
-        shell: pwsh
+        shell: bash
         env:
           DSH_DOCUMENT_OFFICE_REAL: '1'
           DSH_DOCUMENT_RANGE_REAL: '1'
           DSH_DOCUMENT_TEST_FIXTURES: ${{ github.workspace }}/.local/native-office-fixtures
           DSH_DOCUMENT_TEST_TEMP_ROOT: ${{ runner.temp }}/docio
         run: |
-          node scripts/generate-fixtures.mjs $env:DSH_DOCUMENT_TEST_FIXTURES
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/generate-fixtures.mjs "$DSH_DOCUMENT_TEST_FIXTURES"
           node --test --test-concurrency=1 --test-reporter=spec --test-reporter=junit --test-reporter-destination=stdout --test-reporter-destination=native-office.xml test/real-office.test.js test/office-range.test.js test/adapter.test.js
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/check-junit.mjs native-office.xml 12
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-office-test-results-node-${{ matrix.node }}
+          name: native-office-test-results-${{ matrix.os }}-node-${{ matrix.node }}
           path: native-office.xml
+          if-no-files-found: error
 
   linux-office:
     if: github.event_name == 'workflow_dispatch' && inputs.run_real_backends
