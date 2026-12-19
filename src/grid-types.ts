@@ -110,20 +110,71 @@ export interface WorksheetTableInfo {
 export interface WorksheetPivotFieldSummary {
   name: string;
   subtotal?: string;
+  fieldIndex?: number;
+  source?: string;
+  showDataAs?: string;
+  baseField?: number;
+  baseItem?: number;
+}
+
+export interface WorksheetPivotItem {
+  sharedIndex?: number;
+  hidden?: boolean;
+  type?: string;
+  caption?: string;
+}
+
+export interface WorksheetPivotField {
+  name: string;
+  formula?: string;
+  sharedItems: string[];
+  declaredCount?: number;
+  items?: WorksheetPivotItem[];
+  itemCount?: number;
+  multiple?: boolean;
+  sort?: string;
 }
 
 export interface WorksheetPivotFilterSummary {
   field: string;
+  fieldIndex: number;
+  item?: number;
+  sharedIndex?: number;
+  candidate?: string;
+  status: 'selected' | 'filtered' | 'conflict' | 'unresolved' | 'unspecified';
+  incomplete?: boolean;
+  selectedCount?: number;
+  excludedCount?: number;
   selected?: string[];
   excluded?: string[];
   multipleSelected?: boolean;
 }
 
+export interface WorksheetFilterControl {
+  kind: 'slicer' | 'timeline';
+  name: string;
+  cache?: string;
+  part: string;
+  source?: string;
+  selected?: { index: number; value?: string }[];
+  window?: { start?: string; end?: string };
+}
+
 export interface WorksheetPivotTableInfo {
+  controls?: WorksheetFilterControl[];
   name: string;
   ref?: string;
   sourceRange?: string;
   sourceSheet?: string;
+  sourceType?: string;
+  connection?: string;
+  cacheId?: string;
+  cachePart?: string;
+  freshness?: { invalid?: boolean; refreshOnLoad?: boolean; refreshedDate?: string; recordCount?: number };
+  fields?: WorksheetPivotField[];
+  declaredFields?: number;
+  totals?: { row?: boolean; column?: boolean };
+  filters?: Record<string, string>[];
   rowFields?: string[];
   colFields?: string[];
   dataFields?: WorksheetPivotFieldSummary[];
@@ -151,6 +202,7 @@ export interface WorksheetConditionalFormatRule {
   text?: string;
   dxfId?: number;
   stopIfTrue?: boolean;
+  thresholds?: { type: string; value?: string; inclusive?: boolean }[];
   formulas?: string[];
 }
 
@@ -185,6 +237,7 @@ export interface WorksheetIR {
   formulaRanges?: unknown[]; objects?: WorksheetObject[]; autoFilter?: WorksheetAutoFilter | unknown; hyperlinks?: unknown[];
   tables?: WorksheetTableInfo[];
   pivotTables?: WorksheetPivotTableInfo[];
+  controls?: WorksheetFilterControl[];
   dataValidations?: WorksheetDataValidation[];
   conditionalFormattings?: WorksheetConditionalFormatting[];
 }

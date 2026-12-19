@@ -546,7 +546,7 @@ test('Word supports comment reply threads with [resolved], safe static HTML altC
   assert.match(c2Text, /\[resolved\]/);
 });
 
-test('Excel supports PivotTable metadata, ListObject tables, active autoFilter criteria, definedNames in index, and audit-only validations/CF', async t => {
+test('Excel supports PivotTable metadata, ListObject tables, active autoFilter criteria, definedNames in index, and scoped conditional rules and validation evidence', async t => {
   const baseBytes = fixtureWorkbook([
     {
       name: 'RawData',
@@ -652,9 +652,10 @@ test('Excel supports PivotTable metadata, ListObject tables, active autoFilter c
   const text = linesText(reading);
 
   assert.match(text, /active filters \(A1:C4\): A in \["APAC"\]; B: greaterThanOrEqual "100"/);
-  assert.match(text, /\[PivotTable "SalesSummary" at E1:G5; source RawData!A1:C4; rows: Status; values: SUM\(Sum of Amount\); filter Region="APAC"\]/);
+  assert.match(text, /\[PivotTable "SalesSummary" at E1:G5 · source RawData!A1:C4 · cache #1 freshness unverified · 0 stored result cells in view · rows Status · values SUM\(Amount\) as "Sum of Amount" · filter Region="APAC"\]/);
   assert.match(text, /\[Table "SalesTable" at A1:C4; columns: Region, Amount, Status; totals row\]/);
-  assert.doesNotMatch(text, /dataValidation|conditionalFormatting|greaterThan.*150/);
+  assert.match(text, /\[Conditional format B2:B4 #1 cellIs greaterThan 150\]/);
+  assert.doesNotMatch(text, /dataValidation/);
 
   const rootUri = reading.resourceUri.replace(/\/reading\.txt$/, '');
   const idx = await service.readResource({ source: xlSource, format: 'xlsx', resourceUri: `${rootUri}/index.txt`, limit: 200 });
@@ -673,4 +674,40 @@ test('Excel supports PivotTable metadata, ListObject tables, active autoFilter c
   const b2Text = linesText(b2);
   assert.match(b2Text, /"conditionalFormattings"/);
   assert.match(b2Text, /"greaterThan"/);
+
+  const utf8 = part => Buffer.from(files[part]).toString('utf8');
+  const pivot = 'xl/pivotTables/pivotTable1.xml';
+  files[pivot] = strToU8(utf8(pivot).replace('<item x="0"/><item x="1"', '<item x="1"/><item x="0"')
+    .replace('subtotal="sum"', 'subtotal="sum" showDataAs="percentOfTotal"'));
+  const x14 = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main';
+  const x15 = 'http://schemas.microsoft.com/office/spreadsheetml/2010/11/main';
+  files['xl/workbook.xml'] = strToU8(wbXml.replace('sheetId="1"', 'sheetId="12"').replace('</workbook>', `<extLst>
+    <ext xmlns:x14="${x14}"><x14:slicerCaches><x14:slicerCache r:id="sc"/></x14:slicerCaches></ext>
+    <ext xmlns:x15="${x15}"><x15:timelineCacheRefs><x15:timelineCacheRef r:id="tc"/></x15:timelineCacheRefs></ext>
+    </extLst></workbook>`));
+  const rels = 'xl/_rels/workbook.xml.rels';
+  files[rels] = strToU8(utf8(rels).replace('</Relationships>', `
+    <Relationship Id="tc" Type="http://schemas.microsoft.com/office/2010/relationships/TimelineCache" Target="timelineCaches/one.xml"/>
+    <Relationship Id="sc" Type="http://schemas.microsoft.com/office/2007/relationships/slicerCache" Target="slicerCaches/one.xml"/>
+    </Relationships>`));
+  const binding = '<pivotTables><pivotTable tabId="12" name="SalesSummary"/></pivotTables>';
+  files['xl/slicerCaches/one.xml'] = strToU8(`<slicerCacheDefinition xmlns="${x14}" name="Slicer_Status" sourceName="Status">
+    ${binding}<data><tabular><items><i x="0"/><i x="1" s="1"/></items></tabular></data></slicerCacheDefinition>`);
+  const timeline = 'xl/timelineCaches/one.xml';
+  files[timeline] = strToU8(`<timelineCacheDefinition xmlns="${x15}" name="Timeline_Year" sourceName="Year">${binding}
+    <state><selection startDate="2025-01-01T00:00:00" endDate="2025-02-01T00:00:00"/></state></timelineCacheDefinition>`);
+  const changed = async file => linesText(await service.readResource({
+    source: memorySource(file, Buffer.from(zipSync(files))), format: 'xlsx', limit: 200 }));
+  const conflict = await changed('reordered.xlsx');
+  assert.match(conflict, /filter Region conflict item #0 → shared #1 "EMEA", hidden "APAC"/);
+  assert.doesNotMatch(conflict, /filter Region=/);
+  assert.match(conflict, /SUM\(Amount\).*percentOfTotal/);
+  assert.match(conflict, /slicer Status "Closed"/);
+  assert.match(conflict, /timeline Year 2025-01-01.*2025-02-01/);
+  assert.match(conflict, /meta\/sheets\/1\/ir\.json/);
+  files[timeline] = strToU8(utf8(timeline).replace('tabId="12"', 'tabId="1"'));
+  files[pivot] = strToU8(utf8(pivot).replace('item="0"', 'item="3"'));
+  const unresolved = await changed('wrong-id.xlsx');
+  assert.match(unresolved, /Region unresolved item #3/);
+  assert.doesNotMatch(unresolved, /timeline Year|filter Region=/);
 });

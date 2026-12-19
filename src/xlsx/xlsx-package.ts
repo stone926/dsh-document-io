@@ -23,6 +23,7 @@ import { parseWorksheet } from './xlsx-sheet.js';
 import { readWorksheetDrawingText, verifyLegacyCommentDrawings } from './xlsx-drawings.js';
 import { collectWorkbookMediaImages, readWorkbookRichImages, type WorkbookMediaImageEntry } from './xlsx-rich-images.js';
 import { createWorkbookFormulaResolver } from '../office/ooxml-charts.js';
+import { readFilterControls } from './xlsx-filter-controls.js';
 import { readWorksheetPivotTables, readWorksheetTables } from './xlsx-structured-metadata.js';
 import { readWorkbookStyles, readWorkbookThemeColors } from './xlsx-styles.js';
 import { attr, attributeRecord, decodeSpreadsheetText, isSpreadsheetNamespace, SpreadsheetRichText } from './xlsx-xml.js';
@@ -32,7 +33,7 @@ import { revealWorksheet } from './worksheet-reveal.js';
 type DateSystem = '1900' | '1904';
 type Origin = 'source-file' | 'normalized-file';
 type SheetKind = 'worksheet' | 'chartsheet';
-interface SheetPart { name: string; order: number; type: SheetKind; state: string; part: string }
+interface SheetPart { sheetId?: string; name: string; order: number; type: SheetKind; state: string; part: string }
 type SheetRecord = Omit<SheetPart, 'part'> & WorksheetIR & { coverage: string };
 
 export async function detectZipDocument(bytes: Buffer, config: DocumentConfig, signal?: AbortSignal,
@@ -54,6 +55,7 @@ async function openWorkbook(bytes: Buffer, config: DocumentConfig, budget: Workb
   if (identified?.format !== 'xlsx') throw mismatch();
   const mainPart = identified.part;
   const relations = await readRelationships(archive, mainPart, budget, signal);
+  const filterCaches = new Set<string>();
   const sheets: SheetPart[] = [], definedNames: Record<string, string>[] = [];
   const sheetNames = new Set<string>(), sheetParts = new Set<string>();
   let calculationSettings: Record<string, string> = {}, dateSystem: DateSystem = '1900';
@@ -65,6 +67,10 @@ async function openWorkbook(bytes: Buffer, config: DocumentConfig, budget: Workb
       const local = isSpreadsheetNamespace(tag.uri) ? tag.local : '';
       const parent = path.at(-1);
       path.push(local);
+      if ((tag.local === 'slicerCache' || tag.local === 'timelineCacheRef') && parent === '') {
+        const id = relationshipId(tag);
+        if (id) filterCaches.add(id);
+      }
       if (path.length === 1 && local !== 'workbook') xlsxCorrupt('Workbook main part has an invalid root element.');
       if (path.length === 2 && local === 'workbookPr') {
         if (['true', '1'].includes(attr(tag, 'date1904') ?? '')) dateSystem = '1904';
@@ -89,7 +95,7 @@ async function openWorkbook(bytes: Buffer, config: DocumentConfig, budget: Workb
         if (sheets.length >= budget.maxSheets) xlsxTooLarge('Workbook has too many sheets.');
         sheetNames.add(titleKey);
         sheetParts.add(partKey);
-        sheets.push({ name: title, state, order: sheets.length + 1, type: kind, part: relation.part });
+        sheets.push({ name: title, state, ...(attr(tag, 'sheetId') && { sheetId: attr(tag, 'sheetId') }), order: sheets.length + 1, type: kind, part: relation.part });
         budget.add('artifactBytes', Buffer.byteLength(JSON.stringify(title)));
       }
     },
@@ -112,7 +118,7 @@ async function openWorkbook(bytes: Buffer, config: DocumentConfig, budget: Workb
     },
   }, signal);
   if (!sheets.length) xlsxCorrupt('Workbook does not list any sheets.');
-  return { archive, mainPart, declaresXml: identified.declaresXml, relations, sheets, definedNames, calculationSettings, dateSystem };
+  return { archive, mainPart, declaresXml: identified.declaresXml, relations, filterCaches, sheets, definedNames, calculationSettings, dateSystem };
 }
 
 async function readSharedStrings(archive: XlsxZip, part: string | undefined, budget: WorkbookBudget, signal?: AbortSignal): Promise<SharedStringEntry[]> {
@@ -335,7 +341,7 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
   const maxRangeCells = boundedWorkbookLimit(config.maxRangeCells, DEFAULT_CONFIG.maxRangeCells);
   const chosen = normalizeSelection('xlsx', selection, { maxRangeCells }) ?? {};
   const range = chosen.range ? parseRange(chosen.range) : undefined;
-  const { archive, relations, sheets, dateSystem, calculationSettings, definedNames } = await openWorkbook(bytes, config, budget, signal);
+  const { archive, relations, filterCaches, sheets, dateSystem, calculationSettings, definedNames } = await openWorkbook(bytes, config, budget, signal);
   if (chosen.sheet !== undefined && !sheets.some(sheet => sheet.name === chosen.sheet)) {
     throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Requested sheet does not exist. Use an exact name from the workbook inventory.', {
       stage: 'parse-workbook', reason: 'sheet-not-found', backend: 'workbook',
@@ -382,6 +388,7 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
     records.push(record);
     expandedMeta.push({ record, part, sheetIndex: sheetOffset + 1, relationships, commentAddresses });
   }
+  await readFilterControls(archive, budget, relations, filterCaches, expandedMeta);
   const lookupSheets = records
     .filter(s => s.expanded && Array.isArray(s.cells))
     .map(s => ({ name: s.name, cells: s.cells }));
@@ -418,7 +425,8 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
       cacheFreshness: 'unverified', displayFormatting: 'raw-values-plus-format; not-Excel-display-text',
       hyperlinks: 'saved-targets-and-locations; not-followed', comments: 'cell-notes-and-threaded-messages',
       phoneticGuides: 'not-interpreted; excluded-from-primary-values',
-      charts: 'not-interpreted', images: 'not-interpreted', pivots: 'not-interpreted',
+      charts: 'series, axes and drawing anchors', images: 'saved image resources and anchors',
+      pivots: 'stored results and saved field/filter configuration; cache freshness unverified',
     },
   };
   const warnings = workbookWarnings(book);

@@ -1,3 +1,4 @@
+import { annotationLine, conditionalLines, pivotLines } from './xlsx/worksheet-annotations.js';
 import { diagramPointText } from './office/ooxml-diagrams.js';
 import type { WorkbookCell, WorkbookIR, WorksheetIR, WorksheetObject, TableIR, TableCell, Rectangle, GridLimits, GridOptions,
   GridLocation, LineBlock, WorksheetDrawingAnchor, WorksheetReading } from './grid-types.js';
@@ -625,35 +626,39 @@ function worksheetRecords(
     }
   }
   const selectionBox = selection.range ? parseRange(selection.range) : undefined;
+  const extent = (range: string) => {
+    try { return parseRange(range.replaceAll('$', '')); } catch { return undefined; }
+  };
+  let remaining = options.maxMergeChecks;
   for (const [pivotIndex, pivot] of (sheet?.pivotTables ?? []).entries()) {
-    if (selectionBox && pivot.ref) {
-      try {
-        if (!intersect(selectionBox, parseRange(pivot.ref))) continue;
-      } catch { /* retain */ }
+    const target = pivot.ref && extent(pivot.ref);
+    if (selectionBox && target && !intersect(selectionBox, target)) continue;
+    let stored: number | undefined;
+    if (target && projected.records.size <= remaining) {
+      remaining -= projected.records.size;
+      stored = 0;
+      for (const record of projected.records.values()) {
+        if (contains(target, record.row, record.col) && hasStoredValue(record.cell as WorkbookCell)) stored++;
+      }
     }
-    const parts: string[] = [`PivotTable ${quoteCell(pivot.name)}${pivot.ref ? ` at ${pivot.ref}` : ''}`];
-    if (pivot.sourceSheet || pivot.sourceRange) {
-      const src = pivot.sourceSheet && pivot.sourceRange ? `${pivot.sourceSheet}!${pivot.sourceRange}`
-        : pivot.sourceRange ?? pivot.sourceSheet!;
-      parts.push(`source ${src}`);
+    for (const line of pivotLines(pivot, stored, dataPath)) {
+      reading.endLine = trackAppend(annotationLine(line, maxLine, dataPath),
+        'sheet:' + index + ':pivot:' + (pivotIndex + 1),
+        [{ sheet: name, range: pivot.ref, coordinateSpace: 'worksheet-cell' }]);
     }
-    if (pivot.rowFields?.length) parts.push(`rows: ${pivot.rowFields.join(', ')}`);
-    if (pivot.colFields?.length) parts.push(`cols: ${pivot.colFields.join(', ')}`);
-    if (pivot.dataFields?.length) {
-      parts.push(`values: ${pivot.dataFields.map(df => `${(df.subtotal ?? 'sum').toUpperCase()}(${df.name})`).join(', ')}`);
-    }
-    if (pivot.pageFilters?.length) {
-      const filterStrs = pivot.pageFilters.map(f => {
-        if (f.selected?.length) return `${f.field}=${f.selected.map(v => quoteCell(v)).join('|')}`;
-        if (f.excluded?.length) return `${f.field}!=${f.excluded.map(v => quoteCell(v)).join('|')}`;
-        return f.field;
-      });
-      parts.push(`filter ${filterStrs.join('; ')}`);
-    }
-    const line = `[${parts.join('; ')}]`;
-    reading.endLine = trackAppend(line.length <= maxLine ? line : line.slice(0, Math.max(1, maxLine - 1)) + '…',
-      `sheet:${index}:pivot:${pivotIndex + 1}`,
-      [{ sheet: name, range: pivot.ref, coordinateSpace: 'worksheet-cell' }]);
+  }
+  if (!selectionBox) for (const [n, control] of (sheet?.controls ?? []).entries()) {
+    const text = '[' + control.kind + ' ' + quoteCell(control.name) + ' · no verified pivot binding]';
+    reading.endLine = trackAppend(annotationLine(text, maxLine, dataPath), 'sheet:' + index + ':control:' + n, [{ sheet: name }]);
+  }
+  const conditional = (sheet?.conditionalFormattings ?? []).filter(cf => !selectionBox
+    || cf.sqref.split(/\s+/u).some(value => {
+      const range = extent(value);
+      return range && intersect(selectionBox, range);
+    }));
+  for (const [i, item] of conditionalLines(conditional, dataPath).entries()) {
+    reading.endLine = trackAppend(annotationLine(item.line, maxLine, dataPath), 'sheet:' + index + ':cf:' + (i + 1),
+      [{ sheet: name, range: item.range || undefined, coordinateSpace: 'worksheet-cell' }]);
   }
   for (const [tableIndex, tbl] of (sheet?.tables ?? []).entries()) {
     if (selectionBox && tbl.ref) {

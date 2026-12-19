@@ -1,7 +1,8 @@
-import { DEFAULT_CONFIG, positiveConfigValue } from '../config.js';
+import { positiveConfigValue } from '../config.js';
 import { DocumentError } from '../errors.js';
 import type {
   WorksheetObject,
+  WorksheetPivotField,
   WorksheetPivotFieldSummary,
   WorksheetPivotFilterSummary,
   WorksheetPivotTableInfo,
@@ -31,12 +32,13 @@ function intAttr(node: XmlNode | undefined, name: string): number | undefined {
   return Number.isSafeInteger(n) ? n : undefined;
 }
 
-async function readPartTree(archive: XlsxZip, part: string, budget: WorkbookBudget): Promise<XmlNode | undefined> {
+export async function readPartTree(archive: XlsxZip, part: string, budget: WorkbookBudget): Promise<XmlNode | undefined> {
   const xmlLimit = Math.min(budget.remaining('xmlBytes'), 4 * 1024 * 1024);
   const xmlBudget = new XmlBudget(workbookFailures, Math.min(budget.remaining('xmlNodes'), 200_000), budget.maxDepth, budget.maxTextChars);
   try {
     const root = await readXmlTree(archive.read(part, xmlLimit), xmlBudget);
     budget.add('xmlNodes', xmlBudget.nodes);
+    budget.add('xmlBytes', archive.size(part) ?? 0);
     return root;
   } catch (error) {
     if (error instanceof DocumentError && error.code === 'DOCUMENT_CORRUPT') return undefined;
@@ -93,15 +95,14 @@ export async function readWorksheetTables(
   return tables;
 }
 
-interface CacheFieldData {
-  name: string;
-  sharedItems: string[];
-}
+type PivotCacheSummary = Pick<WorksheetPivotTableInfo,
+  'sourceRange' | 'sourceSheet' | 'sourceType' | 'connection' | 'cachePart' | 'freshness' | 'declaredFields'> & {
+  fields: WorksheetPivotField[];
+};
 
-interface PivotCacheSummary {
-  sourceRange?: string;
-  sourceSheet?: string;
-  fields: CacheFieldData[];
+function flag(node: XmlNode | undefined, name: string): boolean | undefined {
+  const value = optAttr(node, name);
+  return value === '1' || value === 'true' ? true : value === '0' || value === 'false' ? false : undefined;
 }
 
 function sharedItemValue(node: XmlNode): string {
@@ -141,26 +142,69 @@ async function readPivotCacheDefinition(
   const sourceRange = optAttr(wsSource, 'ref')?.trim() || optAttr(wsSource, 'name')?.trim() || undefined;
   const sourceSheet = optAttr(wsSource, 'sheet')?.trim() || undefined;
 
-  const fields: CacheFieldData[] = [];
-  const cacheFieldsNode = childByLocal(root, 'cacheFields');
-  for (const fieldNode of childrenByLocal(cacheFieldsNode, 'cacheField')) {
-    const name = plainAttr(fieldNode, 'name')?.trim() ?? `Field ${fields.length + 1}`;
-    const sharedNode = childByLocal(fieldNode, 'sharedItems');
-    const sharedItems: string[] = [];
-    if (sharedNode) {
-      for (const item of sharedNode.children) {
-        sharedItems.push(sharedItemValue(item));
-        if (sharedItems.length >= 2048) break;
-      }
-    }
-    fields.push({ name, sharedItems });
-    if (fields.length >= 512) break;
-  }
+  const cacheFields = childByLocal(root, 'cacheFields');
+  const fields = childrenByLocal(cacheFields, 'cacheField').map((field, i) => {
+    const shared = childByLocal(field, 'sharedItems');
+    return {
+      name: plainAttr(field, 'name')?.trim() || 'Field ' + (i + 1), formula: plainAttr(field, 'formula'),
+      declaredCount: intAttr(shared, 'count'), sharedItems: (shared?.children ?? []).map(sharedItemValue),
+    };
+  });
   return {
-    ...(sourceRange ? { sourceRange } : {}),
-    ...(sourceSheet ? { sourceSheet } : {}),
-    fields,
+    cachePart, sourceRange, sourceSheet, sourceType: optAttr(cacheSource, 'type'), connection: optAttr(cacheSource, 'connectionId'),
+    declaredFields: intAttr(cacheFields, 'count'), fields,
+    freshness: { invalid: flag(root, 'invalid'), refreshOnLoad: flag(root, 'refreshOnLoad'),
+      refreshedDate: plainAttr(root, 'refreshedDate'), recordCount: intAttr(root, 'recordCount') },
   };
+}
+
+// The page field refers to a field item. The item's x addresses the cache.
+// Keep both indices, even for ambiguous producers or a partial list.
+function filterSummary(field: WorksheetPivotField, index: number, page?: XmlNode): WorksheetPivotFilterSummary | undefined {
+  const { sharedItems, items = [] } = field;
+  const item = intAttr(page, 'item');
+  const summary: WorksheetPivotFilterSummary = { field: optAttr(page, 'name')?.trim() || field.name,
+    fieldIndex: index, item, status: 'unspecified' };
+  const selected: string[] = [], excluded: string[] = [];
+  const hidden = new Set<number>();
+  let incomplete = (field.declaredCount !== undefined && field.declaredCount !== sharedItems.length)
+    || (field.itemCount !== undefined && field.itemCount !== items.length);
+  for (const entry of items) {
+    if (entry.type && entry.type !== 'data') continue;
+    const x = entry.sharedIndex;
+    if (x === undefined || sharedItems[x] === undefined) { incomplete = true; continue; }
+    if (entry.hidden) hidden.add(x);
+    (entry.hidden ? excluded : selected).push(entry.caption || sharedItems[x]!);
+  }
+  if (incomplete) summary.incomplete = true;
+  if (excluded.length) {
+    summary.excluded = excluded.slice(0, 16);
+    summary.excludedCount = excluded.length;
+  }
+  if (item !== undefined) {
+    const entry = items[item];
+    const x = entry?.sharedIndex;
+    summary.sharedIndex = x;
+    const candidate = x === undefined ? undefined : sharedItems[x];
+    if (!entry || x === undefined || candidate === undefined || (entry.type && entry.type !== 'data')) {
+      summary.status = 'unresolved';
+    } else if (hidden.has(x) || (x !== item && sharedItems[item] !== undefined && sharedItems[item] !== candidate)) {
+      summary.status = 'conflict';
+      summary.candidate = candidate;
+    } else if (incomplete) summary.status = 'unresolved';
+    else {
+      summary.selected = [entry.caption || candidate];
+      summary.status = 'selected';
+    }
+  } else if (optAttr(page, 'item') !== undefined) summary.status = 'unresolved';
+  else if (excluded.length) {
+    summary.selected = selected.slice(0, 16);
+    summary.selectedCount = selected.length;
+    summary.multipleSelected = selected.length > 1;
+    summary.status = incomplete ? 'unresolved' : 'filtered';
+  } else if (!page && !incomplete) return;
+  else if (incomplete) summary.status = 'unresolved';
+  return summary;
 }
 
 export async function readWorksheetPivotTables(
@@ -194,25 +238,15 @@ export async function readWorksheetPivotTables(
     };
 
     const pivotFieldNodes = childrenByLocal(childByLocal(root, 'pivotFields'), 'pivotField');
-    const hiddenByField = new Map<number, { selected: string[]; excluded: string[] }>();
-    for (let fIdx = 0; fIdx < pivotFieldNodes.length; fIdx++) {
-      const pf = pivotFieldNodes[fIdx]!;
-      const itemsNode = childByLocal(pf, 'items');
-      if (!itemsNode) continue;
-      const shared = cacheFields[fIdx]?.sharedItems ?? [];
-      const selected: string[] = [];
-      const excluded: string[] = [];
-      for (const item of childrenByLocal(itemsNode, 'item')) {
-        const x = intAttr(item, 'x');
-        if (x === undefined || x < 0 || x >= shared.length) continue;
-        const val = shared[x]!;
-        const hidden = plainAttr(item, 'h') === '1' || plainAttr(item, 'h') === 'true';
-        if (hidden) excluded.push(val);
-        else selected.push(val);
-      }
-      if (excluded.length > 0) {
-        hiddenByField.set(fIdx, { selected, excluded });
-      }
+    for (const [i, node] of pivotFieldNodes.entries()) {
+      const field = cacheFields[i] ??= { name: plainAttr(node, 'name') || 'Field ' + (i + 1), sharedItems: [] };
+      const items = childByLocal(node, 'items');
+      field.itemCount = intAttr(items, 'count');
+      field.multiple = flag(node, 'multipleItemSelectionAllowed');
+      field.sort = plainAttr(node, 'sortType');
+      if (items) field.items = childrenByLocal(items, 'item').map(item => ({
+        sharedIndex: intAttr(item, 'x'), caption: plainAttr(item, 'n'), type: plainAttr(item, 't'), hidden: flag(item, 'h'),
+      }));
     }
 
     const rowFields: string[] = [];
@@ -239,49 +273,34 @@ export async function readWorksheetPivotTables(
       const dfName = plainAttr(df, 'name')?.trim() || (fld !== undefined ? fieldNameAt(fld) : undefined);
       if (!dfName) continue;
       const subtotal = plainAttr(df, 'subtotal')?.trim() || 'sum';
-      dataFields.push({ name: dfName, subtotal });
+      dataFields.push({ name: dfName, subtotal, fieldIndex: fld, source: fld === undefined ? undefined : fieldNameAt(fld),
+        showDataAs: plainAttr(df, 'showDataAs'), baseField: intAttr(df, 'baseField'), baseItem: intAttr(df, 'baseItem') });
     }
 
     const pageFilters: WorksheetPivotFilterSummary[] = [];
-    const filterFieldSeen = new Set<number>();
-    for (const pf of childrenByLocal(childByLocal(root, 'pageFields'), 'pageField')) {
-      const fld = intAttr(pf, 'fld');
-      if (fld === undefined || fld < 0) continue;
-      filterFieldSeen.add(fld);
-      const fieldName = plainAttr(pf, 'name')?.trim() || fieldNameAt(fld) || `Field ${fld + 1}`;
-      const itemIdx = intAttr(pf, 'item');
-      const shared = cacheFields[fld]?.sharedItems ?? [];
-      if (itemIdx !== undefined && itemIdx >= 0 && itemIdx < shared.length) {
-        pageFilters.push({ field: fieldName, selected: [shared[itemIdx]!] });
-      } else {
-        const hiddenInfo = hiddenByField.get(fld);
-        if (hiddenInfo) {
-          pageFilters.push({
-            field: fieldName,
-            ...(hiddenInfo.selected.length ? { selected: hiddenInfo.selected.slice(0, 16) } : {}),
-            ...(hiddenInfo.excluded.length ? { excluded: hiddenInfo.excluded.slice(0, 16) } : {}),
-            multipleSelected: true,
-          });
-        }
+    const pages = new Map<number, XmlNode>();
+    for (const page of childrenByLocal(childByLocal(root, 'pageFields'), 'pageField')) {
+      const fld = intAttr(page, 'fld');
+      if (fld === undefined || fld < 0 || !cacheFields[fld] || pages.has(fld)) {
+        pageFilters.push({ field: fieldNameAt(fld ?? -1) ?? 'Field ?', fieldIndex: fld ?? -1, status: 'unresolved' });
+      } else pages.set(fld, page);
+    }
+    for (const [i, field] of cacheFields.entries()) {
+      const summary = filterSummary(field, i, pages.get(i));
+      if (summary) pageFilters.push(summary);
+    }
+    const filters = childrenByLocal(childByLocal(root, 'filters'), 'filter').map(node => {
+      const settings: Record<string, string> = {};
+      for (const key of ['fld', 'type', 'id', 'iMeasureFld', 'stringValue1', 'stringValue2', 'name']) {
+        const value = plainAttr(node, key);
+        if (value !== undefined) settings[key] = value;
       }
-    }
-    // Also surface active row/col pivot field filters where items were explicitly hidden
-    for (const [fIdx, hiddenInfo] of hiddenByField) {
-      if (filterFieldSeen.has(fIdx)) continue;
-      const fieldName = fieldNameAt(fIdx);
-      if (!fieldName) continue;
-      pageFilters.push({
-        field: fieldName,
-        ...(hiddenInfo.selected.length ? { selected: hiddenInfo.selected.slice(0, 16) } : {}),
-        ...(hiddenInfo.excluded.length ? { excluded: hiddenInfo.excluded.slice(0, 16) } : {}),
-      });
-    }
-
+      return settings;
+    });
     pivots.push({
-      name,
-      ...(ref ? { ref } : {}),
-      ...(cache?.sourceRange ? { sourceRange: cache.sourceRange } : {}),
-      ...(cache?.sourceSheet ? { sourceSheet: cache.sourceSheet } : {}),
+      ...cache, name, ref, fields: cacheFields, cacheId: plainAttr(root, 'cacheId'),
+      totals: { row: flag(root, 'rowGrandTotals'), column: flag(root, 'colGrandTotals') },
+      ...(filters.length && { filters }),
       ...(rowFields.length ? { rowFields } : {}),
       ...(colFields.length ? { colFields } : {}),
       ...(dataFields.length ? { dataFields } : {}),

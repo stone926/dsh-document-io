@@ -439,6 +439,9 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
             ...(stopIfTrue ? { stopIfTrue: true } : {}),
           };
         }
+      } else if (activeCfRule && depth === 5 && type === 'cfvo') {
+        (activeCfRule.thresholds ??= []).push({ type: attr(tag, 'type') ?? '?', value: attr(tag, 'val'),
+          inclusive: !['0', 'false'].includes(attr(tag, 'gte') ?? '') });
       } else if (activeCfRule && depth === 4 && type === 'formula' && together(parent, 'cfRule')) {
         activeCfFormula = [];
       } else if (depth === 3 && type === 'col' && together(parent, 'cols')) {
@@ -527,7 +530,7 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
         activeValidation = undefined;
       } else if (activeCfFormula && depth === 4) {
         const joined = activeCfFormula.join('').trim();
-        if (joined && activeCfRule) (activeCfRule.formulas ??= []).push(joined.slice(0, 1024));
+        if (joined && activeCfRule) (activeCfRule.formulas ??= []).push(joined);
         activeCfFormula = undefined;
       } else if (activeCfRule && depth === 3) {
         if (activeCf) activeCf.rules.push(activeCfRule);
