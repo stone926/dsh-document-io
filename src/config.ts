@@ -84,9 +84,9 @@ function nonnegativeInt(defaultValue: number, max = Number.MAX_SAFE_INTEGER) {
 
 export const Config = Schema.object({
   recoveryMode: Schema.union([Schema.const('strict'), Schema.const('heuristic')]).default(DEFAULT_CONFIG.recoveryMode)
-    .description('Strict uses supported source readings and font mappings. Heuristic also infers unresolved characters. These readings can be wrong or differ from the rendered document. Use the page or object image for visual verification where available'),
+    .description('Strict uses source readings and supported mappings. Heuristic also recovers characters, layout and connections, searches across text boxes and adds outline excerpts'),
   renderDpi: positiveInt(DEFAULT_CONFIG.renderDpi, MIN_RENDER_DPI, MAX_RENDER_DPI)
-    .description(`Default rasterization resolution for PDF pages, slides, and worksheet ranges (DPI, ${MIN_RENDER_DPI}-${MAX_RENDER_DPI}).`),
+    .description(`Default rasterization resolution for PDF pages, slides, and worksheet ranges (DPI, ${MIN_RENDER_DPI}-${MAX_RENDER_DPI})`),
   documentReadBytes: positiveInt(DEFAULT_CONFIG.documentReadBytes)
     .description('Target byte budget for a default text read window when no explicit line limit is requested (bytes)'),
   readLimit: positiveInt(DEFAULT_CONFIG.readLimit)

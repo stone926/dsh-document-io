@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, mkdtemp, rm } from 'node:fs/promises';
+import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { registerHooks } from 'node:module';
@@ -181,4 +181,25 @@ test('optional private Kindle corpus preserves chapter count and reading probes'
       assert.ok(text.includes(probe.includes), `Missing reading probe at section ${probe.section}`);
     }
   }
+});
+
+test('a MOBI page-break trailer made of unaddressed empty anchors keeps its ordinal without a loss warning', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'docio-mobi-trailer-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const parse = async (id, tail) => {
+    const source = join(directory, id + '.mobi');
+    const html = '<html><body><p>Main</p><mbp:pagebreak/>' + tail + '</body></html>';
+    await writeFile(source, mobiFixture({ html }));
+    return parseEbook(source, 'mobi', DEFAULTS, join(directory, id));
+  };
+  const trailer = '<a ></a> <a></a>';
+  const book = await parse('empty', trailer);
+  assert.equal(book.document.sections.length, 2);
+  assert.equal(book.document.sections[1].sourceHtml, trailer + '</body></html>');
+  assert.equal(book.warnings.some(w => w.startsWith('EBOOK_EMPTY_SECTION:')), false);
+  const addressed = await parse('named', '<a id="target"></a>');
+  assert.ok(addressed.warnings.some(w => w.startsWith('EBOOK_EMPTY_SECTION:')));
+  const interior = await parse('interior', trailer + '<mbp:pagebreak/><p>Last</p>');
+  assert.ok(interior.document.sections[1].issueCodes.includes('EBOOK_EMPTY_SECTION'));
+  assert.match(interior.view, /Last/);
 });

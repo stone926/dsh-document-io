@@ -10,6 +10,11 @@ const fences = [['\\langle', '\\rangle'], ['(', ')'], ['\\{', '\\}'], ['[', ']']
 const marker = (label: string) => '\\text{[' + latexText(label) + ']}';
 const suffix = (value: string, script: string) => value ? script + '{' + value + '}' : '';
 const wrap = (macro: string, value: string) => '\\' + macro + '{' + value + '}';
+function harpoon(side: 'over' | 'under', dir: 'left' | 'right' | 'leftright', base: string) {
+  const arrow = dir === 'left' ? '\\leftharpoonup' : dir === 'right' ? '\\rightharpoonup' : '\\rightleftharpoons';
+  return wrap(side + 'set', arrow) + '{' + base + '}';
+}
+
 const isFunctionChar = (n: Node): n is Extract<Node, { tag: 'char' }> & { code: number } => n.tag === 'char' && n.face === 2 && !n.embellishments.length && n.code !== null && /[\p{L}\p{N}]/u.test(String.fromCharCode(n.code));
 const isPointSpace = (node: Node | undefined) => node?.tag === 'char' && node.code === pointSpaceCode && !node.embellishments.length;
 const isAttachedScript = (node: Node) => node.tag === 'template' && [27, 28, 29].includes(node.selector) && !(node.variation & 1);
@@ -88,6 +93,7 @@ export function renderMtef(nodes: Node[], reader: MtefReader): string {
       for (const accent of node.embellishments) {
         const n = accent.tag === 'embellishment' ? accent.value : undefined;
         if (n === 5 || n === 6 || n === 18) value = scriptBase(value) + '^{' + '\\prime'.repeat(n === 5 ? 1 : n === 6 ? 2 : 3) + '}';
+        else if (reader.version === 3 && (n === 14 || n === 15)) value = harpoon('over', n === 14 ? 'right' : 'left', value);
         else if (n !== undefined && accents[n]) value = wrap(accents[n]!, value);
         else value += unknown('MTEF embellishment ' + (n ?? 'None'), accent);
       }
@@ -150,7 +156,8 @@ export function renderMtef(nodes: Node[], reader: MtefReader): string {
         if (loop >= 8 && count > 1) return partial('MTEF oriented integral multiplicity ' + count);
         operator = loop >= 8 ? (loop === 8 ? '∲' : '∳') : (loop === 4 ? ['\\oint','\\oint','∯','∰'] : ['\\int','\\int','\\iint','\\iiint'])[count]!;
       }
-      return operator + suffix(opt(1), '_') + suffix(opt(2), '^') + ' ' + slot(0) + extra(4);
+      const signs = reader.version === 3 && s === 15 ? v & 3 : 1;
+      return operator + suffix(opt(1), '_') + suffix(opt(2), '^') + ' ' + slot(0) + extra(3 + signs);
     }
     if (s === 23) return scriptBase(slot(0)) + suffix(opt(1), '_') + suffix(opt(2), '^') + extra(3);
     if (s >= 27 && s <= 29) return (v & 1 ? '{}' : '') + suffix(opt(0), '_') + suffix(opt(1), '^') + extra(2);
@@ -160,10 +167,7 @@ export function renderMtef(nodes: Node[], reader: MtefReader): string {
     if ([31,32,33].includes(s)) {
       const dir = (v & 3) === 1 ? 'left' : (v & 3) === 3 ? 'leftright' : 'right';
       const side = v & 4 ? 'under' : 'over';
-      if (s === 31 && v & 8) {
-        const arrow = dir === 'left' ? '\\leftharpoonup' : dir === 'right' ? '\\rightharpoonup' : '\\rightleftharpoons';
-        return wrap(side + 'set', arrow) + '{' + slot(0) + '}' + extra(1);
-      }
+      if (s === 31 && v & 8) return harpoon(side, dir, slot(0)) + extra(1);
       const macro = s === 31 ? side + dir + 'arrow' : s === 32 ? 'widetilde' : 'widehat';
       return wrap(macro, slot(0)) + extra(children.length === 2 && glyph !== null && [0x20d6,0x20d7,0x20e1,0x302,0x303].includes(glyph) ? 2 : 1);
     }

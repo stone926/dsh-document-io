@@ -6,7 +6,7 @@ import { readEbookRaw } from './ebook/ebook-evidence.js';
 import { escapeHtml } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { tableHtml } from './resource-projection.js';
-import { canRenderTableAsMarkdown, escapePortableMarkdown, tableMarkdown } from './portable-text.js';
+import { canRenderTableAsMarkdown, escapePortableMarkdown, isMarkdownFenceClose, matchMarkdownFenceOpen, tableMarkdown } from './portable-text.js';
 import { REPEATED_FIGURE_MAPPING } from './pptx/pptx-repeated-figures.js';
 
 export interface PortableImageAsset {
@@ -43,6 +43,7 @@ const PORTABLE_CONTINUATION_PREFIX = '[continued] ';
 
 type PortableEntry =
   | { kind: 'table'; markup: string }
+  | { kind: 'fence'; info: string; openLine: string; closeLine: string; lines: string[] }
   | { kind: 'line'; text: string; images: PortableImageAsset[] };
 
 function collapsePortableEntries(
@@ -52,6 +53,7 @@ function collapsePortableEntries(
   repeated: ReadonlySet<number>,
 ): PortableEntry[] {
   const entries: PortableEntry[] = [];
+  let scannedThrough = -1;
   for (let index = 0; index < lines.length; index++) {
     const lineNo = index + 1;
     const table = tables.get(lineNo);
@@ -62,6 +64,27 @@ function collapsePortableEntries(
     }
     const line = lines[index]!;
     const atLine = byLine.get(lineNo) ?? [];
+    if (index > scannedThrough && !atLine.length) {
+      const opened = matchMarkdownFenceOpen(line);
+      if (opened) {
+        let end = index + 1;
+        while (end < lines.length && !tables.has(end + 1) && !(byLine.get(end + 1)?.length) && !isMarkdownFenceClose(lines[end]!, opened)) {
+          end++;
+        }
+        scannedThrough = end - 1;
+        if (end < lines.length && !tables.has(end + 1) && !byLine.has(end + 1) && isMarkdownFenceClose(lines[end]!, opened)) {
+          entries.push({
+            kind: 'fence',
+            info: opened.info,
+            openLine: line,
+            closeLine: lines[end]!,
+            lines: lines.slice(index + 1, end),
+          });
+          index = end;
+          continue;
+        }
+      }
+    }
     if (repeated.has(lineNo) && atLine.length) {
       for (const image of atLine) entries.push({ kind: 'line', text: `[figure ${image.route}]`, images: [image] });
       continue;
@@ -109,6 +132,12 @@ function renderPortableLines(
         parts.push(entry.markup);
         continue;
       }
+      if (entry.kind === 'fence') {
+        flush();
+        const lang = /^[A-Za-z0-9_-]+$/u.test(entry.info) ? ` class="language-${entry.info}"` : '';
+        parts.push(`<pre><code${lang}>${escapeHtml(entry.lines.join('\n'))}</code></pre>`);
+        continue;
+      }
       if (!entry.images.length) {
         pending.push(entry.text);
         continue;
@@ -137,6 +166,12 @@ function renderPortableLines(
   for (const entry of entries) {
     if (entry.kind === 'table') {
       outLines.push('', entry.markup, '');
+      continue;
+    }
+    if (entry.kind === 'fence') {
+      outLines.push(entry.openLine);
+      for (const line of entry.lines) outLines.push(line);
+      outLines.push(entry.closeLine);
       continue;
     }
     let line = entry.text;

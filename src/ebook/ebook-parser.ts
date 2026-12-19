@@ -6,14 +6,14 @@ import { EbookArchive } from './ebook-archive.js';
 import { ebookEncodingFailure } from './ebook-text-encoding.js';
 import { prepareEbookMetadataXml } from './ebook-xml.js';
 import { EbookStyles, EbookStylesheetCache, inlineScript, isSmallerInlineStyle, styleHeading, styleIndented, type EbookStyle, type EbookStylesheet } from './ebook-styles.js';
-import { epubFontLookup, kindleFontLookup, projectEbookCharacters, type EbookCharacterRecord, type EbookFontLookup } from './ebook-character-recovery.js';
+import { epubFontLookup, kindleFontLookup, projectEbookCharacters, type EbookCharacterRecord } from './ebook-character-recovery.js';
 import {
   EBOOK_ATOMIC_LINE_LIMIT, EBOOK_CONTINUATION_MARKER, ebookMarker, ebookParagraph, ebookTableCell, escapeEbookInline, wrapEbookPieces, wrapEbookReading,
   type EbookCellPiece, type EbookReadingPiece,
 } from './ebook-reading.js';
 import type { RubyLineSpan } from '../resource-types.js';
 import { parse, serializeOuter, type DefaultTreeAdapterMap } from 'parse5';
-import { parseMobi } from './ebook-mobi.js';
+import { parseMobi, type MobiSectionOptions } from './ebook-mobi.js';
 import { DEFAULT_CONFIG, positiveConfigValue } from '../config.js';
 import type { DocumentConfig } from '../service-types.js';
 import type { TableIR, TableCell } from '../grid-types.js';
@@ -238,6 +238,22 @@ export function resolveEbookTarget(document: EbookDocument, from: string, refere
   if (!anchor) return { kind: 'unresolved', href: `${href}#${fragment}`, reason: 'Fragment is absent from the target section.' };
   return { kind: 'internal', section: section.order, href: `${href}#${fragment}`, ...(anchor.blockId ? { blockId: anchor.blockId } : {}), ...(anchor.position ? { position: anchor.position } : {}) };
 }
+interface SectionOptions extends MobiSectionOptions {
+  xhtml?: boolean;
+  spineOrdinal?: number;
+  supplemental?: true;
+  nonlinear?: true;
+  linkedFrom?: { href: string; reference: string };
+}
+
+// MOBI writers can finish with a page break followed by empty, unaddressed
+// anchors and closing tags. Keep the source segment and its original ordinal.
+function emptyMobiTrailer(nodes: readonly Node[], options: SectionOptions) {
+  return options.afterLastPageBreak && !options.sourceOffsets?.length && nodes.every(node =>
+    node.nodeName === '#document' || ('value' in node && !node.value.trim())
+    || (element(node) && !node.attrs.length && ['html', 'head', 'body', 'a'].includes(node.tagName)));
+}
+
 function element(node: Node): node is Element { return 'tagName' in node; }
 function attr(node: Element, name: string) { return node.attrs.find(item => item.name === name)?.value ?? ''; }
 function nodeChildren(node: Node): Node[] { return 'childNodes' in node ? node.childNodes : []; }
@@ -457,7 +473,7 @@ class Builder {
     section.blocks.push(blockId); this.document.texts.push({ blockId, label, text, locations });
     return blockId;
   }
-  section(id: string, href: string, html: string, options: { xhtml?: boolean; fontLookup?: EbookFontLookup; stylesheet?: (href: string) => string | undefined; sourceOffsets?: number[]; spineOrdinal?: number; supplemental?: true; nonlinear?: true; linkedFrom?: { href: string; reference: string } } = {}) {
+  section(id: string, href: string, html: string, options: SectionOptions = {}) {
     if (Buffer.byteLength(html) > this.lim.xml) budget('Electronic book chapter exceeds its byte budget.');
     const hasUnsafeControls = unsafeControls.test(html);
     if (hasUnsafeControls) this.warnings.add('EBOOK_CONTROL_CHARACTERS_REMOVED: Unsafe control and bidirectional formatting characters were removed from the reading text.');
@@ -924,7 +940,10 @@ class Builder {
       const title = head && nodeChildren(head).find(node => element(node) && node.tagName === 'title');
       section.title = title ? normalized(nodeText(title)) : `Section ${section.order}`;
     }
-    if (!section.blocks.length) { sectionIssue(section, 'EBOOK_EMPTY_SECTION'); this.warnings.add('EBOOK_EMPTY_SECTION: A spine/text section produced no reading blocks; source completeness is unverified.'); }
+    if (!section.blocks.length && !emptyMobiTrailer(sourceOrder, options)) {
+      sectionIssue(section, 'EBOOK_EMPTY_SECTION');
+      this.warnings.add('EBOOK_EMPTY_SECTION: A spine/text section produced no reading blocks; source completeness is unverified.');
+    }
     this.packing?.finishSection(section, this.lines, this.blocks, this.document.texts);
     if ((this.packing?.sourceBytes ?? 0) + this.viewBytes > this.lim.text) {
       budget('Electronic book artifact set exceeds its byte budget.');

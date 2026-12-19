@@ -322,7 +322,7 @@ async function run() {
       if (lastImagePage > 1) await invoke('read-image-last', 'read_image', { pages: String(lastImagePage) });
       if (!read.isError && ['xls', 'xlsx'].includes(format)) {
         const exportResult = record.operations['export-json']?.result;
-        const book = exportResult?.delivery === 'file' ? exportResult.file?.path : exportResult?.directory?.mainFile ?? null;
+        const book = exportResult?.delivery === 'file' ? exportResult.file?.path : exportResult?.directory?.mainFilePath ?? null;
         const parsed = book ? JSON.parse(await readFile(book, 'utf8')) : null;
         const sheet = parsed?.sheets?.find(item => item.state === 'visible' || item.visibility === 'visible') ?? parsed?.sheets?.[0];
         if (sheet) {

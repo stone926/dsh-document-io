@@ -68,8 +68,7 @@ function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof proje
     const resume = shownRows > 0 && body.length < grid.lines.length ? `; rest at lines="${body.length + 1}-"` : '';
     attributes.push(shownRows ? `rows 1-${shownRows} of ${rows} shown${resume}` : `0 of ${rows} rows shown`);
   }
-  if (reconstructed) attributes.push('rows inferred from positioned content');
-  else if (unverified) attributes.push('structure unverified');
+  if (unverified && !reconstructed) attributes.push('structure unverified');
   if (formulaOverlay && slide) attributes.push(formulaOverlay + ' positioned ' + (formulaOverlay === 1 ? 'formula outside' : 'formulas outside') + ' the grid');
   if (table.visualOverlays?.length) attributes.push('positioned drawing overlays');
   if (table.overlappingTables?.length) attributes.push('overlaps another table');
@@ -93,7 +92,7 @@ function tableProjectionAlerts(
   });
   const { formulaCells } = table;
   if (table.reconstruction?.method === 'positioned-overlay-grid') {
-    alerts.push(alert('TABLE_STRUCTURE_UNVERIFIED', 'Rows are inferred from positioned formula and text shapes. Cell source references are available in the table data.', 'warning', located));
+    alerts.push(alert('TABLE_STRUCTURE_UNVERIFIED', 'Positioned formulas and text. Cell sources are in the table data', 'warning', located));
   } else if (formulaCells) {
     alerts.push(alert('TABLE_FORMULA_CELLS_ATTACHED', `${formulaCells} empty table cell(s) were filled from positioned PPTX formulas; verify cell association against the slide image.`, 'warning', { ...located, count: formulaCells }));
   }
@@ -548,6 +547,7 @@ function rebuildProjectedLines(params: {
     if (previous?._sourceIndex === sourceIndex && previous.endLine === start - 1) previous.endLine = lines.length;
     else blocks.push({ _sourceIndex: sourceIndex, blockId: sourceBlock?.blockId ?? 'unmapped',
       ...(sourceBlock?.mergedBlockIds?.length ? { mergedBlockIds: sourceBlock.mergedBlockIds } : {}),
+      ...(sourceBlock?.prose && { prose: sourceBlock.prose }),
       locations: sourceBlock?.locations ?? [],
       ...(sourceBlock?.generated ? { generated: true } : {}),
       ...(sourceBlock?.contentLayer ? { contentLayer: sourceBlock.contentLayer } : {}),

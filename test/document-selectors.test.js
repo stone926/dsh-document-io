@@ -1,3 +1,6 @@
+import { createSearch } from '../dist/view/search.js';
+import { assertView } from '../dist/view/contract.js';
+import { renderView } from '../dist/presentation/view.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
@@ -520,7 +523,7 @@ test('export converts Office documents, recalculates workbooks, validates output
   const docxToOdt = await h.call('export', { file_path: 'report.docx', format: 'odt', output: 'out-docx-odt' });
   assert.equal(docxToOdt.isError, false, JSON.stringify(docxToOdt.error));
   assert.equal(docxToOdt.value.delivery, 'directory');
-  assert.deepEqual(await readFile(docxToOdt.value.directory.mainFile), convertedOdt);
+  assert.deepEqual(await readFile(docxToOdt.value.directory.mainFilePath), convertedOdt);
 
   const pptxToOdp = await h.call('export', { file_path: 'slides.pptx', format: 'odp', output: 'slides.odp' });
   assert.equal(pptxToOdp.isError, false, JSON.stringify(pptxToOdp.error));
@@ -535,7 +538,7 @@ test('export converts Office documents, recalculates workbooks, validates output
 
   const recalcOds = await h.call('export', { file_path: 'budget.xlsx', format: 'ods', recalculate: true, output: 'out-recalc-ods' });
   assert.equal(recalcOds.isError, false, JSON.stringify(recalcOds.error));
-  assert.deepEqual(await readFile(recalcOds.value.directory.mainFile), convertedOds);
+  assert.deepEqual(await readFile(recalcOds.value.directory.mainFilePath), convertedOds);
 
   const recalcPdf = await h.call('export', { file_path: 'budget.xlsx', format: 'pdf', recalculate: true, output: 'budget-recalc.pdf' });
   assert.equal(recalcPdf.isError, false, JSON.stringify(recalcPdf.error));
@@ -781,4 +784,79 @@ test('PDF figure resources preserve source pixel dimensions, content and extract
   const inventory = await small.call('read', { file_path: base + 'embedded/index.txt' });
   assert.match(inventory.content[0].text, /memo\.docx.*depth limit/);
   assert.doesNotMatch(inventory.content[0].text, /\/embedded\//);
+});
+
+test('workbook multi-cell line hits populate matches, pass assertView, and render all matched cells', () => {
+  const frozen = {
+    source: { displayPath: '/book.xlsx', format: 'xlsx', mount: 'book.xlsx', locationKind: 'worksheet', version: 1 },
+    route: 'reading.txt',
+    totalLines: 3,
+    lines: [
+      '[Sheet 1/1 "S" A1:D2]',
+      'A1="alpha" B1="alpha" C1="beta" D1="alpha"',
+      'A2="alpha" B2="gamma"',
+    ],
+    headingStarts: new Set(),
+    alerts: [],
+  };
+  const hits = [...createSearch(frozen, 'alpha')(1)].filter(Boolean);
+  assert.equal(hits.length, 2);
+  assert.equal(hits[0].cell, 'A1');
+  assert.equal(hits[0].field, 'value');
+  assert.deepEqual(hits[0].matches, [
+    { cell: 'A1', field: 'value' },
+    { cell: 'B1', field: 'value' },
+    { cell: 'D1', field: 'value' },
+  ]);
+  assert.equal(hits[1].cell, 'A2');
+  assert.equal(hits[1].matches, undefined);
+
+  const view = {
+    kind: 'docio-view',
+    path: '/book.xlsx',
+    source: { ...frozen.source, versionRoot: 'docio://book.xlsx/versions/1' },
+    mode: 'literal',
+    find: 'alpha',
+    groups: [{ file_path: 'docio://book.xlsx/versions/1/reading.txt', totalLines: 3, hints: [] }],
+    notes: [],
+    lines: [
+      { group: 0, number: 2, text: frozen.lines[1], role: 'hit', cell: 'A1', field: 'value', matches: hits[0].matches },
+      { group: 0, number: 3, text: frozen.lines[2], role: 'hit', cell: 'A2', field: 'value' },
+    ],
+    totalLines: 3,
+    window: { stop: 'end', next: null },
+  };
+  assertView(view);
+  const rendered = renderView(view);
+  assert.match(rendered, /L2 A1 value, B1 value, D1 value, L3 A2 value/);
+  assert.doesNotMatch(rendered, /A1:A2/);
+
+  const mixed = { ...frozen, totalLines: 1, lines: ['A1=5{=5}[comment "5"][link "5"] B1=5{=5+5}'] };
+  const [hit] = [...createSearch(mixed, '5')(1)];
+  assert.deepEqual(hit.matches, [
+    { cell: 'A1', field: 'value' }, { cell: 'A1', field: 'formula' },
+    { cell: 'A1', field: 'comment' }, { cell: 'A1', field: 'link' },
+    { cell: 'B1', field: 'value' }, { cell: 'B1', field: 'formula' },
+  ]);
+});
+
+test('workbook literal, field and regex windows agree on multiple matches and deduplicate cell variants', async t => {
+  const h = await hostHarness(t);
+  const args = { file_path: 'hits.xlsx', range: 'Sheet1!A1:B1' };
+  await writeFile(join(h.directory, args.file_path), makeXlsx({ cachedB1: '55' }));
+  for (const find of ['5', { text: '5', field: 'value' }, { regex: '5', normalize: true }]) {
+    const result = await h.call('read', { ...args, find });
+    assert.equal(result.isError, false, JSON.stringify(result.error));
+    assertDocioRead(result.value);
+    assert.equal(result.value.lines.length, 1);
+    const [hit] = result.value.lines;
+    assert.equal(hit.cell, 'A1');
+    assert.deepEqual(hit.matches, [{ cell: 'A1', field: 'value' }, { cell: 'B1', field: 'value' }]);
+    assert.match(result.content[0].text, /\(A1(?: value)?, B1(?: value)?\)/);
+    for (const matches of [[hit.matches[0]], [hit.matches[0], hit.matches[0]], [...hit.matches].reverse()]) {
+      const invalid = structuredClone(result.value);
+      invalid.lines[0].matches = matches;
+      assert.throws(() => assertDocioRead(invalid));
+    }
+  }
 });

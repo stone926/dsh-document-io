@@ -1,3 +1,7 @@
+import { parseFilter } from '../dist/view/find.js';
+import { createSearch } from '../dist/view/search.js';
+import { createOutline } from '../dist/view/outline.js';
+import { withRecoveryMode } from '../dist/recovery-policy.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { presentationMeta } from '../dist/presentation/meta.js';
@@ -371,4 +375,83 @@ test('search handles invisible layout controls, markup boundaries, ruby, soft hy
   assert.deepEqual(numbers(unreadMiss), []);
   assert.equal(unreadMiss.notes[0]?.code, 'SEARCH_UNREAD_SHEET_MATCH');
   assert.match(renderNavigation(unreadMiss), /Unsearched sheet\. Read with range="修订对照"/u);
+});
+
+function slideProse() {
+  const paragraph = (line, shape, index, top) => ({
+    startLine: line, endLine: line, label: 'paragraph', contentLayer: 'body',
+    prose: { shape, paragraph: index, emuPerEm: 300000 },
+    locations: [{ page: 2, bbox: { l: 400000, t: top, r: 4600000, b: top + 400000 } }],
+  });
+  return leaf(['测量值可用来描', '述数据变化。', '同一文本框可跨', '行检索。'], {
+    format: 'ppt',
+    searchContext: { blocks: [
+      paragraph(1, 2, 1, 100000), paragraph(2, 3, 1, 600000),
+      paragraph(3, 9, 1, 1100000), paragraph(4, 9, 2, 1100000),
+    ] },
+  });
+}
+
+test('PPT/PPTX search uses frozen recovery mode for adjacent boxes, with consecutive paragraphs in either mode', () => {
+  const reading = slideProse();
+  const hits = (pattern, regex) => [...createSearch(reading, pattern, regex && parseFilter({ find: regex }, 10))(1)].filter(Boolean);
+  const spans = (pattern, regex) => hits(pattern, regex).map(hit => [hit.number, hit.endNumber]);
+  reading.recoveryMode = 'strict';
+  withRecoveryMode('heuristic', () => {
+    assert.deepEqual(spans('跨行检索'), [[3, 4]]);
+    assert.deepEqual(spans('来描述'), []);
+    assert.deepEqual(spans('来描述', { regex: '来描述', normalize: true }), []);
+  });
+  reading.recoveryMode = 'heuristic';
+  assert.deepEqual(spans('来描述'), [[1, 2]]);
+  assert.deepEqual(spans('来描述', { regex: '来描述', normalize: true }), [[1, 2]]);
+  assert.deepEqual(spans('描\\n述', { regex: '描\\n述' }), []);
+  assert.deepEqual(reading.lines, ['测量值可用来描', '述数据变化。', '同一文本框可跨', '行检索。']);
+  reading.searchContext.blocks[3].prose.paragraph++;
+  assert.deepEqual(spans('跨行检索'), []);
+});
+
+test('heuristic slide search rejects competing structural breaks and incompatible geometry', () => {
+  const cases = [
+    (b, r) => { r.lines[0] += '。'; },
+    (b, r) => { r.lines[1] = '• ' + r.lines[1]; },
+    (b, r) => { r.headingStarts.add(2); },
+    b => { b.locations[0].page++; },
+    b => { b.contentLayer = 'notes'; },
+    b => { b.prose.emuPerEm *= 2; },
+    b => { delete b.prose.emuPerEm; },
+    b => { b.locations[0].bbox.l += 1500000; },
+    b => { b.locations[0].bbox.b += 1500000; },
+    b => { b.mapping = 'source-table-cell'; },
+    b => { b.generated = true; },
+  ];
+  for (const modify of cases) {
+    const reading = slideProse();
+    reading.recoveryMode = 'heuristic';
+    modify(reading.searchContext.blocks[1], reading);
+    const pattern = reading.lines[0].slice(-3) + reading.lines[1].slice(0, 4);
+    assert.deepEqual([...createSearch(reading, pattern)(1)].filter(Boolean), [], String(modify));
+  }
+});
+
+test('placeholder ebook labels retain their source values and use bounded excerpts only in heuristic mode', () => {
+  const reading = leaf(['第一卷 春风', '正文开始', '第二卷 白雪', '尾声', '书中原文'], {
+    format: 'azw3', units: { kind: 'section', total: 3, spans: [
+      { unit: 1, label: '未知', startLine: 1, endLine: 2 },
+      { unit: 2, label: 'Unknown', startLine: 3, endLine: 4 },
+      { unit: 3, label: '附录', startLine: 5, endLine: 5 },
+    ] },
+  });
+  const entries = () => [...createOutline(reading)(1)].filter(Boolean).map(e => e.text);
+  reading.recoveryMode = 'strict';
+  assert.deepEqual(withRecoveryMode('heuristic', entries), ['[section 1 "未知"]', '[section 2 "Unknown"]', '[section 3 "附录"]']);
+  reading.recoveryMode = 'heuristic';
+  assert.deepEqual(entries(), [
+    '[section 1 "未知"] (excerpt: "第一卷 春风")',
+    '[section 2 "Unknown"] (excerpt: "第二卷 白雪")',
+    '[section 3 "附录"]',
+  ]);
+  reading.outlineLandmarks = [{ line: 1, label: '卷首' }];
+  assert.doesNotMatch(entries()[0], /excerpt/);
+  assert.deepEqual(reading.units.spans.map(s => s.label), ['未知', 'Unknown', '附录']);
 });

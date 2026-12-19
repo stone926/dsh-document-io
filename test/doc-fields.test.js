@@ -98,7 +98,7 @@ test('QUOTE preserves the cached PICF payload, absolute offsets and visibility p
 });
 
 test('East Asian paragraph layout settings preserve the field visibility proof with valid operands', () => {
-  const layout = [[0x2447, [0], [2]], [0x2448, [1], [2]], [0x4439, [4, 0], [5, 0]]];
+  const layout = [[0x2434, [0], [2]], [0x2447, [0], [2]], [0x2448, [1], [2]], [0x4439, [4, 0], [5, 0]]];
   const paragraph = Buffer.concat(layout.map(([opcode, valid]) => docSprm(opcode, Buffer.from(valid))));
   const admitted = fields(docCachedPictureFixture({ paragraph }));
   assert.deepEqual(admitted.issues, []);
@@ -191,4 +191,23 @@ test('top-level table cell paragraph SPRMs preserve field visibility while neste
   const nested = Buffer.concat([docSprm(0x2416, Buffer.from([1])), docSprm(0x6649, Buffer.from([2, 0, 0, 0]))]);
   const rejected = fields(docCachedPictureFixture({ paragraph: nested }));
   assert.equal(rejected.entries[0].currentViewAdmission, 'not-established');
+});
+
+test('DOC field identity accepts language and proofing metadata while preserving the storage proof', () => {
+  for (const language of [0x486D, 0x486E, 0x4873, 0x4874]) {
+    for (const flag of [0, 1, 0x80, 0x81]) {
+      const separatorExtra = Buffer.concat([docSprm(language, Buffer.from([4, 8])), docSprm(0x0875, Buffer.from([flag]))]);
+      const result = fields(docBookmarkFixture({ separatorExtra }));
+      assert.deepEqual(result.issues, []);
+      const entry = result.entries[0];
+      assert.equal(entry.currentViewAdmission, 'accepted');
+      assert.equal(entry.storagePath, 'ObjectPool/_700');
+      assert.deepEqual(entry.provenance.controls.separatorCp.prls.slice(-2).map(item => item.value), [0x0804, flag]);
+    }
+  }
+  for (const [opcode, value, code] of [[0x0875, 2, 'DOC_FIELD_SPRM_INVALID'], [0x087f, 1, 'DOC_FIELD_SPRM_UNSUPPORTED']]) {
+    const result = fields(docBookmarkFixture({ separatorExtra: docSprm(opcode, Buffer.from([value])) }));
+    assert.equal(result.issues[0].code, code);
+    assert.equal(result.entries[0].mappingStatus, 'unmapped');
+  }
 });

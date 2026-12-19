@@ -19,7 +19,7 @@ import { imageHintLimit } from './image-tool.js';
 import type { SessionDisclosureTracker } from './session-disclosure.js';
 import type { ToolArgs } from './request.js';
 import { requireArguments, validatePath } from './request.js';
-import { exportArguments, exportSchema } from './schemas.js';
+import { exportArguments, exportSdkSchema } from './schemas.js';
 import {
   assertResourceVersion,
   assertSourceVersion,
@@ -59,7 +59,7 @@ export function createExportDefinition(
       },
     },
     output: {
-      schema: exportSchema,
+      schema: exportSdkSchema,
       render: (args, output) => {
         const value = output as unknown as ExportResult;
         const target = (args as Partial<ToolArgs>)?.output === undefined ? 'managed' : value.delivery;

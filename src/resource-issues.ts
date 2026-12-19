@@ -39,7 +39,8 @@ export function issueLedgerFooter(counts: ReturnType<typeof issueCounts>, prefix
   ];
 }
 
-export function buildIssuesLedger(alerts: readonly ResourceAlert[], prefix = '', unreadSheets: readonly string[] = []) {
+export function buildIssuesLedger(alerts: readonly ResourceAlert[], prefix = '', unreadSheets: readonly string[] = [],
+  characterDetails: readonly string[] = []) {
   const counts = issueCounts(alerts);
   const lines = ['[Actionable Gaps]'];
   for (const name of unreadSheets) {
@@ -68,10 +69,12 @@ export function buildIssuesLedger(alerts: readonly ResourceAlert[], prefix = '',
     const occurrences = group.reduce((sum, a) => sum + (a.count ?? 1), 0);
     const count = group.length > 1 ? ` ×${group.length}` : '';
     const details = occurrences > group.length ? `, ${occurrences} occurrences` : '';
-    const explanation = first.message.replace(/^(?:Physical page|Slide) \d+: /u, '');
+    const message = first.message.replace(/^(?:Physical page|Slide) \d+: /u, '');
+    const explanation = message.startsWith(first.code + ': ') ? message.slice(first.code.length + 2) : message;
     add(`- ${impactBucket(first)} ${first.code}${count} (${where}${details})`, first.code, explanation);
   }
   if (!groups.size && !unreadSheets.length) lines.push('No actionable gaps recorded');
+  if (characterDetails.length) lines.push('[Unresolved characters]', ...characterDetails);
   lines.push(...issueLedgerFooter(counts, prefix));
   return { lines, counts };
 }

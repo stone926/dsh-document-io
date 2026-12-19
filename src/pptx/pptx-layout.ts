@@ -1,9 +1,10 @@
-import { DEFAULT_CONFIG, nonnegativeConfigValue } from '../config.js';
+import { nonnegativeConfigValue } from '../config.js';
+import { currentRecoveryMode } from '../recovery-policy.js';
 import { intersectsBox } from './pptx-geometry.js';
 import { shapeNonvisual } from './pptx-placeholders.js';
-import type { PptxBox, PptxDiagramConnection, PptxOverlayShape, PptxPage, PptxShapeNode, PptxTable, PptxText } from './pptx-types.js';
+import type { PptxBox, PptxDiagramConnection, PptxOverlayShape, PptxPage, PptxShapeNode, PptxShapeTransform, PptxTable, PptxText } from './pptx-types.js';
 import { A, P, child, descendants, get, isXml, xmlInteger } from './pptx-xml.js';
-import type { DocumentConfig } from '../service-types.js';
+import { BLOCK_ARROW_SPEC, connectorEndpoints, nearest, pointToBoxDistance, snapArrow } from './pptx-connectors.js';
 
 const MAX_EVIDENCE_PER_OBJECT = 64;
 const MAX_CONNECTION_LABEL = 60;
@@ -16,6 +17,7 @@ interface ShapeInfo {
   shapeId: number;
   sourceObject: string;
   box: PptxBox | null;
+  transform?: PptxShapeTransform;
   order: number;
   hasText: boolean;
   isTitlePlaceholder?: boolean;
@@ -36,13 +38,14 @@ function shapeInfo(node: PptxShapeNode, part: string, order: number): ShapeInfo 
   const hasText = Boolean(body && isXml(element, P, 'sp') && Array.from(descendants(body, A, 't')).some(run => run.text.trim()));
   const phType = get(child(child(shapeNonvisual(element), P, 'nvPr'), P, 'ph'), 'type');
   const isTitlePlaceholder = phType === 'title' || phType === 'ctrTitle' || phType === 'subTitle';
-  const shape = { shapeId, sourceObject, box, order, hasText, ...(isTitlePlaceholder ? { isTitlePlaceholder: true } : {}) };
-  if (!box || hasText || (!isXml(element, P, 'sp') && !isXml(element, P, 'cxnSp'))) return shape;
+  const shape = { shapeId, sourceObject, box, ...(node.transform ? { transform: node.transform } : {}), order, hasText, ...(isTitlePlaceholder ? { isTitlePlaceholder: true } : {}) };
+  if (!box || (!isXml(element, P, 'sp') && !isXml(element, P, 'cxnSp'))) return shape;
 
   const properties = child(element, P, 'spPr'), stroke = child(properties, A, 'ln');
   const xfrm = child(properties, A, 'xfrm');
   const flipH = ['1', 'true'].includes(get(xfrm, 'flipH') ?? '');
   const flipV = ['1', 'true'].includes(get(xfrm, 'flipV') ?? '');
+  const rotation = node.transform?.rotation;
   const connector = child(child(element, P, 'nvCxnSpPr'), P, 'cNvCxnSpPr');
   const startShape = xmlInteger(get(child(connector, A, 'stCxn'), 'id'));
   const endShape = xmlInteger(get(child(connector, A, 'endCxn'), 'id'));
@@ -50,7 +53,10 @@ function shapeInfo(node: PptxShapeNode, part: string, order: number): ShapeInfo 
   const headArrow = Boolean(head && head !== 'none');
   const tailArrow = Boolean(tail && tail !== 'none');
   const preset = get(child(properties, A, 'prstGeom'), 'prst');
+  const block = preset && Object.hasOwn(BLOCK_ARROW_SPEC, preset);
+  if (hasText && !block) return shape;
   const geometry = isXml(element, P, 'cxnSp') ? 'connector'
+    : block ? preset
     : headArrow || tailArrow ? 'arrow-stroke'
     : preset && ARROW_PRESET.test(preset) ? preset
     : child(child(child(properties, A, 'custGeom'), A, 'pathLst'), A, 'path') ? 'custom-path' : undefined;
@@ -58,7 +64,8 @@ function shapeInfo(node: PptxShapeNode, part: string, order: number): ShapeInfo 
   return { ...shape, diagram: { sourceObject, bounds: box, geometry,
     ...(startShape && { startShape }), ...(endShape && { endShape }),
     ...(headArrow && { headArrow: true as const }), ...(tailArrow && { tailArrow: true as const }),
-    ...(flipH && { flipH: true as const }), ...(flipV && { flipV: true as const }) } };
+    ...(flipH && { flipH: true as const }), ...(flipV && { flipV: true as const }),
+    ...(rotation ? { rotation } : {}) } };
 }
 
 function area(box: PptxBox): number {
@@ -115,51 +122,6 @@ function shapeTextMap(sourcePart: string, texts: readonly PptxText[]): Map<numbe
   return labels;
 }
 
-function pointToBoxDistance(x: number, y: number, box: PptxBox): number {
-  const dx = x < box[0] ? box[0] - x : x > box[2] ? x - box[2] : 0;
-  const dy = y < box[1] ? box[1] - y : y > box[3] ? y - box[3] : 0;
-  return Math.hypot(dx, dy);
-}
-
-function connectorEndpoints(shape: PptxOverlayShape): { start: [number, number]; end: [number, number]; mid: [number, number] } {
-  const [l, t, r, b] = shape.bounds;
-  const x1 = shape.flipH ? r : l;
-  const x2 = shape.flipH ? l : r;
-  const y1 = shape.flipV ? b : t;
-  const y2 = shape.flipV ? t : b;
-  return {
-    start: [x1, y1],
-    end: [x2, y2],
-    mid: [(x1 + x2) / 2, (y1 + y2) / 2],
-  };
-}
-
-function findUniqueSnapTarget(
-  point: readonly [number, number],
-  textShapes: readonly { shapeId: number; box: PptxBox }[],
-  tolerance: number,
-): number | undefined {
-  let bestId: number | undefined;
-  let bestDist = tolerance;
-  let secondDist = Infinity;
-  for (const candidate of textShapes) {
-    const dist = pointToBoxDistance(point[0], point[1], candidate.box);
-    if (dist <= tolerance) {
-      if (dist < bestDist) {
-        secondDist = bestDist;
-        bestDist = dist;
-        bestId = candidate.shapeId;
-      } else if (dist < secondDist) {
-        secondDist = dist;
-      }
-    }
-  }
-  if (bestId === undefined) return undefined;
-  // Require unambiguous snap when two targets are both nearly touching the endpoint
-  if (secondDist <= tolerance && secondDist - bestDist < tolerance * 0.25) return undefined;
-  return bestId;
-}
-
 export function inspectSlideLayout(
   page: PptxPage,
   trees: readonly PptxShapeNode[],
@@ -208,10 +170,10 @@ export function inspectSlideLayout(
   }
   const labels = shapeTextMap(page.sourcePart, sourceTexts);
   if (labels.size) {
+    const heuristic = currentRecoveryMode() === 'heuristic';
     const connections: PptxDiagramConnection[] = [];
-    const connectionShapes: PptxOverlayShape[] = [];
     const textShapes = shapes.flatMap(shape =>
-      shape.hasText && shape.box && labels.has(shape.shapeId)
+      shape.hasText && !shape.diagram && shape.box && labels.has(shape.shapeId)
         ? [{ shapeId: shape.shapeId, box: shape.box, text: labels.get(shape.shapeId)!, isTitle: Boolean(shape.isTitlePlaceholder) }]
         : [],
     );
@@ -232,40 +194,36 @@ export function inspectSlideLayout(
         to,
         relation: connectorRelation(connector),
       });
-      connectionShapes.push(connector);
       if (connections.length === MAX_EVIDENCE_PER_OBJECT) break;
     }
 
-    // 2) Geometric snap inference for unbound arrow strokes / connectors
-    if (snapTolerance > 0 && textShapes.length >= 2 && connections.length < MAX_EVIDENCE_PER_OBJECT) {
+    // 2) Heuristic geometric snap for unbound connectors, arrow strokes, and single-axis block arrows
+    if (heuristic && snapTolerance > 0 && textShapes.length >= 2 && connections.length < MAX_EVIDENCE_PER_OBJECT) {
+      const targets = textShapes.filter(candidate => !candidate.isTitle);
       for (const shape of shapes) {
         const connector = shape.diagram;
-        if (!connector || connector.startShape || connector.endShape) continue;
-        if (!(connector.headArrow || connector.tailArrow)) continue;
-        if (connector.geometry !== 'connector' && connector.geometry !== 'arrow-stroke') continue;
-        const { start, end } = connectorEndpoints(connector);
-        const startId = findUniqueSnapTarget(start, textShapes, snapTolerance);
-        const endId = findUniqueSnapTarget(end, textShapes, snapTolerance);
-        if (!startId || !endId || startId === endId) continue;
-        const from = labels.get(startId);
-        const to = labels.get(endId);
-        if (!from || !to) continue;
+        if (!connector || !shape.transform || connector.startShape || connector.endShape) continue;
+        const block = BLOCK_ARROW_SPEC[connector.geometry];
+        const stroke = (connector.geometry === 'connector' || connector.geometry === 'arrow-stroke')
+          && (connector.headArrow || connector.tailArrow);
+        if (!block && !stroke) continue;
+        const ends = snapArrow(connector, shape.transform, targets, snapTolerance);
+        if (!ends) continue;
+        const { from, to } = ends;
+        const label = shape.hasText && labels.get(shape.shapeId);
         connections.push({
           sourceObject: connector.sourceObject,
-          fromShape: startId,
-          toShape: endId,
-          from,
-          to,
-          relation: connectorRelation(connector),
+          fromShape: from.shapeId, toShape: to.shapeId, from: from.text, to: to.text,
+          relation: block?.relation ?? connectorRelation(connector),
+          ...(label && [...label].length <= MAX_EDGE_LABEL_CHARS && { label }),
           inferred: true,
         });
-        connectionShapes.push(connector);
         if (connections.length === MAX_EVIDENCE_PER_OBJECT) break;
       }
     }
 
-    // 3) Attach standalone short text boxes near connector midpoints as edge labels
-    if (labelDistance > 0 && connections.length > 0) {
+    // 3) Heuristic attachment of standalone short text boxes near connector midpoints as edge labels
+    if (heuristic && labelDistance > 0 && connections.length > 0) {
       const endpointIds = new Set<number>();
       for (const conn of connections) {
         endpointIds.add(conn.fromShape);
@@ -280,33 +238,27 @@ export function inspectSlideLayout(
         return w > 0 && h > 0 && w <= MAX_EDGE_LABEL_WIDTH_EMU && h <= MAX_EDGE_LABEL_HEIGHT_EMU;
       });
       const boxByShapeId = new Map(textShapes.map(s => [s.shapeId, s.box]));
-      for (let i = 0; i < connections.length; i++) {
-        const conn = connections[i]!;
-        const overlay = connectionShapes[i]!;
+      for (const conn of connections) {
+        const shape = ordered.get(conn.sourceObject);
+        if (conn.label || !shape?.diagram || !shape.transform) continue;
         const fromBox = boxByShapeId.get(conn.fromShape);
         const toBox = boxByShapeId.get(conn.toShape);
-        const { start, end, mid } = connectorEndpoints(overlay);
+        const { start, end, mid } = connectorEndpoints(shape.diagram, shape.transform);
         const dx = end[0] - start[0];
         const dy = end[1] - start[1];
         const segLenSq = dx * dx + dy * dy;
-        let best: { shapeId: number; text: string; dist: number } | undefined;
-        for (const cand of candidateLabels) {
-          if (usedLabelIds.has(cand.shapeId)) continue;
+        if (!(segLenSq > 0)) continue;
+        const best = nearest(candidateLabels, labelDistance, cand => {
+          if (usedLabelIds.has(cand.shapeId)) return;
           const cx = (cand.box[0] + cand.box[2]) / 2;
           const cy = (cand.box[1] + cand.box[3]) / 2;
-          if (segLenSq > 0) {
-            const t = ((cx - start[0]) * dx + (cy - start[1]) * dy) / segLenSq;
-            if (t < 0.1 || t > 0.9) continue;
-          }
+          const t = ((cx - start[0]) * dx + (cy - start[1]) * dy) / segLenSq;
+          if (t < 0.1 || t > 0.9) return;
           const dist = Math.min(Math.hypot(cx - mid[0], cy - mid[1]), pointToBoxDistance(mid[0], mid[1], cand.box));
-          if (dist > labelDistance) continue;
           const distToFrom = fromBox ? pointToBoxDistance(cx, cy, fromBox) : Infinity;
           const distToTo = toBox ? pointToBoxDistance(cx, cy, toBox) : Infinity;
-          if (dist >= Math.min(distToFrom, distToTo)) continue;
-          if (!best || dist < best.dist) {
-            best = { shapeId: cand.shapeId, text: cand.text, dist };
-          }
-        }
+          if (dist < Math.min(distToFrom, distToTo)) return dist;
+        });
         if (best) {
           conn.label = best.text;
           usedLabelIds.add(best.shapeId);

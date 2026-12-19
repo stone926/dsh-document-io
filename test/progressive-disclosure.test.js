@@ -297,7 +297,7 @@ test('directory export receipt avoids repeating the long directory prefix while 
       path: dirPath,
       fileCount: 2,
       payloadBytes: 1289,
-      mainFile: join(dirPath, 'index.html'),
+      mainFilePath: join(dirPath, 'index.html'),
       files: [
         { relativePath: 'chapters/00001.html', bytes: 800 },
         { relativePath: 'index.html', bytes: 489 },

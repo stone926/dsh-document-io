@@ -121,7 +121,7 @@ async function runHostChecks() {
   assert.match(JSON.stringify(ebook), /Packaged worker reads the complete tail/);
   const ebookExport = await call('export', { file_path: 'installed.epub', format: 'text', output: 'ebook-export' });
   assert.equal(ebookExport.isError, false, JSON.stringify(ebookExport));
-  assert.match(await readFile(ebookExport.value.directory.mainFile, 'utf8'), /complete tail/);
+  assert.match(await readFile(ebookExport.value.directory.mainFilePath, 'utf8'), /complete tail/);
   const relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   const relationshipRoot = 'http://schemas.openxmlformats.org/package/2006/relationships';
   const windowsMetafile = process.platform === 'win32' && (process.arch === 'x64' || process.arch === 'arm64');
@@ -296,7 +296,7 @@ async function runHostChecks() {
   }
   const slideExport = await call('export', { file_path: 'installed.pptx', format: 'text', output: 'slide-export' });
   assert.equal(slideExport.isError, false, JSON.stringify(slideExport));
-  assert.match(await readFile(slideExport.value.directory.mainFile, 'utf8'), /Installed native slide/);
+  assert.match(await readFile(slideExport.value.directory.mainFilePath, 'utf8'), /Installed native slide/);
   const invalidSelection = await call('read', { file_path: 'missing.pdf', range: 'Sheet1!B:A' });
   assert.equal(invalidSelection.isError, true);
   assert.match(invalidSelection.error.message, /range endpoints must be in increasing order/);

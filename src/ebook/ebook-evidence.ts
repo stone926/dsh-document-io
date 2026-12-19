@@ -1,3 +1,4 @@
+import { PuaIssueSamples } from '../font/font-pua-diagnostics.js';
 import { resourceReport } from '../resource-report.js';
 import { safeLines } from '../resource-projection-utils.js';
 import { eachBounded, FILE_TASKS } from '../bounded-tasks.js';
@@ -6,7 +7,7 @@ import {
   type EvidenceBytes, type EvidenceLines, type EvidenceRange, type EvidenceWindow, type EvidenceWriter,
 } from './ebook-evidence-store.js';
 import type { EbookDocument, EbookSection } from './ebook-parser.js';
-import { buildCompactSourceMap } from '../resource-index.js';
+import { blockSourceMapEntries, compactSourceMapRows } from '../resource-index.js';
 import type { DocumentConfig } from '../service-types.js';
 import { checkedExportBytes } from '../export-options.js';
 import { prettyJson } from '../resource-payloads.js';
@@ -161,10 +162,22 @@ async function jsonEvidence(
   return { kind: 'json', ...stored };
 }
 
+function* unresolvedCharacters(book: EbookDocument, samples: PuaIssueSamples) {
+  for (const section of book.sections) {
+    for (const { node, changes } of section.characterRecovery ?? []) {
+      for (const { offset, reading, candidates, omittedCandidates } of changes) {
+        if (!candidates?.length) continue;
+        samples.add('section ' + section.order + ', node ' + node, reading, candidates, omittedCandidates);
+        yield { section: section.order, node, offset, marker: reading, candidates, omittedCandidates };
+      }
+    }
+  }
+}
+
 export async function freezeEbookEvidence(
   registry: ResourceRegistry, state: ResourceState, root: TextResource, resources: [string, PublishedResource][],
   { maxArtifactBytes: maxBytes, maxUncompressedBytes }: DocumentConfig, signal?: AbortSignal,
-): Promise<void> {
+): Promise<string[]> {
   const book = root.raw as EbookDocument, index = new BookIndex();
   const data = await storeEvidence(registry, state, maxBytes, writer => bookLines(writer, book, index), signal, FILE_TASKS, maxUncompressedBytes);
   root.ebookEvidence = { kind: 'book' };
@@ -211,14 +224,17 @@ export async function freezeEbookEvidence(
       delete resource.raw;
     }
   }
-  const compact = buildCompactSourceMap(root.lines.length, root.blocks);
+  const samples = new PuaIssueSamples();
   const storedMap = await storeEvidence(registry, state, maxBytes, function* (writer) {
-    for (const line of compact.lines) yield* writer.line(line);
+    const rows = compactSourceMapRows({ totalLines: root.lines.length }, blockSourceMapEntries(root.blocks),
+      { unresolvedCharacters: unresolvedCharacters(book, samples) });
+    for (const row of rows) yield* writer.line(row);
   }, signal);
   resources.push(
     ['meta/ir.json', view({ kind: 'json', ...data }, root.selection, 'extracted-ir')],
     ['meta/source-map.json', view({ kind: 'json', ...storedMap }, 'reading source map snapshot', 'source-map')],
   );
+  return samples.lines();
 }
 
 function dataEvidence(state: ResourceState): JsonEvidence {

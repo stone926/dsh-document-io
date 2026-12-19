@@ -1,6 +1,7 @@
-import type { PdfiumPage } from './pdfium-engine.js';
+import type { PdfiumImageObject, PdfiumPage } from './pdfium-engine.js';
+import { currentRecoveryMode } from '../recovery-policy.js';
 import { printedLineOrder, type NumberedRow } from './pdf-native-line-numbers.js';
-import { detachedFormOrder, horizontalFlowOrder, numberedFlowOrder, scoringFormOrder } from './pdf-native-flow-order.js';
+import { detachedFormOrder, heuristicTwoColumnOrder, horizontalFlowOrder, isHorizontal, numberedFlowOrder, scoringFormOrder } from './pdf-native-flow-order.js';
 import { chineseInlineOrder, type InlineSourceRanges } from './pdf-native-inline-order.js';
 import { pdfPanelReading, type PdfPanelReading } from './pdf-native-panels.js';
 import { isPdfWhitespace, type PdfOffsetRange } from './pdf-native-source.js';
@@ -8,6 +9,7 @@ import { isPdfWhitespace, type PdfOffsetRange } from './pdf-native-source.js';
 const MAX_LAYOUT_LINES = 200_000;
 const NOTES = /^\s*(?:收稿日期|作者简介|基金项目|通讯作者|Received\s*:|Accepted\s*:)/iu;
 const DOI = /^\s*DOI\s*:/iu;
+const PAGE_NUMBER = /^\s*(?:第\s*)?\d{1,4}(?:\s*页)?\s*$/u;
 
 type Bounds = NonNullable<PdfiumPage['characters'][number]['bbox']>;
 type Layer = 'body' | 'page-note' | 'page-metadata' | 'page-margin';
@@ -26,9 +28,10 @@ export interface PdfLayout {
   panels?: PdfPanelReading;
   printedRows?: ReadonlyMap<number, NumberedRow>;
   smallContours?: Bounds[];
+  imageObjects?: PdfiumImageObject[];
   figureFrames?: ReadonlyMap<number, Bounds>;
 }
-export interface PdfLayoutAudit { order: string; admitted: boolean; separatedLines?: number; tableRows?: number; panelCount?: number; boundary: string; reason?: string }
+export interface PdfLayoutAudit { order: string; gutter?: [number, number]; admitted: boolean; separatedLines?: number; tableRows?: number; panelCount?: number; boundary: string; reason?: string }
 
 function withBounds(line: SourceLine, bounds: Bounds, size: number) {
   const bbox = line.bbox;
@@ -92,6 +95,17 @@ export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], cha
       }
     }
   }
+  let panels = pdfPanelReading(page, sourceLines, characters, declarationLines);
+  const heuristic = currentRecoveryMode() === 'heuristic' && !panels;
+  const footer = positioned.at(-1);
+  if (heuristic && footer && footer.contentLayer === 'body' && isHorizontal(footer) && PAGE_NUMBER.test(footer.text)) {
+    const [left, top, right] = footer.bbox;
+    if (top >= page.height * .9 && right - left < page.width * .12 && (right <= page.width * .2 || left >= page.width * .8)
+      && positioned.every(other => other === footer || other.bbox[3] <= top)) {
+      footer.contentLayer = 'page-margin';
+      footer.layoutEvidence = 'isolated-corner-page-number';
+    }
+  }
   const body = lines.filter(line => line.contentLayer === 'body');
   const separated = lines.filter(line => line.contentLayer !== 'body');
   const positionedBody = positioned.filter(line => line.contentLayer === 'body');
@@ -100,12 +114,15 @@ export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], cha
   const printed = flow || numbered ? undefined : printedLineOrder(body, positionedBody, page.text, characters);
   const scoring = flow || numbered || printed ? undefined : scoringFormOrder(body, positionedBody, page.strokedHorizontalRules);
   const form = flow || numbered || printed || scoring ? undefined : detachedFormOrder(body, positionedBody);
+  const columns = !heuristic || flow || numbered || printed || scoring || form
+    ? undefined : heuristicTwoColumnOrder(body, positionedBody, page.width, page.height);
   if (flow) for (const line of flow) line.layoutEvidence = 'single-horizontal-flow';
   if (numbered) for (const line of numbered) line.layoutEvidence = 'aligned-numbered-list';
   if (printed) for (const line of printed.ordered) if (printed.marked.has(line.sourceLine)) line.layoutEvidence = 'printed-line-number-column';
   if (scoring) for (const line of scoring.form) line.layoutEvidence = 'aligned-scoring-form';
   if (form) for (const line of form.moved) line.layoutEvidence = 'aligned-form-label';
-  const ordered = (flow ?? numbered ?? printed?.ordered ?? scoring?.ordered ?? form?.ordered ?? body).concat(separated);
+  if (columns) for (const line of columns.ordered) line.layoutEvidence = 'two-column-gutter';
+  const ordered = (flow ?? numbered ?? printed?.ordered ?? scoring?.ordered ?? form?.ordered ?? columns?.ordered ?? body).concat(separated);
   const locations = new Map<number, PdfLineLocation>();
   const figureFrames = new Map<number, Bounds>();
   for (const { sourceLine, bbox, contentLayer, layoutEvidence, figureFrame, incompleteGeometry } of ordered) {
@@ -116,7 +133,6 @@ export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], cha
       ...(bbox ? { coordinateOrigin: 'TOPLEFT', unit: 'pdf-point', bboxScope: 'source-native-line' } : {}),
       ...(layoutEvidence ? { layoutEvidence } : {}), ...(inlineOrder && { inlineSourceRangesUtf16: inlineOrder }) });
   }
-  let panels = pdfPanelReading(page, sourceLines, characters, declarationLines);
   if (panels) {
     const covered = new Set<number>(), intact = new Set<number>();
     for (const { sourceLine, sourceRangeUtf16: [start, end] } of panels.lines) {
@@ -126,17 +142,27 @@ export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], cha
     if ([...(declarationLines?.keys() ?? [])].some(line => !covered.has(line))
       || [...locations].some(([line, location]) => location.inlineSourceRangesUtf16 && !intact.has(line))) panels = undefined;
   }
-  const layout = { order: ordered.map(line => line.sourceLine), lines: locations, panels, figureFrames, smallContours: page.smallContours, ...(!panels && printed && { printedRows: printed.pairs }) };
+  const layout = {
+    order: ordered.map(line => line.sourceLine),
+    lines: locations,
+    panels,
+    figureFrames,
+    smallContours: page.smallContours,
+    imageObjects: page.imageObjects,
+    ...(!panels && printed && { printedRows: printed.pairs }),
+  };
   if (panels) return { layout,
     audit: { order: 'framed-panels-row-major', admitted: true, panelCount: panels.frames.length,
       boundary: 'Independent drawn frames establish panel reading order. Glyph positions separate native line fragments. Repeated footers follow the content of their panel.' } };
   return { layout,
     audit: { order: flow ? 'horizontal-flow-then-marginal-lines' : numbered ? 'numbered-list-then-marginal-lines'
       : printed ? 'printed-line-numbers-in-vertical-order' : scoring ? 'body-and-aligned-scoring-form' : form ? 'body-and-aligned-form-labels'
-        : 'native-body-then-marginal-lines', admitted: true, separatedLines: separated.length,
+        : columns ? 'two-column-gutter-flow' : 'native-body-then-marginal-lines', admitted: true, separatedLines: separated.length,
+      ...(columns && { gutter: columns.gutter }),
       boundary: `${flow ? 'A single horizontal flow follows vertical row order.' : numbered ? 'Aligned list numbers and labels follow vertical row order.'
         : printed ? 'Consecutive monospaced line numbers and code follow shared baselines. Spaces reflect measured columns where available.'
         : scoring ? 'An isolated score form with sequential rows and score rules follows the adjacent main text.'
           : form ? 'Detached prompt labels precede the aligned prose. Fill-in fields follow their baseline partner.'
+          : columns ? 'Two columns separated by an uncrossed vertical gutter follow column-major order.'
           : 'Body lines retain native order.'} Horizontal Chinese runs with a shared baseline and unambiguous positions follow their glyph coordinates. Marginal metadata is separated where evidenced.` } };
 }

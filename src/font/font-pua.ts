@@ -1,8 +1,8 @@
 import { cmapGlyph, cmapLookup, parseCmapSubtables, parseCmapVariations } from './font-cmap.js';
 import { glyphNameMapping, isFontPuaTarget, type GlyphNameScope } from './font-glyph-names.js';
 import { parsePostGlyphNames } from './font-post.js';
-import { compareFontPuaCandidates, MAX_FONT_PUA_ALTERNATIVES, selectFontPuaCandidate } from './font-pua-policy.js';
-import type { CountOmittedFontPuaAlternatives, FontPuaCandidate, FontPuaConflict, MathTokenRole } from './font-pua-policy.js';
+import { compareFontPuaCandidates, decideFontPuaCandidate, MAX_FONT_PUA_ALTERNATIVES } from './font-pua-policy.js';
+import type { CountOmittedFontPuaAlternatives, FontPuaCandidate, FontPuaUnresolved, FontPuaConflict, MathTokenRole } from './font-pua-policy.js';
 import { parseSfntTableDirectory } from './font-sfnt.js';
 import type { RecoveryAssessment } from '../recovery-policy.js';
 import { isPuaCode } from './symbol-maps.js';
@@ -40,8 +40,13 @@ export interface FontPuaMapping extends FontPuaGlyphEvidence {
   recovery: RecoveryAssessment;
 }
 
+export type FontPuaDecision =
+  | { mapping: FontPuaMapping }
+  | (FontPuaUnresolved & { mapping?: undefined });
+
 export interface FontPuaResolver {
   (code: number, role?: MathTokenRole): FontPuaMapping | undefined;
+  decide(code: number, role?: MathTokenRole): FontPuaDecision;
   byGlyphId(glyphId: number): FontPuaMapping | undefined;
   candidatesByCode(code: number): SourceGlyphCandidates;
   candidatesBySymbolCode(code: number): SourceGlyphCandidates;
@@ -65,10 +70,11 @@ function rankCmap(index: CmapIndex, key: number): [number, number][] {
   return [...(index.get(key) ?? [])].sort(([valueA, priorityA], [valueB, priorityB]) => priorityA - priorityB || valueA - valueB);
 }
 
-function resolveCandidates({ candidates, countOmittedAlternatives }: GlyphCandidates, role?: MathTokenRole): FontPuaMapping | undefined {
-  const result = selectFontPuaCandidate(candidates, countOmittedAlternatives, role);
-  if (result) return { text: result.selected.text, basis: result.selected.rule, ...result.selected.evidence, recovery: result.recovery,
-    ...(result.conflict && { conflict: result.conflict }) };
+function decideCandidates({ candidates, countOmittedAlternatives }: GlyphCandidates, role?: MathTokenRole): FontPuaDecision {
+  const result = decideFontPuaCandidate(candidates, countOmittedAlternatives, role);
+  if (!result.selected) return result;
+  return { mapping: { text: result.selected.text, basis: result.selected.rule, ...result.selected.evidence,
+    recovery: result.recovery, ...(result.conflict && { conflict: result.conflict }) } };
 }
 
 export function createFontPuaResolver(bytes: Buffer, options?: { glyphNameScope?: GlyphNameScope }): FontPuaResolver | undefined {
@@ -233,10 +239,12 @@ export function createFontPuaResolver(bytes: Buffer, options?: { glyphNameScope?
     return { ...source, candidates, binding: 'bound' };
   };
   const candidatesByCode = (code: number) => candidatesForBindings(puaBindings(code));
-  const byGlyphId = (glyphId: number) => resolveCandidates(candidatesByGlyphId(glyphId));
-  const byCode = (code: number, role?: MathTokenRole) => resolveCandidates(candidatesByCode(code), role);
+  const byGlyphId = (glyphId: number) => decideCandidates(candidatesByGlyphId(glyphId)).mapping;
+  const decide = (code: number, role?: MathTokenRole) => decideCandidates(candidatesByCode(code), role);
+  const byCode = (code: number, role?: MathTokenRole) => decide(code, role).mapping;
   const symbolBytesByGlyphId = (glyphId: number) => rankCmap(symbolBytes, glyphId).map(([byte]) => byte);
   return Object.assign(byCode, {
+    decide,
     byGlyphId,
     candidatesByCode,
     candidatesBySymbolCode: (code: number) => candidatesForBindings(symbolBindings(code)),

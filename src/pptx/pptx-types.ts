@@ -1,9 +1,18 @@
-import type { TableCell, TableIR } from '../grid-types.js';
+import type { SlideProse, TableCell, TableIR } from '../grid-types.js';
 import type { PptxFragmentContainer } from './pptx-xml-fragments.js';
 import type { XmlNode } from '../word/word-xml.js';
 import type { PptxBox, PptxDiagramConnection, PptxOverlayShape, PptxTableLayers } from './pptx-layout-types.js';
 
 export type { PptxBox, PptxDiagramConnection, PptxOverlayShape } from './pptx-layout-types.js';
+
+export type PptxTransformMatrix = readonly [number, number, number, number, number, number];
+
+export interface PptxShapeTransform {
+  matrix: PptxTransformMatrix;
+  width: number;
+  height: number;
+  rotation: number;
+}
 
 export interface PptxShapeNode {
   element: XmlNode;
@@ -12,6 +21,7 @@ export interface PptxShapeNode {
   gridTrusted: boolean;
   isGroup: boolean;
   children: PptxShapeNode[];
+  transform?: PptxShapeTransform;
   hidden?: true;
   inheritedHidden?: true;
   shapeName?: string;
@@ -55,6 +65,7 @@ export interface PptxText {
   author?: string;
   created?: string;
   formulaColumnRows?: string[];
+  prose?: SlideProse;
   xmlFragment?: PptxXmlFragmentEvidence;
   occluded?: true;
   partlyOccluded?: true;

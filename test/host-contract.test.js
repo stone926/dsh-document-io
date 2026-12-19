@@ -462,7 +462,7 @@ test('image and export messages escape source boundaries and replay the committe
   const frozen = structuredClone(image);
   assert.deepEqual(docioImageContent(image), docioImageContent(frozen));
   const files = Array.from({ length: 10 }, (_, i) => ({ relativePath: i ? 'item'+i : malicious, bytes: i, sha256: 'f'.repeat(64) }));
-  const directory = { path: malicious, mainFile: 'reading.txt', files, fileCount: 10, payloadBytes: 45, totalBytes: 100 };
+  const directory = { path: malicious, mainFilePath: 'reading.txt', files, fileCount: 10, payloadBytes: 45, totalBytes: 100 };
   const value = { kind: 'docio-export', status: 'complete', delivery: 'directory', source: image.source, format: 'text',
     category: 'extract', selection: 'whole', representation: 'test', coverage: {selectedProcessingComplete:true, projectionComplete:true,
       assets:'not-requested',semanticQuality:'not-verified'}, directory, notes: [] };

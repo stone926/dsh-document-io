@@ -1,6 +1,6 @@
 import { A, P, child, get, isNamespace, isXml, xmlInteger } from './pptx-xml.js';
 import { SHAPE_TAGS, masterPlaceholder, matchingPlaceholder, placeholderOf, shapeNonvisual, shapeTreeElement } from './pptx-placeholders.js';
-import type { PptxBox, PptxShapeNode } from './pptx-types.js';
+import type { PptxBox, PptxShapeNode, PptxShapeTransform } from './pptx-types.js';
 import type { XmlNode } from '../word/word-xml.js';
 
 type Matrix = readonly [number, number, number, number, number, number];
@@ -101,9 +101,15 @@ function inheritedFrame(shape: XmlNode, layout: XmlNode | undefined, master: Xml
     ? [x, y, width, height, 0, false, false] : null;
 }
 
-function slideBox(own: Frame, matrix: Matrix): PptxBox | null {
-  const [x, y, width, height, rotation] = own;
-  const [a, b, c, d, e, f] = compose(matrix, compose(translation(x, y), aboutCenter(width, height, rotation, false, false)));
+function shapeWorldTransform(own: Frame, matrix: Matrix): PptxShapeTransform | undefined {
+  const [x, y, width, height, rotation, flipH, flipV] = own;
+  const world = compose(matrix, compose(translation(x, y), aboutCenter(width, height, rotation, flipH, flipV)));
+  if (!world.every(Number.isFinite)) return undefined;
+  return { matrix: world, width, height, rotation };
+}
+
+function slideBox({ matrix, width, height }: PptxShapeTransform): PptxBox | null {
+  const [a, b, c, d, e, f] = matrix;
   const xs = [e, a * width + e, c * height + e, a * width + c * height + e];
   const ys = [f, b * width + f, d * height + f, b * width + d * height + f];
   const box: PptxBox = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
@@ -121,7 +127,8 @@ export function shapeTree(root: XmlNode, fallbacks: readonly (XmlNode | undefine
       const shapeName = get(cNvPr, 'name')?.trim() || undefined;
       const node = transform(element);
       const own = node ? frame(node) : top ? inheritedFrame(element, fallbacks[0], fallbacks[1]) : null;
-      const box = own && matrix ? slideBox(own, matrix) : null;
+      const shapeTransform = own && matrix ? shapeWorldTransform(own, matrix) : undefined;
+      const box = shapeTransform ? slideBox(shapeTransform) : null;
       const gridTrusted = Boolean(box && own && matrix && box[0] < box[2] && box[1] < box[3]
         && matrix[0] > 0 && matrix[3] > 0 && matrix[1] === 0 && matrix[2] === 0 && own[4] === 0 && !own[5] && !own[6]);
       const isGroup = element.local === 'grpSp';
@@ -130,6 +137,7 @@ export function shapeTree(root: XmlNode, fallbacks: readonly (XmlNode | undefine
       const shapeId = xmlInteger(get(cNvPr, 'id')) ?? 0;
       result.push({
         element, shapeId, box, gridTrusted, isGroup, children,
+        ...(shapeTransform ? { transform: shapeTransform } : {}),
         ...(hidden ? { hidden: true as const } : {}),
         ...(parentHidden && !ownHidden ? { inheritedHidden: true as const } : {}),
         ...(shapeName ? { shapeName } : {}),

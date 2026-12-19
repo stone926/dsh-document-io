@@ -1,3 +1,4 @@
+import type { SlideProse } from '../grid-types.js';
 import { escapeLine } from '../line-escape.js';
 import { SCRIPT_READING_TOKENS } from './pptx-text.js';
 import { furniturePrefix } from './pptx-furniture.js';
@@ -18,6 +19,7 @@ interface LineLocation {
 export interface PptxViewBlock {
   blockId: string;
   mergedBlockIds?: string[];
+  prose?: SlideProse;
   locations: LineLocation[];
   label: PptxItem['label'] | 'slide_marker' | 'slide_notice';
   contentLayer: PptxItem['content_layer'];
@@ -58,6 +60,8 @@ function itemEntry(item: PptxItem): ViewEntry | undefined {
     return { text: `[${prefix} ${item.self_ref}]`, block };
   }
   if (item.generated) return { text: escapeMultiline(item.text), block: { ...block, generated: true } };
+  if (item.prose && item.content_layer === 'body' && item.label === 'paragraph'
+    && !item.positionedOverText && !item.partlyOccluded) block.prose = item.prose;
   const furniture = item.furniture;
   let text = escapeMultiline(item.readingText ?? item.text);
   if (!text.trim()) return;

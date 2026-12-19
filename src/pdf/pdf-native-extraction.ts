@@ -287,7 +287,7 @@ async function extractSinglePdfPage(
   }
   if (inlineGraphics) diagnostics.alerts.push({
     code: 'PDF_INLINE_GRAPHICS', count: inlineGraphics, severity: 'info',
-    message: 'Inline vector graphics appear as [graphic]. Inspect the page image for their content',
+    message: 'Inline graphics appear as [graphic]. Inspect the page image for their content',
   });
   const rawJson = JSON.stringify({
     page: number,

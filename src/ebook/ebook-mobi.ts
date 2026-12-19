@@ -6,10 +6,17 @@ import { ebookEncodingFailure } from './ebook-text-encoding.js';
 import { Kf8Text, type Kf8LinkFragment } from './ebook-kf8-text.js';
 import type { EbookNavigationEntry } from './ebook-parser.js';
 interface Limits { entries: number; expanded: number; depth: number; objects: number; xml: number }
+export interface MobiSectionOptions {
+  fontLookup?: EbookFontLookup;
+  stylesheet?: (href: string) => string | undefined;
+  sourceOffsets?: number[];
+  afterLastPageBreak?: boolean;
+}
+
 export interface MobiBuilder {
   lim: Limits;
   document: { metadata: Record<string, unknown>; pictures?: Record<string, unknown>[]; navigation?: EbookNavigationEntry[]; linkTargets?: Record<string, { href?: string; attribute?: string; value?: string; sourceOffset?: number; reason?: string }> };
-  section(id: string, href: string, html: string, options?: { fontLookup?: EbookFontLookup; stylesheet?: (href: string) => string | undefined; sourceOffsets?: number[] }): { links: { href: string }[] };
+  section(id: string, href: string, html: string, options?: MobiSectionOptions): { links: { href: string }[] };
 }
 function fail(message: string): never { throw new DocumentError('DOCUMENT_CORRUPT', message, { backend: 'node-ebook' }); }
 function budget(message: string): never { throw new DocumentError('DOCUMENT_TOO_LARGE', message, { backend: 'node-ebook' }); }
@@ -285,7 +292,11 @@ function mobiSections(builder: MobiBuilder, html: string, raw: Buffer, encoding:
     catch { targets[reference] = { reason: 'MOBI file position splits a source character encoding sequence.' }; continue; }
     targets[reference] = { href: `mobi:section:${index + 1}`, sourceOffset: offset }; offsets[index]!.push(offset);
   }
-  for (const [index, section] of sections.entries()) builder.section(`mobi-${index + 1}`, `mobi:section:${index + 1}`, section, { sourceOffsets: offsets[index], fontLookup });
+  for (const [index, section] of sections.entries()) {
+    builder.section(`mobi-${index + 1}`, `mobi:section:${index + 1}`, section, {
+      sourceOffsets: offsets[index], fontLookup, afterLastPageBreak: index > 0 && index === sections.length - 1,
+    });
+  }
 }
 export async function parseMobi(bytes: Buffer, format: string, builder: MobiBuilder, resourceDir: string, fontLookup?: EbookFontLookup) {
   const header = mobiHeader(bytes, builder.lim);

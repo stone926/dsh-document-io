@@ -21,7 +21,7 @@ import { pdfTableCellCovers, pdfTableCellProjector, renderPdfTableRow, tableCove
 import { validCffGlyphEvidence, validPdfCffRecovery, validPdfFontRecovery, validPdfGlyphSource, validatePdfDeclarationCoverage, validatePdfDeclarations } from './pdf-declaration-validation.js';
 import { decodeSymbol, isPuaCode, symbolFontTable, symbolMarker } from '../font/symbol-maps.js';
 import { isFontPuaTarget, glyphNameToUnicode } from '../font/font-pua.js';
-import { isFontPuaConflict } from '../font/font-pua-policy.js';
+import { isFontPuaCandidateList, isFontPuaConflict } from '../font/font-pua-policy.js';
 import { decodePdfPuaFragment, PDF_PUA_MARKER_REASONS, pdfPuaPolicy, pdfReadingReplacements } from './pdf-native-pua.js';
 import type { PdfPuaAudit, PuaMapping } from './pdf-native-pua.js';
 import { compactPdfGlyphRuns, type PdfGlyphReading } from './pdf-native-glyph-readings.js';
@@ -733,6 +733,11 @@ function validatePuaEvidence(policy: unknown, rawText: string, rawDiagnostics: R
     requireProtocol(marker.source === undefined || validPdfGlyphSource(marker.source));
     requireProtocol(marker.glyphNames === undefined || Array.isArray(marker.glyphNames) && marker.glyphNames.length <= 8
       && marker.glyphNames.every(name => typeof name === 'string' && name.length <= 127));
+    if (marker.candidates !== undefined || marker.omittedCandidates !== undefined) {
+      requireProtocol(marker.reason === 'no-admitted-glyph-candidate' && isFontPuaCandidateList(marker.candidates));
+      requireProtocol(marker.omittedCandidates === undefined
+        || typeof marker.omittedCandidates === 'number' && Number.isSafeInteger(marker.omittedCandidates) && marker.omittedCandidates > 0);
+    }
     markers.set(previous, canonicalJson(marker));
   }
   const seen = new Set<number>(), seenMarkers = new Set<number>();

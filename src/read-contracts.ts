@@ -1,6 +1,6 @@
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools';
-import type textContracts from './read.schema.json';
-import type argumentsSchema from './read-arguments.schema.json';
+import type textContracts from './contracts/read.schema.json';
+import type argumentsSchema from './contracts/read-arguments.schema.json';
 
 const string = { type: 'string' };
 const integer = { type: 'integer' };
@@ -16,18 +16,20 @@ export function readContracts(base: typeof textContracts, args: typeof arguments
   const { offset, repetitions, units, context, related, ...common } = text.properties;
   const { totalLines, source, sourceChanged, versionHistoryHelp, part, facts, explore, omitted } = common;
   const unit = object({ kind: part!.properties.kind, index: integer, label: string }, ['kind', 'index']);
+  const pair = { cell: string, field: string };
+  const cells = { ...pair, matches: { ...list(object(pair)), description: 'All cell-field pairs for multiple hits. The first also appears in cell and field' } };
   const line = {
     number: integer, text: string, role: { ...string, enum: ['body', 'hit', 'context', 'outline'] }, unit,
     group: { ...integer, description: 'Zero-based index in groups; line numbers are local to that resource' },
     forHit: integer, matchStart: integer, matchEnd: integer,
-    cell: { ...string, description: 'First matching cell on this line' }, field: string,
+    ...cells,
   };
   const navigation = (search: boolean) => {
     const filter = search ? { find: string } : { view: { ...string, const: 'outline' } };
     const properties = { ...common, kind: { ...string, const: search ? 'docio-search' : 'docio-outline' },
       mode: { ...string, const: search ? 'literal' : 'outline' }, ...(search && { find: string }),
       scanned: object({ from: integer, to: integer }),
-      lines: list(object({ number: integer, text: string, role: { ...string, const: search ? 'hit' : 'outline' }, unit },
+      lines: list(object({ number: integer, text: string, role: { ...string, const: search ? 'hit' : 'outline' }, unit, ...(search && cells) },
         ['number', 'text', 'role'])),
       window: object({ stop: common.window!.properties.stop, next: { oneOf: [
         object({ file_path: string, lines: string, limit: integer, ...filter }, ['file_path', 'lines', ...Object.keys(filter)]),

@@ -57,6 +57,9 @@ test('EPUB projects only the active packaged font and exports the same reading w
     assert.equal(operator.reading, mode === 'heuristic' ? '=' : '[U+E101]');
     assert.ok(result.view.includes(`[formula: ${operator.reading}¼]`));
     assert.match(result.view, /Ambiguous \[U\+E101\]/);
+    const unresolved = changes.at(-1);
+    assert.equal(unresolved.recovery.evidenceStatus, 'ambiguous');
+    assert.deepEqual(unresolved.candidates.map(c => c.text).sort(), ['=', '¼']);
     assert.equal(changes[0].font.programSha256, hash(font));
     assert.notEqual(changes[0].font.sourceSha256, hash(font));
     const output = await buildEbookHtmlExport(result.document, inventory(), {}, config, {});

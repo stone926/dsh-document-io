@@ -7,7 +7,7 @@ import { decodeEpubFont, epubFontObfuscation } from './ebook-fonts.js';
 import type { EbookFontFace, EbookStyles } from './ebook-styles.js';
 import { DocumentError } from '../errors.js';
 import { createFontPuaResolver, FONT_PUA_MAX_BYTES, type FontPuaResolver } from '../font/font-pua.js';
-import type { MathTokenRole } from '../font/font-pua-policy.js';
+import type { FontPuaCandidateDescription, MathTokenRole } from '../font/font-pua-policy.js';
 import { hasPua, isPuaCode, symbolMarker } from '../font/symbol-maps.js';
 import { recoveryAssessment, type RecoveryAssessment } from '../recovery-policy.js';
 
@@ -21,6 +21,8 @@ interface CharacterChange {
   offset: number; source: string; reading: string;
   recovery: RecoveryAssessment;
   mathToken?: MathTokenRole;
+  candidates?: FontPuaCandidateDescription[];
+  omittedCandidates?: number;
   font?: { href: string; sourceSha256: string; programSha256: string; glyphId?: number; basis?: string; glyphName?: string };
 }
 export interface EbookCharacterRecord { node: number; sourceSha256: string; changes: CharacterChange[] }
@@ -160,11 +162,15 @@ export function projectEbookCharacters(order: Node[], chapter: string, styles: E
         const font = target && lookup ? lookup(target) : undefined;
         const next = node.value.codePointAt(offset + source.length);
         const variation = next !== undefined && (next >= 0xfe00 && next <= 0xfe0f || next >= 0xe0100 && next <= 0xe01ef);
-        const mapping = !variation && font ? font.resolve(code, mathToken) : undefined;
+        const resolved = !variation && font ? font.resolve.decide(code, mathToken) : undefined;
+        const mapping = resolved?.mapping;
         if (!mapping) onUnresolved();
+        const unresolved = resolved && !resolved.mapping ? resolved : undefined;
         const change: CharacterChange = { offset, source, reading: mapping?.text ?? symbolMarker(code), ...(mathToken && { mathToken }),
-          recovery: mapping?.recovery ?? recoveryAssessment({ sourceLayer: 'original', derivation: 'unresolved',
-            decision: 'retain-unresolved', evidenceStatus: 'unresolved' }) };
+          recovery: mapping?.recovery ?? unresolved?.recovery ?? recoveryAssessment({ sourceLayer: 'original', derivation: 'unresolved',
+            decision: 'retain-unresolved', evidenceStatus: 'unresolved' }),
+          ...(unresolved?.candidates?.length ? { candidates: unresolved.candidates } : {}),
+          ...(unresolved?.omittedCandidates ? { omittedCandidates: unresolved.omittedCandidates } : {}) };
         if (font) change.font = { href: font.href, sourceSha256: font.sourceSha256, programSha256: font.programSha256,
           ...(mapping && { glyphId: mapping.glyphId, basis: mapping.basis, glyphName: mapping.glyphName }) };
         charge(Buffer.byteLength(JSON.stringify(change)));

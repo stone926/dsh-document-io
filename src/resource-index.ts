@@ -41,27 +41,38 @@ export interface CompactSourceMapEntry {
   sourceFurniture?: Record<string, unknown>;
 }
 
-export function compactSourceMapLines(
+// Keep one element pending so even large, streamed evidence arrays have
+// conventional trailing commas between records.
+function* compactArray(key: string, items: Iterable<unknown>, optional: boolean) {
+  let previous: string | undefined;
+  for (const item of items) {
+    if (previous === undefined) yield '  ' + JSON.stringify(key) + ': [';
+    else yield previous + ',';
+    previous = '    ' + JSON.stringify(item);
+  }
+  if (previous !== undefined) {
+    yield previous;
+    yield optional ? '  ],' : '  ]';
+  } else if (!optional) yield '  ' + JSON.stringify(key) + ': []';
+}
+
+export function* compactSourceMapRows(
   header: Record<string, unknown>,
   entries: readonly CompactSourceMapEntry[],
-): string[] {
-  const sorted = [...entries].sort((a, b) => a.lines[0] - b.lines[0] || a.lines[1] - b.lines[1]);
-  const lines = ['{'];
+  evidence: Record<string, Iterable<unknown>> = {},
+) {
+  yield '{';
   for (const [key, value] of Object.entries(header)) {
-    if (value === undefined) continue;
-    lines.push(`  ${JSON.stringify(key)}: ${JSON.stringify(value)},`);
+    if (value !== undefined) yield '  ' + JSON.stringify(key) + ': ' + JSON.stringify(value) + ',';
   }
-  if (!sorted.length) {
-    lines.push('  "entries": []', '}');
-    return lines;
-  }
-  lines.push('  "entries": [');
-  for (let i = 0; i < sorted.length; i++) {
-    const suffix = i + 1 < sorted.length ? ',' : '';
-    lines.push(`    ${JSON.stringify(sorted[i])}${suffix}`);
-  }
-  lines.push('  ]', '}');
-  return lines;
+  for (const [key, items] of Object.entries(evidence)) yield* compactArray(key, items, true);
+  const sorted = [...entries].sort((a, b) => a.lines[0] - b.lines[0] || a.lines[1] - b.lines[1]);
+  yield* compactArray('entries', sorted, false);
+  yield '}';
+}
+
+export function compactSourceMapLines(header: Record<string, unknown>, entries: readonly CompactSourceMapEntry[]) {
+  return [...compactSourceMapRows(header, entries)];
 }
 
 function mergedBbox(locations: readonly (NonNullable<LineBlock['locations']>[number] & { bbox?: unknown })[] | undefined): unknown {
@@ -83,7 +94,7 @@ function mergedBbox(locations: readonly (NonNullable<LineBlock['locations']>[num
   };
 }
 
-function blockSourceMapEntries(blocks: readonly LineBlock[] | undefined): CompactSourceMapEntry[] {
+export function blockSourceMapEntries(blocks: readonly LineBlock[] | undefined): CompactSourceMapEntry[] {
   if (!blocks?.length) return [];
   const entries: CompactSourceMapEntry[] = [];
   for (const block of blocks) {

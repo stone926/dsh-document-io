@@ -7,6 +7,15 @@ import { validateExportOptions } from '../dist/export/plan.js';
 import { parseImageRequest, parseReadRequest } from '../dist/host/request.js';
 import { SessionDisclosureTracker } from '../dist/host/session-disclosure.js';
 import { renderExportText } from '../dist/presentation/export.js';
+import {
+  EXPORT_PARAMETER_DESCRIPTIONS,
+  EXPORT_TOOL_DESCRIPTION,
+  IMAGE_PARAMETER_DESCRIPTIONS,
+  imageToolDescription, readLimitDescription,
+  READ_PARAMETER_DESCRIPTIONS,
+  READ_TOOL_DESCRIPTION,
+  SYSTEM_PROMPT_GUIDANCE,
+} from '../dist/presentation/guidance.js';
 import { docioImageContent } from '../dist/presentation/image.js';
 import { formatNoteLines } from '../dist/presentation/note-lines.js';
 import { POLICIES } from '../dist/presentation/note-policy.js';
@@ -279,9 +288,11 @@ test('prose loses only the terminal full stop. Internal punctuation and source d
   for (const [code, policy] of POLICIES) {
     if (policy.audience !== 'reader') continue;
     const text = noteText({ code, scope: 'document', count: 1 });
-    assert.doesNotMatch(text, /[.。]$/u, code);
+    assert.doesNotMatch(text, /[.,。，]$/u, code);
   }
   assert.equal(diagnosticText('First. Next.'), 'First. Next');
+  assert.equal(diagnosticText('First, next,  '), 'First, next');
+  assert.equal(diagnosticText('甲，乙，'), '甲，乙');
   assert.equal(diagnosticText('甲。乙。'), '甲。乙');
   assert.equal(diagnosticText('Wait...'), 'Wait...');
   assert.equal(diagnosticText('Read pages/12/image.png'), 'Read pages/12/image.png');
@@ -292,6 +303,20 @@ test('prose loses only the terminal full stop. Internal punctuation and source d
   write('p1', 'A', 'First. Next.');
   write('p2', 'A', 'First. Next.');
   assert.deepEqual(lines, ['p1: First. Next', 'p2: see line 1']);
+});
+
+test('tool output guidance descriptions omit terminal punctuation', () => {
+  const strings = [
+    SYSTEM_PROMPT_GUIDANCE, imageToolDescription('Read one image.'), readLimitDescription(7),
+    READ_TOOL_DESCRIPTION,
+    EXPORT_TOOL_DESCRIPTION,
+    ...Object.values(READ_PARAMETER_DESCRIPTIONS),
+    ...Object.values(IMAGE_PARAMETER_DESCRIPTIONS),
+    ...Object.values(EXPORT_PARAMETER_DESCRIPTIONS),
+  ];
+  for (const text of strings) {
+    assert.doesNotMatch(text, /[.,，。]$/u);
+  }
 });
 
 test('an isolated Word drawing points to surrounding page content', () => {

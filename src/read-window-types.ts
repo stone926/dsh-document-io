@@ -1,6 +1,7 @@
 import type {
   AlertImpact, AlertParams, AlertUnit, ResourceAlert, ResourceReference, SourceChangeNotice, SourceDto, TextUnits, UnitKind,
 } from './resource-types.js';
+import type { CellLocation } from './view/cell-matches.js';
 import type { LineExtent } from './reading-facts.js';
 import type { ReadWindow, ResourceNext } from './view/plan.js';
 
@@ -122,7 +123,7 @@ export interface NavigationUnit extends AlertUnit {
 interface NavigationResult extends ReadingAddress {
   path: string;
   scanned: { from: number; to: number };
-  lines: (ReadingLine & { role: 'hit' | 'outline'; unit?: NavigationUnit })[];
+  lines: (ReadingLine & CellLocation & { role: 'hit' | 'outline'; unit?: NavigationUnit })[];
   notes: ReadingNote[];
   omitted: ReadingOmissions;
   window: ReadWindow<ResourceNext>;

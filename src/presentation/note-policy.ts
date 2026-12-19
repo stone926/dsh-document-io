@@ -239,6 +239,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
   DOC_INLINE_OBJECT_UNMAPPED: reader('document', note =>
     `${counted(note, 'inline object was', 'inline objects were')} retained as source evidence`,
   wordMaterial),
+  WORD_EQUATION_ADJACENT_TEXTBOX: reader('located', () => 'Grouped equation beside separate text boxes. Check page layout'),
   DOC_FIELD_MATH_PARTIAL: wordMathGap,
   AXMATH_LATEX_PARTIAL: wordMathGap,
   EMBEDDED_MATH_PARTIAL: wordMathGap,

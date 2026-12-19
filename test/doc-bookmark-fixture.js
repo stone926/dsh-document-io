@@ -32,7 +32,7 @@ function oldBookmark(name, start, end, sentinel, flags) {
   return [Buffer.concat([header, Buffer.from(name, 'utf16le')]), bkf, payloads(end, sentinel)];
 }
 
-export function buildDocStreams({ occurrences = 1, tableSize = 4096, tie = false, existingBookmark = false, equationData } = {}) {
+export function buildDocStreams({ occurrences = 1, tableSize = 4096, tie = false, existingBookmark = false, equationData, separatorExtra = Buffer.alloc(0) } = {}) {
   const text = '\x13 EMBED Equation.3 \x14\x01\x15'.repeat(occurrences) + '\r';
   const word = Buffer.alloc(4096);
   const table = Buffer.alloc(tableSize);
@@ -63,7 +63,7 @@ export function buildDocStreams({ occurrences = 1, tableSize = 4096, tie = false
   pair(16, Buffer.concat([payloads(...cps, text.length + 17), Buffer.from(fieldRecords)]));
   const chpx = word.subarray(5 * sectorBytes, 6 * sectorBytes);
   const feature = Buffer.from([0x55, 0x08, 1]);
-  const separator = Buffer.concat([feature, Buffer.from([0x0a, 0x08, 1, 0x56, 0x08, 1, 0x03, 0x6a]), payloads(700)]);
+  const separator = Buffer.concat([feature, Buffer.from([0x0a, 0x08, 1, 0x56, 0x08, 1, 0x03, 0x6a]), payloads(700), separatorExtra]);
   const slots = 4 * (text.length + 1);
   const propStart = (slots + text.length + 1) & ~1;
   const separatorStart = propStart + 4;

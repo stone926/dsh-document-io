@@ -22,9 +22,13 @@
   - 整理管线按顺序执行五阶段转换：（1）合并相邻同样式字面组（跳过含 `[OMML …]`/`[MTEF …]`/`[AxMath …]`/`[U+XXXX]`/`[symbol]` 等诊断占位的 `\text` 组）；（2）解析显式 `U+2061` 函数应用为标准函数命令或 `\operatorname{…}`，并在脚本边界安全时将纯数字/非连续小数点 `\text{…}` 展平为普通数学数字；（3）将 4 个以上连续 `\ ` 折叠为 `\quad`，并将连续同单位 `\mspace{…mu}` 按精确宽度合并（`18mu` 折算为 `\quad`，`36mu` 折算为 `\qquad`）；（4）基于组内配对栈将对称定界符包裹的单 `matrix` 转为 `pmatrix`/`bmatrix`/`Bmatrix`/`vmatrix`/`Vmatrix`（仅在未直接附着脚标时），并对不含高结构、重音、单侧 `.`、`\middle` 且通过竖线边界守卫的简单定界符去除 `\left`/`\right`；（5）在安全边界去除无参数符号命令的空 `{}` 与单 ASCII 脚标花括号，并解包命令引导的单原子脚标基座（如 `{\lim}_{n\to\infty}`、`{\pi}^2`、`{\mathrm{H}}_3`）。
 - 整理器输入边界为 1,000,000 标量、100,000 token、128 层分组；遇不配对括号或未知宏时跳过整理并保留原串（`status=skipped`）。
 
+[word-mtef-reader.ts](../../src/word/word-mtef-reader.ts) 读取 MTEF v3 每条修饰记录的零终止字节。修饰符按记录顺序作用于字符，单钩箭头 14、15 分别用右、左上置鱼叉箭头表示。[word-mtef-v3.ts](../../src/word/word-mtef-v3.ts) 按已声明的文本字体读取 Times New Roman 和 Bookman Old Style 的可打印 ASCII。符号字体的宽字符与对应字符表核对，MT Extra 的并集和交集沿用对应运算符编码。模板 21–26 中的普通积分按保存的积分号数量和限位槽复原为单、双或三重积分。大型运算符模板 29–38 按选择器、限位槽与保存字形核对求和、乘积、余积、并集和交集，主体与限位可含多行堆叠。Equation Editor v3 产品标识为 1、单个顶层行或堆叠完整结束、数学内容非空且解析与渲染均无诊断时，四字节对齐载荷末尾的 1–3 个非全零字节记录为 `ignoredDwordSlackRange`，包含范围、摘要与预览。全零尾部记录为 `ignoredZeroTailRange`。
+
 ## 字体绑定符号与字符恢复
 
 - `font/symbol-maps.ts` 对显式符号码及受支持的传统符号槽位查询锁定字表（Symbol、Wingdings、Webdings、Zapf Dingbats、Monotype Sorts 等）。内嵌字面的 Unicode `cmap` 使用准确码点，Windows 符号 `cmap` 使用适用的槽位约定。实际符号 `cmap` 确认历史字表中的槽位时，通用自定义 `post` 名称按槽位标签处理。内嵌字面的可靠映射与历史字表矛盾时，字表证据记录 `contradicted`。
 - `font/font-pua.ts` 按源私用码与实际 SFNT 字面中的 GID 建立名义映射。唯一性的检查包含普通 Unicode 子表、多对一映射、format 14 的默认与非默认变体序列以及候选覆盖范围。已绑定的 `uniXXXX`、`uXXXXX` 和标准 `post` 索引名称提供约定证据。通用自定义 `post` 名称提供启发式证据，Zapf Dingbats 专用名称在对应命名域内解析。
 - `font/font-pua-policy.ts` 在 `strict` 模式接受适用且无实质竞争解释的规范解码、约定映射或名义字形等价。`heuristic` 模式继承这些结果，并在未决位置按证据域合并支持。同源线索在一个候选上取最高支持，分差不足或候选展示覆盖不全时保留未决。已选择的字符直接进入阅读文本，未决私用码沿用 `[U+XXXX]`。
 - 字体恢复证据分别记录来源层、推导方式、证据状态、投影决策、恢复模式及规则版本。候选排序和最多 8 项的冲突列表用于复现与展示。
+
+未决的歧义候选按规则顺序去重，`candidates` 保存至多八项，`omittedCandidates` 记录其余数量。PDF 行映射和电子书字符记录保留这些证据。

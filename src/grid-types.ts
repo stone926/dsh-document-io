@@ -222,10 +222,18 @@ export interface TableIR extends TableData {
 export interface GridLocation {
   sheet?: string; range?: string; address?: string; page?: number; table?: string;
   section?: number; href?: string;
+  bbox?: { l: number; t: number; r: number; b: number; coord_origin?: string };
+  unit?: string; coordinateOrigin?: string;
   coordinateSpace?: string; rows?: number[]; columns?: number[]; provenance?: Provenance[];
+}
+export interface SlideProse {
+  shape: number;
+  paragraph: number;
+  emuPerEm?: number;
 }
 export interface LineBlock {
   blockId?: string; mergedBlockIds?: string[]; startLine: number; endLine: number; locations?: GridLocation[];
+  prose?: SlideProse;
   heading?: boolean;
   fieldStart?: number;
   generated?: boolean;

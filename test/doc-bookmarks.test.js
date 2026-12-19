@@ -112,13 +112,13 @@ test('DOC markers follow field CP order and degrade only candidates outside the 
 });
 
 test('DOC bookmarks admit a freshly reverified Equation Editor body followed by an uninterpreted tail', async t => {
-  const equationData = Buffer.from('03010103000a010401010102837800000102883000000000000000f0', 'hex');
+  const equationData = Buffer.from('03010103000a01040101010283780000010288300000000000000000f0', 'hex');
   const fixture = docBookmarkFixture({ equationData }), { source, output, directory } = await temporary(t, fixture);
   const bodyText = '\\begin{gathered}x\\\\0\\end{gathered}';
   const fields = freshFields(fixture, 'accepted', bodyText + '\\text{[MTEF\\ trailing\\ data]}');
   const [diagnostic] = fields[0].equation.diagnostics;
   assert.equal(diagnostic.code, 'MTEF_TRAILING_DATA');
-  assert.equal(diagnostic.previewHex, '0000f0');
+  assert.equal(diagnostic.previewHex, '000000f0');
   assert.equal(diagnostic.equationBodyTextEnd, bodyText.length);
   assert.equal((await prepareDocBookmarks(source, output, fields)).mapping.length, 1);
 

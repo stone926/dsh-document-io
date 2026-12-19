@@ -292,8 +292,9 @@ export class DocumentResources {
             Boolean(provenance),
           ), projection.resources, uri));
         }
+        let characterDetails: string[] | undefined;
         if (ebook) {
-          await freezeEbookEvidence(this.registry, current, projection.view, projection.resources, this.config, sharedSignal);
+          characterDetails = await freezeEbookEvidence(this.registry, current, projection.view, projection.resources, this.config, sharedSignal);
           await freezeEbookBody(this.registry, current, projection.view, projection.resources, sharedSignal);
         }
         if (workbook) await freezeWorkbook(this, current, projection.view, sharedSignal);
@@ -335,7 +336,7 @@ export class DocumentResources {
           });
         }
         if (!current.resources['issues.txt']) {
-          const issues = buildIssuesLedger(projection.view.alerts, '', projection.view.unreadSheets);
+          const issues = buildIssuesLedger(projection.view.alerts, '', projection.view.unreadSheets, characterDetails);
           this.registry.publish(current, 'issues.txt', {
             type: 'text',
             lines: issues.lines,
@@ -408,6 +409,7 @@ export class DocumentResources {
         || resource.rubyLines || resource.softHyphens);
       return {
         ...summary,
+        recoveryMode: state.recipe.recoveryMode,
         lines: resource.lines,
         ...(session && { references: [...resource.references] }),
         headingStarts: headingStarts(resource),

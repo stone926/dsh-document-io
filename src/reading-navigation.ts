@@ -1,5 +1,6 @@
 import type { DocioNavigationValue, WindowCandidate } from './read-window-types.js';
 import type { ReadingLandmark, ResourceState, RubyLineSpan, TextResource } from './resource-types.js';
+import type { RecoveryMode } from './recovery-policy.js';
 import type { LineBlock } from './grid-types.js';
 
 export type FrozenReadingSummary = Omit<WindowCandidate, 'offset' | 'lines' | 'context' | 'references' | 'speakerNotes'>;
@@ -17,6 +18,7 @@ export interface SearchContext {
 }
 
 export interface FrozenReading extends FrozenReadingSummary {
+  recoveryMode?: RecoveryMode;
   references?: WindowCandidate['references'];
   lines: readonly string[];
   headingStarts: ReadonlySet<number>;

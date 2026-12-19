@@ -30,6 +30,8 @@
 
 [导出工具](../../src/host/export-tool.ts) 与阅读工具共用会话中的页图交付记录。导出结果按来源、版本、页码或幻灯片号以及默认渲染分辨率筛选需查看的图片，合并后按插件与附件服务中较小的单次图片数上限生成参数。导出范围内的内容告警保留在结果中。证据清单记录源告警，页图交付状态只进入本次工具的 `notes`。
 
+[portable-text.ts](../../src/portable-text.ts) 按围栏字符和长度识别反引号、波浪线代码块。Markdown 保留块内字符，块外按公式与行内标签规则处理转义。演示稿与图示生成的 Mermaid 围栏长于标签中最长的反引号串。便携 HTML 将完整围栏的正文转义到 `pre/code` 中。
+
 ## 单一 `output` 判定与三层分离提交
 
 - **`output` 形态推断（`src/export/plan.ts`）**：
@@ -51,3 +53,5 @@
 导出对输入 URI 使用阅读端的版本与工作表名称绑定。`meta/ir.json`、`meta/report.json` 与单对象 `record.json` 可作为 JSON 导出来源。Word 的 [word-resource-export.ts](../../src/word/word-resource-export.ts) 按源图键关联对象记录与 `source.xml`，演示稿的 [extract.ts](../../src/export/producers/extract.ts) 在 `tables/` 下写入表格和图片证据。虚拟路径的 `meta/` 层级与实体包中 `assets/`、`evidence/` 的组织方式分别由资源投影与导出器处理。
 
 启用 `evidence` 时，[export/index.ts](../../src/export/index.ts) 在 `evidence/report.json` 中写入导出来源、覆盖情况、告警和选择范围。`meta/ir.json` 的 Word JSON 导出保留源图中的候选表示。单一嵌入源在对象记录中提供 `payload.bin` 路由，`format="original"` 导出和证据包共用 [word-payload.ts](../../src/word/word-payload.ts) 的字节数与 SHA-256 验证。
+
+目录回执的 `directory.path` 和可选的 `directory.mainFilePath` 分别是目录与主文件的完整路径。`files[].relativePath` 相对于所属目录。文本回执在目录下显示主文件的相对位置。

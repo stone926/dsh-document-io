@@ -29,7 +29,7 @@
 2. `withDocumentView` 按视图所需的数据打开资源。单叶连续正文使用 `WindowCandidate`，单叶字面搜索和大纲使用 `FrozenReading`。组合视图通过 `WorkspaceServices.withReading` 在一次来源快照与版本绑定中访问 `DocumentAccess`。页数取自绑定状态或首个选中单元，工作簿以 `resolveWorkbookSelections` 解析选区。单个带表名的固定选区可直接绑定。各叶按页序或工作簿顺序打开。Word 页号对应 `layout/pages/N/reading.txt` 的排版文字层。
 3. 普通文本通过 `withTextResource` 提供一个文件叶。已知大小不超过 `readMaxBytes` 时调用 `fs.readText`，其余由 `fs.streamText` 解码。行按 LF 划分，移除行尾 CR，最后一个换行符后不额外生成空行。窗口满后继续计数，正文预览受 `readMaxLineLength` 约束，搜索输入单行受 `maxArtifactBytes` 约束。
 4. `createSearch` 产生带行号和跨行终点的命中。文档字面搜索使用归一化变体，正则使用 RE2JS 的左端最长匹配，默认区分大小写。`search-window.ts` 在连续行间以 LF 构造有界输入，至多覆盖 16 行。`find.normalize=true` 使输入经过 NFKC、排版控制字符清理和软换行连接，文档还使用注音、断词和单元格换行变体。表达式源码保持原样，命中位置映射回原始行。工作表按值、公式、批注、链接分别匹配。普通文件按需保留跨行候选和前文预览，候选输入受 `maxArtifactBytes` 约束。文件大纲提取以一至六个 `#` 开头的 Markdown 标题。`ContextExpansion` 在每段选区内合并前后文，文档单元和备注块划分扩展边界。
-5. `deliverWindow` 对连续正文、导航及资源序列选用相应窗口规划器。`planViewWindow` 合计各叶的行数并按完整 UTF-8 响应复核字节预算。返回的 `lines` 保存原行号、角色和适用的单元、跨行、上下文归属及来源组索引。单元格命中提供该行首个匹配的 `cell` 和 `field`，计数单位为行。单行独立命中沿用正文行号及标题中的查询字段；连续、同字段且坐标单调相邻的命中可合并为区间。
+5. `deliverWindow` 对连续正文、导航及资源序列选用相应窗口规划器。`planViewWindow` 合计各叶的行数并按完整 UTF-8 响应复核字节预算。返回的 `lines` 保存原行号、角色和适用的单元、跨行、上下文归属及来源组索引。工作簿搜索按行计数。`cell` 和 `field` 标识首个命中，多命中行的 `matches` 按顺序记录所有不同的坐标与字段组合。单行独立命中沿用正文行号及标题中的查询字段；每行单命中、连续、同字段且坐标单调相邻时可合并为区间。
 6. 分组结果的 `window.next` 是可直接调用的参数对象。`resume` 包含叶序号、下一个待交付行号和摘要，摘要覆盖规范查询、来源标识和位置，`limit` 单独生效。恢复时在原选区内回看后文半径及最大跨行跨度所需的候选起点，仅交付剩余行。文档指向固定版本，版本清单使用别名路径并将当前版本纳入摘要，普通文本以文件系统的 `targetKey` 标识目标，按保存的行号读取当前内容。
 
 ## 模型可见的窗口文本
@@ -79,7 +79,7 @@
 - 原 PDF 整篇读取在单个任务中完成全部物理页并校验后一次发布 `pdf-document-text`；并行度取可用 CPU 数、`pdfMaxWorkers`（默认 6）与总页数按 60 页分片向下取整的最小值，至少为 1。并行度大于 1 时，`pdf/pdf-native-extraction.ts` 通过 `worker_threads` 复用 `pdf-worker.js` 将连续页区间分发至并行分块并按物理页序流式拼接（输出与单线程逐字节一致）。指定 `page` 仅提取该页（可复用已缓存全文）。每页以生成的 `[page n]` 开头，与物理页图一一对应。
 - PDF 图形对象中的多张位图和连续文字由 [pdfium-engine-clip.ts](../../src/pdf/pdfium-engine-clip.ts) 和 [pdf-native-visual-coverage.ts](../../src/pdf/pdf-native-visual-coverage.ts) 按同一 Form XObject 的直接成员定位。组合图文字以页图路径和结束标记划定范围。[pdf-native-figure-labels.ts](../../src/pdf/pdf-native-figure-labels.ts) 依据基线和字形位置排列横排标签，配对分开绘制的上下标。等号、分数线、上下对齐的整数与同基线字母共同确定形如 `x = (1/3) T` 的读值。来源映射记录各标签的原始行、UTF-16 区间、边界框和分数线位置。[pdf-native-figure-validation.ts](../../src/pdf/pdf-native-figure-validation.ts) 在结果校验时按原文重建读值并核对整个图内文字范围。
 - [pdf-native-line-numbers.ts](../../src/pdf/pdf-native-line-numbers.ts) 按共享基线、等宽字体、连续编号和稳定行距识别单独绘制的程序行号列。编号和内容按垂直顺序投影，空行保留其编号。可测得字符间距时按列位置补空格。来源映射以 `mergedSourceLines`、`mergedJoiners` 和分段声明范围记录合并证据，以 `bboxUnit` 记录坐标单位。
-- [pdf-native-inline-graphics.ts](../../src/pdf/pdf-native-inline-graphics.ts) 根据相邻水平字形间隙中的成组填充轮廓生成 `[graphic]` 标记。来源映射的 `inlineStyles` 记录插入位置和图形边界，`PDF_INLINE_GRAPHICS` 提供页图定位。
+- [pdf-native-inline-graphics.ts](../../src/pdf/pdf-native-inline-graphics.ts) 根据相邻水平字形间隙中的成组填充轮廓生成 `[graphic]` 标记。启发式模式还在行首、字间及行尾检查单个轮廓、位图和软掩码墨迹，过滤重叠文字、重复图标列及横线。来源映射的 `inlineStyles` 记录插入位置和图形边界，`PDF_INLINE_GRAPHICS` 提供页图定位。
 - 版面投影按需处理：横排中文错序字形重排、单列倒序/编号列表/评分栏流序、依据水平基线及相邻正文几何位置归位的独立题号与同行填空栏（`pdf/pdf-native-flow-order.ts`）、独立描边分栏小片（`pdf/pdf-native-panels.ts`）、填充线条表格（`pdf/pdf-native-ruled-table.ts`）、未声明折行软连字符哨兵 `U+FFFE`（`isHyphen`）还原为 `-` 并记录 `wrapHyphenOffsets` / `softHyphens`（保留 `raw.json` 原始 `nativeText` 并由 `pdf/pdf-declaration-validation.ts` 逐字核验）、保留作者给出的 CJK 兼容汉字及康熙部首、行内样式与软连字符（`pdf/pdf-native-inline-styles.ts`）以及图像覆盖率/OCR 层提示（`pdf/pdf-native-visual-coverage.ts`）。原 PDF 与 Word 布局 PDF 共用此提取器。
 
 - `pdf/pdf-native-cff.ts` 解析 Type 1C 和 OpenType 的 CFF 1 名称型字体。简单字体的字符码按 PDF Differences、显式基础编码和内嵌编码的相应优先次序绑定。字形证据包括源操作数、流引用、程序 SHA-256、GID、字形名和编码来源。`glyphReadings` 保存实际使用位置的编码问题。ToUnicode 与绘制编码发生具体分歧时，正文保留声明文本，通过 `data-pdf-encoding="unverified"` 标示该位置，源映射同时记录绘制编码读值。未决字体编码逐个显示为 `[?0x…]`，十六进制值取自原始字体字符码，折行以整个标记为单位。矢量图和内嵌图形标记保留数量与页图路径。
@@ -87,6 +87,9 @@
 - 线框表格保留单元格在源行中的 UTF-16 范围，按范围应用字符恢复。表格行的 `source-table-cells` 证据将读值或未决位置绑定到相应单元格，宿主使用同一源范围重放单元格文字。
 - `pdf/pdf-native-script-geometry.ts` 以相邻正文字的字号、水平基线和墨迹边界判定前置或后置角标。`pdf/pdf-native-split-script.ts` 以相接字框、共享正文基线及横线位置判定跨物理行的角标。合并映射记录 `mergedSourceLines`、`mergedJoiners` 和 `rejoin-split-script-line`。连续声明以完整的 `declarationRange` 记录，有间隔的声明按原行列入 `sourceLineDeclarationRanges`。物理行和源文本保存在 `raw.json`。粗体数值证据取自 100 至 1000 范围内的字重，显式粗体字体名也参与判定。
 - PDFium 的可见路径按页面和嵌套 Form 的变换矩阵投到同一坐标系。实心或描边箭杆与箭头几何匹配后移出行内横线候选。图元依空间网格聚类，结合箭杆、短标签、斜曲线和复杂轮廓判定图形区域。`raw.json` 的 `vectorDiagramClusters` 记录区域范围，正文给出物理页图入口。达到空间分析预算时附上 `PDF_VECTOR_GEOMETRY_INCOMPLETE`。
+
+- 启发式模式下，独立的底角页码归入 `page-margin`。水平文字具备完整几何且常规流、表单和面板规则未接管时，[pdf-native-flow-order.ts](../../src/pdf/pdf-native-flow-order.ts) 检查顶部标题带和贯穿两栏正文的唯一空隙。左右栏各至少三行，按栏内纵坐标输出，审计记录 `two-column-gutter-flow` 与 `gutter` 边界。红字按行内样式渲染。
+- PDF 未决私用字符在行映射的 `unmappedPuaMarkers` 中保存可用的竞争候选。文档问题清单列出有界样例。
 
 ## 常见资源路由模式
 

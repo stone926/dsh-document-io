@@ -1,7 +1,8 @@
 import { RE2JS } from 're2js';
 import { DocumentError } from '../errors.js';
 
-export type SearchField = 'value' | 'formula' | 'comment' | 'link';
+export const SEARCH_FIELDS = ['value', 'formula', 'comment', 'link'] as const;
+export type SearchField = typeof SEARCH_FIELDS[number];
 export type Find = string | { text: string; field?: SearchField }
   | { regex: string; field?: SearchField; normalize?: boolean };
 export type Context = number;
@@ -38,7 +39,7 @@ function matcher(find: Find): Pick<Filter, 'operation' | 'field'> {
   const spec = typeof find === 'string' ? { text: find } : find;
   object(spec, ['text', 'regex', 'field', 'normalize'], 'find');
   const { field } = spec;
-  if (field !== undefined && !['value', 'formula', 'comment', 'link'].includes(field)) {
+  if (field !== undefined && !SEARCH_FIELDS.includes(field)) {
     invalid('find.field must be value, formula, comment or link');
   }
   if (('text' in spec) === ('regex' in spec)) invalid('find requires exactly one of text or regex');

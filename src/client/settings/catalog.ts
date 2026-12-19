@@ -26,7 +26,7 @@ function group<K extends string>(id: K, zh: string, en: string, ...sections: Ret
 export const groups = [
   group('common', '常用与阅读', 'General and reading',
     section('文字与图片', 'Text and images',
-      field('recoveryMode', '字符恢复模式', 'Character recovery', '严谨模式保留无法确认的字符编码。启发式模式会根据线索推断部分字符，结果可能与原图不同'),
+      field('recoveryMode', '阅读恢复模式', 'Reading recovery', '严谨模式保留未确定的字符与结构。启发式模式还会根据线索恢复字符、版面和连线，跨文本框检索并补充目录摘录'),
       field('renderDpi', '默认渲染分辨率', 'Default resolution', '用于 PDF 页面、幻灯片和工作表区域。分辨率越高，图片越清晰，内存占用也越大', 'DPI')),
     section('阅读窗口', 'Reading window',
       field('documentReadBytes', '单次读取目标大小', 'Target read size', '未指定行数时，按此大小分段返回正文。单次响应仍受文本上限约束'),

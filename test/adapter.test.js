@@ -59,7 +59,7 @@ function replayResult(result) {
   const restored = createSession(session.id, { events: JSON.parse(JSON.stringify([event])), header: session.header });
   return { message: restored.deriveMessages()[0], meta: JSON.parse(JSON.stringify(event)).data.meta };
 }
-async function captureModelImage(result, attachments, toolName = 'read') {
+async function captureModelImage(result, attachments) {
   const { PiAiAdapter } = await import('@deepseek-ai/dsh-llm-pi-ai');
   const { InMemoryCredentialStore, createAssistantMessageEventStream } = await import('@earendil-works/pi-ai');
   const model = { id: 'fixture-vision', name: 'Fixture vision', api: 'openai-completions', provider: 'document-capture', baseUrl: 'http://127.0.0.1/unused', input: ['text', 'image'], reasoning: false, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32768, maxTokens: 1024 };
@@ -77,8 +77,8 @@ async function captureModelImage(result, attachments, toolName = 'read') {
   const adapter = new PiAiAdapter({ profiles: () => profiles, resolveApiKey: async () => 'synthetic-fixture-only', resolveAttachments: () => attachments,
     auth: { credentials: new InMemoryCredentialStore(), authContext: { env: async () => undefined, fileExists: async () => false } } });
   const firstImage = result.value.images[0];
-  const capturedArgs = toolName === 'read' ? { file_path: firstImage.resourceUri, view: 'image' }
-    : { file_path: result.value.source.displayPath, ...(firstImage.label.index ? { pages: String(firstImage.label.index) } : {}) };
+  const toolName = 'read_image';
+  const capturedArgs = { file_path: firstImage.resourceUri };
   const assistant = createAssistantMessage({ source: { provider: model.provider, model: model.id }, content: [{ type: 'tool-call', id: 'document-result', name: toolName, arguments: JSON.stringify(capturedArgs) }] });
   for await (const _chunk of adapter.stream({ provider: model.provider, model: model.id, messages: [assistant, replayResult(result).message] })) {}
   const blocks = captured.messages.flatMap(message => Array.isArray(message.content) ? message.content : []);
@@ -364,7 +364,7 @@ test('the DSH setting upgrades recovery versions while old offsets, search and e
   });
   assert.equal(exported.isError, false, JSON.stringify(exported.error));
   assert.equal(exported.value.source.version, 2);
-  assert.match(await readFile(exported.value.directory.mainFile, 'utf8'), /α\nαα/u);
+  assert.match(await readFile(exported.value.directory.mainFilePath, 'utf8'), /α\nαα/u);
   const raw = JSON.parse(await readFile(join(exported.value.evidence.directory, 'raw.json'), 'utf8'));
   assert.match(raw.pages[0].text, /\uE100/u);
   assert.doesNotMatch(raw.pages[0].text, /α/u);
@@ -417,7 +417,7 @@ test('Host workbook read, navigation and text exports use source content', async
     const exported = await h.call('export', { file_path: file, range: 'Data!A1:B2', format, output: `xlsx-${format}`, evidence: true });
     assert.equal(exported.isError, false, JSON.stringify(exported.error));
     assert.equal(exported.value.source.format, 'xlsx');
-    const body = await readFile(exported.value.directory.mainFile, 'utf8');
+    const body = await readFile(exported.value.directory.mainFilePath, 'utf8');
     assert.match(body, /中文 项目/);
     assert.match(body, /=SUM\(18,24\)/);
     if (format === 'csv' || format === 'tsv') {
@@ -810,7 +810,7 @@ test('native durable attachment is saved and replayable; ordinary image branch r
   assert.equal(rendered.value.images[0].label.index, 1);
   assert.equal(replay.meta.docio.resourceUri, rendered.value.images[0].resourceUri);
   assert.ok((await h.attachments.readImage(replay.message.content[1].attachment)).data.length);
-  await captureModelImage(rendered, h.attachments, 'read_image');
+  await captureModelImage(rendered, h.attachments);
   await writeFile(join(h.directory, 'extensionless'), PNG);
   const original = await h.call('read_image', { file_path: 'extensionless', pages: '1' });
   assert.equal(original.isError, false, JSON.stringify(original));
@@ -1390,7 +1390,7 @@ nativeOfficeTest('real Host XLSX images and PNG bundles work', {
   await writeFile(join(h.directory, book), await readFile(join(process.env.DSH_DOCUMENT_TEST_FIXTURES, 'sample.xlsx')));
   const cases = [{ label: 'print', read: { pages: '1' }, export: { pages: '1' }, kind: 'page' }];
   if (testRange) {
-    const selection = { sheet: '预算 Sheet', range: 'A1:E5' };
+    const selection = { range: "'预算 Sheet'!A1:E5" };
     cases.push({ label: 'range', read: selection, export: selection, kind: 'sheet' });
   }
   for (const example of cases) {
@@ -1398,7 +1398,7 @@ nativeOfficeTest('real Host XLSX images and PNG bundles work', {
     assert.equal(result.isError, false, JSON.stringify(result.error));
     assert.equal(result.value.source.format, 'xlsx');
     assert.equal(result.value.images[0].label.unitKind, example.kind);
-    const attached = await captureModelImage(result, h.attachments, 'read_image');
+    const attached = await captureModelImage(result, h.attachments);
     const continued = await h.call('read_image', { file_path: result.value.images[0].resourceUri });
     assert.equal(continued.isError, false, JSON.stringify(continued.error));
     assert.equal(continued.value.images[0].resourceUri, result.value.images[0].resourceUri);
@@ -1450,7 +1450,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
       assert.deepEqual(replayResult(grouped).meta.lines, card.lines);
       assert.deepEqual(groups.flatMap(group => group.lines), grouped.value.lines);
     }
-    const image = await h.call('read', { file_path: path, view: 'image', pages: '1' });
+    const image = await h.call('read_image', { file_path: path, pages: '1' });
     assert.equal(image.isError, false, `${file}: ${JSON.stringify(image.error)}`);
     assert.equal(image.value.kind, 'docio-image');
     assert.equal(image.value.source.format, file.split('.').at(-1));
@@ -1514,14 +1514,14 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
     assert.ok(text.value.lines.some(line => line.text.includes(marker)), `${file}: missing semantic marker ${marker}`);
     assert.match(text.content[0].text, /converted/i);
     assert.deepEqual(await readFile(path), before);
-    const image = await h.call('read', { file_path: path, view: 'image', pages: '1' });
+    const image = await h.call('read_image', { file_path: path, pages: '1' });
     assert.equal(image.isError, false, `${file}: ${JSON.stringify(image.error)}`);
     assert.equal(image.meta.docio.kind, 'docio-image');
     assert.equal(image.value.source.format, file.split('.').at(-1));
     if (file.endsWith('.ppt')) assert.match(image.value.images[0].resourceUri, /\/slides\/1\/image\.png$/);
     await assertRealImagePixels(await captureModelImage(image, h.attachments));
   }
-  const workbookImage = await h.call('read', { file_path: join(fixtures, 'sample.xlsx'), view: 'image', pages: '1' });
+  const workbookImage = await h.call('read_image', { file_path: join(fixtures, 'sample.xlsx'), pages: '1' });
   assert.equal(workbookImage.isError, false, JSON.stringify(workbookImage.error));
   assert.equal(workbookImage.value.source.format, 'xlsx');
   assert.match(workbookImage.value.images[0].resourceUri, /\/pages\/1\/image\.png$/);
@@ -1531,23 +1531,23 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
     for (const args of [{ file_path: join(fixtures, 'sample.xlsx'), sheet: '预算 Sheet', range: 'A1:E5' },
       { file_path: join(legacyDirectory, 'SimpleWithFormula.xls'), sheet: 'Sheet1', range: 'A1:A3' }]) {
       const beforeCalls = officeCalls;
-      const image = await h.call('read', { file_path: args.file_path, range: args.sheet + '!' + args.range, view: 'image' });
+      const image = await h.call('read_image', { file_path: args.file_path, range: args.sheet + '!' + args.range });
       assert.equal(image.isError, false, JSON.stringify(image.error));
-      assert.match(image.value.images[0].resourceUri, /\/sheets\/1\/ranges\/A1-[A-Z]+\d+\/image\.png$/);
+      assert.match(image.value.images[0].resourceUri, /\/sheets\/1\/ranges\/A1:[A-Z]+\d+\/image\.png$/);
       assert.equal(image.value.images[0].label.sheet, args.sheet);
       assert.equal(image.value.images[0].label.range, args.range);
       assert.doesNotMatch(image.content[0].text, /Page: undefined/);
       await assertRealImagePixels(await captureModelImage(image, h.attachments));
-      const repeated = await h.call('read', { file_path: args.file_path, range: args.sheet + '!' + args.range, view: 'image' });
+      const repeated = await h.call('read_image', { file_path: args.file_path, range: args.sheet + '!' + args.range });
       assert.equal(repeated.value.images[0].resourceUri, image.value.images[0].resourceUri);
       assert.equal(repeated.value.images[0].image.width, image.value.images[0].image.width);
       assert.equal(officeCalls, beforeCalls, 'region image must not masquerade as provider PDF crop');
     }
   }
-  const hidden = await h.call('read', { file_path: join(fixtures, 'sample.pptx'), view: 'image', pages: '2' });
+  const hidden = await h.call('read_image', { file_path: join(fixtures, 'sample.pptx'), pages: '2' });
   if (hidden.isError) assert.match(hidden.error.message, /mapping|hidden|slide/i);
   else { assert.match(hidden.value.images[0].resourceUri, /\/slides\/2\/image\.png$/); await captureModelImage(hidden, h.attachments); }
-  const durable = await h.call('read', { file_path: join(fixtures, 'sample.pdf'), view: 'image', pages: '2' });
+  const durable = await h.call('read_image', { file_path: join(fixtures, 'sample.pdf'), pages: '2' });
   assert.equal(durable.isError, false, JSON.stringify(durable.error));
   const exports = [];
   async function rememberDirectoryExport(value) {
@@ -1569,7 +1569,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
       assert.equal(result.value.status, 'complete');
       assert.equal(manifest.schemaVersion, undefined);
       if (format === 'json') {
-        const raw = JSON.parse(await readFile(result.value.directory.mainFile, 'utf8'));
+        const raw = JSON.parse(await readFile(result.value.directory.mainFilePath, 'utf8'));
         if (file.endsWith('.xlsx')) assert.ok(Array.isArray(raw.sheets));
         else if (file.endsWith('.pdf')) {
           assert.equal(raw.pageCount, 2);
@@ -1598,7 +1598,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
     }
   }
   if (testRange) {
-    const result = await h.call('export', { file_path: join(fixtures, 'sample.xlsx'), format: 'png', sheet: '预算 Sheet', range: 'A1:E5' });
+    const result = await h.call('export', { file_path: join(fixtures, 'sample.xlsx'), format: 'png', output: 'range.png', range: "'预算 Sheet'!A1:E5" });
     assert.equal(result.isError, false, JSON.stringify(result.error));
     assert.equal(result.value.delivery, 'file');
     const bytes = await readFile(result.value.file.path);

@@ -2,7 +2,7 @@ import { eqError } from './doc-fields-structures.js';
 import type { DocFieldConfig, DocFieldPair, DocFieldSource } from './doc-fields-types.js';
 import { DocFieldStyles } from './doc-styles.js';
 import type { DocParagraphFormat } from './doc-styles.js';
-import { docDefaultViewFlags, docViewFlag } from './doc-styles-properties.js';
+import { DOC_LANGUAGE_SLOTS, docDefaultViewFlags, docViewFlag } from './doc-styles-properties.js';
 import { memoryFailure } from '../errors.js';
 import { canonicalSymbolFont, decodeSymbol } from '../font/symbol-maps.js';
 import { resolveCharacterFont } from '../word/word-context.js';
@@ -103,7 +103,9 @@ export class DocEqSource extends DocFieldStyles {
     let fieldSpec = false, symbolOperand: Buffer | undefined;
     for (const property of layers) {
       const opcode = Number(property.opcode), { value } = property, flag = docViewFlag(opcode), fontSlot = FONT_SLOTS.get(opcode);
+      const languageSlot = DOC_LANGUAGE_SLOTS.get(opcode);
       if (flag) flags[flag] = Boolean(value);
+      else if (languageSlot) sourceLanguageIds[languageSlot] = value;
       else if (fontSlot) fontIndices[fontSlot] = value;
       else switch (opcode) {
         case 0x2A48: vertAlign = SCRIPTS[value]!; break;
@@ -117,10 +119,6 @@ export class DocEqSource extends DocFieldStyles {
           hint = name;
           break;
         }
-        case 0x486D:
-        case 0x4873: sourceLanguageIds.ascii = value; break;
-        case 0x486E:
-        case 0x4874: sourceLanguageIds.eastAsia = value; break;
         case 0x085A:
         case 0x085C:
           if (value) throw eqError('FONT_DIRECTION_UNSUPPORTED', 'Complex-script/right-to-left EQ text needs additional font interpretation.');

@@ -47,3 +47,5 @@
 工作表字符串的 `value` 和公式的 `cached.value` 保存源值。富文本 run 的字体优先于单元格样式，读法发生变化时另存 `readingValue` 及具体位置的映射或未决记录。正文、搜索、Markdown 与 HTML 取阅读值。工作表 CSV/TSV 从存储值、公式或显式重算结果导出。
 
 [workbook-routes.ts](../../src/xlsx/workbook-routes.ts) 解析工作表、范围、图表、图像与证据路由。[workbook-view.ts](../../src/xlsx/workbook-view.ts) 在给定工作表 URI 和 `range` 的组合请求中，用绑定后的工作表序号解析文本和图像选区。
+
+[cell-matches.ts](../../src/view/cell-matches.ts) 为单叶字面搜索与分组搜索提供共同的坐标结构和显示文本。同一行的值、公式、批注和链接按 `cell` 与 `field` 去重。首个命中保留在行字段中，两个及以上命中同时写入 `matches`，行号与计数按源行计算。

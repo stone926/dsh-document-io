@@ -43,9 +43,9 @@
 
 `read_image` 接受 `pages`、`range`（与 `read` 同语法，支持字符串、数组与 `"*"`，并与 `pages` 互斥）和 `dpi`（24–600 整数）；可渲染的单元主文字叶在 `read_image` 中解析到同版本兄弟 `image.png`。`export` 接受 `pages`、单个工作表/区域 `range` 字符串（与 `pages` 互斥）和 `dpi`（仅 `png`）。
 
-- `read` 的输入由 [read-arguments.schema.json](../../src/contracts/read-arguments.schema.json) 描述。[contracts/read.ts](../../src/contracts/read.ts) 从同一组字段构建宿主公开的单一对象 schema 和按 `kind` 校验的精确结构。普通文件与文档均提供 `path`、`mode`、`totalLines`、`lines`、`notes` 和 `window`。每行包含局部 `number`、`text` 与 `role`（`body`、`hit`、`context`、`outline`），搜索的 `find` 保存规范查询。`window.stop` 记录结束原因，`window.next` 是完整续读参数或 `null`。
+- `read` 的输入由 [read-arguments.schema.json](../../src/contracts/read-arguments.schema.json) 描述。[read-contracts.ts](../../src/read-contracts.ts) 从同一组字段构建宿主公开的单一对象 schema 和按 `kind` 校验的精确结构。普通文件与文档均提供 `path`、`mode`、`totalLines`、`lines`、`notes` 和 `window`。每行包含局部 `number`、`text` 与 `role`（`body`、`hit`、`context`、`outline`），搜索的 `find` 保存规范查询。`window.stop` 记录结束原因，`window.next` 是完整续读参数或 `null`。
 - 多叶、普通文件、有限行区间、正则、字段和上下文查询使用 `docio-view`。[result.ts](../../src/view/result.ts) 将每组的原始行和结构化注记放在顶层 `lines`、`notes`，用从 0 开始的 `group` 指向 `groups` 里的来源。每组记录独立 `file_path`、`totalLines`、位置 `part`、呈现提示 `hints` 和适用的质量、导航、关联资源与省略计数。顶层 `totalLines` 为当前窗口所列各叶的源行数之和。空组保留其位置；跨组提示位于顶层 `hints`。
-- `read` / `read_image` 的紧凑单叶和图片结果包含 `docio-text`、`docio-search`、`docio-outline` 或 `docio-image`（含不带尾斜线的 `root`、`images[]` 数组、可选 `explore` 文档级入口、`documentDisclosure: "compact"`、`sheetReorderedNote` 及可选 `dpi`/`unitTotal`），由 `contracts.ts` 在执行返回前、渲染前和元数据投影时校验结构与字段不变量；`export` 返回值为 `docio-export`（按 `delivery: "file" | "directory"` 区分单文件与目录交付，按需附 `assets` 与 `evidence` 摘要）。参数说明集中在 `presentation/guidance.ts`。
+- `read` / `read_image` 的紧凑单叶和图片结果包含 `docio-text`、`docio-search`、`docio-outline` 或 `docio-image`（含不带尾斜线的 `root`、`images[]` 数组、可选 `explore` 文档级入口、`documentDisclosure: "compact"`、`sheetReorderedNote` 及可选 `dpi`/`unitTotal`），由 `contracts.ts` 在执行返回前、渲染前和元数据投影时校验结构与字段不变量；`export` 返回值为 `docio-export`（按 `delivery: "file" | "directory"` 区分单文件与目录交付，按需附 `assets` 与 `evidence` 摘要）。[export-contracts.ts](../../src/export-contracts.ts) 复用阅读模板的 `source` 和 `notes`。SDK 使用单个对象，发布器在创建目标前校验交付类型对应的必填字段与互斥载荷。参数说明集中在 `presentation/guidance.ts`。
 - [read-card.ts](../../src/presentation/read-card.ts) 在元数据投影时从平铺行恢复各组，构造 DSH 阅读卡片的 `offset`、`lines` 和 `totalLines`。组内行号加上前面各组的总行数，保留稀疏选区的间隔。多组首行按需补页、幻灯片或工作表选区标记。`meta.docio.groups` 和交付模型的文本保留每组的局部行号。普通文件保留语言提示。
 - [client/index.ts](../../src/client/index.ts) 在 `tool.call.images` 声明存续期间注册 `tool.call.toolview` 的 `read` 项。原生文本行使用卡片元数据，回放仅有分组数据的记录时按同一规则还原窗口。成功且含图片块的记录在展示副本中使用 `read_image` 调用名，由原生图片行校验附件，通过 `conversation.images.content` 和会话提供的加载器展示。会话记录保持原调用名。
 - 文本结果的 `documentDisclosure` 可取 `compact` 或 `conversion-seen`。前者缩短已披露的整篇信息，后者仅省略已交付的转换来源提示。`facts.converted` 记录转换格式。默认通读的 `docio-text` 可附带 `repetitions`，结构化行与卡片数据保留展开内容。
@@ -64,4 +64,4 @@
 - 源字节变化后，各会话按自身已见版本独立判断并在首次看到新当前版本时于 `<content>` 首行输出变更提示（首次提示时附 `/versions` 用法一行），由文本、搜索、大纲和图像读取经 `finalizeContent` 确认交付后记录已见版本并消费；`/versions` 列表、显式 `/versions/N` 历史读取、导出、被拦截/改写响应与失败调用不消费。
 - 所有文档调用异常统一经 `host/errors.ts` 的 `toHostError` 归一为 `HostDocumentError`（单行且 `<= 600` 码点，详细诊断在 `diagnosticDTO` 中）或宿主原生 `FsError`。
 
-插件设置 `recoveryMode` 可选 `strict`（默认）和 `heuristic`。启发式模式仅补充严谨模式留下的未决字符，选定的推测直接参与正文、搜索与阅读导出。设置页告知用户推测可能出错。普通读取保持连续文本。
+插件设置 `recoveryMode` 可选 `strict`（默认）和 `heuristic`。启发式模式还处理未决字符、PDF 双栏顺序和行内图形、演示稿几何连线与跨框检索，以及电子书大纲摘录。导航从冻结资源取得对应版本的模式。

@@ -1,10 +1,12 @@
+import { cellMatchKey, type CellMatch, type CellLocation } from './cell-matches.js';
 import { documentField } from '../document-fields.js';
 import { sheetReference } from './worksheet-reference.js';
 import type { ViewPlan } from './plan.js';
 import type { FrozenReading } from '../reading-navigation.js';
 import type { LineBlock } from '../grid-types.js';
 import type { ResourceAlert } from '../resource-types.js';
-import { isEbook, isWorkbook } from '../document-formats.js';
+import { isEbook, isPresentation, isWorkbook } from '../document-formats.js';
+import { currentRecoveryMode } from '../recovery-policy.js';
 import { codePointLength } from '../presentation/escape.js';
 import { SCAN_CHUNK_LINES } from '../reading-navigation.js';
 import {
@@ -14,15 +16,13 @@ import {
 import { acrossRegex, joinPair, matchRegex, maySpanLines, MAX_JOIN_LINES, type JoinLine } from './search-window.js';
 export { MAX_JOIN_LINES } from './search-window.js';
 
-export interface SearchHit {
+export interface SearchHit extends CellLocation {
   number: number;
   endNumber?: number;
   text: string;
   position: number;
   length: number;
   kind: SearchMatchKind;
-  cell?: string;
-  field?: string;
 }
 
 function findInVariant(
@@ -99,12 +99,37 @@ function sameUnit(frozen: FrozenReading, lineA: number, lineB: number): boolean 
   return false;
 }
 
+const SENTENCE_TERMINAL = /[。！？.!?:：;；][”’"')）】]*\s*$/u;
+const NEW_ITEM_START = /^\s*(?:[-*•·⚫▪▸►$]|\[|#{1,6}\s|(?:\d+|[a-zA-Z]|[一二三四五六七八九十]+)[.、)）](?!\d)|[(（]\d+[)）])/u;
+
+function canJoinPresentationBlocks(
+  a: LineBlock | undefined, b: LineBlock | undefined, prev: string, next: string, heuristic: boolean,
+): boolean {
+  if (!a?.prose || !b?.prose || a.generated || b.generated || a.contentLayer !== 'body' || b.contentLayer !== 'body'
+    || a.label !== 'paragraph' || b.label !== 'paragraph' || a.mapping?.startsWith('source-table-') || b.mapping?.startsWith('source-table-')
+    || SENTENCE_TERMINAL.test(prev) || NEW_ITEM_START.test(prev) || NEW_ITEM_START.test(next)) return false;
+  const first = a.locations?.[0], second = b.locations?.[0];
+  if (!first?.page || first.page !== second?.page) return false;
+  if (a.prose.shape === b.prose.shape) return b.prose.paragraph === a.prose.paragraph + 1;
+  const left = first.bbox, right = second.bbox;
+  const sizeA = a.prose.emuPerEm, sizeB = b.prose.emuPerEm;
+  if (!heuristic || !left || !right || !sizeA || !sizeB) return false;
+  const em = Math.min(sizeA, sizeB);
+  if (Math.max(sizeA, sizeB) > em * 1.15) return false;
+  const height = Math.min(left.b - left.t, right.b - right.t);
+  if (height <= 0 || Math.max(left.b - left.t, right.b - right.t) > 2.5 * em) return false;
+  const vertical = right.t - left.b, horizontal = right.l - left.r;
+  return (Math.abs(left.l - right.l) <= 1.2 * em && vertical >= 0 && vertical <= 1.6 * height)
+    || (Math.abs(left.t - right.t) <= 0.4 * height && horizontal >= 0 && horizontal <= 1.5 * em);
+}
+
 function canJoinNext(
   frozen: FrozenReading,
   lineA: number,
   lineB: number,
   projA: SearchLine,
   projB: SearchLine,
+  normalized = true,
 ): boolean {
   if (!projA.joinable || !projB.joinable) return false;
   if (frozen.headingStarts.has(lineB)) return false;
@@ -112,7 +137,14 @@ function canJoinNext(
   const nextRaw = frozen.lines[lineB - 1] ?? '';
   if (/^\s*#{1,6}\s/u.test(nextRaw)) return false;
   const a = projA.block, b = projB.block;
-  if (a || b) return a === b && !a?.mapping?.startsWith('source-table-');
+  if (a || b) {
+    if (a === b) return !a?.mapping?.startsWith('source-table-');
+    if (isPresentation(frozen.source.format)) {
+      return canJoinPresentationBlocks(a, b, frozen.lines[lineA - 1] ?? '', nextRaw,
+        normalized && (frozen.recoveryMode ?? currentRecoveryMode()) === 'heuristic');
+    }
+    return false;
+  }
   return !isEbook(frozen.source.format) || nextRaw.startsWith('[continued] ');
 }
 
@@ -121,7 +153,7 @@ function regexLines(frozen: FrozenReading, start: number, last: number, get: (n:
   const lines: JoinLine[] = [];
   for (let n = start; n <= last && lines.length < MAX_JOIN_LINES; n++) {
     const line = get(n);
-    if (!line.joinable || (n > start && !canJoinNext(frozen, n - 1, n, get(n - 1), line))) break;
+    if (!line.joinable || (n > start && !canJoinNext(frozen, n - 1, n, get(n - 1), line, regex.normalize))) break;
     const primary = line.variants.find(v => v.kind === 'exact' && !v.clipped);
     if (!primary) break;
     lines.push({ text: primary.text, soft: line.endsWithSoftHyphen, layoutText: line.joinText });
@@ -278,36 +310,46 @@ export function createSearch(frozen: FrozenReading, pattern: string, filter?: Pi
       const source = frozen.lines[number - 1]!;
       const projection = getProjection(number);
 
-      let matched = false;
+      let firstHit: SearchHit | undefined;
+      let matches: Map<string, CellMatch> | undefined;
       for (const variant of projection.variants) {
         if (filter?.field && variant.field !== filter.field) continue;
+        const { cell, field } = variant;
+        const key = cell && field && cellMatchKey(cell, field);
+        if (key && matches?.has(key)) continue;
         if (regex) {
           if ((!regex.normalize && variant.kind !== 'exact') || variant.clipped) continue;
           const match = matchRegex(regex, variant.text);
           if (!match) continue;
-          const start = variant.displayStart ?? variant.map?.[match.start] ?? match.start;
-          const end = variant.displayEnd ?? variant.map?.[match.end] ?? match.end;
-          yield { number, text: source, cell: variant.cell, field: variant.field, kind: variant.kind,
-            position: codePointLength(source.slice(0, start)), length: codePointLength(source.slice(start, end)) };
-          matched = true;
-          break;
+          if (!firstHit) {
+            const start = variant.displayStart ?? variant.map?.[match.start] ?? match.start;
+            const end = variant.displayEnd ?? variant.map?.[match.end] ?? match.end;
+            firstHit = { number, text: source, cell, field, kind: variant.kind,
+              position: codePointLength(source.slice(0, start)), length: codePointLength(source.slice(start, end)) };
+          }
+        } else {
+          const found = findInVariant(variant, foldedPattern, foldedNoInvisible, patternHasInvisible)
+            ?? (cellNewlineQuery && variant.displayStart !== undefined && variant.text.includes('\n')
+              ? findInVariant(variant, cellNewlineQuery, '', false) : undefined);
+          if (!found) continue;
+          if (!firstHit) {
+            const span = displaySpanForMatch(found.effective, source, found.foldedStart, found.foldedLength);
+            firstHit = { ...span, number, text: source, kind: found.kind, cell, field };
+          }
         }
-        const found = findInVariant(variant, foldedPattern, foldedNoInvisible, patternHasInvisible)
-          ?? (cellNewlineQuery && variant.displayStart !== undefined && variant.text.includes('\n')
-            ? findInVariant(variant, cellNewlineQuery, '', false) : undefined);
-        if (found) {
-          const span = displaySpanForMatch(found.effective, source, found.foldedStart, found.foldedLength);
-          yield { ...span, number, text: source, kind: found.kind,
-            cell: variant.cell, field: variant.field };
-          matched = true;
-          break;
-        }
+        if (!cell || !field || !key) break;
+        matches ??= new Map();
+        matches.set(key, { cell, field });
+      }
+      if (firstHit) {
+        if (matches && matches.size > 1) firstHit.matches = [...matches.values()];
+        yield firstHit;
       }
       if (multiline && projection.joinable) {
         const multi = regexLines(frozen, number, last, getProjection, regex);
         if (multi) yield multi;
       }
-      if (matched) continue;
+      if (firstHit) continue;
 
       if (!regex && !filter?.field && projection.joinable) {
         const multi = matchAcrossLines(frozen, number, last, getProjection, foldedPattern, foldedNoInvisible, patternHasInvisible);

@@ -177,3 +177,55 @@ export function scoringFormOrder<T extends { text: string } & FlowLine>(native: 
   const split = after < 0 ? other.length : after;
   return { ordered: [...other.slice(0, split), ...form, ...other.slice(split)], form: formLines };
 }
+
+// Input is in vertical order. Reject a second viable gutter, overlapping
+// rows in either column, and side-by-side groups without a common body band.
+function columnSplit<T extends FlowLine>(rows: PositionedLine<T>[], width: number, em: number) {
+  const horizontal = [...rows].sort((a, b) => a.bbox[0] - b.bbox[0]);
+  let end = -Infinity;
+  let gutter: [number, number] | undefined;
+  for (let i = 0; i < horizontal.length; i++) {
+    const [left, , right] = horizontal[i]!.bbox;
+    if (i >= 3 && i <= horizontal.length - 3 && left - end >= Math.max(10, .55 * em)
+      && end >= .2 * width && left <= .8 * width) {
+      if (gutter) return;
+      gutter = [end, left];
+    }
+    end = Math.max(end, right);
+  }
+  if (!gutter) return;
+  const split = gutter[0];
+  const left = rows.filter(row => row.bbox[2] <= split);
+  const right = rows.filter(row => row.bbox[0] > split);
+  const valid = (column: PositionedLine<T>[]) => column.some(row => row.bbox[2] - row.bbox[0] >= 2 * em)
+    && column.every((row, index) => index === 0 || row.bbox[1] >= column[index - 1]!.bbox[3] - .25 * em);
+  if (!valid(left) || !valid(right)) return;
+  const top = Math.max(left[0]!.bbox[1], right[0]!.bbox[1]);
+  const bottom = Math.min(left.at(-1)!.bbox[3], right.at(-1)!.bbox[3]);
+  if (bottom - top < 2 * em) return;
+  return { left, right, gutter };
+}
+
+export function heuristicTwoColumnOrder<T extends FlowLine>(
+  native: T[], positioned: PositionedLine<T>[], pageWidth: number, pageHeight: number,
+): { ordered: T[]; gutter: [number, number] } | undefined {
+  if (native.length !== positioned.length || positioned.length < 6 || !positioned.every(isHorizontal)) return;
+  const sizes = positioned.map(line => line.fontSize).sort((a, b) => a - b);
+  const em = sizes[Math.floor(sizes.length / 2)]!;
+  for (const count of [1, 2, 3, 0]) {
+    if (positioned.length - count < 6) continue;
+    const banner = positioned.slice(0, count);
+    const rest = positioned.slice(count);
+    if (count) {
+      const bottom = Math.max(...banner.map(line => line.bbox[3]));
+      if (bottom > pageHeight * .22 || rest[0]!.bbox[1] - bottom < .8 * em) continue;
+    }
+    const split = columnSplit(rest, pageWidth, em);
+    if (!split) continue;
+    if (count && !banner.some(line => line.fontSize >= 1.2 * em
+      || (line.bbox[0] < split.gutter[0] && line.bbox[2] > split.gutter[1]))) continue;
+    const ordered = [...banner, ...split.left, ...split.right];
+    if (ordered.some((line, index) => line !== native[index])) return { ordered, gutter: split.gutter };
+    return;
+  }
+}

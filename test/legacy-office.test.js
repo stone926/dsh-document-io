@@ -388,7 +388,7 @@ function pptOriginalOle(cfb, program, pageCount, subtype, { heading = originalEq
 }
 
 function pptOriginalEquation(mtefTail, options) {
-  const mtef = Buffer.from(`03010103010a0122827c00060a000000${mtefTail}`, 'hex');
+  const mtef = Buffer.from(`03010103010a0122827c00060a00000000${mtefTail}`, 'hex');
   const stream = Buffer.alloc(28 + mtef.length);
   stream.writeUInt16LE(28); stream.writeUInt32LE(0x20000, 2); stream.writeUInt32LE(mtef.length, 8);
   mtef.copy(stream, 28);

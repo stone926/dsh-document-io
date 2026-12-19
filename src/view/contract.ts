@@ -1,3 +1,4 @@
+import { validCellLocation } from './cell-matches.js';
 import { parseResourceUri, resourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import { escapeLine } from '../line-escape.js';
 import { groupLines, type ViewResult } from './result.js';
@@ -62,8 +63,7 @@ export function assertView(value: ViewResult): ViewResult {
         requireValue(line.role === 'hit' && line.matchStart && line.matchEnd && line.matchStart > 0
           && line.matchStart <= line.number && line.matchEnd >= line.number && line.matchEnd <= group.totalLines);
       }
-      if (line.cell || line.field) requireValue(line.role === 'hit' && /^[A-Z]{1,3}[1-9]\d*$/u.test(line.cell ?? '')
-        && ['value', 'formula', 'comment', 'link'].includes(line.field ?? ''));
+      requireValue(validCellLocation(line));
       last = line.number;
     }
   }

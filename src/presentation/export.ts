@@ -45,9 +45,9 @@ export function renderExportText(value: ExportResult, target: OutputTargetKind =
   } else {
     const { directory } = value;
     lines.push(`Exported ${label} to ${escapeLine(directory.path)} ${summaryStats(value, directory.payloadBytes, directory.fileCount)}`);
-    const mainRel = directory.mainFile ? relativeInside(directory.path, directory.mainFile) : undefined;
-    if (directory.mainFile) {
-      lines.push(`Main file: ${escapeLine(mainRel ?? directory.mainFile)}`);
+    const mainRel = directory.mainFilePath ? relativeInside(directory.path, directory.mainFilePath) : undefined;
+    if (directory.mainFilePath) {
+      lines.push(`Main file: ${escapeLine(mainRel ?? directory.mainFilePath)}`);
     }
     const listedFiles = mainRel
       ? directory.files.filter(file => file.relativePath.replaceAll('\\', '/') !== mainRel)

@@ -1,3 +1,4 @@
+import { INLINE_TAG_SOURCE } from './inline-markup.js';
 import { escapeHtml } from './resource-projection-utils.js';
 import type { TableIR } from './grid-types.js';
 import { markdownTableCell, markdownTableRow, markdownTableSeparator, tableCellText, tableHeaderLayout } from './table-semantics.js';
@@ -15,8 +16,31 @@ function escapeHtmlText(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
 
-const PORTABLE_MD_PRESERVE = /\$\$[\s\S]*?\$\$|\$(?!\s)(?:\\.|[^$\\])+(?<!\s)\$|(?<!\\)<(?:\/?(?:sub|sup|strong|em|u)|\/span|span (?:style="color:red"|data-pdf-encoding="unverified"))>/gu;
-const PORTABLE_TABLE_MD_PRESERVE = /\$\$[\s\S]*?\$\$|\$(?!\s)(?:\\.|[^$\\])+(?<!\s)\$|(?<!\\)<(?:\/?(?:sub|sup|strong|em|u)|\/span|span (?:style="color:red"|data-pdf-encoding="unverified")|br)>/gu;
+const MATH_SPAN = /\$\$[\s\S]*?\$\$|\$(?!\s)(?:\\.|[^$\\])+(?<!\s)\$/u;
+const preserve = (extra = '') => new RegExp(MATH_SPAN.source + '|(?<!\\\\)(?:' + INLINE_TAG_SOURCE + extra + ')', 'gu');
+const PORTABLE_MD_PRESERVE = preserve();
+const PORTABLE_TABLE_MD_PRESERVE = preserve('|<br>');
+
+export interface MarkdownFenceOpening {
+  char: '`' | '~';
+  length: number;
+  info: string;
+}
+
+export function matchMarkdownFenceOpen(line: string): MarkdownFenceOpening | undefined {
+  const match = /^[ ]{0,3}(`{3,}|~{3,})([^\r\n]*)$/u.exec(line);
+  if (!match) return undefined;
+  const marker = match[1]!;
+  const char = marker[0] as '`' | '~';
+  const info = match[2]!.trim();
+  if (char === '`' && info.includes('`')) return undefined;
+  return { char, length: marker.length, info };
+}
+
+export function isMarkdownFenceClose(line: string, opening: MarkdownFenceOpening): boolean {
+  const match = /^[ ]{0,3}(`+|~+)[ \t]*$/u.exec(line);
+  return Boolean(match && match[1]![0] === opening.char && match[1]!.length >= opening.length);
+}
 
 function escapePortableMarkdownLine(line: string): string {
   const quote = /^([ ]{0,3}(?:>[ ]?)+)(.*)$/u.exec(line);
@@ -36,7 +60,24 @@ function escapePortableMarkdownLine(line: string): string {
 }
 
 export function escapePortableMarkdown(value: unknown): string {
-  return String(value).split('\n').map(escapePortableMarkdownLine).join('\n');
+  const lines = String(value).split(/\r?\n/u);
+  let activeFence: MarkdownFenceOpening | undefined;
+  const out: string[] = [];
+  for (const line of lines) {
+    if (activeFence) {
+      out.push(line);
+      if (isMarkdownFenceClose(line, activeFence)) activeFence = undefined;
+      continue;
+    }
+    const opened = matchMarkdownFenceOpen(line);
+    if (opened) {
+      activeFence = opened;
+      out.push(line);
+      continue;
+    }
+    out.push(escapePortableMarkdownLine(line));
+  }
+  return out.join('\n');
 }
 
 export function canRenderTableAsMarkdown(table: TableIR): boolean {

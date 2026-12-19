@@ -1,3 +1,4 @@
+import { INLINE_TAG_SOURCE } from '../inline-markup.js';
 import { furniturePrefix } from '../pptx/pptx-furniture.js';
 import type { SearchField } from './find.js';
 import type { RubyLineSpan } from '../resource-types.js';
@@ -270,8 +271,7 @@ function extractRecordSegments(line: string, workbook: boolean): MappedText[] | 
   return segments;
 }
 
-const INLINE_OPEN_TAG = /^<(?:u|s|mark|span|strong|em|sup|sub|b|i)(?:\s+(?:data-[a-z-]+|style)="[^"]*")*>/iu;
-const INLINE_CLOSE_TAG = /^<\/(?:u|s|mark|span|strong|em|sup|sub|b|i)>/iu;
+const INLINE_TAG = new RegExp('^(?:' + INLINE_TAG_SOURCE + '|</?(?:span|b|i)>)', 'iu');
 const LINE_PREFIX_MARKER = /^(?:\[continued\] |\[notes\] )/iu;
 const INLINE_WRAPPER_OPEN = /^\[(?:note|small|textbox|footnote \d+|endnote \d+|comment \d+):\s*/iu;
 const STANDALONE_INLINE_MARKER = new RegExp(
@@ -315,7 +315,7 @@ export function stripInlineMarkup(line: string, furniture?: unknown): { text: st
     }
     if (ch === '<') {
       const slice = line.slice(i);
-      const tag = INLINE_OPEN_TAG.exec(slice) ?? INLINE_CLOSE_TAG.exec(slice);
+      const tag = INLINE_TAG.exec(slice);
       if (tag) {
         i += tag[0].length;
         stripped = true;

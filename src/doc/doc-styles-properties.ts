@@ -13,23 +13,33 @@ export const docViewFlag = (opcode: number) => DOC_VIEW.get(opcode);
 export const docDefaultViewFlags = (): DocViewFlags =>
   ({ deletedRevision: false, insertedRevision: false, fieldHidden: false, webHidden: false, hidden: false });
 
+// MS-DOC 2.6.1. Both versions of sprmCRgLid0/1 select a language slot.
+// These two-byte properties leave field identity and visibility unchanged.
+export const DOC_LANGUAGE_SLOTS: ReadonlyMap<number, 'ascii' | 'eastAsia'> = new Map([
+  [0x486D, 'ascii'], [0x4873, 'ascii'], [0x486E, 'eastAsia'], [0x4874, 'eastAsia'],
+]);
+
+export const DOC_NO_PROOF = 0x0875;
+export const validDocToggle = (value: number) => value === 0 || value === 1 || value === 0x80 || value === 0x81;
+
 const CHAR_INERT = new Set([
   0x6A03, 0x080A, 0x0855, 0x0856, 0x0806, 0x4804, 0x6805, 0x4807, 0x6815, 0x6816, 0x6817, 0x4863, 0x6864, 0x4867,
   0x2A0C, 0x0835, 0x0836, 0x0837, 0x0838, 0x0839, 0x083A, 0x083B, 0x2A3E, 0x8840, 0x2A42, 0x4A43, 0x4845, 0x2A48, 0x484B,
   0x4A4F, 0x4A50, 0x4A51, 0x4852, 0x2A53, 0x0854, 0x0858, 0x085A, 0x085C, 0x085D, 0x4A5E, 0x485F, 0x4A60, 0x4A61,
-  0x0868, 0x486D, 0x486E, 0x286F, 0x6870, 0x4873, 0x4874, 0x0875, 0x2A86,
+  0x0868, ...DOC_LANGUAGE_SLOTS.keys(), 0x286F, 0x6870, DOC_NO_PROOF, 0x2A86,
 ]);
 const PARA_IN_TABLE = 0x2416;
+const PARA_WORD_WRAP = 0x2434;
 const PARA_USE_DOCUMENT_GRID = 0x2447;
 const PARA_ADJUST_RIGHT = 0x2448;
 const PARA_FONT_ALIGNMENT = 0x4439;
 const PARA_TABLE_DEPTH = 0x6649;
 const PARA_INERT = new Set([
-  0x2403, PARA_IN_TABLE, 0x2431, PARA_USE_DOCUMENT_GRID, PARA_ADJUST_RIGHT, 0x2461, PARA_FONT_ALIGNMENT,
+  0x2403, PARA_IN_TABLE, 0x2431, PARA_WORD_WRAP, PARA_USE_DOCUMENT_GRID, PARA_ADJUST_RIGHT, 0x2461, PARA_FONT_ALIGNMENT,
   0x6467, PARA_TABLE_DEPTH, 0x840E, 0x840F, 0x8411, 0x845D, 0x845E, 0x8460,
 ]);
 const STYLE_CHAR_INERT = new Set([
-  0x4A43, 0x484B, 0x485F, 0x4A61, 0x486D, 0x486E, 0x4873, 0x4874, 0x4A4F, 0x4A50, 0x4A51, 0x0835, 0x0836, 0x0837,
+  0x4A43, 0x484B, 0x485F, 0x4A61, ...DOC_LANGUAGE_SLOTS.keys(), 0x4A4F, 0x4A50, 0x4A51, 0x0835, 0x0836, 0x0837,
   0x0838, 0x0839, 0x083A, 0x083B, 0x2A3E, 0x8840, 0x4845, 0x2A48, 0x4852, 0x2A53, 0x0854, 0x0858, 0x085C, 0x085D, 0x4A5E,
   0x4A60, 0x6870, 0x2A42, 0x083C,
 ]);
@@ -77,7 +87,7 @@ export function docStylePrls(raw: Buffer, offset: number, kind: DocPropertyKind,
     }
     const operand = raw.subarray(cursor + 2, cursor + 2 + size), property = docPrl(opcode, operand, offset + cursor);
     const { value } = property;
-    if ((opcode === PARA_IN_TABLE || opcode === PARA_USE_DOCUMENT_GRID || opcode === PARA_ADJUST_RIGHT) && value > 1) {
+    if ((opcode === PARA_IN_TABLE || opcode === PARA_WORD_WRAP || opcode === PARA_USE_DOCUMENT_GRID || opcode === PARA_ADJUST_RIGHT) && value > 1) {
       throw visibilityError('SPRM_INVALID', 'Paragraph layout flag is outside its Bool8 range.', details);
     }
     if (opcode === PARA_TABLE_DEPTH && (value < 0 || value > 16)) {
@@ -85,6 +95,10 @@ export function docStylePrls(raw: Buffer, offset: number, kind: DocPropertyKind,
     }
     if (opcode === PARA_FONT_ALIGNMENT && value > 4) {
       throw visibilityError('SPRM_INVALID', 'Paragraph font alignment is outside its specified range.', details);
+    }
+    if (opcode === DOC_NO_PROOF && !validDocToggle(value)) {
+      if (eq) throw eqError('FORMAT_INVALID', 'Proofing flag is outside its toggle range.', details);
+      throw visibilityError('SPRM_INVALID', 'Proofing flag is outside its toggle range.', details);
     }
     if (docViewFlag(opcode) && value > 1) {
       if (eq) throw eqError('VISIBILITY_TOGGLE_UNSUPPORTED', 'Style-relative EQ visibility is not admitted.', { opcode: details.opcode, value });

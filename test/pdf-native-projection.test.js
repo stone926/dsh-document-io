@@ -1,3 +1,4 @@
+import { decideFontPuaCandidate, isFontPuaCandidateList, MAX_FONT_PUA_ALTERNATIVES } from '../dist/font/font-pua-policy.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { decodePdfPua } from '../dist/pdf/pdf-native-pua.js';
@@ -729,4 +730,83 @@ test('chineseInlineOrder never merges non-generated displaced spaces into overla
   assert.match(line.slice(offset), /^ *$/);
 });
 
+test('PDF inline graphics support leading, interior, and trailing markers while filtering repeated bullets', () => {
+  const text = 'abc def';
+  const chars = [...text].map((ch, i) => {
+    const left = [40, 48, 56, 64, 92, 100, 108][i];
+    return { text: ch, bbox: [left, 100, left + 7, 112], fontSize: 12, horizontalBaseline: 688, generated: ch === ' ' };
+  });
+  const rasters = [
+    { placement: 'next-to-text', sourceLine: 1, bbox: [24, 100, 36, 112] },
+    { placement: 'next-to-text', sourceLine: 1, bbox: [68, 100, 84, 112] },
+    { placement: 'next-to-text', sourceLine: 1, bbox: [120, 100, 132, 112] },
+  ];
+  // The first bullet would otherwise align with the start of this line.
+  const bullets = [
+    { bbox: [23, 100, 31, 108], pixelWidth: 16, pixelHeight: 16 },
+    { bbox: [23, 120, 31, 128], pixelWidth: 16, pixelHeight: 16 },
+    { bbox: [23, 140, 31, 148], pixelWidth: 16, pixelHeight: 16 },
+  ];
+  const only = imageObjects => pdfInlineStyles(text, chars, [], 600, 800, new PdfInlineGraphics([], 800, { imageObjects }), [1]);
+  assert.equal(only(bullets.slice(0, 1)).length, 1);
+  assert.equal(only(bullets).length, 0);
+  assert.equal(only([{ ...bullets[0], bbox: [35, 100, 47, 112] }]).length, 0);
+  assert.equal(only([{ ...bullets[0], bbox: [10, 92, 34, 114] }]).length, 0);
+  const graphics = new PdfInlineGraphics([], 800, { rasterRegions: rasters, imageObjects: bullets });
+  const styles = pdfInlineStyles(text, chars, [], 600, 800, graphics, [1]);
+  assert.equal(styles.length, 3);
+  assert.deepEqual(styles.map(s => s.start), [0, 3, 7]);
+  assert.ok(validPdfInlineStyles(styles, text));
+  assert.equal(renderPdfInlineStyles(text, styles).text, '[graphic] abc [graphic] def [graphic]');
+});
 
+test('PUA policy emits deduplicated rejected candidates on ambiguous unresolved decisions', () => {
+  const candidates = Array.from({ length: MAX_FONT_PUA_ALTERNATIVES + 3 }, (_, i) => ({
+    rule: 'reverse-cmap-alias',
+    text: String.fromCharCode(0x41 + i),
+    glyphId: 10 + i,
+    evidence: { glyphId: 10 + i },
+  }));
+  const decision = decideFontPuaCandidate(candidates);
+  assert.equal(decision.selected, undefined);
+  assert.equal(decision.recovery.evidenceStatus, 'ambiguous');
+  assert.equal(decision.recovery.decision, 'retain-unresolved');
+  assert.equal(decision.candidates?.length, MAX_FONT_PUA_ALTERNATIVES);
+  assert.equal(decision.omittedCandidates, 3);
+  assert.ok(isFontPuaCandidateList(decision.candidates));
+
+  const pdfAudit = decodePdfPua('\ue001', [{
+    text: '\ue001',
+    textObjectIndex: 1,
+    generated: false,
+    sourcePua: {
+      sourceText: '\ue001',
+      candidates: [
+        { rule: 'reverse-cmap-alias', text: 'α', glyphId: 1, evidence: {} },
+        { rule: 'glyph-name', text: 'β', glyphId: 1, glyphName: 'beta', evidence: {} },
+      ],
+    },
+  }]);
+  assert.equal(pdfAudit.text, '[U+E001]');
+  assert.equal(pdfAudit.audit.unmappedMarkers[0].candidates?.length, 2);
+  assert.ok(isFontPuaCandidateList(pdfAudit.audit.unmappedMarkers[0].candidates));
+});
+
+test('additional inline graphics exclude horizontal rules and decline rows crowded with symbols', () => {
+  const text = 'abcdefgh';
+  const chars = [...text].map((ch, i) => ({
+    text: ch, bbox: [10 + i * 24, 100, 18 + i * 24, 112], fontSize: 12, horizontalBaseline: 688,
+  }));
+  const images = Array.from({ length: chars.length - 1 }, (_, i) => ({
+    bbox: [20 + i * 24, 100, 32 + i * 24, 112], pixelWidth: 16, pixelHeight: 16,
+  }));
+  const markers = extras => pdfInlineStyles(text, chars, [], 600, 800, new PdfInlineGraphics([], 800, extras), [1])
+    .filter(style => style.kind === 'graphic');
+  assert.equal(markers({ imageObjects: images.slice(0, 6) }).length, 6);
+  assert.deepEqual(markers({ imageObjects: images }), []);
+  const bbox = images[0].bbox;
+  const rasterRegions = [{ placement: 'next-to-text', sourceLine: 1, bbox }];
+  assert.equal(markers({ imageObjects: [images[0]], rasterRegions }).length, 1);
+  assert.deepEqual(markers({ imageObjects: [images[0]], rasterRegions, horizontalStyleRules: [[19, 111, 33, 112]] }), []);
+  assert.deepEqual(markers({ rasterRegions: [{ ...rasterRegions[0], sourceLine: 2 }] }), []);
+});

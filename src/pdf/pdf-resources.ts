@@ -1,3 +1,5 @@
+import { PuaIssueSamples } from '../font/font-pua-diagnostics.js';
+import type { PuaMarker } from './pdf-native-pua.js';
 import { buildIssuesLedger } from '../resource-issues.js';
 import { resourceReport } from '../resource-report.js';
 import type { PdfStructure } from './pdf-structure.js';
@@ -56,6 +58,7 @@ export interface PdfTextDiagnostics { semanticQuality: 'known-loss' | 'not-verif
 interface Raw { pageCount: number; selection: unknown; pages: { page: number; text: string; diagnostics: unknown }[] }
 interface PageIndex { structure?: PdfStructure; pageCount: number; totalLines: number; pages: PdfPageIndexEntry[] }
 interface SourceMapLine {
+  unmappedPuaMarkers?: PuaMarker[];
   line: number;
   page: number;
   origin?: string;
@@ -376,7 +379,14 @@ export class PdfResources {
           state.journal.sourceAccounting = docAccounting;
           for (const [route, file] of PDF_DOCUMENT_SIDECARS) sidecar(route, file, route);
           this.registry.publish(state, 'index.txt', buildPdfIndex(index, allReadingLines, diagnostic, uri, structure, docHidden));
-          const issues = buildIssuesLedger(allAlerts);
+          const samples = new PuaIssueSamples();
+          for (const line of parsedMap.lines) {
+            for (const marker of line.unmappedPuaMarkers ?? []) {
+              if (marker.candidates) samples.add('page ' + line.page + ', line ' + line.line,
+                marker.marker, marker.candidates, marker.omittedCandidates);
+            }
+          }
+          const issues = buildIssuesLedger(allAlerts, '', [], samples.lines());
           this.registry.publish(state, 'issues.txt', {
             type: 'text', lines: issues.lines, selection: 'PDF issue ledger', representation: 'issues',
             references: [], alerts: [], processedUnits: 1, totalUnits: 1, sealed: true,

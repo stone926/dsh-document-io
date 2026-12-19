@@ -59,24 +59,28 @@ function isCandidateDescription(value: unknown): value is FontPuaCandidateDescri
     && (item.glyphName === undefined || isPostGlyphName(item.glyphName));
 }
 
-export function isFontPuaConflict(value: unknown): value is FontPuaConflict {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const { selected, alternatives, omittedAlternatives } = value as Record<string, unknown>;
-  if (!isCandidateDescription(selected) || !Array.isArray(alternatives) || !alternatives.length
-    || alternatives.length > MAX_FONT_PUA_ALTERNATIVES
-    || (omittedAlternatives !== undefined && (!Number.isSafeInteger(omittedAlternatives) || (omittedAlternatives as number) <= 0))) return false;
+export function isFontPuaCandidateList(value: unknown): value is FontPuaCandidateDescription[] {
+  if (!Array.isArray(value) || !value.length || value.length > MAX_FONT_PUA_ALTERNATIVES) return false;
   let rank = -1;
   const seen = new Set<string>();
-  for (const alternative of alternatives) {
-    if (!isCandidateDescription(alternative) || !fontPuaCandidatesDisagree(selected, alternative)) return false;
-    const nextRank = FONT_PUA_RULES.indexOf(alternative.rule);
+  for (const item of value) {
+    if (!isCandidateDescription(item)) return false;
+    const nextRank = FONT_PUA_RULES.indexOf(item.rule);
     if (nextRank < rank) return false;
     rank = nextRank;
-    const key = JSON.stringify(describe(alternative));
+    const key = JSON.stringify(describe(item));
     if (seen.has(key)) return false;
     seen.add(key);
   }
   return true;
+}
+
+export function isFontPuaConflict(value: unknown): value is FontPuaConflict {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const { selected, alternatives, omittedAlternatives } = value as Record<string, unknown>;
+  return isCandidateDescription(selected) && isFontPuaCandidateList(alternatives)
+    && alternatives.every(other => fontPuaCandidatesDisagree(selected, other))
+    && (omittedAlternatives === undefined || (Number.isSafeInteger(omittedAlternatives) && (omittedAlternatives as number) > 0));
 }
 
 function compareText(a: string, b: string): number {
@@ -111,20 +115,22 @@ function describe({ rule, text, glyphId, glyphName, mappedByte }: FontPuaCandida
     ...(mappedByte !== undefined && { mappedByte }) };
 }
 
-function buildConflict<T extends FontPuaCandidate<unknown>>(selected: T, ranked: readonly T[],
-  countOmittedAlternatives?: CountOmittedFontPuaAlternatives): FontPuaConflict | undefined {
-  let omittedAlternatives = countOmittedAlternatives?.(selected.text) ?? 0;
-  const alternatives: FontPuaCandidateDescription[] = [];
+// The empty string cannot be a decoded glyph. It counts all omitted
+// alternatives when there is no accepted reading to exclude.
+function candidateSummary(ranked: readonly FontPuaCandidate<unknown>[],
+  countOmitted: CountOmittedFontPuaAlternatives | undefined, selected?: FontPuaCandidateDescription) {
+  const candidates: FontPuaCandidateDescription[] = [];
+  let omittedCandidates = countOmitted?.(selected?.text ?? '') ?? 0;
   const seen = new Set<string>();
   for (const candidate of ranked) {
-    if (candidate.blocksStrict === false || !fontPuaCandidatesDisagree(selected, candidate)) continue;
+    if (selected && (candidate.blocksStrict === false || !fontPuaCandidatesDisagree(selected, candidate))) continue;
     const description = describe(candidate), key = JSON.stringify(description);
     if (seen.has(key)) continue;
     seen.add(key);
-    if (alternatives.length < MAX_FONT_PUA_ALTERNATIVES) alternatives.push(description);
-    else omittedAlternatives++;
+    if (candidates.length < MAX_FONT_PUA_ALTERNATIVES) candidates.push(description);
+    else omittedCandidates++;
   }
-  if (alternatives.length) return { selected: describe(selected), alternatives, ...(omittedAlternatives && { omittedAlternatives }) };
+  return { candidates, ...(omittedCandidates && { omittedCandidates }) };
 }
 
 const strength = { weak: 1, moderate: 2, strong: 3 } as const;
@@ -169,8 +175,15 @@ interface FontPuaSelection<T> {
   conflict?: FontPuaConflict;
 }
 
+export interface FontPuaUnresolved {
+  selected?: undefined;
+  recovery: RecoveryAssessment;
+  candidates?: FontPuaCandidateDescription[];
+  omittedCandidates?: number;
+}
+
 export function decideFontPuaCandidate<T extends FontPuaCandidate<unknown>>(candidates: Iterable<T>,
-  countOmittedAlternatives?: CountOmittedFontPuaAlternatives, role?: MathTokenRole): FontPuaSelection<T> | { selected?: undefined; recovery: RecoveryAssessment } {
+  countOmittedAlternatives?: CountOmittedFontPuaAlternatives, role?: MathTokenRole): FontPuaSelection<T> | FontPuaUnresolved {
   const ranked = [...candidates].filter(candidate => isFontPuaTarget(candidate.text)).sort(compareFontPuaCandidates);
   const eligible = ranked.filter(candidate => !candidate.blocked);
   const materialTexts = new Set(eligible.filter(candidate => candidate.admission || candidate.blocksStrict !== false).map(candidate => candidate.text));
@@ -189,15 +202,19 @@ export function decideFontPuaCandidate<T extends FontPuaCandidate<unknown>>(cand
       sourceLayer: 'original', derivation: 'heuristic', evidenceStatus: 'supported', decision: 'accept',
     }), ...conflictDetails(best.candidate, ranked, countOmittedAlternatives) };
   }
-  return { recovery: recoveryAssessment({ sourceLayer: 'original', derivation: 'unresolved',
-    evidenceStatus: omitted || next ? 'ambiguous' : 'unresolved', decision: 'retain-unresolved',
-  }) };
+  const evidenceStatus = omitted || next ? 'ambiguous' : 'unresolved';
+  return {
+    recovery: recoveryAssessment({ sourceLayer: 'original', derivation: 'unresolved',
+      evidenceStatus, decision: 'retain-unresolved',
+    }),
+    ...(evidenceStatus === 'ambiguous' ? candidateSummary(eligible, countOmittedAlternatives) : {}),
+  };
 }
 
 function conflictDetails<T extends FontPuaCandidate<unknown>>(selected: T, ranked: readonly T[],
   countOmittedAlternatives: CountOmittedFontPuaAlternatives | undefined): { conflict?: FontPuaConflict } {
-  const conflict = buildConflict(selected, ranked, countOmittedAlternatives);
-  return conflict ? { conflict } : {};
+  const { candidates: alternatives, omittedCandidates: omittedAlternatives } = candidateSummary(ranked, countOmittedAlternatives, selected);
+  return alternatives.length ? { conflict: { selected: describe(selected), alternatives, ...(omittedAlternatives && { omittedAlternatives }) } } : {};
 }
 
 export function selectFontPuaCandidate<T extends FontPuaCandidate<unknown>>(candidates: Iterable<T>,

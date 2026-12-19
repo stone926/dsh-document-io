@@ -115,7 +115,7 @@ export function makePptx(slides) {
     files[`ppt/slides/slide${i + 1}.xml`] = strToU8(
       '<?xml version="1.0" encoding="UTF-8"?>'
       + `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"${show}>`
-      + `<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>${slide.text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+      + `<p:cSld><p:spTree>${slide.shapeTree ?? `<p:sp><p:txBody><a:p><a:r><a:t>${slide.text}</a:t></a:r></a:p></p:txBody></p:sp>`}</p:spTree></p:cSld></p:sld>`,
     );
   });
   return Buffer.from(zipSync(files));

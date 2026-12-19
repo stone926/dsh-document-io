@@ -1,4 +1,5 @@
 import { currentRecoveryMode, recoveryAssessment, type RecoveryAssessment } from '../recovery-policy.js';
+import { legacyLiteral, legacyTemplate } from './word-mtef-v3.js';
 import { canonicalSymbolFont, decodeSymbol } from '../font/symbol-maps.js';
 import { EquationError, EquationReader, equationRange } from './word-equation-stream.js';
 import type { EquationFacts, EquationRange } from './word-equation-stream.js';
@@ -13,21 +14,6 @@ export type MtefNode = { tag: 'unknown'; text: string } | { tag: 'line' | 'pile'
 export type Node = MtefNode & { start?: number; end?: number };
 
 const hex = (n: number) => '0x' + n.toString(16);
-function legacyTemplate(selector: number, variation: number): [number, number] | undefined {
-  if (selector <= 5 && variation < 3) return [selector, [3, 1, 2][variation]!];
-  if ((selector === 6 || selector === 7) && !variation) return [selector, 3];
-  if (selector === 13 && variation < 2) return [10, variation];
-  if (selector === 14 && variation < 2) return [11, 0];
-  if ((selector === 15 || selector === 44) && variation < 3) return [[28, 27, 29][variation]!, Number(selector === 44)];
-  if ((selector === 16 || selector === 17) && variation < 2) return [selector - 4, variation];
-  if (selector >= 18 && selector <= 20 && variation < 2) return [14, ((selector - 17) << 4) | (variation ? 8 : 4)];
-  if ((selector === 29 || selector === 35) && variation < 3) return [selector === 29 ? 16 : 19, [0x50, 0x70, 0x40][variation]!];
-  if (selector === 41 && !variation) return [11, 1];
-  if (selector === 42 && !variation) return [21, 0x20];
-  if (selector === 39 && variation < 3) return [23, [0x20, 0x10, 0x30][variation]!];
-  if ((selector === 46 || selector === 47) && variation < 3) return [31, variation + 1 | (selector === 46 ? 4 : 0)];
-  return undefined;
-}
 
 export class MtefReader extends EquationReader {
   version = 5;
@@ -167,9 +153,7 @@ export class MtefReader extends EquationReader {
       case 2: {
         if (old) {
           const face = this.u8() - 128, glyph = this.u16(), font = face < 0 ? this.fonts[-face]?.name ?? null : null;
-          const unknown = face < 0 && !(font?.toLowerCase() === 'times new roman' && glyph === 45)
-            || face === 11 && ![0x22ef, 0x2218, 0x2229, 0x222a].includes(glyph)
-            || glyph < 256 && (face === 4 || face === 5 || face === 6 && /\p{L}/u.test(String.fromCharCode(glyph)));
+          const unknown = !legacyLiteral(face, font, glyph);
           const fontCharacter = unknown ? this.fontCharacter(face, glyph, start) : undefined;
           if (unknown && fontCharacter === undefined) this.warn('MTEF_CHAR_ENCODING', `Legacy character ${glyph} uses an unresolved symbolic font position`, start, { typeface: face, fontName: font });
           let legacySpace: 'small' | 'medium' | undefined;
@@ -205,7 +189,16 @@ export class MtefReader extends EquationReader {
         if (rowFlags.some(Boolean) || colFlags.some(Boolean)) this.warn('MTEF_MATRIX_PARTITIONS', (old ? 'Legacy matrix' : 'Matrix') + ' partition lines are retained in evidence but not reproduced in LaTeX', start);
         return { tag: 'matrix', rows, columns, children: sub() };
       }
-      default: return { tag: 'embellishment', value: this.u8() };
+      default: {
+        const value = this.u8();
+        if (old) {
+          const end = this.u8();
+          if (end !== 0) {
+            throw new EquationError('MTEF_UNKNOWN_RECORD', `Legacy MTEF embellishment ${value} is missing its terminator`, start);
+          }
+        }
+        return { tag: 'embellishment', value };
+      }
     }
   }
 
@@ -227,17 +220,11 @@ export class MtefReader extends EquationReader {
   }
 
   private legacyTemplate(selector: number, variation: number, options: number, children: Node[], start: number): MtefNode {
-    let canonical = legacyTemplate(selector, variation);
+    let canonical = legacyTemplate(selector, variation, children);
     if (canonical && selector >= 18 && selector <= 20) {
       const glyph = children[1], empty: Node = { tag: 'line', children: [] };
       if (glyph?.tag !== 'char' || glyph.code !== [0x2190, 0x2192, 0x2194][selector - 18]) canonical = undefined;
       else children.splice(variation ? 0 : 1, 0, empty);
-    }
-    if (canonical && (selector === 29 || selector === 35)) {
-      const glyph = children[3], lower = children[1], upper = children[2];
-      if (children.length !== 4 || children[0]?.tag !== 'line' || lower?.tag !== 'line' || upper?.tag !== 'line' ||
-        glyph?.tag !== 'char' || glyph.code !== (selector === 29 ? 0x2211 : 0x222a) || variation !== 1 && upper.children.length ||
-        variation === 2 && lower.children.length) canonical = undefined;
     }
     if (canonical && selector === 42) {
       let glyph = children[3];

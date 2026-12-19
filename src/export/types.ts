@@ -110,7 +110,7 @@ export interface DirectoryExportResult extends ExportResultBase {
   delivery: 'directory';
   directory: {
     path: string;
-    mainFile?: string;
+    mainFilePath?: string;
     fileCount: number;
     payloadBytes: number;
     totalBytes: number;

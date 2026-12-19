@@ -320,10 +320,12 @@ export function createImageDefinition(
   protectedTargets: Set<string>,
   disclosure?: SessionDisclosureTracker,
 ): ToolDefinition {
+  const properties = original.parameters.properties as Record<string, JsonSchemaNode>;
   const parameters = {
     ...original.parameters,
     properties: {
-      ...(original.parameters.properties as Record<string, JsonSchemaNode>),
+      ...properties,
+      file_path: { ...properties.file_path, description: IMAGE_PARAMETER_DESCRIPTIONS.file_path },
       pages: { type: 'string', description: IMAGE_PARAMETER_DESCRIPTIONS.pages },
       dpi: { type: 'integer', description: IMAGE_PARAMETER_DESCRIPTIONS.dpi },
       range: {

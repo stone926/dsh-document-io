@@ -11,6 +11,7 @@ import { PptxOleMath } from './pptx-ole-math.js';
 import { PptxPackage } from './pptx-package.js';
 import { PptxPictures } from './pptx-pictures.js';
 import { PptxSlideReader } from './pptx-slide-reader.js';
+import { currentRecoveryMode } from '../recovery-policy.js';
 import { fillPptxTableCells } from './pptx-table-fill.js';
 import type { DocumentConfig } from '../service-types.js';
 import type { OriginalPptSource, WorkerResult } from '../worker-types.js';
@@ -80,7 +81,7 @@ export async function parsePresentation(source: string, outputDir: string, confi
       const { page, structure, items, equationPreviews } = await reader.read(number, slides[number - 1]!,
         originalSlide && { slide: originalSlide, fonts: originalText!.fonts, ole: originalOle.get(number), oleNames: originalNames?.placements });
       if (page.hidden) hiddenSlides.push(number);
-      const { sources } = fillPptxTableCells(structure, equationPreviews, Boolean(originalSlide));
+      const { sources } = fillPptxTableCells(structure, equationPreviews, Boolean(originalSlide) && currentRecoveryMode() === 'heuristic');
       const suppressed = new Set(sources);
       for (const previewRef of equationPreviews.values()) suppressed.add(previewRef);
       for (const table of structure.tables) for (const { picture } of table.formulaPreviews ?? []) suppressed.add(picture);

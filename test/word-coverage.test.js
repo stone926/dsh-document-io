@@ -170,3 +170,25 @@ test('scoped nested anchors become valid story roots before accounting, with unr
   assert.ok(!JSON.stringify(exported).includes('PRIVATE'));
   assert.equal(projectWordCoverage(exported,options).responsibilityCount,2);
 });
+
+test('a grouped equation and a nearby floating condition keep independent source text and a located note', () => {
+  const g = graph();
+  g.source = { originalFormat: 'doc', origin: 'normalized' };
+  const paragraph = object(g, 'p', 'paragraph');
+  const equation = object(g, 'eq', 'equation', { disposition: 'represented' }, 'body', paragraph.sourceId);
+  const latex = '\\left\\{\\begin{gathered}a\\\\b\\end{gathered}\\right.';
+  reading(g, equation, latex, { kind: 'latex', latex });
+  const second = object(g, 'p2', 'paragraph');
+  const owner = object(g, 'tb', 'textbox', { storyRef: 'tb', disposition: 'represented',
+    layout: { kind: 'floating', anchorParagraphId: second.sourceId } }, 'body', second.sourceId);
+  g.stories.push({ id: 'tb', kind: 'textbox', route: 'tb', rootIds: [] });
+  const box = object(g, 't', 'paragraph', {}, 'tb');
+  reading(g, object(g, 'value', 'text', { disposition: 'represented' }, 'tb', box.sourceId), 'x > 1');
+  const view = projectWord(g, options);
+  assert.deepEqual(view.lines, ['$' + latex + '$', '[textbox: x > 1]']);
+  const note = view.alerts.find(a => a.code === 'WORD_EQUATION_ADJACENT_TEXTBOX');
+  assert.equal(note.severity, 'info');
+  assert.ok(note.lines.some(line => line.start === 1));
+  delete owner.attributes.layout;
+  assert.equal(projectWord(g, options).alerts.some(a => a.code === note.code), false);
+});

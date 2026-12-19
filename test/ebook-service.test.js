@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { zipSync, strToU8 } from 'fflate';
+import { fontWithCmap } from './word-embedded-font-fixture.js';
 import { DocumentService } from '../dist/document-service.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
 import { documentFormat } from '../dist/host/source.js';
@@ -138,4 +139,35 @@ test('an ebook timeout does not freeze a failure into subsequent reads', async t
   service.config.totalTimeoutMs = 30000;
   const result = await service.readResource(args);
   assert.ok(result.lines.some(line => line.text.includes('第一章')));
+});
+
+test('ambiguous EPUB characters preserve every location in the source map and deduplicate ledger samples', async t => {
+  const { service, args } = await setup(t);
+  args.source = source(Buffer.from(zipSync({
+    mimetype: strToU8('application/epub+zip'),
+    'META-INF/container.xml': strToU8('<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>'),
+    'book.opf': strToU8('<package><manifest><item id="a" href="text.xhtml" media-type="application/xhtml+xml"/>'
+      + '<item id="f" href="book.ttf" media-type="font/ttf"/></manifest><spine><itemref idref="a"/></spine></package>'),
+    'text.xhtml': strToU8('<html><head><style>@font-face{font-family:Local;src:url(book.ttf)}p{font-family:Local}</style>'
+      + '</head><body><p>One &#xE101;</p><p>Second &#xE101;</p></body></html>'),
+    'book.ttf': fontWithCmap([[0xe101, 2], [0x003d, 2], [0x00bc, 2]]),
+  })));
+  const root = await service.readResource(args);
+  assert.deepEqual(root.lines.map(line => line.text), ['One [U+E101]', 'Second [U+E101]']);
+  const read = async route => {
+    const resourceUri = root.resourceUri.replace(/reading\.txt$/, route);
+    const result = await service.readResource({ ...args, resourceUri });
+    return result.lines.map(line => line.text).join('\n');
+  };
+  const map = JSON.parse(await read('meta/source-map.json'));
+  assert.equal(map.entries.length, 2);
+  assert.deepEqual(map.unresolvedCharacters.map(item => item.offset), [4, 7]);
+  assert.notEqual(map.unresolvedCharacters[0].node, map.unresolvedCharacters[1].node);
+  for (const item of map.unresolvedCharacters) {
+    assert.equal(item.marker, '[U+E101]');
+    assert.deepEqual(item.candidates.map(c => c.text).sort(), ['=', '¼']);
+  }
+  const ledger = await read('issues.txt');
+  assert.equal(ledger.match(/SYMBOL_PUA_UNMAPPED/g).length, 1);
+  assert.equal(ledger.match(/\[U\+E101\] candidates/g).length, 1);
 });

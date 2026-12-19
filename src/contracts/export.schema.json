@@ -1,851 +1,182 @@
 {
-  "oneOf": [
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "docio-export",
-          "type": "string"
-        },
-        "status": {
-          "type": "string",
-          "enum": [
-            "complete",
-            "partial-assets"
-          ]
-        },
-        "delivery": {
-          "const": "file",
-          "type": "string"
-        },
-        "source": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "displayPath": {
-              "type": "string"
-            },
-            "format": {
-              "type": "string"
-            },
-            "mount": {
-              "type": "string"
-            },
-            "version": {
-              "type": "integer"
-            },
-            "versionRoot": {
-              "type": "string"
-            },
-            "locationKind": {
-              "type": "string",
-              "enum": [
-                "pdf-page",
-                "slide",
-                "structural",
-                "ebook-section",
-                "worksheet",
-                "rendered-page",
-                "resource"
-              ]
-            }
-          },
-          "required": [
-            "displayPath",
-            "format",
-            "mount",
-            "locationKind"
-          ]
-        },
-        "format": {
-          "type": "string",
-          "enum": [
-            "pdf",
-            "docx",
-            "odt",
-            "xlsx",
-            "ods",
-            "pptx",
-            "odp",
-            "text",
-            "markdown",
-            "html",
-            "json",
-            "csv",
-            "tsv",
-            "png",
-            "original",
-            "xml"
-          ]
-        },
-        "category": {
-          "type": "string",
-          "enum": [
-            "convert",
-            "extract",
-            "render",
-            "raw"
-          ]
-        },
-        "representation": {
-          "type": "string"
-        },
-        "selection": {
-          "type": "string"
-        },
-        "recalculated": {
-          "type": "boolean",
-          "const": true
-        },
-        "pageCount": {
-          "type": "integer"
-        },
-        "dpi": {
-          "type": "integer"
-        },
-        "file": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "path": {
-              "type": "string"
-            },
-            "bytes": {
-              "type": "integer"
-            },
-            "sha256": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "path",
-            "bytes",
-            "sha256"
-          ]
-        },
-        "assets": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "directory": {
-              "type": "string"
-            },
-            "fileCount": {
-              "type": "integer"
-            },
-            "bytes": {
-              "type": "integer"
-            },
-            "files": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "relativePath": {
-                    "type": "string"
-                  },
-                  "bytes": {
-                    "type": "integer"
-                  },
-                  "sha256": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "relativePath",
-                  "bytes",
-                  "sha256"
-                ]
-              }
-            }
-          },
-          "required": [
-            "directory",
-            "fileCount",
-            "bytes",
-            "files"
-          ]
-        },
-        "evidence": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "directory": {
-              "type": "string"
-            },
-            "manifestPath": {
-              "type": "string"
-            },
-            "fileCount": {
-              "type": "integer"
-            },
-            "bytes": {
-              "type": "integer"
-            },
-            "files": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "relativePath": {
-                    "type": "string"
-                  },
-                  "bytes": {
-                    "type": "integer"
-                  },
-                  "sha256": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "relativePath",
-                  "bytes",
-                  "sha256"
-                ]
-              }
-            }
-          },
-          "required": [
-            "directory",
-            "manifestPath",
-            "fileCount",
-            "bytes",
-            "files"
-          ]
-        },
-        "coverage": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "selectedProcessingComplete": {
-              "const": true,
-              "type": "boolean"
-            },
-            "projectionComplete": {
-              "const": true,
-              "type": "boolean"
-            },
-            "assets": {
-              "type": "string",
-              "enum": [
-                "complete",
-                "partial",
-                "not-requested",
-                "not-applicable"
-              ]
-            },
-            "semanticQuality": {
-              "type": "string",
-              "enum": [
-                "not-verified",
-                "known-loss"
-              ]
-            }
-          },
-          "required": [
-            "selectedProcessingComplete",
-            "projectionComplete",
-            "assets",
-            "semanticQuality"
-          ]
-        },
-        "notes": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "code": {
-                "type": "string"
-              },
-              "severity": {
-                "type": "string"
-              },
-              "scope": {
-                "type": "string",
-                "enum": [
-                  "document",
-                  "unit"
-                ]
-              },
-              "unit": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "page",
-                      "slide",
-                      "sheet",
-                      "section"
-                    ]
-                  },
-                  "index": {
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "index"
-                ]
-              },
-              "units": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "page",
-                      "slide",
-                      "sheet",
-                      "section"
-                    ]
-                  },
-                  "indices": {
-                    "type": "array",
-                    "items": {
-                      "type": "integer"
-                    }
-                  }
-                },
-                "required": [
-                  "kind",
-                  "indices"
-                ]
-              },
-              "impact": {
-                "type": "string",
-                "enum": [
-                  "blocking",
-                  "degraded",
-                  "deferred-visual",
-                  "none"
-                ]
-              },
-              "count": {
-                "type": "integer"
-              },
-              "params": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "rows": { "type": "integer" },
-                  "columns": { "type": "integer" },
-                  "slide": { "type": "integer" },
-                  "visibility": { "type": "string", "enum": ["visible", "hidden", "veryHidden"] },
-                  "defaultRowsHidden": { "type": "boolean" },
-                  "defaultColumnsHidden": { "type": "boolean" },
-                  "worksheetFilterRemoved": { "type": "boolean" },
-                  "sourceSlides": { "type": "integer" },
-                  "recordedSlides": { "type": "integer" },
-                  "omittedSlides": { "type": "integer" },
-                  "partialMath": { "type": "integer" },
-                  "alternateContent": { "type": "integer" },
-                  "officeMath": { "type": "integer" },
-                  "groupedTables": { "type": "integer" },
-                  "panels": { "type": "integer" },
-                  "discarded": { "type": "integer" },
-                  "paddingBytes": { "type": "integer" },
-                  "boundFields": { "type": "integer" },
-                  "total": { "type": "integer" },
-                  "firstPage": { "type": "integer" },
-                  "lastPage": { "type": "integer" },
-                  "declaredFormat": { "type": "string" },
-                  "detectedFormat": { "type": "string" },
-                  "selected": { "type": "string" },
-                  "alternatives": { "type": "string" },
-                  "elements": { "type": "string" },
-                  "pages": { "type": "string" },
-                  "ranges": { "type": "string" },
-                  "route": { "type": "string" },
-                  "scriptOnly": { "type": "boolean" },
-                  "pageTotal": { "type": "integer" },
-                  "characters": { "type": "integer" },
-                  "condition": { "type": "string" },
-                  "sheet": { "type": "string" },
-                  "scanned": { "type": "integer" },
-                  "unread": { "type": "integer" },
-                  "percent": { "type": "integer" },
-                  "fonts": { "type": "string" },
-                  "recalculated": { "type": "boolean" },
-                  "converted": { "type": "boolean" },
-                  "details": { "type": "string" },
-                  "imageVisible": { "type": "boolean" },
-                  "imageHidden": { "type": "boolean" },
-                  "minPercent": { "type": "integer" },
-                  "maxPercent": { "type": "integer" },
-                  "imageLimit": { "type": "integer" },
-                  "moreImages": { "type": "boolean" },
-                  "unseenPages": { "type": "string" }
-                },
-                "required": []
-              }
-            },
-            "required": [
-              "code",
-              "severity",
-              "scope"
-            ]
-          }
-        }
-      },
-      "required": [
-        "kind",
-        "status",
-        "delivery",
-        "source",
-        "format",
-        "category",
-        "representation",
-        "selection",
-        "file",
-        "coverage",
-        "notes"
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "kind": {
+      "const": "docio-export",
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "complete",
+        "partial-assets"
       ]
     },
-    {
+    "delivery": {
+      "type": "string",
+      "enum": [
+        "file",
+        "directory"
+      ]
+    },
+    "format": {
+      "type": "string",
+      "enum": [
+        "pdf",
+        "docx",
+        "odt",
+        "xlsx",
+        "ods",
+        "pptx",
+        "odp",
+        "text",
+        "markdown",
+        "html",
+        "json",
+        "csv",
+        "tsv",
+        "png",
+        "original",
+        "xml"
+      ]
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "convert",
+        "extract",
+        "render",
+        "raw"
+      ]
+    },
+    "representation": {
+      "type": "string"
+    },
+    "selection": {
+      "type": "string"
+    },
+    "recalculated": {
+      "type": "boolean",
+      "const": true
+    },
+    "pageCount": {
+      "type": "integer"
+    },
+    "dpi": {
+      "type": "integer"
+    },
+    "file": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "kind": {
-          "const": "docio-export",
-          "type": "string"
-        },
-        "status": {
+        "path": { "type": "string" },
+        "bytes": { "type": "integer" },
+        "sha256": { "type": "string" }
+      },
+      "required": ["path", "bytes", "sha256"]
+    },
+    "directory": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "mainFilePath": {
           "type": "string",
-          "enum": [
-            "complete",
-            "partial-assets"
-          ]
+          "description": "Full path to the main exported file"
         },
-        "delivery": {
-          "const": "directory",
-          "type": "string"
-        },
-        "source": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "displayPath": {
-              "type": "string"
-            },
-            "format": {
-              "type": "string"
-            },
-            "mount": {
-              "type": "string"
-            },
-            "version": {
-              "type": "integer"
-            },
-            "versionRoot": {
-              "type": "string"
-            },
-            "locationKind": {
-              "type": "string",
-              "enum": [
-                "pdf-page",
-                "slide",
-                "structural",
-                "ebook-section",
-                "worksheet",
-                "rendered-page",
-                "resource"
-              ]
-            }
-          },
-          "required": [
-            "displayPath",
-            "format",
-            "mount",
-            "locationKind"
-          ]
-        },
-        "format": {
-          "type": "string",
-          "enum": [
-            "pdf",
-            "docx",
-            "odt",
-            "xlsx",
-            "ods",
-            "pptx",
-            "odp",
-            "text",
-            "markdown",
-            "html",
-            "json",
-            "csv",
-            "tsv",
-            "png",
-            "original",
-            "xml"
-          ]
-        },
-        "category": {
-          "type": "string",
-          "enum": [
-            "convert",
-            "extract",
-            "render",
-            "raw"
-          ]
-        },
-        "representation": {
-          "type": "string"
-        },
-        "selection": {
-          "type": "string"
-        },
-        "recalculated": {
-          "type": "boolean",
-          "const": true
-        },
-        "pageCount": {
-          "type": "integer"
-        },
-        "dpi": {
-          "type": "integer"
-        },
-        "directory": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "path": {
-              "type": "string"
-            },
-            "mainFile": {
-              "type": "string"
-            },
-            "fileCount": {
-              "type": "integer"
-            },
-            "payloadBytes": {
-              "type": "integer"
-            },
-            "totalBytes": {
-              "type": "integer"
-            },
-            "files": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "relativePath": {
-                    "type": "string"
-                  },
-                  "bytes": {
-                    "type": "integer"
-                  },
-                  "sha256": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "relativePath",
-                  "bytes",
-                  "sha256"
-                ]
-              }
-            }
-          },
-          "required": [
-            "path",
-            "fileCount",
-            "payloadBytes",
-            "totalBytes",
-            "files"
-          ]
-        },
-        "assets": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "directory": {
-              "type": "string"
-            },
-            "fileCount": {
-              "type": "integer"
-            },
-            "bytes": {
-              "type": "integer"
-            },
-            "files": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "relativePath": {
-                    "type": "string"
-                  },
-                  "bytes": {
-                    "type": "integer"
-                  },
-                  "sha256": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "relativePath",
-                  "bytes",
-                  "sha256"
-                ]
-              }
-            }
-          },
-          "required": [
-            "directory",
-            "fileCount",
-            "bytes",
-            "files"
-          ]
-        },
-        "evidence": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "directory": {
-              "type": "string"
-            },
-            "manifestPath": {
-              "type": "string"
-            },
-            "fileCount": {
-              "type": "integer"
-            },
-            "bytes": {
-              "type": "integer"
-            },
-            "files": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "relativePath": {
-                    "type": "string"
-                  },
-                  "bytes": {
-                    "type": "integer"
-                  },
-                  "sha256": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "relativePath",
-                  "bytes",
-                  "sha256"
-                ]
-              }
-            }
-          },
-          "required": [
-            "directory",
-            "manifestPath",
-            "fileCount",
-            "bytes",
-            "files"
-          ]
-        },
-        "coverage": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "selectedProcessingComplete": {
-              "const": true,
-              "type": "boolean"
-            },
-            "projectionComplete": {
-              "const": true,
-              "type": "boolean"
-            },
-            "assets": {
-              "type": "string",
-              "enum": [
-                "complete",
-                "partial",
-                "not-requested",
-                "not-applicable"
-              ]
-            },
-            "semanticQuality": {
-              "type": "string",
-              "enum": [
-                "not-verified",
-                "known-loss"
-              ]
-            }
-          },
-          "required": [
-            "selectedProcessingComplete",
-            "projectionComplete",
-            "assets",
-            "semanticQuality"
-          ]
-        },
-        "notes": {
+        "fileCount": { "type": "integer" },
+        "payloadBytes": { "type": "integer" },
+        "totalBytes": { "type": "integer" },
+        "files": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "code": {
-                "type": "string"
-              },
-              "severity": {
-                "type": "string"
-              },
-              "scope": {
-                "type": "string",
-                "enum": [
-                  "document",
-                  "unit"
-                ]
-              },
-              "unit": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "page",
-                      "slide",
-                      "sheet",
-                      "section"
-                    ]
-                  },
-                  "index": {
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "index"
-                ]
-              },
-              "units": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "page",
-                      "slide",
-                      "sheet",
-                      "section"
-                    ]
-                  },
-                  "indices": {
-                    "type": "array",
-                    "items": {
-                      "type": "integer"
-                    }
-                  }
-                },
-                "required": [
-                  "kind",
-                  "indices"
-                ]
-              },
-              "impact": {
-                "type": "string",
-                "enum": [
-                  "blocking",
-                  "degraded",
-                  "deferred-visual",
-                  "none"
-                ]
-              },
-              "count": {
-                "type": "integer"
-              },
-              "params": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "rows": { "type": "integer" },
-                  "columns": { "type": "integer" },
-                  "slide": { "type": "integer" },
-                  "visibility": { "type": "string", "enum": ["visible", "hidden", "veryHidden"] },
-                  "defaultRowsHidden": { "type": "boolean" },
-                  "defaultColumnsHidden": { "type": "boolean" },
-                  "worksheetFilterRemoved": { "type": "boolean" },
-                  "sourceSlides": { "type": "integer" },
-                  "recordedSlides": { "type": "integer" },
-                  "omittedSlides": { "type": "integer" },
-                  "partialMath": { "type": "integer" },
-                  "alternateContent": { "type": "integer" },
-                  "officeMath": { "type": "integer" },
-                  "groupedTables": { "type": "integer" },
-                  "panels": { "type": "integer" },
-                  "discarded": { "type": "integer" },
-                  "paddingBytes": { "type": "integer" },
-                  "boundFields": { "type": "integer" },
-                  "total": { "type": "integer" },
-                  "firstPage": { "type": "integer" },
-                  "lastPage": { "type": "integer" },
-                  "declaredFormat": { "type": "string" },
-                  "detectedFormat": { "type": "string" },
-                  "selected": { "type": "string" },
-                  "alternatives": { "type": "string" },
-                  "elements": { "type": "string" },
-                  "pages": { "type": "string" },
-                  "ranges": { "type": "string" },
-                  "route": { "type": "string" },
-                  "scriptOnly": { "type": "boolean" },
-                  "pageTotal": { "type": "integer" },
-                  "characters": { "type": "integer" },
-                  "condition": { "type": "string" },
-                  "sheet": { "type": "string" },
-                  "scanned": { "type": "integer" },
-                  "unread": { "type": "integer" },
-                  "percent": { "type": "integer" },
-                  "fonts": { "type": "string" },
-                  "recalculated": { "type": "boolean" },
-                  "converted": { "type": "boolean" },
-                  "details": { "type": "string" },
-                  "imageVisible": { "type": "boolean" },
-                  "imageHidden": { "type": "boolean" },
-                  "minPercent": { "type": "integer" },
-                  "maxPercent": { "type": "integer" },
-                  "imageLimit": { "type": "integer" },
-                  "moreImages": { "type": "boolean" },
-                  "unseenPages": { "type": "string" }
-                },
-                "required": []
-              }
+              "relativePath": { "type": "string" },
+              "bytes": { "type": "integer" },
+              "sha256": { "type": "string" }
             },
-            "required": [
-              "code",
-              "severity",
-              "scope"
-            ]
+            "required": ["relativePath", "bytes", "sha256"]
           }
         }
       },
-      "required": [
-        "kind",
-        "status",
-        "delivery",
-        "source",
-        "format",
-        "category",
-        "representation",
-        "selection",
-        "directory",
-        "coverage",
-        "notes"
-      ]
+      "required": ["path", "fileCount", "payloadBytes", "totalBytes", "files"]
+    },
+    "assets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "directory": { "type": "string" },
+        "fileCount": { "type": "integer" },
+        "bytes": { "type": "integer" },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "relativePath": { "type": "string" },
+              "bytes": { "type": "integer" },
+              "sha256": { "type": "string" }
+            },
+            "required": ["relativePath", "bytes", "sha256"]
+          }
+        }
+      },
+      "required": ["directory", "fileCount", "bytes", "files"]
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "directory": { "type": "string" },
+        "manifestPath": { "type": "string" },
+        "fileCount": { "type": "integer" },
+        "bytes": { "type": "integer" },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "relativePath": { "type": "string" },
+              "bytes": { "type": "integer" },
+              "sha256": { "type": "string" }
+            },
+            "required": ["relativePath", "bytes", "sha256"]
+          }
+        }
+      },
+      "required": ["directory", "manifestPath", "fileCount", "bytes", "files"]
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "selectedProcessingComplete": { "const": true, "type": "boolean" },
+        "projectionComplete": { "const": true, "type": "boolean" },
+        "assets": {
+          "type": "string",
+          "enum": ["complete", "partial", "not-requested", "not-applicable"]
+        },
+        "semanticQuality": {
+          "type": "string",
+          "enum": ["not-verified", "known-loss"]
+        }
+      },
+      "required": ["selectedProcessingComplete", "projectionComplete", "assets", "semanticQuality"]
     }
+  },
+  "required": [
+    "kind",
+    "status",
+    "delivery",
+    "format",
+    "category",
+    "representation",
+    "selection",
+    "coverage"
   ]
 }

@@ -9,7 +9,11 @@ export interface DecodedEquation {
   text: string;
   diagnostics: EquationDiagnostic[];
   sourceCoverage: 'partial' | 'accounted';
-  provenance: EquationFacts & { uninterpretedRanges: EquationRange[]; ignoredZeroTailRange?: EquationRange | null };
+  provenance: EquationFacts & {
+    uninterpretedRanges: EquationRange[];
+    ignoredZeroTailRange?: EquationRange | null;
+    ignoredDwordSlackRange?: EquationRange;
+  };
 }
 
 export class EquationError extends Error {

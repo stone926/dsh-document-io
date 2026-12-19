@@ -1,5 +1,7 @@
+import { validCellLocation } from './view/cell-matches.js';
 import { assertView } from './view/contract.js';
-import { readContracts } from './contracts/read.js';
+import { exportContracts } from './export-contracts.js';
+import { readContracts } from './read-contracts.js';
 import { validRepetitions } from './presentation/repetitions.js';
 import type { ViewResult } from './view/result.js';
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools';
@@ -15,13 +17,16 @@ const readTemplates: typeof import('./contracts/read.schema.json') =
   require('./contracts/read.schema.json');
 export const readArgumentsSchema: typeof import('./contracts/read-arguments.schema.json') =
   require('./contracts/read-arguments.schema.json');
-export const exportSchema: typeof import('./contracts/export.schema.json') =
+const exportTemplate: typeof import('./contracts/export.schema.json') =
   require('./contracts/export.schema.json');
 export const exportArgumentsSchema: typeof import('./contracts/export-arguments.schema.json') =
   require('./contracts/export-arguments.schema.json');
 export const errorSchema: typeof import('./contracts/error.schema.json') =
   require('./contracts/error.schema.json');
 const { variants, sdk, image } = readContracts(readTemplates, readArgumentsSchema);
+const { variants: exportVariants, sdk: exportSdk } = exportContracts(exportTemplate, readTemplates);
+export const exportSchema = { oneOf: exportVariants };
+export const exportSdkSchema = exportSdk;
 export const readBaseSchema = { oneOf: [...variants, image] };
 export const readTextSchema = sdk;
 export const imageReadSchema = image;
@@ -73,7 +78,7 @@ function assertSparseNavigation(value: DocioNavigationValue): void {
   let previous = from - 1;
   for (const line of value.lines) {
     requireValue(positive(line.number) && line.number > previous && line.number <= to
-      && (!line.unit || positive(line.unit.index)), 'Invalid sparse navigation lines.');
+      && (!line.unit || positive(line.unit.index)) && validCellLocation(line), 'Invalid sparse navigation lines.');
     previous = line.number;
   }
   if (to === value.totalLines) {

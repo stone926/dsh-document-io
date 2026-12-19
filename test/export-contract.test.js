@@ -1,3 +1,5 @@
+import { escapePortableMarkdown } from '../dist/portable-text.js';
+import { renderConnectionsMermaid } from '../dist/mermaid-projection.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
@@ -7,7 +9,7 @@ import { join, resolve } from 'node:path';
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { zipSync, strToU8 } from 'fflate';
 import sharp from 'sharp';
-import { exportArgumentsSchema, exportSchema } from '../dist/contracts.js';
+import { exportArgumentsSchema, exportSchema, exportSdkSchema } from '../dist/contracts.js';
 import { publishExport } from '../dist/host/export-publisher.js';
 import { classifyOutputPath, validateExportOptions } from '../dist/export/plan.js';
 import { portableResource } from '../dist/portable-export.js';
@@ -217,7 +219,7 @@ test('single-file and directory exports enforce three-layer separation, clean bo
   const nonExtDir = await h.call('export', { file_path: 'two-pages.pdf', format: 'png', output: 'hello.world' });
   assert.equal(nonExtDir.isError, false, JSON.stringify(nonExtDir.error));
   assert.equal(nonExtDir.value.delivery, 'directory');
-  assert.equal(nonExtDir.value.directory.mainFile, undefined);
+  assert.equal(nonExtDir.value.directory.mainFilePath, undefined);
   assert.equal(nonExtDir.value.evidence, undefined);
   assert.deepEqual((await readdir(join(h.directory, 'hello.world'))).sort(), ['page-0001.png', 'page-0002.png']);
   assert.doesNotMatch(nonExtDir.content[0].text, /\b2 pages\b/);
@@ -368,7 +370,7 @@ test('pure text exports succeed on non-LocalFileSystem remote providers while bi
   const remoteFs = {
     async resolve(path) {
       const full = resolve(workspace, path);
-      return { targetKey: full, displayPath: full };
+      return { targetKey: full, displayPath: 'remote://project' + full.slice(workspace.length).replaceAll('\\', '/') };
     },
     contains(root, target) {
       return target.targetKey === root.targetKey || target.targetKey.startsWith(`${root.targetKey}/`) || target.targetKey.startsWith(`${root.targetKey}\\`);
@@ -423,6 +425,22 @@ test('pure text exports succeed on non-LocalFileSystem remote providers while bi
   assert.equal(remoteManifest.schemaVersion, undefined);
   assert.equal(remoteManifest.files[0].relativePath, 'notes.md');
   assert.equal(remoteManifest.alerts.length, 1);
+  assert.equal(fileResult.evidence.manifestPath, 'remote://project/notes-ev/manifest.json');
+
+  const publishDirectory = prepared => publishExport(ctx, {}, {
+    source: { path: 'doc.docx' }, workspace, prepared,
+    outputPlan: { kind: 'directory', rawOutput: 'bundle', assets: { enabled: false },
+      evidence: { enabled: false }, preferDirectoryWhenManaged: false },
+    assertFresh() {},
+  });
+  const before = store.size;
+  await assert.rejects(publishDirectory({ ...textPrepared, main: 'missing.md' }), { code: 'DOCUMENT_WORKER_PROTOCOL' });
+  assert.equal(store.size, before);
+  const result = await publishDirectory(textPrepared);
+  assert.equal(result.directory.path, 'remote://project/bundle');
+  assert.equal(result.directory.mainFilePath, 'remote://project/bundle/doc.md');
+  assert.equal(result.directory.files[0].relativePath, 'doc.md');
+  assert.equal(store.get(resolve(workspace, 'bundle', 'doc.md')), '# Remote Markdown\n');
 
   const binaryPrepared = {
     ...textPrepared,
@@ -467,4 +485,97 @@ test('pure text exports succeed on non-LocalFileSystem remote providers while bi
     mergedMd,
     'First part of a long paragraph and continued text with ![Cover](assets/image-001.png).\nSecond paragraph.\n',
   );
+});
+
+test('Markdown fence protection preserves Mermaid arrows and adapts backtick length', async () => {
+  const mdInput = [
+    'Before <raw> & <s>strike</s> <mark>hi</mark> <span data-emphasis="underDot">dot</span>',
+    '```mermaid',
+    'flowchart LR',
+    '  n1["A & B"] --> n2["C < D"]',
+    '  n2 <--> n3["E"]',
+    '```',
+    'After <raw>',
+  ].join('\n');
+  const escaped = escapePortableMarkdown(mdInput);
+  assert.match(escaped, /^Before &lt;raw&gt; &amp; <s>strike<\/s> <mark>hi<\/mark> <span data-emphasis="underDot">dot<\/span>/);
+  assert.ok(escaped.includes('  n1["A & B"] --> n2["C < D"]'));
+  assert.ok(escaped.includes('  n2 <--> n3["E"]'));
+  assert.ok(!escaped.includes('--&gt;'));
+  assert.ok(escaped.endsWith('After &lt;raw&gt;'));
+
+  const resource = {
+    lines: ['[Slide 1]', '[connections]', '```mermaid', 'flowchart LR', '  n1["A"] --> n2["B"]', '```'],
+  };
+  const exportedMd = await portableResource({}, {}, resource, 'markdown');
+  assert.ok(exportedMd.includes('  n1["A"] --> n2["B"]'));
+  assert.ok(!exportedMd.includes('--&gt;'));
+
+  const exportedHtml = await portableResource({}, {}, resource, 'html');
+  assert.ok(exportedHtml.includes('<pre><code class="language-mermaid">flowchart LR\n  n1[&quot;A&quot;] --&gt; n2[&quot;B&quot;]</code></pre>'));
+
+  const adaptive = renderConnectionsMermaid([
+    { fromId: '1', toId: '2', fromText: 'Code ``` block', toText: 'Next', relation: '->' },
+  ]);
+  assert.equal(adaptive?.[0], '````mermaid');
+  assert.equal(adaptive?.at(-1), '````');
+});
+
+test('export SDK shares fields and the publisher contract requires exactly the selected delivery', () => {
+  assert.equal('oneOf' in exportSdkSchema, false);
+  const mainFileProp = exportSdkSchema.properties.directory.properties.mainFilePath;
+  assert.equal(mainFileProp.type, 'string');
+  assert.ok(mainFileProp.description && !mainFileProp.description.endsWith('.'));
+  assert.equal(exportSdkSchema.properties.directory.properties.mainFile, undefined);
+
+  const base = {
+    kind: 'docio-export',
+    status: 'complete',
+    source: { displayPath: '/a.docx', format: 'docx', mount: 'a.docx', locationKind: 'structural' },
+    format: 'markdown',
+    category: 'extract',
+    representation: 'word-source',
+    selection: 'reading.txt',
+    coverage: { selectedProcessingComplete: true, projectionComplete: true, assets: 'not-applicable', semanticQuality: 'not-verified' },
+    notes: [],
+  };
+  const dirOk = {
+    ...base,
+    delivery: 'directory',
+    directory: { path: '/out', mainFilePath: '/out/a.md', fileCount: 1, payloadBytes: 10, totalBytes: 10, files: [{ relativePath: 'a.md', bytes: 10, sha256: '0'.repeat(64) }] },
+  };
+  const dirLegacy = {
+    ...base,
+    delivery: 'directory',
+    directory: { path: '/out', mainFile: '/out/a.md', fileCount: 1, payloadBytes: 10, totalBytes: 10, files: [{ relativePath: 'a.md', bytes: 10, sha256: '0'.repeat(64) }] },
+  };
+  const file = { path: '/out/a.md', bytes: 10, sha256: '0'.repeat(64) };
+  assert.deepEqual(validateJsonSchemaValue(exportSchema, { ...base, delivery: 'file', file }), []);
+  for (const invalid of [{ ...dirOk, file }, { ...base, delivery: 'file' }, { ...base, delivery: 'directory' },
+    { ...dirOk, delivery: 'file' }]) assert.ok(validateJsonSchemaValue(exportSchema, invalid).length);
+  assert.deepEqual(validateJsonSchemaValue(exportSchema, dirOk), []);
+  assert.deepEqual(validateJsonSchemaValue(exportSdkSchema, dirOk), []);
+  assert.ok(validateJsonSchemaValue(exportSchema, dirLegacy).length > 0);
+});
+
+test('Markdown fences match their delimiter and length, leaving surrounding prose escaped', async () => {
+  const backticks = '\x60'.repeat(3);
+  const body = [
+    '~~~', backticks, '~~~~ extra', '  A --- B', '  B <--> C', 'a < b & <script>danger</script>',
+  ];
+  const lines = ['a < b & <script>unsafe</script>', '  ~~~~mermaid', ...body, ' ~~~~~\t',
+    '| a<br>b | $a<b$ |', '<span style="color:red">answer</span> and <raw>'];
+  const expected = ['a &lt; b &amp; &lt;script&gt;unsafe&lt;/script&gt;', ...lines.slice(1, -1),
+    '<span style="color:red">answer</span> and &lt;raw&gt;'].join('\n');
+  assert.equal(escapePortableMarkdown(lines.join('\r\n')), expected);
+  assert.equal((await portableResource({}, {}, { lines }, 'markdown')).trimEnd(), expected);
+  const html = await portableResource({}, {}, { lines }, 'html');
+  assert.match(html, /class="language-mermaid"/);
+  assert.doesNotMatch(html, /<script>/);
+  assert.match(html, /&lt;script&gt;danger/);
+  assert.equal(escapePortableMarkdown(backticks + 'bad\x60lang\n<raw>'), backticks + 'bad\x60lang\n&lt;raw&gt;');
+  assert.equal(escapePortableMarkdown('    ~~~\n<raw>'), '    ~~~\n&lt;raw&gt;');
+  const hostile = await portableResource({}, {}, { lines: ['~~~html" onclick="x', '<svg onload="x">', '~~~'] }, 'html');
+  assert.doesNotMatch(hostile, /<svg|onclick|class=/);
+  assert.match(hostile, /&lt;svg/);
 });

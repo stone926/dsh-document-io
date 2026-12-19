@@ -101,7 +101,7 @@ function tableSegment(object: WordObject, ctx: Context, stack: Set<string>): Seg
   return { text: '', ids: [object.sourceId], tableBlock: { sourceId: object.sourceId, ancestors: [...stack], table } };
 }
 
-function floatingAnchor(object: WordObject): string | undefined {
+export function floatingAnchor(object: WordObject): string | undefined {
   const layout = object.attributes.layout;
   if (record(layout) && layout.kind === 'floating' && typeof layout.anchorParagraphId === 'string') return layout.anchorParagraphId;
 }

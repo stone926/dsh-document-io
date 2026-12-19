@@ -13,7 +13,7 @@ export function suggestCall(tool: 'read' | 'read_image' | 'export', reason: stri
 
 // Diagnostic prose only. Document text, identifiers and structured evidence stay verbatim.
 export function diagnosticText(message: string): string {
-  return message.replace(/(?<=[^\s.。])[.。]$/u, '');
+  return message.trimEnd().replace(/(?<=[^\s.。])[.,。，]$/u, '');
 }
 
 // The first full message stays addressable within this resource. Locators and

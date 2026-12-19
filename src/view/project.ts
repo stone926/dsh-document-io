@@ -6,15 +6,14 @@ import { DocumentError } from '../errors.js';
 import { createOutline } from './outline.js';
 import { acrossRegex, canProbe, literalMatcher, matchRegex, maySpanLines, probeJoined } from './search-window.js';
 import { MAX_JOIN_LINES, createSearch, searchScopeAlerts } from './search.js';
+import { cellLocation, type CellLocation } from './cell-matches.js';
 import type { DocumentLeaf, FileLeaf, TextLeaf } from './resources.js';
 import type { ViewPlan } from './plan.js';
 import type { Interval } from './intervals.js';
 
-export interface ViewLine extends ReadingLine {
+export interface ViewLine extends ReadingLine, CellLocation {
   role: 'body' | 'outline' | 'hit' | 'context';
   unit?: NavigationUnit;
-  cell?: string;
-  field?: string;
   forHit?: number;
   matchStart?: number;
   matchEnd?: number;
@@ -43,7 +42,7 @@ async function* matches(reading: FrozenReading, scan: ReturnType<typeof createSe
       }
       for (const row of context.hit(hit.number, hit.endNumber)) {
         yield { ...row, text: line(row.number),
-          ...(row.role === 'hit' && hit.cell && { cell: hit.cell, field: hit.field }) };
+          ...(row.role === 'hit' && cellLocation(hit)) };
       }
     }
     for (const row of context.advance(last)) yield { ...row, text: line(row.number) };

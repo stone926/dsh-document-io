@@ -4,7 +4,8 @@ import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path
 import { HarnessError } from '@deepseek-ai/dsh-llm';
 import type { Context } from '@deepseek-ai/cordis';
 import type { FsTarget, FsInfo, FsWriteIntent } from '@deepseek-ai/dsh-fs';
-import type { ToolExecution } from '@deepseek-ai/dsh-tools';
+import { validateJsonSchemaValue, type ToolExecution } from '@deepseek-ai/dsh-tools';
+import { exportSchema } from '../contracts.js';
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy';
 import type { Source } from '../service-types.js';
 import type { BundleFile, ExportFile } from '../resource-types.js';
@@ -53,6 +54,7 @@ interface PlannedWrite {
   data: Buffer;
   binaryEntry: boolean;
   exemptMutation: boolean;
+  isMainFile?: boolean;
   isCommitManifest?: boolean;
 }
 
@@ -286,6 +288,7 @@ function buildPlannedWrites(
       plannedWrites.push({
         group: 'main',
         relativeName: entry.name,
+        isMainFile,
         absPath,
         rootAbsDir: dirAbsPath!,
         data: entry.data,
@@ -332,14 +335,19 @@ function buildExportReceipt(
   assetBundleFiles: BundleFile[],
   evidencePayloadBundleFiles: BundleFile[],
   manifestBuffer: Buffer | undefined,
-  mainDisplayTarget: FsTarget,
-  assetsDisplayTarget: FsTarget | undefined,
-  evidenceDisplayTarget: FsTarget | undefined,
+  targets: {
+    output: FsTarget;
+    assets?: FsTarget;
+    evidence?: FsTarget;
+    mainFile?: FsTarget;
+    manifest?: FsTarget;
+  },
   imageGuidance: PublishExportOptions['imageGuidance'],
 ): ExportResult {
-  const assetsSummary: ExportAssetsSummary | undefined = assetsDisplayTarget && assetBundleFiles.length
+  const { output, assets, evidence, mainFile, manifest } = targets;
+  const assetsSummary: ExportAssetsSummary | undefined = assets && assetBundleFiles.length
     ? {
-        directory: assetsDisplayTarget.displayPath,
+        directory: assets.displayPath,
         fileCount: assetBundleFiles.length,
         bytes: assetBundleFiles.reduce((sum, file) => sum + file.bytes, 0),
         files: assetBundleFiles,
@@ -349,10 +357,10 @@ function buildExportReceipt(
   const evidenceBundleFiles: BundleFile[] = manifestBuffer
     ? [...evidencePayloadBundleFiles, toBundleFile('manifest.json', manifestBuffer)]
     : [];
-  const evidenceSummary: ExportEvidenceSummary | undefined = evidenceDisplayTarget && manifestBuffer
+  const evidenceSummary: ExportEvidenceSummary | undefined = evidence && manifest && manifestBuffer
     ? {
-        directory: evidenceDisplayTarget.displayPath,
-        manifestPath: join(evidenceDisplayTarget.displayPath, 'manifest.json'),
+        directory: evidence.displayPath,
+        manifestPath: manifest.displayPath,
         fileCount: evidenceBundleFiles.length,
         bytes: evidenceBundleFiles.reduce((sum, file) => sum + file.bytes, 0),
         files: evidenceBundleFiles,
@@ -383,7 +391,7 @@ function buildExportReceipt(
       ...base,
       delivery: 'file',
       file: {
-        path: mainDisplayTarget.displayPath,
+        path: output.displayPath,
         bytes: only.data.length,
         sha256: fileDigest(only.data),
       },
@@ -397,8 +405,8 @@ function buildExportReceipt(
     ...base,
     delivery: 'directory',
     directory: {
-      path: mainDisplayTarget.displayPath,
-      ...(prepared.main ? { mainFile: join(mainDisplayTarget.displayPath, prepared.main) } : {}),
+      path: output.displayPath,
+      ...(mainFile && { mainFilePath: mainFile.displayPath }),
       fileCount: mainBundleFiles.length,
       payloadBytes,
       totalBytes,
@@ -558,6 +566,24 @@ export async function publishExport(
     );
   }
 
+  // Resolve the exact planned files. A provider's display path may be a URI.
+  const mainWrite = plannedWrites.find(write => write.isMainFile);
+  const manifestWrite = plannedWrites.find(write => write.isCommitManifest);
+  if (delivery === 'directory' && prepared.main !== null && !mainWrite) {
+    throw new HostDocumentError('DOCUMENT_WORKER_PROTOCOL', 'Main file is missing from the export artifacts');
+  }
+  const receipt = buildExportReceipt(
+    delivery, prepared, mainBatch, mainBundleFiles, assetBundleFiles, evidencePayloadBundleFiles,
+    manifestBuffer, {
+      output: mainDisplayTarget, assets: assetsDisplayTarget, evidence: evidenceDisplayTarget,
+      mainFile: mainWrite && await paths.target(mainWrite.absPath),
+      manifest: manifestWrite && await paths.target(manifestWrite.absPath),
+    }, imageGuidance,
+  );
+  if (validateJsonSchemaValue(exportSchema, receipt).length) {
+    throw new HostDocumentError('DOCUMENT_WORKER_PROTOCOL', 'Invalid export receipt');
+  }
+
   const createdExclusiveDirs: { processPath: string; displayPath: string }[] = [];
   const createdSubDirs = new Set<string>();
   const markers: MarkerState[] = [];
@@ -639,10 +665,7 @@ export async function publishExport(
       await rm(marker.path, { force: true }).catch(() => {});
     }
 
-    return buildExportReceipt(
-      delivery, prepared, mainBatch, mainBundleFiles, assetBundleFiles, evidencePayloadBundleFiles,
-      manifestBuffer, mainDisplayTarget, assetsDisplayTarget, evidenceDisplayTarget, imageGuidance,
-    );
+    return receipt;
   } catch (error) {
     if (!committed) {
       await rollbackPublishedExport(ctx, paths, markers, written, createdSubDirs, createdExclusiveDirs, error);

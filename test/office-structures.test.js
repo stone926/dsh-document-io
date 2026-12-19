@@ -422,9 +422,16 @@ test('PPTX supports sections in outline/index, text & jump hyperlinks, media mar
   assert.match(text, /Docs Portal \[link "https:\/\/example\.org\/docs"\]/);
   assert.match(text, /Go Flow \[link -> slide 2\]/);
   assert.match(text, /\[media video: demo\.mp4; preview slides\/1\/figures\/1\/image\.png\]/);
-  assert.match(text, /\[inferred connections — inspect slides\/2\/image\.png\]/);
-  assert.match(text, /"Validate" -> \[Yes\] "Approve" \[inferred\]/);
-  assert.doesNotMatch(text, /```mermaid/);
+  // Strict mode does not emit geometrically snapped unbound arrows.
+  assert.doesNotMatch(text, /\[connections\]/);
+  assert.doesNotMatch(text, /\[inferred/);
+
+  const heuristicFull = await service.readResource({ source, format: 'pptx', recoveryMode: 'heuristic', limit: 200 });
+  const heuristicText = linesText(heuristicFull);
+  assert.match(heuristicText, /\[connections\]/);
+  assert.match(heuristicText, /```mermaid/);
+  assert.match(heuristicText, /"Validate"\] -->\|"Yes"\| n2\["Approve"\]/);
+  assert.doesNotMatch(heuristicText, /\[inferred/);
 
   const rootUri = full.resourceUri.replace(/\/reading\.txt$/, '');
   const idx = await service.readResource({ source, format: 'pptx', resourceUri: `${rootUri}/index.txt`, limit: 200 });

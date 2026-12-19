@@ -35,6 +35,16 @@ function quoteMermaid(text: string): string {
   return `"${cleanMermaidLabel(text)}"`;
 }
 
+function mermaidFence(bodyLines: readonly string[]): string {
+  let maxRun = 0;
+  for (const line of bodyLines) {
+    for (const match of line.matchAll(/`+/gu)) {
+      if (match[0].length > maxRun) maxRun = match[0].length;
+    }
+  }
+  return '`'.repeat(Math.max(3, maxRun + 1));
+}
+
 function mermaidArrow(relation: '->' | '<->' | '--', label?: string): string {
   const clean = label ? cleanMermaidLabel(label) : '';
   if (relation === '<->') return clean ? `<-->|${quoteMermaid(clean)}|` : '<-->';
@@ -101,17 +111,17 @@ export function renderDiagramMermaid(
   if (edges.length === 0 || edges.length > maxEdges) return undefined;
 
   const direction = kind === 'hierarchy' ? 'TD' : 'LR';
-  const lines = ['```mermaid', `flowchart ${direction}`];
+  const bodyLines = [`flowchart ${direction}`];
   const nodeRef = (id: string) => {
     if (emittedNodes.has(id)) return id;
     emittedNodes.add(id);
     return `${id}[${quoteMermaid(labels.get(id)!)}]`;
   };
   for (const edge of edges) {
-    lines.push(`  ${nodeRef(edge.from)} ${mermaidArrow('->', edge.label)} ${nodeRef(edge.to)}`);
+    bodyLines.push(`  ${nodeRef(edge.from)} ${mermaidArrow('->', edge.label)} ${nodeRef(edge.to)}`);
   }
-  lines.push('```');
-  return lines;
+  const fence = mermaidFence(bodyLines);
+  return [`${fence}mermaid`, ...bodyLines, fence];
 }
 
 export function renderConnectionsMermaid(
@@ -154,10 +164,10 @@ export function renderConnectionsMermaid(
     emitted.add(id);
     return `${id}[${quoteMermaid(labels.get(id)!)}]`;
   };
-  const lines = ['```mermaid', 'flowchart LR'];
+  const bodyLines = ['flowchart LR'];
   for (const edge of resolved) {
-    lines.push(`  ${nodeRef(edge.from)} ${mermaidArrow(edge.relation, edge.label)} ${nodeRef(edge.to)}`);
+    bodyLines.push(`  ${nodeRef(edge.from)} ${mermaidArrow(edge.relation, edge.label)} ${nodeRef(edge.to)}`);
   }
-  lines.push('```');
-  return lines;
+  const fence = mermaidFence(bodyLines);
+  return [`${fence}mermaid`, ...bodyLines, fence];
 }

@@ -48,7 +48,7 @@ Enable the shared `office-kit` service in the same DSH profile if you need legac
 
 In Desktop or Web, enable the plugin and open **Plugins → Installed → dsh-document-io**. Choose **Configure** at the top right or select the **dsh-document-io ›** component below the README to open a separate settings page.
 
-- General covers character recovery, resolution, worksheet images and read windows. Search across all categories by label, description or configuration key.
+- General covers reading recovery, resolution, worksheet images and read windows. Search across all categories by label, description or configuration key.
 - Edits across categories share one draft. **Save** applies them to new requests. Leaving the page discards unsaved edits.
 - **Customized** lists explicit overrides and pending edits. Reset removes overrides to restore inherited values or plugin defaults. Save to apply a reset.
 - The form can display sizes and durations in different units. The underlying profile uses integer bytes and milliseconds, and MiB for memory fields ending in `Mb`.
@@ -58,7 +58,7 @@ A profile patch can also supply these settings.
 ```yaml
 - id: document-io
   config:
-    recoveryMode: strict           # Set to heuristic to infer unresolved characters. Guesses can differ from the image
+    recoveryMode: strict           # Heuristic mode also covers glyphs, PDF layout, slide connections, cross-box search and outline excerpts
     maxInputBytes: 268435456       # 256 MiB source file limit
     maxDocumentPages: 2000         # Whole-document page/slide limit
     maxNestingDepth: 256           # XML/HTML/CSS/diagram/PDF structure nesting depth limit

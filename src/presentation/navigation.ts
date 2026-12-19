@@ -1,4 +1,5 @@
 import { setImmediate } from 'node:timers/promises';
+import { cellLocation, type CellLocation } from '../view/cell-matches.js';
 import { DocumentError } from '../errors.js';
 import type { DocioNavigationValue, NavigationUnit, ReadingLine, ReadingNavigation } from '../read-window-types.js';
 import type { FrozenReading, NavigationLine } from '../reading-navigation.js';
@@ -28,7 +29,7 @@ export interface NavigationOptions {
   disclosure?: DocumentDisclosureFlags;
 }
 
-export interface NavigationHit extends ReadingLine {
+export interface NavigationHit extends ReadingLine, CellLocation {
   shorter?: (fits: (text: string) => boolean) => string | undefined;
 }
 
@@ -257,7 +258,7 @@ export async function planNavigation(
           ...(frozen.units!.kind === 'sheet' && span.label ? { label: span.label } : {}),
         }
       : undefined;
-    const line: NavigationLine = { ...escapeReadingLine(hit), role: selection.kind === 'docio-search' ? 'hit' : 'outline' };
+    const line: NavigationLine = { ...escapeReadingLine(hit), ...cellLocation(hit), role: selection.kind === 'docio-search' ? 'hit' : 'outline' };
     const headingBytes = groupUnits && unit && !sameUnitRef(lastUnit, unit)
       ? Buffer.byteLength(unitHeading(unit)) + 1
       : 0;

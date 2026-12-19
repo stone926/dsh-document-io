@@ -10,6 +10,7 @@ export interface PptxOverlayShape {
   tailArrow?: true;
   flipH?: true;
   flipV?: true;
+  rotation?: number;
 }
 
 export interface PptxDiagramConnection {

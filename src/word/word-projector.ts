@@ -30,7 +30,7 @@ import {
   WORD_VIEW_MAX_LINES, wordParagraphSemantics, wordRunDecorations, wordRunScript,
   type Context, type Flow, type UriResolver, type WordProjectedDocument,
 } from './word-projection-core.js';
-import { projectWordBlocks, projectWordDocument, projectWordTable, visibleSourceIds, wordTableEvidence } from './word-projection-model.js';
+import { floatingAnchor, projectWordBlocks, projectWordDocument, projectWordTable, visibleSourceIds, wordTableEvidence } from './word-projection-model.js';
 import { formatWordResourcesAppendix, renderWordBlocksToFlow, renderWordFlow, renderWordTableFlow } from './word-render-text.js';
 import { htmlWithReferences, renderWordHtml, renderWordHtmlBlocks, renderWordMarkdown, renderWordMarkdownBlocks } from './word-render-portable.js';
 
@@ -962,11 +962,33 @@ export function wordResourceProjector(graph: WordGraph, options: WordProjectionO
   });
 }
 
+function noteAdjacentTextboxes(ctx: Context, { blocks }: WordProjectedDocument) {
+  if (ctx.graph.source?.originalFormat !== 'doc' || !ctx.graph.stories.some(story => story.kind === 'textbox')) return;
+  const sources = new Set<string>();
+  for (const [i, block] of blocks.entries()) {
+    if (!('parts' in block) || !block.parts.some(part => part.math && !part.anchoredTo
+      && /\\left\\\{.*\\begin\{(?:gathered|matrix)\}/su.test(part.text))) continue;
+    for (const adjacent of blocks.slice(Math.max(0, i - 1), i + 2)) {
+      if (!('parts' in adjacent)) continue;
+      for (const part of adjacent.parts) {
+        if (!part.generated || part.text !== '[textbox: ' || !/[<>≤≥=]/u.test(part.inlineMarker?.text ?? '')) continue;
+        const owner = ctx.objects.get(part.ids.at(-1)!);
+        if (owner?.kind !== 'textbox' || floatingAnchor(owner) !== adjacent.object.sourceId) continue;
+        sources.add(block.object.sourceId);
+        sources.add(owner.sourceId);
+      }
+    }
+  }
+  if (sources.size) alert(ctx, 'WORD_EQUATION_ADJACENT_TEXTBOX',
+    'Grouped equation beside separate text boxes', 'info', { sourceIds: [...sources] });
+}
+
 function readingContext(graph: WordGraph, options: WordProjectionOptions, plain?: ReadonlyMap<number, readonly string[]>) {
   const ctx = buildContext(graph, options);
   sourceAlerts(ctx);
   const sourceAlertCount = ctx.alerts.size;
-  const { flow: body } = flowFor(rootIds(ctx), ctx, plain);
+  const { doc, flow: body } = flowFor(rootIds(ctx), ctx, plain);
+  noteAdjacentTextboxes(ctx, doc);
   const readingAlertCount = ctx.alerts.size;
   const bodyReferenceCount = ctx.refs.size;
   const documentReferenceUris = [

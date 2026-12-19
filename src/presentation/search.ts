@@ -1,6 +1,7 @@
+import { cellLabels, cellLocation } from '../view/cell-matches.js';
 import type { DocioNavigationValue } from '../read-window-types.js';
 import type { FrozenReading } from '../reading-navigation.js';
-import { createSearch, searchScopeAlerts } from '../view/search.js';
+import { createSearch, searchScopeAlerts, type SearchHit } from '../view/search.js';
 import { planNavigation, type NavigationOptions, type NavigationHit, type NavigationScan } from './navigation.js';
 
 import type { SearchMatchKind } from '../view/search-projection.js';
@@ -29,20 +30,16 @@ function formatHitText(base: string, endLine: number | undefined, startLine: num
   return parts.length ? `${base} (${parts.join('; ')})` : base;
 }
 
-function buildHit(
-  number: number,
-  displayText: string,
-  position: number,
-  length: number,
-  endLine: number | undefined,
-  kind: SearchMatchKind,
-): NavigationHit {
+function buildHit(hit: SearchHit): NavigationHit {
+  const { number, text: displayText, position, length, endNumber, kind } = hit;
+  const labels = cellLabels(hit);
   const render = (characters: number, includeMeta: boolean) => {
     const excerpt = matchExcerpt(displayText, position, length, characters);
-    return includeMeta ? formatHitText(excerpt, endLine, number, kind) : excerpt;
+    const text = includeMeta ? formatHitText(excerpt, endNumber, number, kind) : excerpt;
+    return labels ? '(' + labels + ') ' + text : text;
   };
   return {
-    number,
+    number, ...cellLocation(hit),
     text: render(SNIPPET_CHARACTERS, true),
     shorter: fits => {
       for (const includeMeta of [true, false]) {
@@ -60,7 +57,7 @@ function buildHit(
 
 function* excerpts(frozen: FrozenReading, pattern: string, offset: number): NavigationScan {
   for (const hit of createSearch(frozen, pattern)(offset)) {
-    yield hit && buildHit(hit.number, hit.text, hit.position, hit.length, hit.endNumber, hit.kind);
+    yield hit && buildHit(hit);
   }
 }
 

@@ -1,12 +1,14 @@
 import { stripInlineMarkup } from './search-projection.js';
-import { isWord } from '../document-formats.js';
+import { isEbook, isWord } from '../document-formats.js';
 import type { ReadingLine } from '../read-window-types.js';
 import { SCAN_CHUNK_LINES, type FrozenReading } from '../reading-navigation.js';
 import { quote } from '../presentation/escape.js';
 import { leadingExcerpt } from '../presentation/excerpt.js';
+import { currentRecoveryMode } from '../recovery-policy.js';
 
 const HEADING_NOTATION = /^#{1,6}[ \t]+/u;
 const UNIT_MARKER = /^\[(?:page|slide|section|sheet)(?=\s|\]|:)/iu;
+const PLACEHOLDER_SECTION_LABEL = /^(?:未知|无标题|unknown|untitled|section\s+\d+|chapter\s+\d+|cover|title\s*page)$/iu;
 const ENTRY_CHARACTERS = 160;
 
 export function unitTitle(lines: readonly string[], start: number, end: number, heading?: (line: number) => boolean) {
@@ -88,7 +90,16 @@ export function createOutline(frozen: FrozenReading, options?: { allowImageGuida
       if (span) {
         const titled = heading(number);
         const label = span.label && !(titled && span.label.trim() === headingText) ? ` ${quote(span.label, 60)}` : '';
-        const shown = titled || !span.label ? leadingExcerpt(text, ENTRY_CHARACTERS) : '';
+        let shown = titled || !span.label ? leadingExcerpt(text, ENTRY_CHARACTERS) : '';
+        if (!shown && !description && frozen.units?.kind === 'section' && isEbook(frozen.source.format)
+          && (frozen.recoveryMode ?? currentRecoveryMode()) === 'heuristic'
+          && span.label && PLACEHOLDER_SECTION_LABEL.test(span.label.trim())) {
+          const excerpt = unitTitle(frozen.lines, number, Math.min(last, span.endLine), heading);
+          if (excerpt.text && excerpt.text !== span.label.trim()) {
+            shown = '(excerpt: ' + quote(excerpt.text, ENTRY_CHARACTERS) + ')';
+            if (excerpt.line > number && !landmarks.has(excerpt.line)) titleLine = excerpt.line;
+          }
+        }
         yield { number, text: `[${frozen.units!.kind} ${span.unit}${label}]${shown ? ` ${shown}` : ''}${description}` };
         continue;
       }

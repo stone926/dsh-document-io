@@ -38,7 +38,7 @@ const diagramOutline = (root: XmlNode, options?: OoxmlDiagramOptions): OoxmlDiag
   ooxmlDiagramOutline(root, paragraph => paragraphText(paragraph), options);
 import { pptxProvenance } from './pptx-types.js';
 import type { PptxBox, PptxItem, PptxPage, PptxPicture, PptxShapeNode, PptxStructure, PptxTable, PptxText } from './pptx-types.js';
-import { A, C, CX, DGM, DSP, P, P14, R, child, children, descendants, get, isXml, qattr } from './pptx-xml.js';
+import { A, C, CX, DGM, DSP, P, P14, R, child, children, descendants, get, isXml, qattr, xmlInteger } from './pptx-xml.js';
 import { inlinePptxXmlFragment, type PptxXmlFragment } from './pptx-xml-fragments.js';
 import type { XmlNode } from '../word/word-xml.js';
 import type { XlsxRelationship } from '../xlsx/xlsx-opc.js';
@@ -80,6 +80,20 @@ function localChild(node: XmlNode, name: string): XmlNode | undefined {
 
 function firstRelationship(relationships: ReadonlyMap<string, XlsxRelationship>, kind: string): XlsxRelationship | undefined {
   for (const relation of relationships.values()) if (!relation.external && pptxRelationshipKind(relation) === kind) return relation;
+}
+
+// DrawingML run sizes are hundredths of a point. Only compare horizontal
+// single-paragraph boxes when the source gives a consistent text size.
+function paragraphEmu(paragraph: XmlNode): number | undefined {
+  const fallback = child(child(paragraph, A, 'pPr'), A, 'defRPr');
+  let size: number | undefined;
+  for (const run of children(paragraph, A, 'r')) {
+    if (!child(run, A, 't')?.text.trim()) continue;
+    const value = xmlInteger(get(child(run, A, 'rPr'), 'sz') ?? get(fallback, 'sz'));
+    if (!value || value < 100 || value > 400_000 || (size && size !== value)) return;
+    size = value;
+  }
+  return size && size * 127;
 }
 
 function shapeLocator(slide: Slide, node: PptxShapeNode): string { return `${slide.part}#shape-${node.shapeId}`; }
@@ -331,7 +345,13 @@ export class PptxSlideReader {
         { marker: paragraph.marker, depth: paragraph.depth }));
       else {
         const formulaColumnRows = node.gridTrusted ? paragraphFormulaColumn(paragraph.element) : undefined;
-        items.push(this.text(slide, 'paragraph', paragraph.text, node.box, source, 'body', { ...(formulaColumnRows && { formulaColumnRows }) }));
+        const emuPerEm = node.gridTrusted && paragraphs.length === 1 && !paragraph.text.includes('\n')
+          ? paragraphEmu(paragraph.element) : undefined;
+        const prose = node.shapeId > 0 && !formulaColumnRows && !/^\s*\$.*\$\s*$/su.test(paragraph.text)
+          ? { shape: node.shapeId, paragraph: paragraph.number, ...(emuPerEm && { emuPerEm }) } : undefined;
+        items.push(this.text(slide, 'paragraph', paragraph.text, node.box, source, 'body', {
+          ...(formulaColumnRows && { formulaColumnRows }), ...(prose && { prose }),
+        }));
       }
     }
     if (heading.length) items.unshift(this.text(slide, 'title', heading.map(value => value.text.trim()).join(' '), node.box,
@@ -858,69 +878,44 @@ export class PptxSlideReader {
       this.appendOrdered(slide, positionMath([...(await this.blocks(slide, shapes, true)), ...recovered]), items, true);
       inspectSlideLayout(record, shapes, structure.tables, structure.texts);
       if (record.diagramConnections?.length) {
-        const explicitEdges = record.diagramConnections.filter(edge => !edge.inferred);
-        const inferredEdges = record.diagramConnections.filter(edge => edge.inferred);
-        if (explicitEdges.length) {
-          const mermaidLines = renderConnectionsMermaid(
-            explicitEdges.map(edge => ({
-              fromId: String(edge.fromShape),
-              toId: String(edge.toShape),
-              fromText: edge.from,
-              toText: edge.to,
-              relation: edge.relation,
-              ...(edge.label ? { label: edge.label } : {}),
-            })),
-          );
-          items.push({
-            self_ref: `slide:${page}:connections`,
-            label: 'object_marker',
-            text: '[connections]',
-            content_layer: 'body',
-            prov: [{ page_no: page }],
-            generated: true,
-          });
-          if (mermaidLines) {
-            items.push(this.text(
-              slide,
-              'object_marker',
-              mermaidLines.join('\n'),
-              null,
-              `slide:${page}:connections:mermaid`,
-              'body',
-              { generated: true },
-            ));
-          } else {
-            for (const edge of explicitEdges) {
-              const labelPart = edge.label ? ` [${edge.label}]` : '';
-              items.push(this.text(
-                slide,
-                'list_item',
-                `${JSON.stringify(edge.from)} ${edge.relation}${labelPart} ${JSON.stringify(edge.to)}`,
-                null,
-                `${edge.sourceObject}/connection`,
-                'body',
-                { marker: '-', depth: 1 },
-              ));
-            }
-          }
-        }
-        if (inferredEdges.length) {
-          items.push({
-            self_ref: `slide:${page}:inferred-connections`,
-            label: 'object_marker',
-            text: `[inferred connections — inspect slides/${page}/image.png]`,
-            content_layer: 'body',
-            prov: [{ page_no: page }],
-            generated: true,
-          });
-          for (const edge of inferredEdges) {
+        const edges = record.diagramConnections;
+        const mermaidLines = renderConnectionsMermaid(
+          edges.map(edge => ({
+            fromId: String(edge.fromShape),
+            toId: String(edge.toShape),
+            fromText: edge.from,
+            toText: edge.to,
+            relation: edge.relation,
+            ...(edge.label ? { label: edge.label } : {}),
+          })),
+        );
+        items.push({
+          self_ref: `slide:${page}:connections`,
+          label: 'object_marker',
+          text: '[connections]',
+          content_layer: 'body',
+          prov: [{ page_no: page }],
+          generated: true,
+        });
+        if (mermaidLines) {
+          items.push(this.text(
+            slide,
+            'object_marker',
+            mermaidLines.join('\n'),
+            null,
+            `slide:${page}:connections:mermaid`,
+            'body',
+            { generated: true },
+          ));
+        } else {
+          for (const edge of edges) {
             const labelPart = edge.label ? ` [${edge.label}]` : '';
             items.push(this.text(
               slide,
               'list_item',
-              `${JSON.stringify(edge.from)} ${edge.relation}${labelPart} ${JSON.stringify(edge.to)} [inferred]`,
+              `${JSON.stringify(edge.from)} ${edge.relation}${labelPart} ${JSON.stringify(edge.to)}`,
               null,
-              `${edge.sourceObject}/inferred-connection`,
+              `${edge.sourceObject}/connection`,
               'body',
               { marker: '-', depth: 1 },
             ));

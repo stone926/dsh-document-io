@@ -1,3 +1,4 @@
+import { cellLabels } from '../view/cell-matches.js';
 import { escapeLine, quote } from './escape.js';
 import { numberedLine } from './text.js';
 import { sourceChangeNotes } from './header.js';
@@ -15,7 +16,7 @@ function cellRun(hits: ViewGroup['lines'], field?: string): string | undefined {
   const first = hits[0];
   if (hits.length < 2 || !first?.cell || !first.field) return;
   if (hits.some((hit, i) => !hit.cell || hit.field !== first.field || hit.number !== first.number + i
-    || hit.matchStart !== undefined)) return;
+    || hit.matchStart !== undefined || hit.matches !== undefined)) return;
   try {
     const start = selectionCell(first.cell);
     const next = selectionCell(hits[1]!.cell!);
@@ -63,7 +64,7 @@ function body(group: ViewGroup, search: boolean, field?: string): string[] {
       for (const hit of hits) {
         if (hit.cell && !cells) {
           const prefix = hits.length === 1 ? '' : 'L' + hit.number + ' ';
-          details.push(prefix + hit.cell + (field === hit.field ? '' : ' ' + hit.field));
+          details.push(prefix + cellLabels(hit, field));
         }
         if (hit.matchStart && (hit.number === hit.matchStart || hit.number === first.number)) {
           details.push((span ? 'Match spans ' : 'match spans ') + hit.matchStart + '-' + hit.matchEnd);

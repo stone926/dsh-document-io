@@ -1,3 +1,4 @@
+import { currentRecoveryMode } from '../recovery-policy.js';
 import type { PdfLayout, PdfLineLocation } from './pdf-native-layout.js';
 import type { PdfiumBox, PdfiumCharacter } from './pdfium-engine.js';
 import { compactPdfGlyphRuns } from './pdf-native-glyph-readings.js';
@@ -135,8 +136,10 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
   const glyphFindings = bySourceLine(glyphReadings);
   const tableRange = table && pdfTableSourceRange(table);
   const panels = table ? undefined : layout?.panels;
-  const graphics = layout?.smallContours?.length && pageTop !== undefined
-    ? new PdfInlineGraphics(layout.smallContours, pageTop) : undefined;
+  const extras = currentRecoveryMode() === 'heuristic' && layout && !panels && !table
+    ? { rasterRegions, imageObjects: layout.imageObjects, horizontalStyleRules } : undefined;
+  const graphics = pageTop !== undefined && (layout?.smallContours?.length || extras?.rasterRegions?.length || extras?.imageObjects?.length)
+    ? new PdfInlineGraphics(layout?.smallContours ?? [], pageTop, extras) : undefined;
   const sourceAt = (ordinal: number) => layout?.order[ordinal] ?? ordinal + 1;
   const scriptLine = (line: number): PdfScriptLine | undefined => {
     const location = layout?.lines.get(line);
@@ -275,7 +278,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
       }
       return invisibleCount > 0 && visibleCount === 0;
     })();
-    const inlineStyles = pdfInlineStyles(input, glyphs, horizontalStyleRules ?? [], pageWidth, pageTop, graphics);
+    const inlineStyles = pdfInlineStyles(input, glyphs, horizontalStyleRules ?? [], pageWidth, pageTop, graphics, mergedSourceLines);
     const styled = renderPdfInlineStyles(input, inlineStyles, lineHyphens(glyphs));
     if (inlineStyles.length) rules.push('inline-style-annotation');
     if (styled.sourceEscaped) rules.push('reserved-inline-style-marker');

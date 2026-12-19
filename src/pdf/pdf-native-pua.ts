@@ -1,5 +1,5 @@
 import type { PdfiumPage } from './pdfium-engine.js';
-import { FONT_PUA_RULES, selectFontPuaCandidate } from '../font/font-pua-policy.js';
+import { decideFontPuaCandidate, FONT_PUA_RULES, type FontPuaCandidateDescription } from '../font/font-pua-policy.js';
 import { pdfLockedFontTable, pdfLockedPuaCandidate, type PdfSelectedPuaProof } from './pdf-native-pua-evidence.js';
 import { PDFIUM_MAX_EMBEDDED_FONT_BYTES } from './pdfium-engine-font.js';
 import { sourceScalars } from './pdf-native-source.js';
@@ -25,7 +25,14 @@ export type PuaMapping = PuaPosition & MappingEvidence;
 export const PDF_PUA_MARKER_REASONS = ['character-text-does-not-exactly-match-native-text', 'no-admitted-declared-font-mapping',
   'embedded-font-notdef', 'unverified-simple-font-encoding', 'unverified-embedded-font-glyph', 'no-admitted-glyph-candidate'] as const;
 type PdfPuaMarkerReason = (typeof PDF_PUA_MARKER_REASONS)[number];
-export interface PuaMarker extends PuaPosition { marker: string; reason: PdfPuaMarkerReason; source?: PdfGlyphSource; glyphNames?: string[] }
+export interface PuaMarker extends PuaPosition {
+  marker: string;
+  reason: PdfPuaMarkerReason;
+  source?: PdfGlyphSource;
+  glyphNames?: string[];
+  candidates?: FontPuaCandidateDescription[];
+  omittedCandidates?: number;
+}
 export interface PdfPuaAudit {
   mappingScope: typeof SCOPE; rawPrivateUseCharacters: number;
   decodedPrivateUseCharacters: number; unresolvedPrivateUseCharacters: number;
@@ -54,7 +61,7 @@ export function pdfReadingReplacements(text: string, audit: Pick<PdfPuaAudit, 'm
   return decoded;
 }
 
-type UnresolvedMapping = Pick<PuaMarker, 'reason' | 'source' | 'glyphNames'>;
+type UnresolvedMapping = Pick<PuaMarker, 'reason' | 'source' | 'glyphNames' | 'candidates' | 'omittedCandidates'>;
 
 function mappingEvidence(character: PdfiumPage['characters'][number], point: number): MappingEvidence | UnresolvedMapping | undefined {
   const { textObjectIndex, generated, sourcePua, font, unicodeMapError } = character;
@@ -70,11 +77,17 @@ function mappingEvidence(character: PdfiumPage['characters'][number], point: num
   const label = font && table && !font.embedded && !bound?.candidates.length && !unicodeMapError
     ? pdfLockedPuaCandidate(font, table, point, 'declared-font-map') : undefined;
   if (label && character.simpleLockedFontCheck && !bound?.candidates.length) return { reason: 'unverified-simple-font-encoding' };
-  const result = selectFontPuaCandidate([...(bound?.candidates ?? []), ...(label ? [label] : [])], bound?.countOmittedAlternatives);
-  if (!result) {
-    if (!bound?.candidates.length) return;
-    const glyphNames = [...new Set(bound.candidates.flatMap(candidate => candidate.glyphName ?? []))].slice(0, 8);
-    return { reason: 'no-admitted-glyph-candidate', source: bound.source, ...(glyphNames.length && { glyphNames }) };
+  const result = decideFontPuaCandidate([...(bound?.candidates ?? []), ...(label ? [label] : [])], bound?.countOmittedAlternatives);
+  if (result.selected === undefined) {
+    if (!bound?.candidates.length && !result.candidates?.length) return;
+    const glyphNames = [...new Set((bound?.candidates ?? []).flatMap(candidate => candidate.glyphName ?? []))].slice(0, 8);
+    return {
+      reason: 'no-admitted-glyph-candidate',
+      ...(bound?.source && { source: bound.source }),
+      ...(glyphNames.length && { glyphNames }),
+      ...(result.candidates?.length && { candidates: result.candidates }),
+      ...(result.omittedCandidates && { omittedCandidates: result.omittedCandidates }),
+    };
   }
   const { selected: { text, evidence, preference, admission, support, blocked, blocksStrict, ...description }, conflict, recovery } = result;
   const source = description.rule === 'declared-font-map' ? undefined : bound?.source;

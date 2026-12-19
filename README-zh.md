@@ -48,7 +48,7 @@ dsh plugin --profile <profile-name> add <tarball>
 
 启用插件后，在 Desktop 或 Web 端打开 **插件 → 已安装 → dsh-document-io**，点击右上角的 **配置**。也可在下方的 **包含的组件** 中点击 **dsh-document-io ›** 进入独立配置页。
 
-- 常用页包含字符恢复、默认分辨率、工作表区域截图和读取窗口。文档处理和高级设置按用途分组，搜索框可跨分类查找中文名称、英文名称或配置键。
+- 常用页包含阅读恢复、默认分辨率、工作表区域截图和读取窗口。文档处理和高级设置按用途分组，搜索框可跨分类查找中文名称、英文名称或配置键。
 - 各分类共用一份草稿。点击 **保存** 后，新请求使用更新后的配置。离开页面会丢弃未保存的修改。
 - **已自定义** 汇总显式覆盖和草稿。恢复默认会移除对应覆盖，回到继承值或插件默认值。确认全部恢复后仍需保存。
 - 界面可切换容量和时间单位。配置补丁使用整数字节和毫秒，名称以 `Mb` 结尾的内存项使用 MiB。
@@ -58,7 +58,7 @@ dsh plugin --profile <profile-name> add <tarball>
 ```yaml
 - id: document-io
   config:
-    recoveryMode: strict           # 默认严谨模式。heuristic 可推测未决字符，读值可能与图像不同
+    recoveryMode: strict           # heuristic 还可恢复字符、PDF 版面和幻灯片连线，跨文本框搜索并补充目录摘录
     maxInputBytes: 268435456       # 单文件输入上限（默认 256 MiB）
     maxDocumentPages: 2000         # 整篇读取/多页导出页数上限
     maxNestingDepth: 256           # XML/HTML/CSS/图表/PDF 结构最大嵌套深度

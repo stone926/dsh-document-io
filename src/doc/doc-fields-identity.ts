@@ -1,12 +1,13 @@
 import { docHexOpcode, docPrl, docSprmSize, docU16, docUpperBound, fieldError, needDocRange } from './doc-fields-structures.js';
 import type { DocFieldStructures, DocPrl } from './doc-fields-structures.js';
 import type { DocFieldConfig } from './doc-fields-types.js';
+import { DOC_LANGUAGE_SLOTS, DOC_NO_PROOF, validDocToggle } from './doc-styles-properties.js';
 import { DocFkp } from './doc-styles-fkp.js';
 
 const DIRECT = new Set([
   0x0800, 0x0801, 0x0802, 0x4804, 0x6805, 0x0806, 0x4807, 0x2A0C, 0x0811, 0x6815, 0x6816, 0x0818, 0x0819,
   0x0835, 0x0836, 0x0837, 0x0838, 0x0839, 0x083A, 0x083B, 0x083C, 0x2A3E, 0x8840, 0x2A42, 0x4A43, 0x4845, 0x2A48,
-  0x4A4A, 0x484B, 0x4A4F, 0x4A50, 0x4A51, 0x2A53, 0x0854, 0x286F, 0x6870, 0x486D, 0x4873, 0x4A61, 0x2A86,
+  0x4A4A, 0x484B, 0x4A4F, 0x4A50, 0x4A51, 0x2A53, 0x0854, 0x286F, 0x6870, ...DOC_LANGUAGE_SLOTS.keys(), DOC_NO_PROOF, 0x4A61, 0x2A86,
   0x6A03, 0x080A, 0x0855, 0x0856,
 ]);
 const VIEW = new Map([
@@ -34,6 +35,9 @@ function directPrls(raw: Buffer, offset: number, limit: number): DocPrl[] {
     needDocRange(raw, cursor + 2, length, fieldError, CHPX);
     if (!DIRECT.has(opcode)) throw fieldError('SPRM_UNSUPPORTED', 'SPRM semantics are not verified for field identity.', details);
     const prl = docPrl(opcode, raw.subarray(cursor + 2, cursor + 2 + length), offset + cursor, opcode === 0x6A03);
+    if (opcode === DOC_NO_PROOF && !validDocToggle(prl.value)) {
+      throw fieldError('SPRM_INVALID', 'Proofing flag is outside its toggle range.', details);
+    }
     if (opcode === 0x4A61 && prl.value > 3276) {
       throw fieldError('SPRM_INVALID', 'Complex-script font size is outside the specified range.', details);
     }

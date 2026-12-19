@@ -717,6 +717,8 @@ test('CID Symbol with materially competing Unicode and symbol maps stays unresol
     const [marker] = JSON.parse(artifact(json, 'data.json')).pages[0].diagnostics.pua.unmappedMarkers;
     assert.equal(marker.reason, 'no-admitted-glyph-candidate');
     assert.equal(marker.source.sourceCode, '002A');
+    assert.deepEqual(marker.candidates.map(candidate => candidate.text), ['Δ', '∃']);
+    assert.deepEqual(JSON.parse(artifact(json, 'source-map.json')).lines[1].unmappedPuaMarkers, [marker]);
   });
 });
 
