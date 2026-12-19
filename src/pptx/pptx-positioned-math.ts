@@ -1,5 +1,7 @@
+import { readingOrder } from '../office/office-reading-order.js';
+import { union } from './pptx-geometry.js';
 import { child, children, get, A, P } from './pptx-xml.js';
-import type { PptxBox, PptxShapeNode, PptxText } from './pptx-types.js';
+import type { PptxBox, PptxItem, PptxShapeNode, PptxText } from './pptx-types.js';
 
 export interface PositionedReading {
   node?: PptxShapeNode;
@@ -126,4 +128,57 @@ export function positionMath<T extends PositionedReading>(blocks: readonly T[]):
     }
   }
   return blocks.filter(block => !consumed.has(block));
+}
+
+interface SlideBlock extends PositionedReading { box: PptxBox | null; items?: PptxItem[] }
+
+function inline(block: SlideBlock) {
+  const item = block.items?.length === 1 && block.items[0];
+  return item && item.label === 'paragraph' && item.content_layer === 'body' && !item.generated
+    && !item.partlyOccluded && !item.positionedOverText && !item.text.includes('\n')
+    && (block.formula || block.text || block.binaryBox) && box(block);
+}
+
+// Neighboring pieces of one line can look like separate columns to XY-cut.
+// Keep close, baseline-aligned formula fragments together during ordering,
+// then return the original blocks with their independent provenance.
+export function orderSlideBlocks<T extends SlideBlock>(blocks: T[]): T[] {
+  const groups = new Map<T, T[]>(), absorbed = new Set<T>();
+  if (blocks.some(item => item.formula)) {
+    const candidates = blocks.filter(inline).sort((a, b) => centerY(a) - centerY(b));
+    for (let at = 0; at < candidates.length;) {
+      const first = candidates[at++]!, y = centerY(first);
+      const line = [first];
+      let h = height(box(first)!);
+      while (at < candidates.length) {
+        const next = candidates[at]!;
+        h = Math.min(h, height(box(next)!));
+        if (centerY(next) - y > h / 3) break;
+        line.push(next);
+        at++;
+      }
+      line.sort((a, b) => box(a)![0] - box(b)![0]);
+      for (let start = 0; start < line.length;) {
+        let end = start + 1;
+        while (end < line.length) {
+          const a = box(line[end - 1]!)!, b = box(line[end]!)!;
+          const gap = b[0] - a[2];
+          if (gap > Math.min(height(a), height(b)) / 2 || -gap * 2 >= Math.min(a[2] - a[0], b[2] - b[0])) break;
+          end++;
+        }
+        if (end - start > 1) {
+          const row = line.slice(start, end);
+          if (row.some(item => item.formula) && row.some(item => !item.formula)) {
+            groups.set(row[0]!, row);
+            for (const item of row.slice(1)) absorbed.add(item);
+          }
+        }
+        start = end;
+      }
+    }
+  }
+  if (!groups.size) return readingOrder(blocks.map(block => block.box)).map(i => blocks[i]!);
+  const units = blocks.filter(block => !absorbed.has(block));
+  const boxes = units.map(block => groups.has(block) ? union(groups.get(block)!.map(item => item.box)) : block.box);
+  return readingOrder(boxes).flatMap(index => groups.get(units[index]!) ?? units[index]!);
 }

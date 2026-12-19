@@ -26,12 +26,11 @@ import { isEquationProgram, type PptxOleMath } from './pptx-ole-math.js';
 import { hiddenSlide, PptxPackage, pptxRelationshipKind } from './pptx-package.js';
 import { paragraphSections, type ParagraphFallback } from './pptx-paragraph-order.js';
 import { PptxPictures } from './pptx-pictures.js';
-import { positionMath, type PositionedReading } from './pptx-positioned-math.js';
+import { orderSlideBlocks, positionMath, type PositionedReading } from './pptx-positioned-math.js';
 import { leafPptxShapes, originalPptOleEvidence, originalPptOleMathText, positionOriginalPptOle, similarPptxObjectBounds,
   standalonePptxEquation } from './pptx-ppt-source-ole.js';
 import { matchOriginalPptSlide, matchOriginalPptText, MIN_PPT_SLIDE_PAIRING_TEXT, type OriginalPptSlide } from './pptx-ppt-source-text.js';
 import { placeholderOf, placeholderType, shapeNonvisual, shapeTreeElement } from './pptx-placeholders.js';
-import { readingOrder } from '../office/office-reading-order.js';
 import { detectShapeGrid } from './pptx-shape-grid.js';
 import { PptxStyleParts } from './pptx-style-parts.js';
 import { PptxSymbolAudit } from './pptx-symbol-audit.js';
@@ -227,12 +226,11 @@ export class PptxSlideReader {
       splits.push(split);
       return split.sections;
     });
-    const order = (blocks: Block[]) => readingOrder(blocks.map(block => block.box)).map(index => blocks[index]!);
-    let ordered = order(sections);
+    let ordered = orderSlideBlocks(sections);
     if (splits.length) {
       const positions = new Map(ordered.map((block, index) => [block, index]));
       if (splits.some(split => split.sections.some((section, index) => index > 0
-        && positions.get(section)! < positions.get(split.sections[index - 1]!)!))) ordered = order(placed);
+        && positions.get(section)! < positions.get(split.sections[index - 1]!)!))) ordered = orderSlideBlocks(placed);
       else for (const split of splits) split.saveEvidence();
     }
     for (const block of ordered) {

@@ -14,8 +14,7 @@ import { originalPptOleMathText } from './pptx-ppt-source-ole.js';
 import { PptxOleMath } from './pptx-ole-math.js';
 import type { PptxOleDocuments } from './pptx-ole-documents.js';
 import type { PptxPictures } from './pptx-pictures.js';
-import { positionMath, type PositionedReading } from './pptx-positioned-math.js';
-import { readingOrder } from '../office/office-reading-order.js';
+import { orderSlideBlocks, positionMath, type PositionedReading } from './pptx-positioned-math.js';
 import { pptxProvenance, type PptxBox, type PptxItem, type PptxPage,
   type PptxPicture, type PptxStructure, type PptxText } from './pptx-types.js';
 
@@ -181,7 +180,7 @@ export class BinarySlideReader {
     }
     const items: PptxItem[] = [...titles];
     const positioned = positionMath(blocks);
-    for (const i of readingOrder(positioned.map(block => block.box))) items.push(...positioned[i]!.items);
+    for (const block of orderSlideBlocks(positioned)) items.push(...block.items);
     const marker = (text: string, suffix: string, visual?: true) => items.push(addText({
       text, label: 'object_marker', generated: true, content_layer: 'body',
       sourceObject: part + '/' + suffix, prov: [pptxProvenance(number)], visualDetail: visual }));

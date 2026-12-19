@@ -14,7 +14,7 @@ import { originalPptOleMathText } from '../dist/pptx/pptx-ppt-source-ole.js';
 import { pptNumbering } from '../dist/pptx/ppt-binary-numbering.js';
 import { binaryParagraphs } from '../dist/pptx/ppt-binary-text.js';
 import { readPptTextRuns } from '../dist/pptx/legacy-ppt-text-style.js';
-import { positionMath } from '../dist/pptx/pptx-positioned-math.js';
+import { orderSlideBlocks, positionMath } from '../dist/pptx/pptx-positioned-math.js';
 import { binaryConnections, binaryTables } from '../dist/pptx/ppt-binary-shapes.js';
 
 test('native PPT maps the selected slide and its own speaker notes', async t => {
@@ -264,4 +264,18 @@ test('PPT bullet font and explicit numbering override generic list labels withou
   assert.deepEqual(binaryParagraphs(body, fonts, levels, counter).map(r => r.marker), ['①', '②']);
   assert.equal(binaryParagraphs(body, new Map(), levels)[0].marker, 'v');
   assert.equal(binaryParagraphs(body, fonts, levels, pptNumbering(scheme(1000), 10, runs))[1].marker, '❖');
+});
+
+test('anchored equation fragments stay on their line instead of splitting continuation text into another column', () => {
+  const piece = (text, box, formula = false) => {
+    const item = { label: 'paragraph', content_layer: 'body', text };
+    return { box, binaryBox: box, items: [item], ...(formula && { formula: item }) };
+  };
+  const a = piece('let', [0, 12, 62, 70]), b = piece('x', [53, 2, 120, 80], true);
+  const c = piece('be the', [115, 20, 215, 75]), d = piece('estimate.', [1, 68, 105, 128]);
+  const right = piece('other column', [340, 12, 455, 70]);
+  const ordered = orderSlideBlocks([d, b, right, c, a]);
+  assert.deepEqual(ordered, [a, b, c, d, right]);
+  assert.equal(ordered[1], b);
+  assert.deepEqual(orderSlideBlocks([right, d, a]), [a, d, right]);
 });
