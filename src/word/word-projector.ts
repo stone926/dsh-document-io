@@ -933,9 +933,13 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
   if (leaf === 'reading.txt') {
     const graph = wordRelations(object, ctx);
     if (graph) {
-      const lines = relationLines(graph);
-      if (hasSourceXml(object) && object.attributes.drawingLocator) lines.push('[isolated drawing · read_image ' + wordObjectImageRoute(object).replace(/\/image\.png$/u, '') + ']');
-      return textResource(boundedText(lines.join('\n'), ctx), ctx, graph);
+      const lines = boundedText(relationLines(graph).join('\n'), ctx);
+      const result = textResource(lines, ctx, graph);
+      if (lines.length && hasSourceXml(object) && object.attributes.drawingLocator) {
+        result.alerts.push({ code: 'WORD_DRAWING_PREVIEW', severity: 'info', message: 'Isolated drawing available for visual verification.',
+          params: { route: wordObjectImageRoute(object) }, lines: [{ start: 1, end: lines.length }] });
+      }
+      return result;
     }
     if (object.kind === 'drawing' && object.attributes.drawingKind === 'chart') {
       return chartGrid(object.attributes.chart, route, { ...ctx.options.grid, maxLineChars: ctx.width,

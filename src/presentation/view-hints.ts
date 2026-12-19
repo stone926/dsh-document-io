@@ -1,3 +1,4 @@
+import { displayRoute } from '../resource-uri.js';
 import type { ExploreResource } from '../read-window-types.js';
 import type { ViewGroup } from '../view/result.js';
 import { intervalsOf, formatIntervals } from '../view/intervals.js';
@@ -34,7 +35,7 @@ function sharedPointers(hints: ViewHints, seen?: SeenNotice): string[] {
       bucket.pointers.push(pointer);
     };
     for (const item of details.explore) {
-      add(item.route, { group, item, hide: () => { details.explore = details.explore.filter(entry => entry !== item); } });
+      add(displayRoute(item.route), { group, item, hide: () => { details.explore = details.explore.filter(entry => entry !== item); } });
     }
     const { omitted } = details;
     if (!omitted.notes && omitted.diagnostics && omitted.diagnosticsRoute) {

@@ -10,7 +10,7 @@ import { FORMULA_LEGEND_NOTE_CODE, readingNotes, notesInWindow, selectNotes } fr
 import { renderViewHints, type ViewHints } from './view-hints.js';
 import { WORD_LAYOUT_FIELD } from './header.js';
 import { needsWordLayoutNote } from '../word/word-image-routes.js';
-import { selectRelated, relatedInWindow, renderRelated, selectExplore, undisclosedExplore } from './related.js';
+import { compactSeenFigures, selectRelated, relatedInWindow, renderRelated, selectExplore, undisclosedExplore } from './related.js';
 import { fitReadingExcerpt } from './excerpt.js';
 import { escapeReadingLine, numberedLineBytes, numberedLine, renderMerges } from './text.js';
 import { unitAddress } from './view-address.js';
@@ -63,11 +63,17 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
   if (!lines.length && plan.lines[0]!.start > draft.total) group.outside = true;
   if (!evidence) return group;
   const { part, units, facts, route, root, references } = evidence;
+  if (plan.operation.kind === 'text') {
+    group.lines = compactSeenFigures(lines, references, disclosure?.visibleImageRoutes, evidence.source);
+    if (!part && route === 'reading.txt' && lines[0]?.number === 1 && lines[0].unit?.kind === 'section'
+      && facts.unitTotal && !disclosure?.coveredLines?.(route, 1, 1)) group.showExtent = true;
+  }
   if (part) group.part = part;
   group.facts = facts;
   const explore = plan.operation.kind === 'text' && lines[0]?.number === 1 && !shown.has(route + ':explore')
     ? selectExplore(undisclosedExplore(evidence, disclosure?.seenNotice,
-      (start, end) => lines.filter(line => line.number >= start && line.number <= end).length === end - start + 1,
+      (start, end) => !!disclosure?.coveredLines?.(route, start, end)
+        || lines.filter(line => line.role === 'body' && line.number >= start && line.number <= end).length === end - start + 1,
       disclosure?.allowImageGuidance !== false && disclosure?.allowOffice !== false).filter(item => !shown.has(item.route))) : [];
   for (const item of explore) shown.add(item.route);
   if (explore.length) shown.add(route + ':explore');
@@ -80,7 +86,7 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
   // single document note during preparation and lose their individual units.
   const visible = units && { ...units, spans: units.spans.filter(s => selected({ start: s.startLine, end: s.endLine })) };
   const indices = new Set(visible?.spans.map(span => span.unit));
-  const alerts = evidence.alerts.filter(alert => (lines.length || alert.code !== 'WORKSHEET_HIDDEN_CONTENT')
+  const alerts = evidence.alerts.filter(alert => (lines.length || !['WORKSHEET_HIDDEN_CONTENT', FORMULA_LEGEND_NOTE_CODE].includes(alert.code))
     && !shown.has(sharedKey(alert)) && (!alert.lines?.length || alert.lines.some(selected))
     && (!alert.unit || alert.unit.kind !== visible?.kind || indices.has(alert.unit.index)));
   const pool = readingNotes({ ...evidence, alerts }, disclosure?.seenNotice);

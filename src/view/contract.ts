@@ -50,6 +50,10 @@ export function assertView(value: ViewResult): ViewResult {
     requireValue(!seen.has(group.file_path) && Number.isSafeInteger(group.totalLines) && group.totalLines >= 0);
     seen.add(group.file_path);
     requireValue(!group.outside || !group.lines.length);
+    if (group.showExtent) {
+      requireValue(mode === 'text' && !group.part && group.facts?.unitTotal && group.lines[0]?.number === 1
+        && group.lines[0].unit?.kind === 'section' && parseResourceUri(group.file_path).route === 'reading.txt');
+    }
     requireValue(group.hints.every(safeNote));
     let last = 0;
     for (const line of group.lines) {

@@ -217,6 +217,10 @@ const POLICY: Readonly<Record<string, Policy>> = {
     formulaOrigin({ recalculated: note.params?.recalculated === true, converted: note.params?.converted === true })),
   WORKBOOK_FORMULA_LEGEND: reader('located', note =>
     formulaLegend({ recalculated: note.params?.recalculated === true, converted: note.params?.converted === true })),
+  WORD_DRAWING_PREVIEW: reader('located', note => {
+    const route = textParam(note, 'route');
+    return route ? 'Isolated drawing · read_image ' + displayRoute(route, 'read_image') : 'Isolated drawing';
+  }),
   WORKSHEET_DRAWING_PREVIEW: reader('located', note => {
     const route = textParam(note, 'route');
     const label = note.params?.estimated ? 'Estimated drawing area' : 'Drawing area';
@@ -393,6 +397,7 @@ const NOTE_PARAMETERS: Readonly<Record<string, readonly string[]>> = {
   WORKSHEET_HIDDEN_CONTENT: ['sheet', 'visibility', 'rows', 'columns', 'defaultRowsHidden', 'defaultColumnsHidden', 'worksheetFilterRemoved'],
   WORKSHEET_HIDDEN_ROWS_EXCLUDED: ['rows', 'columns'],
   SLIDE_REGION: ['overlay'],
+  WORD_DRAWING_PREVIEW: ['route'],
   WORKSHEET_DRAWING_PREVIEW: ['route', 'estimated'],
   WORKSHEET_SELECTION_DETAILS: ['details'],
   WORD_EXTERNAL_STORIES: ['characters'],

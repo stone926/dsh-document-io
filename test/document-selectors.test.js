@@ -195,7 +195,7 @@ test('multi-sheet views respect workbook order, field boundaries, revisions and 
   assert.equal(allBody.isError, false, JSON.stringify(allBody.error));
   assert.equal(allBody.value.groups.length, 2);
   assert.equal(allBody.value.groups[1].part.visibility, 'hidden');
-  assert.match(allBody.content[0].text, /sheets\/2 "Hidden" \[hidden\]/u);
+  assert.match(allBody.content[0].text, /\(Source sheets\/2\)\n1: \[Sheet 2\/2 "Hidden" A1:A1; hidden; hidden rows 1\]/u);
   assert.match(allBody.content[0].text, /A1=99/u);
   const noCross = await h.call('read', { ...args, find: { regex: '5.*A1' } });
   assert.deepEqual(noCross.value.lines, []);

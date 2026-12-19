@@ -77,7 +77,7 @@ export interface PendingDelivery {
   deliveredImages?: SeenImageRecord[];
   disclosedHeader?: boolean;
   headerText?: string;
-  hasExplore?: boolean;
+  exploreLine?: string;
   documentNotes?: string[];
   hasSourceChanged?: boolean;
   hasVersionHistoryHelp?: boolean;
@@ -171,7 +171,8 @@ function addLineSpan(facts: SessionFacts, mount: string, version: number | undef
     next++;
   }
   list.splice(first, next - first, { start, end });
-  facts.seenLineRanges.set(key, list);
+  if (list.length > MAX_CALL_RECORDS) list.splice(0, list.length - MAX_CALL_RECORDS);
+  setBounded(facts.seenLineRanges, key, list, MAX_CALL_RECORDS);
 }
 
 function addSeenImage(facts: SessionFacts, mount: string, version: number | undefined, route: string, dpi?: number): void {
@@ -179,7 +180,7 @@ function addSeenImage(facts: SessionFacts, mount: string, version: number | unde
   const key = `${mount}\0${version ?? 1}\0${route}`;
   const existing = facts.seenImages.get(key);
   if (!existing) {
-    facts.seenImages.set(key, dpi !== undefined ? { dpi } : {});
+    setBounded(facts.seenImages, key, dpi !== undefined ? { dpi } : {}, MAX_CALL_RECORDS);
     return;
   }
   if (existing.dpi === undefined || dpi === undefined) {
@@ -246,18 +247,23 @@ function factKey(mount: string, version: number | undefined, route: string): str
 
 function recordReading(facts: SessionFacts, text: string, mount: string, version: number | undefined,
   options: { route?: string; body: boolean; bounds?: LineSpan; receipt?: PendingDelivery['receipt'] }) {
-  const prefix = factKey(mount, version, '');
   let route = options.route;
+  let contextUntil = 0;
   facts.lastBody = undefined;
   for (const line of text.split('\n')) {
     if (!options.route && line.startsWith('(Source ')) {
       route = deliveredRoute(line);
+      contextUntil = 0;
       continue;
     }
     if (line.startsWith('(')) {
+      // Replayed context rows have the same printed coordinates as the
+      // original header. Only rows following the declared context are new.
+      const context = /^\(Context from lines? ([0-9, -]+):\)$/u.exec(line);
+      if (context) contextUntil = Number(context[1]!.split(/[, -]/u).at(-1));
       if (options.receipt && !options.receipt.hints.has(line)) continue;
       for (const key of deliveredNoticeKeys(route, line, MAX_CALL_RECORDS)) {
-        setBounded(facts.notices, prefix + key, true, MAX_CALL_RECORDS);
+        setBounded(facts.notices, factKey(mount, version, route ?? '') + '\0' + key, true, MAX_CALL_RECORDS);
       }
       continue;
     }
@@ -265,7 +271,7 @@ function recordReading(facts: SessionFacts, text: string, mount: string, version
     if (options.receipt && !options.receipt.rows.get(route)?.has(line)) continue;
     const number = Number(/^([1-9]\d*): /u.exec(line)?.[1]);
     const bounds = options.bounds;
-    if (!Number.isSafeInteger(number) || bounds && (number < bounds.start || number > bounds.end)) continue;
+    if (!Number.isSafeInteger(number) || number <= contextUntil || bounds && (number < bounds.start || number > bounds.end)) continue;
     addLineSpan(facts, mount, version, route, { start: number, end: number });
     facts.lastBody = { mount, version, route, line: number };
   }
@@ -298,7 +304,7 @@ function absorbFromPending(
       pending.disclosedHeader && (!pending.headerText || text.includes(pending.headerText)),
     );
     if (headerDelivered) facts.headers.add(key);
-    if (pending.hasExplore && /^\(Explore: .+\)$/mu.test(text)) {
+    if (pending.exploreLine && text.split('\n').includes(pending.exploreLine)) {
       facts.explores.add(key);
     }
     if (pending.documentNotes) {
@@ -417,10 +423,8 @@ export class SessionDisclosureTracker {
     route: string,
     options: {
       isDocumentReading: boolean;
-      hasExploreCandidates?: boolean;
       recalculated?: boolean;
       hasFormulaLegend?: boolean;
-      sheetHeaderLines?: LineSpan;
       forceHeader?: boolean;
       targetDpi?: number;
     },
@@ -439,12 +443,16 @@ export class SessionDisclosureTracker {
     const formulaLegend = options.hasFormulaLegend
       ? (options.recalculated ? !(facts?.recalcFormulaLegend ?? false) : !(facts?.formulaLegend ?? false))
       : true;
-    const skipWideSheetHeader = Boolean(
-      options.sheetHeaderLines && facts && this.hasSeenLinesInFacts(facts, mount, version, route, options.sheetHeaderLines),
-    );
+    // Copy the visible intervals before a concurrent call can commit new rows.
+    const ranges = new Map<string, LineSpan[]>();
+    const prefix = mount + '\0' + (version ?? 0) + '\0';
+    for (const [key, spans] of facts?.seenLineRanges ?? []) {
+      if (key.startsWith(prefix)) ranges.set(key.slice(prefix.length), spans.slice());
+    }
+    const coveredLines = (leaf: string, start: number, end: number) =>
+      ranges.get(leaf)?.some(span => span.start <= start && end <= span.end) ?? false;
     const prior = facts?.lastBody;
     const adjacent = prior?.mount === mount && prior.version === version && prior;
-    const visibleSpans = adjacent && facts?.seenLineRanges.get(mount + '\0' + (version ?? 0) + '\0' + adjacent.route)?.map(span => ({ ...span }));
     const notices = facts?.notices.size && !options.forceHeader ? new Set(facts.notices.keys()) : undefined;
     const { visibleImageUnits, visibleImageRoutes } = this.visibleImagesInFacts(facts, mount, version, options.targetDpi);
     return {
@@ -452,17 +460,17 @@ export class SessionDisclosureTracker {
       explore,
       notes,
       formulaLegend,
-      skipWideSheetHeader,
-      ...(adjacent && visibleSpans && {
+      coveredLines,
+      ...(adjacent && {
         coveredContext(leaf, offset, lines) {
           return leaf === adjacent.route && offset === adjacent.line + 1
-            && lines.every(line => visibleSpans.some(span => line.number >= span.start && line.number <= span.end));
+            && lines.every(line => coveredLines(leaf, line.number, line.number));
         },
       }),
       ...(notices ? {
         seenNotice(leaf: string, text: string) {
           const notice = noticeKey(leaf, text);
-          return !!notice && notices.has(factKey(mount, version, '') + notice);
+          return !!notice && notices.has(factKey(mount, version, leaf) + '\0' + notice);
         },
       } : {}),
       ...(visibleImageUnits.size ? { visibleImageUnits } : {}),
@@ -494,18 +502,6 @@ export class SessionDisclosureTracker {
       }
     }
     return { visibleImageUnits, visibleImageRoutes };
-  }
-
-  private hasSeenLinesInFacts(
-    facts: SessionFacts,
-    mount: string,
-    version: number | undefined,
-    route: string,
-    span: LineSpan,
-  ): boolean {
-    const ranges = facts.seenLineRanges.get(`${mount}\0${version ?? 0}\0${route}`);
-    if (!ranges?.length) return false;
-    return ranges.some(seen => seen.start <= span.start && seen.end >= span.end);
   }
 
   shouldDisclose(agent: unknown, mount: string, version: number | undefined, route: string): boolean {

@@ -9,7 +9,7 @@ import { notesInWindow, readingNotes, renderNotes, selectNotes } from './notes.j
 import { headerDisclosure, type SeenNotice } from './disclosed.js';
 import { planRepetitions } from './repetitions.js';
 import type { ImageGuidance } from './image-guidance.js';
-import { relatedInWindow, renderExplore, renderRelated, selectExplore, selectRelated, undisclosedExplore } from './related.js';
+import { compactSeenFigures, relatedInWindow, renderExplore, renderRelated, selectExplore, selectRelated, undisclosedExplore } from './related.js';
 import {
   assertEnvelope, contextIntro, envelopeBytes, escapeReadingLine, fitPrefix, linePrefixBytes, numberedLineBytes,
   readingPreamble, selectMerges, shouldOmitHeader, textEnvelope, type Envelope,
@@ -21,7 +21,7 @@ export interface DocumentDisclosureFlags extends ImageGuidance {
   notes: boolean;
   formulaLegend?: boolean;
   allowOffice?: boolean;
-  skipWideSheetHeader?: boolean;
+  coveredLines?: (route: string, start: number, end: number) => boolean;
   coveredContext?: (route: string, offset: number, lines: readonly ReadingLine[]) => boolean;
   visibleImageRoutes?: ReadonlySet<string>;
   seenNotice?: SeenNotice;
@@ -37,7 +37,6 @@ export interface WindowOptions {
 }
 
 const CONTEXT_BYTES = 1024;
-const WIDE_SHEET_HEADER_BYTES = 120;
 
 function snapToUnit(candidate: WindowCandidate, count: number): number {
   const { offset, units, totalLines } = candidate;
@@ -76,7 +75,10 @@ export function takeContext(
       bytes += size;
     }
   }
-  if (adjacent && lines.length > 1) lines.splice(1);
+  if (adjacent) {
+    const sheet = lines[0] && /^\[Sheet \d+\/\d+ /u.test(lines[0].text);
+    lines.length = sheet ? 1 : 0;
+  }
   const merges = selectMerges(context.merges);
   return lines.length || merges.length ? { lines, ...(merges.length ? { merges } : {}) } : undefined;
 }
@@ -88,7 +90,8 @@ function cannotFit(): never {
 export function planWindow(candidate: WindowCandidate, options: WindowOptions): DocioTextValue {
   const { root, route, resourceUri, source, part, offset, totalLines, diagnosticsRoute } = candidate;
   const { explicitLimit, targetBytes, maxBytes } = options;
-  const lines = candidate.lines.map(line => ({ ...escapeReadingLine(line), role: 'body' as const }));
+  const lines = compactSeenFigures(candidate.lines, candidate.references, options.disclosure?.visibleImageRoutes, source)
+    .map(line => ({ ...escapeReadingLine(line), role: 'body' as const }));
   const prefix = linePrefixBytes(lines);
   const { changeLength, limit: preambleLimit } = readingPreamble(candidate);
   const documentReading = isDocumentReading(candidate);
@@ -102,7 +105,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
   const pool = readingNotes(candidate, options.disclosure?.seenNotice);
 
   const facts = { ...candidate.facts };
-  const adjacent = candidate.context && options.disclosure?.coveredContext?.(route, offset, candidate.context.lines);
+  const adjacent = options.disclosure?.coveredContext?.(route, offset, candidate.context?.lines ?? []);
   const context = takeContext(candidate.context, offset, adjacent);
   const defaultCount = lines.length ? Math.max(1, fitPrefix(prefix, targetBytes)) : 0;
   const proposed = explicitLimit === undefined ? snapToUnit(candidate, defaultCount)
@@ -116,7 +119,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
   ): DocioTextValue {
     const last = offset + count - 1;
     const explore = showExplore ? undisclosedExplore(candidate, options.disclosure?.seenNotice,
-      (start, end) => offset <= start && end <= last && !clipped,
+      (start, end) => (offset <= start && end <= last && !clipped) || !!options.disclosure?.coveredLines?.(route, start, end),
       options.disclosure?.allowImageGuidance !== false && options.disclosure?.allowOffice !== false) : [];
     const units = candidate.units
       ? { ...clipUnits(candidate.units, offset, last), exact: candidate.units.exact }
@@ -136,7 +139,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       root, route, resourceUri, source, facts, offset, totalLines,
       ...(candidate.sourceChanged && { sourceChanged: candidate.sourceChanged }),
       ...(candidate.versionHistoryHelp && { versionHistoryHelp: candidate.versionHistoryHelp }),
-      ...(candidate.sheetReorderedNote && { sheetReorderedNote: candidate.sheetReorderedNote }),
+      ...(!adjacent && candidate.sheetReorderedNote && { sheetReorderedNote: candidate.sheetReorderedNote }),
       ...headerState,
       ...(part ? { part } : {}),
       ...(units ? { units } : {}),
@@ -154,7 +157,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       omitted: { notes: 0, related: 0, diagnostics: showNotes ? pool.diagnostics : 0, diagnosticsRoute },
       lines: selectedSlice,
     }, showNotes);
-    const header = mayOmitHeader ? undefined : renderHeader(bare);
+    const header = mayOmitHeader ? undefined : renderHeader({ ...bare, lines: selectedSlice });
     const reservedCharacters = [header, intro, relatedOverflow]
       .reduce((sum, line) => sum + (line ? 1 + codePointLength(line) : 0), changeLength);
     const pickedExplore = showExplore && !compact

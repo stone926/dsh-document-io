@@ -491,7 +491,7 @@ function worksheetRecords(
   let startLine: number;
   let endLine: number;
   const selectionDetails = omitSheetMarker
-    ? attributes.filter(attr => attr !== `range ${selection.range} selected`)
+    ? attributes.filter(attr => attr !== `range ${selection.range} selected` && attr !== sheet?.state)
     : [];
   if (omitSheetMarker) {
     startLine = 0;
@@ -629,7 +629,7 @@ function worksheetRecords(
         [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     }
     (reading.chartContexts ??= []).push({ startLine: chartStart, endLine: reading.endLine,
-      header: { startLine: chartStart + 1, endLine: columnLine } });
+      header: { startLine: columnLine, endLine: columnLine } });
   }
   for (const [diagIndex, diagram] of diagrams.entries()) {
     const anchor = diagram.range ? ` ${diagram.range}` : diagram.anchor === 'absolute' ? ' (absolute anchor)' : '';

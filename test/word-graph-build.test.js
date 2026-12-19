@@ -312,3 +312,19 @@ test('a selected VML picture keeps InkML trace and transformation evidence from 
   assert.equal(one.attributes.ink.previewPart, 'word/media/ink.png');
   assert.equal(two.attributes.ink, undefined);
 });
+
+test('top and bottom wrapping keeps the full heading before the anchored drawing', async () => {
+  const wp = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+  const wps = 'http://schemas.microsoft.com/office/word/2010/wordprocessingShape';
+  const bytes = docx(`<x:p><x:pPr><x:outlineLvl x:val="0"/></x:pPr><x:r><x:t>4. </x:t>
+    <x:drawing xmlns:wp="${wp}" xmlns:wps="${wps}"><wp:anchor><wp:wrapTopAndBottom/>
+    <a:graphic><a:graphicData uri="${wps}"><wps:wsp/></a:graphicData></a:graphic></wp:anchor></x:drawing>
+    <x:t>Source heading</x:t></x:r></x:p>`);
+  const graph = await buildGraph(bytes);
+  const [drawing] = objectsOf(graph, 'drawing');
+  assert.equal(drawing.attributes.layout.wrapping, 'top-and-bottom');
+  const result = projectWord(graph, { uri: route => 'docio://fixture/' + route, lineWidth: 180 });
+  assert.match(result.lines[0], /4\. Source heading$/);
+  assert.match(result.lines[1], /^\[drawing figures\//);
+  assert.ok(result.sourceMap.spans.some(s => s.sourceId === drawing.sourceId && s.startLine === 2 && s.generated));
+});

@@ -5,6 +5,7 @@ import { assertDocioRead } from '../dist/contracts.js';
 import { diagnosticText, diagnosticWriter } from '../dist/diagnostic-text.js';
 import { validateExportOptions } from '../dist/export/plan.js';
 import { parseImageRequest, parseReadRequest } from '../dist/host/request.js';
+import { compactSeenFigures } from '../dist/presentation/related.js';
 import { notesInWindow } from '../dist/presentation/notes.js';
 import { SessionDisclosureTracker } from '../dist/host/session-disclosure.js';
 import { renderExportText } from '../dist/presentation/export.js';
@@ -116,7 +117,7 @@ test('real indexed routes share an exact list only inside the window. Delivery c
   alarms.push(alert('PDF_DIRECTION_CONTROLS', 5), alert(sparse, 8, { percent: 92 }));
   const args = { pages: '2,4-5,8', limit: 6 };
   const { text, value } = await pages(alarms, args, undefined, entries);
-  assert.match(text, /Explore: pages\/<N>\/figures\/index\.txt \(N=2,4-5\)/u);
+  assert.match(text, /Explore: pages\/<N>\/figures \(N=2,4-5\)/u);
   assert.doesNotMatch(text, /diagnostic[s]?: issues\.txt/u);
   assert.ok(value.groups.some(group => group.omitted?.diagnostics > 0));
   assert.doesNotMatch(text, /92%|pages\/8\//u);
@@ -131,12 +132,12 @@ test('real indexed routes share an exact list only inside the window. Delivery c
   const plan = (content, version = 2) => {
     const agent = { session: { deriveMessages: () => [{ role: 'tool', content: [{ type: 'text', text: content }] }] } };
     return tracker.planDisclosure(agent, source.mount, version, 'pages/4/reading.txt',
-      { isDocumentReading: false, sheetHeaderLines: { start: 2, end: 2 } });
+      { isDocumentReading: false });
   };
-  assert.equal(plan(text).skipWideSheetHeader, true);
+  assert.equal(plan(text).coveredLines('pages/4/reading.txt', 2, 2), true);
   const subset = { pages: '2,4-5' };
   const delivered = await pages(alarms, subset, plan(text), entries);
-  assert.doesNotMatch(delivered.text, /issues\.txt|figures\/index/u);
+  assert.doesNotMatch(delivered.text, /issues\.txt|Explore:.*figures/u);
   const filtered = text.replace(/^\(Explore: .+\)$/mu, line => '2: ' + line);
   assert.match((await pages(alarms, subset, plan(filtered), entries)).text, /Explore: pages\/<N>\/figures/u);
   assert.match((await pages(alarms, subset, plan(text, 3), entries)).text, /Explore:/u);
@@ -345,4 +346,17 @@ test('a range preview belongs to one drawing line and remains conditional on the
   assert.deepEqual(show({ visibleImageRoutes: new Set([route]) }), []);
   assert.match(show({ visibleImageRoutes: new Set(['sheets/1/ranges/E17:E17/image.png']) })[0],
     /Estimated drawing area · read_image sheets\/1\/ranges\/E17:N32$/u);
+});
+
+test('visible image compaction preserves literal text, other occurrences, other versions and embedded ownership', () => {
+  const owner = { mount: 'a.epub', version: 3 };
+  const visible = new Set(['figures/1/image.png']);
+  const input = ['[figure figures/1]', '[figure figures/1]', 'author [figure figures/1]']
+    .map((text, i) => ({ number: i + 1, text }));
+  const show = base => compactSeenFigures(input, [{ kind: 'image', status: 'available', inline: true,
+    uri: base + '/figures/1/image.png', lines: [{ start: 2, end: 3 }] }], visible, owner);
+  assert.deepEqual(show('docio://a.epub/versions/3').map(row => row.text), [input[0].text, '[figure 1]', input[2].text]);
+  assert.deepEqual(show('docio://a.epub/versions/2'), input);
+  assert.deepEqual(show('docio://a.epub/embedded/part/versions/3'), input);
+  assert.equal(input[1].text, '[figure figures/1]');
 });

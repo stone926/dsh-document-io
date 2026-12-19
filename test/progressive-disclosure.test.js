@@ -12,6 +12,7 @@ import { renderNavigation } from '../dist/presentation/navigation.js';
 import { planSearch } from '../dist/presentation/search.js';
 import { resolveAdapterCaps } from '../dist/config.js';
 import { fixtureWorkbook } from '../scripts/fixture-workbook.mjs';
+import { epubFixture } from './ebook-fixtures.js';
 import { sessionHostHarness } from './host-document-fixture.js';
 import { pdfDocumentBytes } from './pdf-native-fixture.js';
 
@@ -459,4 +460,17 @@ test('image context deduplication suppresses redundant image suggestions only fo
   const v2Page2 = await callTool(agentA, 'read', { file_path: 'scans.pdf', pages: '2' });
   assert.equal(v2Page2.res.isError, false, v2Page2.text);
   assert.match(v2Page2.text, /read_image\(pages="2"\)/u);
+});
+
+test('a delivered EPUB root window discloses the section count once without repeating the title', async t => {
+  const { workspace, makeAgent, callTool } = await createLoggedHost(t);
+  await writeFile(join(workspace, 'guide.epub'), epubFixture({ html: '<h1>Chapter</h1><p>Body.</p>' }));
+  const read = agent => callTool(agent, 'read', { file_path: 'guide.epub', lines: '1-2' });
+  const a = makeAgent('epub-a');
+  const first = await read(a);
+  assert.equal(first.res.isError, false, first.text);
+  assert.match(first.text, / · 1 section\)/);
+  assert.equal(first.text.match(/Chapter/g)?.length, 1);
+  assert.doesNotMatch((await read(a)).text, / · 1 section\)/);
+  assert.match((await read(makeAgent('epub-b'))).text, / · 1 section\)/);
 });

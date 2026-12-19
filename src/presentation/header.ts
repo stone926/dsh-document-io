@@ -58,10 +58,13 @@ export function hiddenNotice(value: Pick<HeaderValue, 'route' | 'facts' | 'docum
   return `(Hidden: ${escapeLine(truncate(value.facts.hiddenSummary, 200))} · content="hidden")`;
 }
 
-export function resourcePart(value: ReadingRoute): string | undefined {
+export function resourcePart(value: ReadingRoute & Pick<HeaderValue, 'lines'>): string | undefined {
   if (value.route === VERSION_HISTORY_ROUTE) return VERSION_HISTORY_ROUTE;
   if (value.route === ROOT_READING) return;
   const { part } = value;
+  const first = value.lines?.[0];
+  if (part?.kind === 'sheet' && !part.range && first && typeof first !== 'string'
+    && first.number === 1 && first.text.startsWith('[Sheet ' + part.index + '/')) return resourceRoute(value.route);
   const title = part?.kind === 'sheet' && part.label ? ' ' + quote(part.label, 60) : '';
   const state = part?.kind === 'sheet' && part.visibility ? ' [' + part.visibility + ']' : '';
   return resourceRoute(value.route) + title + state;

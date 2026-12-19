@@ -17,12 +17,14 @@ export function viewAddress(source: SourceDto, groups: readonly ViewGroup[]) {
   const label = (group: ViewGroup) => {
     const { route, mount, version } = parseResourceUri(group.file_path);
     if (mount !== source.mount || version !== source.version) return group.file_path;
-    return resourcePart({ source, route, part: group.part });
+    return resourcePart({ source, route, part: group.part, lines: group.lines });
   };
   return {
     header(title: string) {
       const fields = title === 'text' ? [] : [title];
       if (extent) fields.push(extent);
+      const total = groups.length === 1 && groups[0]!.showExtent && groups[0]!.facts?.unitTotal;
+      if (total) fields.push(total + (total === 1 ? ' section' : ' sections'));
       const converted = groups.find(group => group.facts?.converted)?.facts?.converted;
       if (converted && !groups.some(group => group.hints.some(hint => hint.includes('Converted XLSX cache')))) {
         fields.push('via ' + converted.toUpperCase());

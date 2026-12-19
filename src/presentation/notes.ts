@@ -291,7 +291,7 @@ export function notesInWindow(pool: NotePool, window: NoteWindows): ReadingNote[
         : matchesWindow(alert, window, visibleUnits);
     }
     if (!visible) continue;
-    if (alert.code === 'WORKSHEET_DRAWING_PREVIEW') {
+    if (alert.code === 'WORKSHEET_DRAWING_PREVIEW' || alert.code === 'WORD_DRAWING_PREVIEW') {
       const route = alert.params?.route;
       if (window.allowImageGuidance === false || typeof route !== 'string' || window.visibleImageRoutes?.has(route)) continue;
     }

@@ -50,7 +50,8 @@ function body(group: ViewGroup, search: boolean, field?: string): string[] {
       const marked = unit.kind === 'page' && first.text === '[page ' + unit.index + ']'
         || unit.kind === 'slide' && first.text === '[Slide ' + unit.index + ']'
         || unit.kind === 'sheet' && first.text.startsWith('[Sheet ' + unit.index + '/');
-      if (!marked) details.push(unit.kind + ' ' + unit.index + (unit.label ? ' ' + quote(unit.label, 60) : ''));
+      const heading = unit.kind === 'section' && first.text.replace(/^#{1,6}\s+/u, '').trim() === unit.label?.trim();
+      if (!marked) details.push(unit.kind + ' ' + unit.index + (unit.label && !heading ? ' ' + quote(unit.label, 60) : ''));
     }
     if (search) {
       const hits = block.filter(row => row.role === 'hit');
@@ -62,7 +63,7 @@ function body(group: ViewGroup, search: boolean, field?: string): string[] {
       const cells = cellRun(hits, field);
       if (cells) details.push(cells);
       for (const hit of hits) {
-        if (hit.cell && !cells && !(hit.field === field && !hit.matches && hit.text.startsWith(hit.cell + '=') && !/\s[A-Z]+[1-9]\d*(?::[A-Z]+[1-9]\d*)?=/u.test(hit.text))) {
+        if (hit.cell && !cells && !((hit.field === field || !field && hit.field === 'value' && !hit.text.includes('{=')) && !hit.matches && hit.text.startsWith(hit.cell + '=') && !/\s[A-Z]+[1-9]\d*(?::[A-Z]+[1-9]\d*)?=/u.test(hit.text))) {
           const prefix = hits.length === 1 ? '' : 'L' + hit.number + ' ';
           details.push(prefix + cellLabels(hit, field));
         }

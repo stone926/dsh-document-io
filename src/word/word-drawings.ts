@@ -52,13 +52,14 @@ function isVmlRule(drawing: XmlNode): boolean {
     && isHorizontalRule(points('width'), points('height'));
 }
 
-function nonWrappingAnchor(drawing: XmlNode): 'drawingml-wrap-none' | 'vml-wrap-none' | undefined {
+function paragraphAnchor(drawing: XmlNode): 'drawingml-wrap-none' | 'drawingml-wrap-top-bottom' | 'vml-wrap-none' | undefined {
   if (isWord(drawing, 'drawing')) {
     const frames = drawing.children.filter(node => WORD_DRAWING_NAMESPACES.has(node.ns) && ['anchor', 'inline'].includes(node.local));
     const frame = frames[0];
     if (frames.length !== 1 || frame?.local !== 'anchor') return;
     const wraps = frame.children.filter(node => node.ns === frame.ns && node.local.startsWith('wrap'));
     if (wraps.length === 1 && wraps[0]!.local === 'wrapNone') return 'drawingml-wrap-none';
+    if (wraps.length === 1 && wraps[0]!.local === 'wrapTopAndBottom') return 'drawingml-wrap-top-bottom';
   } else if (isWord(drawing, 'pict')) {
     const shapes = drawing.children.filter(node => node.ns === VML_NAMESPACE && (VML_SHAPES.has(node.local) || node.local === 'group'));
     const shape = shapes[0];
@@ -253,9 +254,9 @@ export class WordDrawings implements DrawingReader {
   }
 
   private opaquePlacement(builder: WordGraphBuilder, object: BuildObject, element: XmlNode, parent: BuildObject | null): void {
-    const basis = nonWrappingAnchor(element);
+    const basis = paragraphAnchor(element);
     const layout = basis && floatingLayout(builder, parent);
-    if (layout) object.attributes.layout = { ...layout, wrapping: 'none', basis };
+    if (layout) object.attributes.layout = { ...layout, wrapping: basis === 'drawingml-wrap-top-bottom' ? 'top-and-bottom' : 'none', basis };
   }
 
   drawing(builder: WordGraphBuilder, element: XmlNode, story: StoryState, parent: BuildObject | null, ctx: WalkContext): void {

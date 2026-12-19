@@ -148,7 +148,7 @@ export function navigationEnvelope(value: DocioNavigationValue): Envelope {
       renderHeader(value, value.notes, part),
       ...(explore ? [explore] : []),
       ...(hidden ? [hidden] : []),
-      ...renderNotes(value.notes, value.omitted, showDocument),
+      ...renderNotes(value.notes, value.omitted, showDocument && value.kind !== 'docio-search'),
     ],
     preambleLimit: limit,
     context: [],
@@ -210,7 +210,7 @@ function navigationNotes(
       pool.diagnostics,
       frozen.diagnosticsRoute,
       compact ? (compactEligible.length ? Math.max(0, afterHeader) : 0) : Math.max(0, afterHeader - exploreCost),
-      disclosure.notes, explore,
+      disclosure.notes && selection.kind !== 'docio-search', explore,
     ),
   };
 }
@@ -280,7 +280,7 @@ export async function planNavigation(
   const baseDisclose = options.discloseDocument ?? true;
   const disclosure = {
     header: documentReading && (options.disclosure ? options.disclosure.header : baseDisclose),
-    explore: documentReading && (options.disclosure ? options.disclosure.explore : baseDisclose),
+    explore: documentReading && (options.disclosure ? options.disclosure.explore || !!options.disclosure.seenNotice : baseDisclose),
     notes: documentReading && (options.disclosure ? options.disclosure.notes : baseDisclose),
     visibleImageRoutes: options.disclosure?.visibleImageRoutes,
     visibleImageUnits: options.disclosure?.visibleImageUnits,

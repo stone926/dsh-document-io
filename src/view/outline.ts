@@ -17,7 +17,7 @@ export function unitTitle(lines: readonly string[], start: number, end: number, 
   for (let n = start; n <= Math.min(lines.length, end); n++) {
     const raw = lines[n - 1]!.replace(HEADING_NOTATION, '').trim();
     if (!raw || UNIT_MARKER.test(raw) || /^\[.*\b(?:pages|slides)\/\d+\/image\.png.*\]$/u.test(raw)
-      || /^\[(?:figure|image|table|notes|embedded|graphics|visual-only page|no native text|masked graphics|\d+ (?:large )?(?:graphic|image)s?)\b/iu.test(raw)) continue;
+      || /^\[(?:figure|image|table|notes|embedded|graphics|visual-only page|no native text|masked graphics|\d+ (?:large )?(?:graphic|image|vector region)s?)\b/iu.test(raw)) continue;
     const titled = heading?.(n);
     if (first.line && !titled) continue;
     const text = stripInlineMarkup(raw).text.trim();

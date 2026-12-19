@@ -1,6 +1,6 @@
 import type { SeenNotice } from './disclosed.js';
-import type { ExploreResource, RelatedResource } from '../read-window-types.js';
-import type { ResourceReference } from '../resource-types.js';
+import type { ExploreResource, ReadingLine, RelatedResource } from '../read-window-types.js';
+import type { ResourceReference, SourceDto } from '../resource-types.js';
 import { rangeInWindow } from '../reading-facts.js';
 import { displayRoute, isMetaRoute, parseResourceUri } from '../resource-uri.js';
 import { codePointLength, escapeLine, quote, truncate } from './escape.js';
@@ -135,4 +135,27 @@ export function selectExplore(
     }
   }
   return selected;
+}
+
+// Only collapse standalone generated figure references. An exact title or a
+// literal URI in the source must survive regardless of visible attachments.
+export function compactSeenFigures<T extends ReadingLine>(lines: T[], references: readonly ResourceReference[] | undefined,
+  visible: ReadonlySet<string> | undefined, source: SourceDto): T[] {
+  if (!visible?.size || !references?.length || !lines.length) return lines;
+  const bound = new Map<string, ResourceReference>();
+  for (const ref of references) {
+    if (!ref.inline || ref.kind !== 'image' || ref.status !== 'available' || !ref.lines?.length) continue;
+    try {
+      const { mount, version, route } = parseResourceUri(ref.uri);
+      if (source.mount !== mount || version !== undefined && source.version !== version || !visible.has(route)) continue;
+      const id = /^figures\/(\d+)\/image\.png$/u.exec(route)?.[1];
+      if (id) bound.set(id, ref);
+    } catch { /* A partial or external reference cannot prove identity. */ }
+  }
+  if (!bound.size) return lines;
+  return lines.map(row => {
+    const id = /^\[figure figures\/(\d+)\]$/u.exec(row.text)?.[1];
+    return id && bound.get(id)?.lines?.some(span => span.start <= row.number && row.number <= span.end)
+      ? { ...row, text: '[figure ' + id + ']' } : row;
+  });
 }

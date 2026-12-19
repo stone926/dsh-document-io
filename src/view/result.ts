@@ -9,6 +9,7 @@ interface GroupSource {
   totalLines: number;
   part?: ReadingPart;
   outside?: true;
+  showExtent?: true;
   hints: string[];
   facts?: ReadingFacts;
   explore?: ExploreResource[];

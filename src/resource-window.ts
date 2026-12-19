@@ -97,8 +97,8 @@ export function readingContext(resource: TextResource, offset: number): ReadingC
   const sheet = resource.workbookSheets?.find(item => item.startLine < offset && item.endLine >= offset);
   const chart = sheet?.chartContexts?.find(ctx => ctx.startLine < offset && ctx.endLine >= offset);
   if (chart?.header && chart.header.endLine < offset) {
-    const lines: ReadingLine[] = [];
-    for (let n = chart.startLine; n <= chart.header.endLine; n++) {
+    const lines: ReadingLine[] = [{ number: chart.startLine, text: resource.lines[chart.startLine - 1]! }];
+    for (let n = chart.header.startLine; n <= chart.header.endLine; n++) {
       lines.push({ number: n, text: resource.lines[n - 1]! });
     }
     return { lines };
@@ -170,15 +170,17 @@ function buildExploreResources(
     if (isWord(state.format)) tags.push('outline');
     const outside = accounting?.externalStoryCount;
     if (outside) tags.push(`${outside} external ${outside === 1 ? 'story' : 'stories'}`);
-    if (isEbook(state.format) && units?.total) tags.push('TOC');
-    if (tags.length || (units?.total ?? 0) > 1) push(prefix + 'index.txt', tags.join(', '));
+    const hiddenOnly = splitRouteBases(route).contentBasis === 'hidden';
+    if (!hiddenOnly && !isEbook(state.format) && (tags.length || (units?.total ?? 0) > 1)) {
+      push(prefix + 'index.txt', tags.join(', '));
+    }
   }
   const add = (leaf: string, label: string, count?: number) => {
     const path = (unit ?? '') + leaf;
     const entry = state.resources[path];
     const reference = resource.references.find(r => r.status === 'available' && r.uri.endsWith('/' + path));
     const total = count || (entry?.type === 'text' && entry.itemCount) || reference?.itemCount;
-    if (total || reference || entry) push(path, total ? total + ' ' + label : label);
+    if (total || reference || entry) push(path, total ? total + ' ' + (total === 1 ? label.replace(/s$/u, '') : label) : label);
   };
   if (!prefix) {
     add('comments.txt', 'comments', accounting?.commentCount);

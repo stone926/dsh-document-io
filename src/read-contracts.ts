@@ -39,7 +39,7 @@ export function readContracts(base: typeof textContracts, args: typeof arguments
     return object(properties, [...text.required.filter(k => k in common), 'scanned', ...(search ? ['find'] : [])]);
   };
   const search = navigation(true), outline = navigation(false);
-  const group = object({ file_path: string, totalLines, part, outside: { type: 'boolean', const: true }, hints: list(string),
+  const group = object({ file_path: string, totalLines, part, showExtent: { type: 'boolean', const: true }, outside: { type: 'boolean', const: true }, hints: list(string),
     facts, explore, related, omitted }, ['file_path', 'totalLines', 'hints']);
   const note = common.notes.items;
   const noteFields = { ...note.properties, group: integer };

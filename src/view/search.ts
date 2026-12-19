@@ -365,7 +365,7 @@ export function searchScopeAlerts(frozen: FrozenReading, pattern: string | undef
   const extra: ResourceAlert[] = [];
   const ctx = frozen.searchContext;
   if (!isWorkbook(frozen.source.format)) return extra;
-  if (ctx?.sheetVisibility) {
+  if (ctx?.sheetVisibility && frozen.part?.visibility !== ctx.sheetVisibility) {
     extra.push({ code: 'WORKSHEET_HIDDEN_CONTENT', severity: 'info', message: 'The worksheet is hidden in the source workbook.',
       params: { visibility: ctx.sheetVisibility } });
   }

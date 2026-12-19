@@ -55,4 +55,4 @@ Word 阅读、表格单元格和便携 HTML、Markdown 使用同一行内投影�
 
 `word-drawings.ts` 在选中的 WordprocessingCanvas 中读取形状及连接点。正文以 `drawings/<K>` 提供关系明细，节点文字取自已准入的文本框内容，独立的旁置文字保留为未绑定标签。同一兼容块有独立 VML 表示且文本序列核对一致时，隔离图可采用保存的 VML 并标记来源。
 
-Word 文档的显式分页标记以 `saved-page` 保存在对象明细。派生版面的页序来自当前渲染产物。SmartArt 使用绘图所属 story 与数据部件的关系查找伴随图，未确定的对应关系保留已解析的数据模型。
+DrawingML 中的 `wrapNone`、`wrapTopAndBottom` 和已核验的 VML 无环绕浮动对象在锚定段落后显示。关系表中的独立图建议按可用服务和已交付图像选择。Word 文档的显式分页标记以 `saved-page` 保存在对象明细。派生版面的页序来自当前渲染产物。SmartArt 使用绘图所属 story 与数据部件的关系查找伴随图，未确定的对应关系保留已解析的数据模型。

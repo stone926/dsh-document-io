@@ -433,7 +433,7 @@ test('grouped disclosure learns only delivered notices, keeps line roles and exp
   const memory = { session: { header: { id: 'notices' } } };
   const pending = { agent: memory, mount: 'a.doc', version: 1, route: 'reading.txt', isDocumentReading: false, view: true };
   const plan = (agent, n = 1, version = 1) => tracker.planDisclosure(agent, 'a.doc', version, 'reading.txt',
-    { isDocumentReading: true, sheetHeaderLines: { start: n, end: n } });
+    { isDocumentReading: true });
   const seen = (agent, line, version = 1, route = 'reading.txt') => !!plan(agent, 1, version).seenNotice?.(route, line);
   tracker.commitDelivered(undefined, 'ignored', {}, false, blocks, pending);
   tracker.commitDelivered(undefined, 'error', undefined, true, blocks, pending);
@@ -444,8 +444,8 @@ test('grouped disclosure learns only delivered notices, keeps line roles and exp
     assert.equal(plan(agent).header, true);
     assert.equal(plan(agent).explore, true);
     assert.equal(plan(agent).notes, true);
-    assert.equal(plan(agent, 2).skipWideSheetHeader, true);
-    assert.equal(plan(agent, 3).skipWideSheetHeader, false);
+    assert.equal(plan(agent).coveredLines('reading.txt', 2, 2), true);
+    assert.equal(plan(agent).coveredLines('reading.txt', 3, 3), false);
     assert.equal(seen(agent, conversion), false);
     for (const notice of [diagnostic, story]) {
       assert.ok(seen(agent, notice));
@@ -457,8 +457,8 @@ test('grouped disclosure learns only delivered notices, keeps line roles and exp
     assert.ok(!seen(agent, '(+1 more note, 2 diagnostics: issues.txt)'));
   }
   assert.ok(!seen(replay(body.replace(diagnostic, '')), diagnostic));
-  assert.equal(plan(replay(body.replace(' · doc)', ' · doc selection)'))).skipWideSheetHeader, false);
-  assert.equal(plan(replay(body.replace(' · doc)', ' · doc · regex "echo")'))).skipWideSheetHeader, false);
+  assert.equal(plan(replay(body.replace(' · doc)', ' · doc selection)'))).coveredLines('reading.txt', 1, 1), false);
+  assert.equal(plan(replay(body.replace(' · doc)', ' · doc · regex "echo")'))).coveredLines('reading.txt', 1, 1), false);
   tracker.resetSession(memory);
   assert.ok(!seen(memory, diagnostic));
 });
@@ -478,8 +478,8 @@ test('delivery and session replay keep exact per-resource spans and ignore navig
     isDocumentReading: false, view: true });
   const replay = { session: { deriveMessages: () => [{ role: 'tool', content: blocks }] } };
   const seen = (agent, route, n) => tracker.planDisclosure(agent, 'a.pdf', 1, route, {
-    isDocumentReading: true, sheetHeaderLines: { start: n, end: n },
-  }).skipWideSheetHeader;
+    isDocumentReading: true,
+  }).coveredLines(route, n, n);
   for (const agent of [memory, replay]) {
     assert.ok(seen(agent, a, 1) && seen(agent, a, 3) && !seen(agent, a, 2));
     assert.ok(!seen(agent, b, 1) && seen(agent, b, 2) && !seen(agent, b, 3));
@@ -487,4 +487,26 @@ test('delivery and session replay keep exact per-resource spans and ignore navig
   const nav = { session: { deriveMessages: () => [{ role: 'tool',
     content: [{ type: 'text', text: body.replace('selection)', 'selection · regex "term")') }] }] } };
   assert.equal(seen(nav, a, 1), false);
+});
+
+test('replayed context is not body, and visible intervals and navigation are isolated by source and visibility', () => {
+  const tracker = new SessionDisclosureTracker();
+  const body = ['<path>/sheet.xlsx</path>', '<type>file</type>', '<content>',
+    '(Base docio://sheet.xlsx/versions/1 · xlsx hidden/sheets/1)',
+    '(Explore: index.txt)', '(Context from lines 1, 3-4:)', '1: name', '3: a', '4: b', '9: total', '</content>'].join('\n');
+  const messages = [{ role: 'tool', content: [{ type: 'text', text: body }] }];
+  const agent = { session: { deriveMessages: () => messages } };
+  const route = 'hidden/sheets/1/reading.txt';
+  const plan = () => tracker.planDisclosure(agent, 'sheet.xlsx', 1, route, { isDocumentReading: false });
+  const now = plan();
+  assert.ok(!now.coveredLines(route, 1, 1) && !now.coveredLines(route, 3, 4));
+  assert.ok(now.coveredLines(route, 9, 9));
+  assert.ok(now.seenNotice(route, '(Explore: index.txt)'));
+  for (const leaf of ['sheets/1/reading.txt', 'all/sheets/1/reading.txt', 'recalculated/hidden/sheets/1/reading.txt']) {
+    assert.equal(now.seenNotice(leaf, '(Explore: index.txt)'), false);
+    assert.equal(now.coveredLines(leaf, 9, 9), false);
+  }
+  messages.push({ role: 'tool', content: [{ type: 'text', text: body.replace('9: total', '10: more') }] });
+  assert.ok(plan().coveredLines(route, 9, 10));
+  assert.equal(now.coveredLines(route, 9, 10), false);
 });

@@ -35,7 +35,7 @@
 ## 模型可见的窗口文本
 
 - [footer.ts](../../src/presentation/footer.ts) 将各类结果的 `window.next` 渲染为单行 `Next: {...}`。连续正文、单叶搜索及大纲调用 [resourceWindow](../../src/view/plan.ts)，由版本化叶地址绑定页、选区、内容层和计算基线，并携带下一行区间及相应的 `find` 或 `view="outline"`。分组查询使用同一 `window` 结构，凭 `resume` 定位。显式 `limit` 贯穿各类续窗；省略时沿用字节目标。JSON 字符串内的行分隔符和方向控制字符使用 Unicode 转义，解码后保留原查询。
-- [view-address.ts](../../src/presentation/view-address.ts) 为根正文打印固定版本的 `root`。其他分组用 `base` 标出同一版本，`Source` 给出叶相对路径，版本清单使用挂载级绝对地址。多页读数在标题标明总页数，规范的页面和幻灯片正文可使用默认指向 `reading.txt` 的 `pages/N`、`slides/N` 短地址。空结果按单元与原因汇总，范围保留选区缺口。工作表选区保留名称、编号与矩形坐标。
+- [view-address.ts](../../src/presentation/view-address.ts) 以 `Base` 标明版本根。单叶使用同行短地址，分组的 `Source` 给出各叶的相对路径，版本清单使用挂载级地址。多页读数在标题标明总页数。工作表编号和范围保留在地址中，名称和可见性在首行标记或地址处出现一次。电子书根正文的行窗首遇开头时显示章节总数，标题与当前章节标签相同的窗口仅标章节编号。空结果按单元与原因汇总。
 - [view-window.ts](../../src/presentation/view-window.ts) 按实际交付行选择注记，区分越界行与无命中。各叶完成局部预算选择后，[view-hints.ts](../../src/presentation/view-hints.ts) 把相同路径结构和摘要的导航入口、各页数量相同的诊断入口合并为路径模板和确切编号集合。单个入口使用具体地址。
 - [notes.ts](../../src/presentation/notes.ts) 依据单元类型、风险及参数聚合同类问题。PDF 大图覆盖页共用稀疏文字说明，覆盖率齐全时给出同一数值或最小至最大值。页内标记保留各页覆盖率和图片地址。多种字符解码问题按实际共同出现的页面合并。
 - [note-lines.ts](../../src/presentation/note-lines.ts) 保留每种原因的影响范围。[image-guidance.ts](../../src/presentation/image-guidance.ts) 从实际单元编号中排除会话内分辨率足够的图片，合并余下范围，按默认建议上限、插件配置及宿主单次图片上限的最小值给出一条 `read_image` 建议（作用域无可用 `read_image` 时省略动作建议）。超出上限时标明首批。供阅读的位置摘要和可执行页选分别生成。
