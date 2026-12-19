@@ -16,7 +16,7 @@ import {
   foldUnitSpans, lineRange, mergeRanges, rebaseOverParts, singleUnit, type CopiedLines, type LineExtent,
 } from './reading-facts.js';
 import { isEbook, isPresentation, isWorkbook } from './document-formats.js';
-import { IMAGE_RESOURCE_LEAF } from './resource-uri.js';
+import { displayRoute, IMAGE_RESOURCE_LEAF } from './resource-uri.js';
 import {
   ebookSectionAlerts, ebookSectionLeafAlerts, ebookSectionUnit, projectEbookResources,
 } from './ebook/ebook-projection.js';
@@ -70,9 +70,6 @@ function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof proje
   }
   if (unverified && !reconstructed) attributes.push('structure unverified');
   if (formulaOverlay && slide) attributes.push(formulaOverlay + ' positioned ' + (formulaOverlay === 1 ? 'formula outside' : 'formulas outside') + ' the grid');
-  if (table.visualOverlays?.length) attributes.push('positioned drawing overlays');
-  if (table.overlappingTables?.length) attributes.push('overlaps another table');
-  if ((reconstructed || formulaOverlay || visualOverlay) && slide) attributes.push(`inspect slides/${slide}/image.png`);
   if (table.visualOnly) attributes.push('visual only');
   if (imageCells) attributes.push(`${imageCells} image cell${imageCells === 1 ? '' : 's'}`);
   return { marker: `[table ${route}; ${attributes.join('; ')}]`, body, hasPath: true };
@@ -423,7 +420,7 @@ function projectTableEntry(params: {
   const ownerUnit: AlertUnit | undefined = isPresentation(format) && slide ? { kind: 'slide', index: slide }
     : isEbook(format) ? ebookSectionUnit(raw as unknown as EbookDocument, entry.locations?.[0]?.section) : undefined;
   const tableAlerts = tableProjectionAlerts(table, grid.warnings ?? [], table.self_ref || tableMatch[0], ownerUnit);
-  const rootTableAlerts = tableAlerts.filter(item => item.code !== 'TABLE_STRUCTURE' && !TABLE_LAYER_CODES.includes(item.code)).map(item => ({ ...item }));
+  const rootTableAlerts = tableAlerts.filter(item => item.code !== 'TABLE_STRUCTURE').map(item => ({ ...item }));
   alerts.push(...rootTableAlerts);
   if (isPresentation(format)) tableAlertsBySourceLine.set(entry.startLine, rootTableAlerts);
   const tableLoss = tableAlerts.some(item => TABLE_LOSS_CODES.includes(item.code));
@@ -858,7 +855,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         const eqPreview = /^\[EquationPreview /.test(first);
         const tag = eqPreview ? 'equation preview' : 'figure';
         const { id, imageRoute, reason } = publishFigure(Number(pictureMatch[1]), base, slide);
-        const text = imageRoute ? `[${tag} ${imageRoute}]` : reason === EMBEDDED_IMAGE_RENDERER_UNAVAILABLE ? `[${tag}: Sharp unavailable]`
+        const text = imageRoute ? `[${tag} ${displayRoute(imageRoute, 'read_image')}]` : reason === EMBEDDED_IMAGE_RENDERER_UNAVAILABLE ? `[${tag}: Sharp unavailable]`
           : `[${tag}: not extracted${slide ? ` — inspect slides/${slide}/image.png` : ''}]`;
         const compact = presentation && text.length > maxLineChars;
         const marker = imageRoute ? `[${tag} ${id}]` : `[${tag} not read]`;

@@ -88,7 +88,7 @@ test('paging resumes after the last displayed match and skips no later matches',
   assert.deepEqual(numbers(remaining), [5, 8]);
   assert.deepEqual(remaining.scanned, { from: 3, to: 9 });
   assert.equal(remaining.window.next, null);
-  assert.ok(renderNavigation(remaining).includes(`Found 2 matching lines in lines 3-9 of 9. Context: file_path="${reading.resourceUri}" lines="5-")`));
+  assert.ok(renderNavigation(remaining).includes('(Searched lines 3-9)'));
   const route = 'pages/4/reading.txt';
   const selectedUri = reading.root + route;
   const selected = await search({ ...reading, route, resourceUri: selectedUri }, 'hit', { explicitLimit: 1 });
@@ -174,7 +174,7 @@ test('the source-change note appears before the header for both navigation views
   const maxBytes = 420;
   for (const value of [await search(reading, 'heading', { maxBytes }), await planOutline(reading, { ...settings, maxBytes })]) {
     const output = renderNavigation(value);
-    assert.match(output, /<content>\n\(Note: The document content has changed\)\n\(docx document,/u);
+    assert.match(output, /<content>\n\(Note: The document content has changed\)\n\(Base docio:\/\/.* · docx/u);
     assert.equal(presentationMeta(value).docio.sourceChanged, true);
     assert.ok(Buffer.byteLength(output) <= maxBytes);
   }
@@ -193,7 +193,7 @@ test('an outline preserves first source-change guidance and its long embedded ve
   const physical = renderNavigation(value).split('\n');
   assert.equal(physical[3], '(Note: The document content has changed)');
   assert.match(physical[4], /reading the displayed URI through \/versions/u);
-  assert.ok(physical[5].endsWith(`root ${root})`));
+  assert.ok(physical[5].startsWith(`(Base ${root} · `));
   assert.ok(codePointLength(physical.slice(3, 6).join('\n')) > 1024);
   assert.match(physical[6], /^1: /u);
   assert.deepEqual(nextRead(value), { file_path: reading.resourceUri, view: 'outline', lines: '2-', limit: 1 });
@@ -216,7 +216,7 @@ test('outlines respect projected unit starts, append an adjacent heading and pag
     { number: 5, text: '[slide 2] Next title', role: 'outline', unit: { kind: 'slide', index: 2 } },
   ]);
   assert.equal(remaining.window.next, null);
-  assert.ok(renderNavigation(remaining).includes(`Outline: 2 entries for lines 2-6 of 6. Read from an entry with file_path="${reading.resourceUri}" lines="4-")`));
+  assert.doesNotMatch(renderNavigation(remaining), /Read from|Next:/);
   assert.deepEqual(nextRead(one), { file_path: reading.resourceUri, view: 'outline', lines: '2-', limit: 1 });
 });
 
@@ -362,7 +362,7 @@ test('search handles invisible layout controls, markup boundaries, ruby, soft hy
   ], {
     format: 'xlsx',
     units: { kind: 'sheet', total: 2, exact: false, spans: [{ unit: 1, startLine: 2, endLine: 4, label: 'Sheet1' }] },
-    searchContext: { unreadSheets: ['修订对照'], scannedSheets: ['Sheet1'], totalSheets: 2 },
+    searchContext: { blocks: [{ startLine: 1, endLine: 2, generated: true }], unreadSheets: ['修订对照'], scannedSheets: ['Sheet1'], totalSheets: 2 },
   });
   assert.deepEqual(numbers(await search(workbook, '主北202\n主北202')), [4]);
   assert.deepEqual(numbers(await search(workbook, '主北202 主北202')), [4]);
@@ -454,4 +454,15 @@ test('placeholder ebook labels retain their source values and use bounded excerp
   reading.outlineLandmarks = [{ line: 1, label: '卷首' }];
   assert.doesNotMatch(entries()[0], /excerpt/);
   assert.deepEqual(reading.units.spans.map(s => s.label), ['未知', 'Unknown', '附录']);
+});
+
+test('only generated banners are excluded from source searches', async () => {
+  const text = ['[Slide 1]', '[Slide 1]', '[page 3]', '(Note: read_image)', 'Next: {"file_path":"x"}'];
+  const source = leaf(text, { format: 'pptx', searchContext: { blocks: [
+    { startLine: 1, endLine: 1, generated: true }, { startLine: 2, endLine: 5, label: 'paragraph' },
+  ] } });
+  assert.deepEqual(numbers(await search(source, 'Slide 1')), [2]);
+  assert.deepEqual(numbers(await search(source, 'page 3')), [3]);
+  assert.deepEqual(numbers(await search(source, 'read_image')), [4]);
+  assert.deepEqual(numbers(await search(source, 'Next:')), [5]);
 });

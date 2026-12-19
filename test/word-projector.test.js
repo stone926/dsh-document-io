@@ -1253,7 +1253,7 @@ test('embedded MathType LaTeX enters reading and retains source and saved-previe
   g.representations[1].sourceCoverage='partial';
   const hash='a'.repeat(64);o.representationIds.push('preview');g.representations.push({id:'preview',sourceId:o.sourceId,kind:'static-image',role:'preview',status:'ready',admission:'accepted',artifact:{path:hash+'.png',sha256:hash,width:10,height:10}});
   const out=projectWord(g,options);
-  assert.match(out.lines.join('\n'),/\[image figures\/1\/image\.png; formula conversion incomplete\]/);
+  assert.match(out.lines.join('\n'),/\[image figures\/1; formula conversion incomplete\]/);
   assert.match(exportWordPortable(g,'reading.txt',options).text, /partial mathematical conversion/);
   assert.ok(out.references.some(ref=>ref.uri===uri('meta/objects/body/objects/1/record.json')));
   assert.ok(out.references.some(ref=>ref.kind==='image'&&ref.uri===uri('figures/1/image.png')));
@@ -1269,7 +1269,7 @@ test('generic embedded preview reports interpretation separately from formula co
     status: 'ready', artifact: { path: 'a'.repeat(64) + '.png', width: 3, height: 3 } });
   graph.issues.push({ id: 'unknown-object', sourceId: drawing.sourceId, code: 'EMBEDDED_OBJECT_UNINTERPRETED', message: 'Unsupported object type.' });
   const out = projectWord(graph, options);
-  assert.equal(out.lines.join('\n'), '[image figures/1/image.png; embedded object interpretation incomplete]');
+  assert.equal(out.lines.join('\n'), '[image figures/1; embedded object interpretation incomplete]');
   assert.ok(out.references.some(ref => ref.uri === uri('meta/objects/body/objects/1/record.json')));
 });
 
@@ -1277,7 +1277,7 @@ test('unconverted embedded math exposes its reason beside the preview in every p
   const g=fixture(), o=object(g,'o','object',null,{disposition:'unresolved',embeddedMath:[{part:'word/embeddings/ole1.bin',code:'AXMATH_UNKNOWN_RECORD',message:'Unknown record 77',offset:31}],embeddedSources:[{part:'word/embeddings/ole1.bin',bytes:3,sha256:'a'.repeat(64),encoding:'base64',data:'YWJj'}]},'body/objects/1');
   o.representationIds=['preview'];g.representations.push({id:'preview',sourceId:'o',kind:'static-image',role:'preview',admission:'accepted',status:'ready',artifact:{path:'a'.repeat(64)+'.png',width:3,height:3}});
   const output=exportWordPortable(g,'reading.txt',options);
-  assert.equal(projectWord(g,{...options,lineWidth:2000}).lines.join('\n'),'[image figures/1/image.png; formula conversion incomplete]');
+  assert.equal(projectWord(g,{...options,lineWidth:2000}).lines.join('\n'),'[image figures/1; formula conversion incomplete]');
   for(const text of [output.text,output.markdown,output.html]){
     assert.match(text,/AXMATH_UNKNOWN_RECORD: Unknown record 77/);assert.match(text,/byte 31/);assert.match(text,/word\/embeddings\/ole1.bin/);
   }
@@ -1601,7 +1601,7 @@ test('Word projection formats chromatic color, bold/italic/highlight exports, de
   text(g,'ct1','cp1','标题');
   const out=projectWord(g,options);
   assert.equal(out.lines[0],'<span data-color="#C00000"><mark data-highlight="yellow">重点</mark></span>链接正文');
-  assert.equal(out.lines[1],'[floating image figures/1/image.png]');
+  assert.equal(out.lines[1],'[floating image figures/1]');
   assert.ok(out.alerts.some(item=>item.code==='READING_ORDER_ANCHORED'));
   assert.ok(!out.lines.some(line=>line.includes('cell background')));
   assert.match(out.markdown,/<em><strong><span data-color="#C00000" style="color:#C00000"><mark data-highlight="yellow" style="background-color:#ffff00">重点<\/mark><\/span><\/strong><\/em>\[链接\]\(https:\/\/example\.com\)/);

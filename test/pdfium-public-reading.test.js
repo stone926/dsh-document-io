@@ -64,12 +64,12 @@ test('PDFium locates vector diagrams through nested Form transforms and keeps cl
   });
   const { service, args } = await setup(t, bytes);
   const reading = await service.readResource({ ...args, page: 1 });
-  assert.equal(reading.lines[1].text, '[1 vector diagram region, pages/1/image.png]');
+  assert.equal(reading.lines[1].text, '[1 vector region]');
   assert.ok(reading.alerts.some(alert => alert.code === 'PDF_VISUAL_GRAPHICS_PRESENT' && alert.count === 1));
   const plain = await service.exportResource({ ...args, exportFormat: 'text', pages: '1' });
-  assert.match(artifact(plain, 'reading.txt'), /1 vector diagram region, page image omitted/u);
+  assert.match(artifact(plain, 'reading.txt'), /1 vector region\] page image omitted/u);
   const portable = await service.exportResource({ ...args, exportFormat: 'markdown', pages: '1', include_assets: true });
-  assert.ok(artifact(portable, 'document.md').includes('[1 vector diagram region, See assets/page-0001.png]'));
+  assert.ok(artifact(portable, 'document.md').includes('[1 vector region] See assets/page-0001.png'));
   assert.ok(reading.references.some(ref => ref.kind === 'image' && ref.uri.endsWith('/pages/1/image.png')));
   const data = await readJson(service, args, `${reading.root}/meta/pages/1/ir.json`);
   assert.ok(data.pages[0].diagnostics.alerts.every(item => !/[.。]$/u.test(item.message)));
@@ -79,7 +79,7 @@ test('PDFium locates vector diagrams through nested Form transforms and keeps cl
   assert.ok(control.alerts.every(alert => alert.code !== 'PDF_VISUAL_GRAPHICS_PRESENT'));
   const visualOnly = await service.readResource({ ...args, page: 3 });
   assert.deepEqual(visualOnly.lines.map(line => line.text),
-    ['[page 3]', '[1 vector diagram region, pages/3/image.png]', '[visual-only page]']);
+    ['[page 3]', '[1 vector region]', '[visual-only page]']);
 });
 
 test('PDFium recognizes filled, stroked and equilibrium arrow shafts while retaining real text decoration', async t => {

@@ -76,10 +76,7 @@
         },
         "documentDisclosure": {
           "type": "string",
-          "enum": [
-            "compact",
-            "conversion-seen"
-          ]
+          "const": "compact"
         },
         "part": {
           "type": "object",

@@ -1,3 +1,4 @@
+import { displayRoute } from '../resource-uri.js';
 import { graphSummary, shapeGraph, type ShapeNode, type ShapeConnector } from '../office/shape-graph.js';
 import { wordEvidencePath, wordObjectPath, wordStoryPath } from '../word/word-routes.js';
 import type { TableIR } from '../grid-types.js';
@@ -449,7 +450,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
         details.push(`labels: ${[...grouped.values()].map(text => JSON.stringify(text)).join(', ')}`);
       }
       if (renderableDrawing) {
-        const imageRoute = wordObjectImageRoute(object);
+        const imageRoute = displayRoute(wordObjectImageRoute(object), 'read_image');
         customLabel = details.length
           ? `[drawing ${imageRoute}; ${details.join('; ')}]`
           : `[drawing ${imageRoute}]`;

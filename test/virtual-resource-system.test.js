@@ -211,11 +211,11 @@ test('PDF reading navigation separates the index and issues from the report and 
   const planned = planWindow(candidate, { targetBytes: 16384, maxBytes: 51200 });
   const rendered = renderText(planned);
   assert.match(rendered, /\(Explore: index\.txt\)/u);
-  assert.match(rendered, /; root docio:\/\/paper\.pdf\)/u);
+  assert.match(rendered, /\(Base docio:\/\/paper\.pdf\/versions\/1 · pdf/u);
 
   const jumped = await service.readResource({ source, format: 'pdf', resourceUri: candidate.root, offset: 3, limit: 2, modelRead: true });
   const jumpedFull = renderText(planWindow(jumped, { targetBytes: 16384, maxBytes: 51200 }));
-  assert.match(jumpedFull, /\(pdf document, 2 pages; root docio:\/\/paper\.pdf\)/u);
+  assert.match(jumpedFull, /\(Base docio:\/\/paper\.pdf\/versions\/1 · pdf · 2 pages\)/u);
   assert.match(jumpedFull, /\(Explore: index\.txt\)/u);
   const jumpedCompact = renderText(planWindow(jumped, { targetBytes: 16384, maxBytes: 51200, discloseDocument: false }));
   assert.doesNotMatch(jumpedCompact, /\(pdf document|\(Explore:/u);
@@ -226,14 +226,14 @@ test('PDF reading navigation separates the index and issues from the report and 
   assert.match(outline, /\(Explore: index\.txt\)/u);
 
   const search = renderNavigation(await planSearch(frozen, { offset: 1, pattern: 'Beta', targetBytes: 16384, maxBytes: 51200 }));
-  assert.match(search, /\(Explore: index\.txt\)/u);
+  assert.doesNotMatch(search, /\(Explore: index\.txt\)/u);
 
   const index = await service.readResource({ source, format: 'pdf', resourceUri: `${candidate.root}/index.txt` });
   const indexText = index.lines.map(l => l.text).join('\n');
   assertReadingIndex(indexText);
   assert.match(indexText, /^\[Summary\] PDF document \| 2 physical pages/u);
-  assert.match(indexText, /pages\/1\/reading\.txt/u);
-  assert.match(indexText, /pages\/2\/reading\.txt/u);
+  assert.match(indexText, /pages\/1 · root lines/u);
+  assert.match(indexText, /pages\/2 · root lines/u);
 
   const issues = await service.readResource({ source, format: 'pdf', resourceUri: `${candidate.root}/issues.txt` });
   assert.equal(issues.lines[0].text, '[Actionable Gaps]');
@@ -265,9 +265,9 @@ test('workbook indexes expose named sheet ranges and ordinal bindings report reo
   const index = await service.readResource({ source, format: 'xlsx', resourceUri: 'docio://financials.xlsx/index.txt' });
   const indexText = index.lines.map(l => l.text).join('\n');
   assertReadingIndex(indexText);
-  assert.match(indexText, /\[Summary\] XLSX workbook \| 2 sheets \(1 visible, 1 hidden\)/u);
-  assert.match(indexText, /Sheet 1 "Summary" \| visible .* \| range="Summary"/u);
-  assert.match(indexText, /Sheet 2 "Q3 Revenue" \| hidden .* \| range="'Q3 Revenue'"/u);
+  assert.match(indexText, /\[Summary\] XLSX · 2 sheets · 1 hidden/u);
+  assert.match(indexText, /sheets\/1 "Summary" · .*root lines/u);
+  assert.match(indexText, /sheets\/2 "Q3 Revenue" · hidden · unexpanded/u);
 
   const sheet2 = await service.readResource({ source, format: 'xlsx', resourceUri: 'docio://financials.xlsx/sheets/2' });
   const named = await service.readResource({ source, format: 'xlsx', resourceUri: 'docio://financials.xlsx/sheets/Q3%20Revenue' });
@@ -313,8 +313,8 @@ test('presentation index falls back to first non-marker body line when a slide h
   );
   const text = index.lines.join('\n');
   assertReadingIndex(text);
-  assert.match(text, /- Slide 1 \(lines 1-2\): "Opening body line" \| slides\/1\/reading\.txt/u);
-  assert.match(text, /- Slide 2 \(lines 3-4\) \| slides\/2\/reading\.txt/u);
+  assert.match(text, /- slides\/1: "Opening body line" · root lines 1-2/u);
+  assert.match(text, /- slides\/2 · root lines 3-4/u);
   assert.doesNotMatch(text, /: \|/u);
 });
 
@@ -369,7 +369,7 @@ test('Word root Explore surfaces external stories and layout/index.txt when visu
   const source = memorySource('visual-header.docx', bytes);
   const candidate = await service.readResource({ source, format: 'docx', modelRead: true });
   const rendered = renderText(planWindow(candidate, { targetBytes: 16384, maxBytes: 51200 }));
-  assert.match(rendered, /\(Explore: index\.txt \[outline, 1 external story\]; layout\/index\.txt \[page images\]\)/u);
+  assert.match(rendered, /\(Explore: index\.txt \[outline, 1 external story\]; layout \[page images\]\)/u);
 });
 
 test('reading containers expand to canonical leaves and reject unscoped evidence', () => {
@@ -466,7 +466,7 @@ test('Word reading, review and form navigation retain business values and isolat
   assert.ok(reading.explore.some(item => item.route === 'forms.txt'));
   const index = await read('index.txt');
   assertReadingIndex(index);
-  assert.match(index, /hidden\/reading\.txt \| all\/reading\.txt/);
+  assert.match(index, /Hidden & revisions .*· hidden/u);
   assert.match(await read('forms.txt'), /Pending/);
   assert.match(await read('bookmarks.txt'), /Intro/);
   const hiddenOnly = await read('hidden/reading.txt');

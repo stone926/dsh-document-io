@@ -25,7 +25,7 @@ DSH export → host/export-tool.ts → 文档服务及导出管线 → 文件提
 
 `src/view/intervals.ts` 解析 `lines` 与 `pages` 的编号区间。文本视图在获取资源总页数后展开页码。图片和导出通过 `src/view/pages.ts` 对已知页码和延伸至末页的区间做有界展开。
 
-`src/view/` 将 `pages`、`range`、`lines`、`find` 与 `context` 编译为文本视图计划。`xlsx/workbook-view.ts` 在绑定工作簿版本后解析多区域选区，`xlsx/xlsx-areas.ts` 在 Worker 中按稀疏内容确定整行和整列的边界。`src/presentation/` 负责窗口预算与渲染。文档的连续正文、稀疏导航和按资源分组的输出共享文本窗口入口。分组窗口保留各叶的版本化地址，在模型文本中共用地址前缀和跨页注记。默认正文窗口在选定行后生成重复备注和纯图像页标记的行号引用。会话披露以宿主交付的文本和图像块为依据。普通文本每次打开当前文件，续读绑定文件系统目标、查询和位置。首次文件状态查询提供宿主写入保护所需的观察记录。文档对象使用带版本的 `docio://` 地址。`DocumentResources` 按需回调 `DocumentService.derive` 和 `render`。
+`src/view/` 将 `pages`、`range`、`lines`、`find` 与 `context` 编译为文本视图计划。`xlsx/workbook-view.ts` 在绑定工作簿版本后解析多区域选区，`xlsx/xlsx-areas.ts` 在 Worker 中按稀疏内容确定整行和整列的边界。`src/presentation/` 负责窗口预算与渲染。文档的连续正文、稀疏导航和按资源分组的输出共享文本窗口入口。单叶和分组窗口共用版本化的 `Base`。展示地址经相同工具的容器解析核对，分组保留各叶行号和跨页注记。默认正文窗口在选定行后生成重复备注和纯图像页标记的行号引用。会话披露按挂载、版本、来源层和可见性隔离。宿主返回文本经交付清单核对，图片按实际附件和 DPI 记账。普通文本每次打开当前文件，续读绑定文件系统目标、查询和位置。首次文件状态查询提供宿主写入保护所需的观察记录。文档对象使用带版本的 `docio://` 地址。`DocumentResources` 按需回调 `DocumentService.derive` 和 `render`。
 
 [阅读合同](../src/read-contracts.ts) 为原生与 PTC 注册同一个文本结果 schema。正文、导航和分组窗口都从 `lines` 取行，从 `window.next` 取完整续读参数。分组行与结构化告警按 `group` 关联当前窗口的资源描述。图像沿用同一渲染和授权管线；程序绑定收到多张图时，[总览投影](../src/image/overview.ts) 在附件编码线程内生成带位置标签的单张图片。
 
@@ -64,7 +64,7 @@ DSH 网页端通过 [client/index.ts](../src/client/index.ts) 注册 `read` 的�
 - **底层容器与压缩**：`zip-inflate.ts`、`xlsx/xlsx-zip.ts`、`opc-paths.ts`、`cfb/cfb-file.ts`、`cfb/cfb-directory.ts`、`xml-types.ts`（XML 错误接口）、`xml-feed.ts`、`stored-text.ts`、`bounded-tasks.ts`。
 
 电子书正文和章节证据由 [ebook-packing.ts](../src/ebook/ebook-packing.ts) 分块保存，资源登记时通过 [ebook-evidence-store.ts](../src/ebook/ebook-evidence-store.ts) 并行压缩并按序生成检查点。跨表搜索由 [workbook-resources.ts](../src/xlsx/workbook-resources.ts) 批量冻结单表证据。PDF 结构记录由 [pdf-native-structure.ts](../src/pdf/pdf-native-structure.ts) 读取，书签和位图清单绑定到物理页，附件通过 [pdf-attachment-resources.ts](../src/pdf/pdf-attachment-resources.ts) 按需挂载，跨格式批注和链接搜索通过 [document-fields.ts](../src/document-fields.ts) 定位。PDF 翻页在单次读取内共享输入快照，连续单页任务按源摘要短时复用交叉引用与页树索引。PDF 文字投影将字体编码、字形几何与绘图路径分别作为证据，按基线对齐程序行号，并标记文字间的矢量图形。简单字体的码宽异常由 [TrueType 字形核对](../src/pdf/pdf-native-truetype.ts) 逐码处理。[字形绑定](../src/pdf/pdf-native-declaration-glyphs.ts) 对连续空格合并的文字对象核对完整读值与绘制顺序。[着重号绑定](../src/pdf/pdf-native-emphasis.ts) 将经轮廓和位置核实的独立墨点关联到正文字符，阅读样式和源声明分别保留修饰范围与绘制证据。Word 共用行内样式投影，演示稿在发布整篇阅读时折叠重复图片，逐页资源仍按源对象编号。标准 WMF 的逻辑窗口由图元记录解析。各条路径与证据字段分别见[固定窗口阅读](modules/resources-and-reading.md)、[Word 源图](modules/word-source-graph.md)、[演示稿解析](modules/worker-and-parsing.md)和[图元渲染](modules/images-and-office.md)。
-Word 和 Excel 图表由 [office-chart-grid.ts](../src/office/office-chart-grid.ts) 投影到文档表格，演示稿的图表表格由 [pptx-charts.ts](../src/pptx/pptx-charts.ts) 生成。[chart-analysis.ts](../src/office/chart-analysis.ts) 将系列的轴引用、数值来源和绘图设置关联到同一份表格证据。三者共用 [grid.ts](../src/grid.ts) 的分隔文本导出。工作表读取结合透视缓存、筛选控件和存储记录，按选区投影数据来源、筛选冲突及条件格式。
+Word 和 Excel 图表由 [office-chart-grid.ts](../src/office/office-chart-grid.ts) 投影到文档表格，演示稿的图表表格由 [pptx-charts.ts](../src/pptx/pptx-charts.ts) 生成。[chart-analysis.ts](../src/office/chart-analysis.ts) 将系列的轴引用、数值来源和绘图设置关联到同一份表格证据。三者共用 [grid.ts](../src/grid.ts) 的分隔文本导出。演示稿时序树与 Word 墨迹证据随所属幻灯片和图片实例保留。工作表读取结合透视缓存、筛选控件和存储记录，按选区投影数据来源、筛选冲突及条件格式。
 [ooxml-media.ts](../src/office/ooxml-media.ts) 编目 DOCX 与 PPTX 的音视频关系，容器识别与电子书共用 [media-containers.ts](../src/image/media-containers.ts)。
 [word-mtef-reader.ts](../src/word/word-mtef-reader.ts) 解析旧式公式中的成对分段条件，[word-mtef-render.ts](../src/word/word-mtef-render.ts) 输出 LaTeX 的 `cases` 环境。
 

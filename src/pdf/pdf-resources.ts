@@ -164,8 +164,11 @@ export function bindPdfImageNote(line: string, source: SourceMapLine, address: s
 }
 
 function exportedPdfLine(line: string, source: SourceMapLine, includeAssets: boolean, assetLinkPrefix: string): string {
-  return bindPdfImageNote(line, source, includeAssets
-    ? `See ${joinAssetLink(assetLinkPrefix, pdfExportImageName(source.page))}` : 'page image omitted');
+  const target = includeAssets ? 'See ' + joinAssetLink(assetLinkPrefix, pdfExportImageName(source.page)) : 'page image omitted';
+  if (source.origin === 'generated' && [PDF_VECTOR_NOTE_REASON, 'sparse-text-over-image', 'visual-graphics-note'].includes(source.reason ?? '')) {
+    return line + ' ' + target;
+  }
+  return bindPdfImageNote(line, source, target);
 }
 
 function sidecarText(resource: TextResource, raw: unknown, window?: PdfReadingWindow): TextResource {

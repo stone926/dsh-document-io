@@ -10,7 +10,7 @@ export function pdfStructureRoute(route: string) {
 
 export function bookmarkLine(bookmark: PdfBookmark) {
   const indent = '  '.repeat(Math.min(bookmark.depth - 1, 12));
-  const target = bookmark.page ? 'pages/' + bookmark.page + '/reading.txt' : '[page target unavailable]';
+  const target = bookmark.page ? 'pages/' + bookmark.page : '[page target unavailable]';
   return indent + '- ' + bookmark.title + ' — ' + target;
 }
 
@@ -23,7 +23,7 @@ function format(item: PdfAnnotation) {
   const id = item.id ? ' ' + item.id : '';
   const hiddenTag = item.hidden ? ' [hidden]' : '';
   if (item.type === 'Link') {
-    const target = item.uri ?? 'pages/' + item.destination + '/reading.txt';
+    const target = item.uri ?? 'pages/' + item.destination;
     return { prefix: '[' + where + '] ', content: target + (item.contents ? ' · ' + item.contents : '') + hiddenTag };
   }
   if (item.type === 'Widget') {

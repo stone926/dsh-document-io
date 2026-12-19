@@ -335,7 +335,7 @@ test('semantic annotation tables expose their cell text and table resource in pu
 
 test('ebook table rows preserve explicit breaks and cut whole picture and annotation markers', async t => {
   const prefix = 'x'.repeat(1940);
-  const picture = '[figure figures/1/image.png; alt="Description of a butterfly wing"]';
+  const picture = '[figure figures/1; alt="Description of a butterfly wing"]';
   const note = '[note: seasonal pattern in the wings]';
   const chapter = '<table><tr><td>North<br/>South<br/></td><td>A &lt;br&gt; B</td></tr></table>'
     + '<table><tr><td>' + prefix + '<img src="wing.png" alt="Description of a butterfly wing"/> trailing text</td>'
@@ -377,7 +377,7 @@ test('pictures hidden by cell previews remain related to their own row and resol
   for (const resource of [root.resourceUri, route('sections/1/reading.txt'), route('tables/1/reading.txt')]) {
     const full = await read(resource);
     const record = full.lines.find(line => line.text.startsWith('r2c1='));
-    assert.ok(record.text.includes('[figure figures/1/image.png; ') && !record.text.includes('[figure figures/2/image.png') && !record.text.includes('[note'));
+    assert.ok(record.text.includes('[figure figures/1; ') && !record.text.includes('[figure figures/2') && !record.text.includes('[note'));
     const window = await read(resource, { offset: record.number, limit: 1 });
     assert.deepEqual(window.references.filter(ref => ref.kind === 'image').map(ref => [ref.uri, ref.inline]),
       [[aliases[0], true], [aliases[1], false]]);

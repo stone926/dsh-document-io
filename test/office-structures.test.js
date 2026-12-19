@@ -540,10 +540,10 @@ test('Word supports comment reply threads with [resolved], safe static HTML altC
   const idx = await service.readResource({ source: wordSource, format: 'docx', resourceUri: `${rootUri}/index.txt`, limit: 200 });
   const idxText = linesText(idx);
   assert.match(idxText, /## Comments \(2 total: 1 open, 1 resolved\)/);
-  assert.match(idxText, /comment 1 by Alice: stories\/comments\/1\/reading\.txt/);
-  assert.match(idxText, /  - comment 2 by Bob \[resolved\]: stories\/comments\/2\/reading\.txt/);
+  assert.match(idxText, /comment 1 by Alice: stories\/comments\/1/);
+  assert.match(idxText, /  - comment 2 by Bob \[resolved\]: stories\/comments\/2/);
   assert.match(idxText, /## Linked Textbox Chains/);
-  assert.match(idxText, /chain 7 \(2 boxes\): stories\/textboxes\/1\/reading\.txt -> stories\/textboxes\/2\/reading\.txt/);
+  assert.match(idxText, /chain 7 \(2 boxes\): stories\/textboxes\/1 -> stories\/textboxes\/2/);
 
   const c2 = await service.readResource({ source: wordSource, format: 'docx', resourceUri: `${rootUri}/stories/comments/2/reading.txt`, limit: 200 });
   const c2Text = linesText(c2);

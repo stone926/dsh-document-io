@@ -118,7 +118,7 @@ export function readingPreamble(value: Pick<DocioTextValue, 'root' | 'source' | 
   return { changes, changeLength, limit };
 }
 
-const RELATIVE_RESOURCE_HINT = /(?:\[(?:figure|table|equation|embedded|object|chart|drawing)\b|(?:^|[\s([,;])(?:tables|figures|equations|stories|meta|slides|pages|sheets|sections|layout|binary|recalculated|hidden|all|embedded|objects)\/|\b(?:index|issues)\.txt\b|\b(?:diagnostics|provenance|source-map|data)\.json\b)/iu;
+const RELATIVE_RESOURCE_HINT = /(?:\[(?:figure|table|equation|embedded|object|chart|drawing)\b|(?:^|[\s([,;])(?:tables|figures|equations|stories|meta|slides|pages|sheets|sections|layout|binary|recalculated|hidden|all|embedded|objects|drawings|media)\/|\b(?:index|issues)\.txt\b|\b(?:diagnostics|provenance|source-map|data)\.json\b)/iu;
 
 function lineNeedsResourceRoot(text: string): boolean {
   return RELATIVE_RESOURCE_HINT.test(text);
@@ -129,7 +129,7 @@ export function shouldOmitHeader(
   includeDiagnostics = false,
 ): boolean {
   if (value.documentDisclosure !== 'compact') return false;
-  if (!isRootReading(value) || value.part || value.facts.recalculated) return false;
+  if (!isRootReading(value) || value.part || value.facts.recalculated || value.facts.converted || value.source.mount.includes('/embedded/')) return false;
   if (value.explore?.length || value.related.length || value.omitted.related) return false;
   if (value.omitted.notes || (includeDiagnostics && value.omitted.diagnostics && value.omitted.diagnosticsRoute)) return false;
   if (value.notes.some(note => note.code === 'WORD_EXTERNAL_STORIES' || note.code === 'WORD_BINARY_FALLBACK'
@@ -179,7 +179,7 @@ function envelopeLines(envelope: Envelope, hasBody: boolean) {
   const before = [
     `<path>${escapeLine(envelope.path, { embedded: true })}</path>`, ...TAGS, ...envelope.preamble, ...envelope.context,
   ];
-  const after = [...(hasBody ? [''] : []), envelope.footer, END];
+  const after = envelope.footer ? [...(hasBody ? [''] : []), envelope.footer, END] : [END];
   return { before, after };
 }
 
@@ -219,7 +219,7 @@ export function assertEnvelope(envelope: Envelope, offset: number): void {
   const path = `<path>${escapeLine(envelope.path, { embedded: true })}</path>`;
   if ((envelope.preamble.length > 0 && (!envelope.preamble.every(pluginLine)
     || codePointLength(envelope.preamble.join('\n')) > envelope.preambleLimit))
-    || !pluginLine(envelope.footer) || codePointLength(envelope.footer) > footerLimit(envelope.footerResourceUri, envelope.footerFind)
+    || (envelope.footer !== '' && !pluginLine(envelope.footer)) || codePointLength(envelope.footer) > footerLimit(envelope.footerResourceUri, envelope.footerFind)
     || escapeLine(path) !== path) {
     invalid();
   }

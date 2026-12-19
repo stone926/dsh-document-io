@@ -65,23 +65,6 @@ export function isCjkChar(char: string): boolean {
   return CJK.test(char);
 }
 
-const PURE_BANNER = new RegExp(
-  '^(?:'
-  + '\\[(?:Workbook:|Sheet \\d+\\/\\d+ |Formulas:|Merged [A-Z]+\\d+:[A-Z]+\\d+ |Drawing images:)'
-  + '|\\[Drawing text \\d+\\b[^\\]]*\\]$'
-  + '|\\[(?:page \\d+|panel \\d+|page-margin|Slide \\d+|notes|note|\\/note|textbox|\\/textbox|code|\\/code|sidebar|\\/sidebar)\\]$'
-  + '|\\[(?:visual-only page|no reading text|Masked graphics|Embedded image |diagram layout|cell background |table \\d+x\\d+)\\b[^\\]]*\\]$'
-  + '|\\[\\d+ (?:vector diagram regions?|embedded graphics?), pages/\\d+/image\\.png\\]$'
-  + '|\\|(?:\\s*:?-+:?\\s*\\|)+$'
-  + ')',
-  'iu',
-);
-
-function isGeneratedBannerLine(line: string): boolean {
-  const trimmed = line.trim();
-  return !trimmed || PURE_BANNER.test(trimmed);
-}
-
 export function stripLayoutInvisible(text: string): { text: string; map?: number[] } {
   if (!LAYOUT_INVISIBLE.test(text)) {
     return { text };
@@ -413,7 +396,7 @@ export function projectLineForSearch(
   softHyphens?: readonly number[],
   furniture?: unknown,
 ): LineProjection {
-  if (isGeneratedBannerLine(line)) {
+  if (!line.trim() || /^\|(?:\s*:?-+:?\s*\|)+$/u.test(line)) {
     return { joinable: false, variants: [] };
   }
   const workbook = isWorkbook(format);

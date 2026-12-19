@@ -58,6 +58,7 @@ export interface RelatedResource {
 }
 
 export interface ExploreResource {
+  coveredBy?: { start: number; end: number }[];
   route: string;
   summary: string;
   uri: string;
@@ -83,7 +84,7 @@ interface ReadingAddress extends SourceChangeNotice {
   facts: ReadingFacts;
   totalLines: number;
   explore?: ExploreResource[];
-  documentDisclosure?: 'compact' | 'conversion-seen';
+  documentDisclosure?: 'compact';
 }
 
 export interface WindowCandidate extends ReadingAddress {

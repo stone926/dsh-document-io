@@ -36,7 +36,9 @@ function buildHit(hit: SearchHit): NavigationHit {
   const render = (characters: number, includeMeta: boolean) => {
     const excerpt = matchExcerpt(displayText, position, length, characters);
     const text = includeMeta ? formatHitText(excerpt, endNumber, number, kind) : excerpt;
-    return labels ? '(' + labels + ') ' + text : text;
+    const named = hit.cell && !hit.matches && text.startsWith(hit.cell + '=') && hit.field === 'value'
+      && !text.slice(hit.cell.length + 1).includes(' ');
+    return labels && !named ? '(' + labels + ') ' + text : text;
   };
   return {
     number, ...cellLocation(hit),

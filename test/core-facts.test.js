@@ -498,7 +498,7 @@ test('a workbook freezes sheet records and reads detail leaves on demand', async
   const state = await registry.load(whole.source.mount);
   const leaf = state.resources['reading.txt'];
   const sheetLine = name => leaf.lines.findIndex(line => line.startsWith('[Sheet ') && line.includes(JSON.stringify(name))) + 1;
-  assert.ok(sheetLine('Data') > 2, 'inventory and formula legend precede the first sheet');
+  assert.equal(sheetLine('Data'), 2, 'only the unread inventory precedes the first sheet');
   assert.equal(leaf.units.kind, 'sheet');
   assert.equal(leaf.units.total, 3);
   assert.deepEqual(leaf.units.spans.map(span => [span.unit, span.label, span.startLine]), [
@@ -613,7 +613,7 @@ test('a book reading stores section units, section alerts and occurrence-bound r
     assert.equal(image.inline, true);
     assert.equal(image.uri, registry.uri(state.mount, route));
     assert.equal(whole.references.find(reference => reference.label === image.label).uri, `${whole.root}/${route}`);
-    const line = lineOf(`[figure ${route}; alt="${alt}"]`);
+    const line = lineOf(`[figure ${route.slice(0, -'/image.png'.length)}; alt="${alt}"]`);
     assert.ok(line > 0);
     assert.deepEqual(image.lines, [{ start: line, end: line }]);
   }
@@ -821,8 +821,8 @@ test('page diagnostics keep each affected location and link only identical expla
   const issue = (index, code = 'PDF_X') => ({ code, severity: 'warning', unit: { kind: 'page', index },
     message: 'Physical page ' + index + ': A long explanation for this page.' });
   const { lines } = buildIssuesLedger([issue(2), issue(4), issue(5, 'PDF_Y')]);
-  assert.equal(lines[1], '- degraded PDF_X ×2 (read_image pages="2,4"): A long explanation for this page');
-  assert.equal(lines[2], '- degraded PDF_Y (read_image pages="5"): A long explanation for this page');
+  assert.equal(lines[1], '- degraded PDF_X ×2 (pages="2,4"): A long explanation for this page');
+  assert.equal(lines[2], '- degraded PDF_Y (pages="5"): A long explanation for this page');
 });
 
 test('issue counts use alert records independently of the affected character count', () => {

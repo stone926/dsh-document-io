@@ -263,13 +263,13 @@ export async function renderDocumentImage(
       },
     );
     if (disclosure && disclosureAgent) {
-      const deliveredImages = result.images.flatMap(item => {
+      const deliveredImages = result.panels ? [] : result.images.flatMap(item => {
         try {
           const parsed = parseResourceUri(item.resourceUri);
           return [{
             mount: parsed.mount,
             version: parsed.version ?? result.source.version ?? 1,
-            route: parsed.route,
+            route: parsed.route, attachmentId: item.image.attachmentRef,
             ...(result.dpi !== undefined ? { dpi: result.dpi } : {}),
           }];
         } catch {

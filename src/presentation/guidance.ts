@@ -7,15 +7,13 @@ const RANGE_SINGLE = "One Excel sheet or area, e.g. 'Q 1'!A1:F20";
 const SIDECAR = 'Directory path for files, boolean for directories';
 
 export const SYSTEM_PROMPT_GUIDANCE =
-  'Use read for text, structure and search in PDF, Office and ebook files (for long files, start with view="outline" or find, then narrow with pages, range or lines). '
-  + 'Use read_image to inspect rendered pages, charts, scans, figures or Excel areas. '
-  + 'Use export to convert formats or save files to disk';
+  'Use read for document text and search, read_image for visuals, and export for files';
 
 export const READ_TOOL_DESCRIPTION =
   'Read or search text in PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, EPUB/MOBI/AZW3 and UTF-8 files. Line numbers are local to each resource';
 
 export const READ_PARAMETER_DESCRIPTIONS = Object.freeze({
-  file_path: 'Path, file URI or docio:// URI (root or base + /relative/path)',
+  file_path: 'Path, file URI or docio:// address. Append /relative/path to the displayed Base',
   view: 'text (default) or outline',
   content: 'visible (default), hidden (hidden/deleted only), or all',
   pages: PAGES + '. Word uses Office layout. Excludes range',

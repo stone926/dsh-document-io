@@ -287,7 +287,7 @@ test('presentation pictures use their slide and object positions even when their
     ['docio://演示.pptx/slides/1/figures/1/image.png', 'docio://演示.pptx/slides/2/figures/2/image.png']);
   for (const [route] of projection.resources) assert.doesNotMatch(route, /(?:a_|g_|m_)[0-9a-f]|[0-9a-f]{16}/);
   assert.deepEqual(projection.view.lines, [
-    '[figure slides/1/figures/1/image.png]', '[figure slides/2/figures/2/image.png]',
+    '[figure slides/1/figures/1]', '[figure slides/2/figures/2]',
   ]);
 });
 
@@ -346,7 +346,7 @@ test('slide resources and portable exports follow the relative markers without r
   const read = await service.readResource(args);
   assert.equal(read.root, 'docio://deck.pptx/versions/1');
   assert.deepEqual(read.lines.filter(line => line.text.startsWith('[figure')).map(line => line.text), [
-    `[figure ${pictureRoute}]`, '[figure: not extracted — inspect slides/1/image.png]',
+    `[figure ${pictureRoute.slice(0, -'/image.png'.length)}]`, '[figure: not extracted — inspect slides/1/image.png]',
   ]);
   assert.ok(read.lines.some(line => line.text.startsWith('[table slides/1/tables/1; 1x2')));
   assert.ok(!read.lines.some(line => /^\[(?:Figure .* provenance|Table data|Reading source map|Extracted structure)\]/.test(line.text)));

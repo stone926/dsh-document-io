@@ -39,7 +39,7 @@ test('tool notes omit final stops and preserve literal punctuation in reading da
   const font = fonts => noteText({ code: 'OFFICE_MISSING_FONTS', params: { fonts } });
   assert.equal(font('Sans'), 'Fonts not installed and substituted: Sans');
   assert.equal(font('Acme Inc.'), 'Fonts not installed and substituted: Acme Inc.');
-  assert.equal(noteText({ code: 'WORD_EXTERNAL_STORIES', count: 1 }), '1 story is outside the body reading; see index.txt');
+  assert.equal(noteText({ code: 'WORD_EXTERNAL_STORIES', count: 1 }), '1 story is outside the body reading');
   assert.equal(noteText({ code: 'WORKSHEET_HIDDEN_CONTENT', params: { visibility: 'hidden', rows: 1 } }),
     'The selected worksheet is hidden in the source workbook. The image reveals 1 hidden row');
 });
@@ -162,7 +162,7 @@ test('a long pinned link remains intact beside the first source-change guidance 
   const physical = renderText(value).split('\n');
   assert.equal(physical[3], '(Note: The document content has changed)');
   assert.equal(physical[4], '(List versions by reading the displayed URI through /versions. Use /versions/N to read version N)');
-  assert.ok(physical[5].endsWith(`root ${versionRoot})`));
+  assert.ok(physical[5].startsWith(`(Base ${versionRoot} · `));
   assert.ok(codePointLength(physical.slice(3, 6).join('\n')) > 1024);
   assert.ok(physical.at(-2).includes(`{"file_path":"${resourceUri}","lines":"2-","limit":1}`));
   assert.ok(Buffer.byteLength(physical.join('\n')) <= maxBytes);
@@ -189,7 +189,7 @@ test('source strings in every line slot are contained and cannot become envelope
   const physical = renderText(planned).split('\n');
   assert.ok(physical[0].startsWith('<path>\\ufeff\\u0009'));
   assert.deepEqual(physical.slice(1, 3), ['<type>file</type>', '<content>']);
-  assert.ok(physical[3].startsWith('(xlsx workbook, sheet 2 of 3 "'));
+  assert.match(physical[3], / · xlsx sheets\/2 "/u);
   assert.ok(physical.some(line => line.startsWith('(Note: sheet 2: embedded elements were omitted')));
   assert.ok(physical.some(line => line.startsWith('(Related: "')));
   assert.deepEqual(physical.filter(line => /^[0-9]+: /u.test(line)).map(line => line.slice(0, 2)), ['2:', '3:']);
@@ -277,13 +277,13 @@ test('the layout warning appears once on a complete intro and remains on direct 
 
 test('empty and unit resources have distinct end labels and an exact separator', () => {
   const empty = planWindow(candidate([]), options);
-  assert.match(renderText(empty), /\n\(End of document - total 0 lines\)\n<\/content>$/u);
+  assert.match(renderText(empty), /\n\(Empty reading\)\n<\/content>$/u);
   assert.doesNotMatch(renderText(empty), /\n\n/u);
 
   const part = { kind: 'sheet', index: 2, total: 3, label: '财务', range: 'A1:E28' };
-  const unit = planWindow(candidate(['sample'], { part }), options);
-  assert.match(renderText(unit), /1: sample\n\n\(End of range - total 1 line\)/u);
-  assert.equal(renderText(unit).split('sheet 2 of 3 "财务" range A1:E28').length, 2);
+  const unit = planWindow(candidate(['sample'], { part, route: 'sheets/2/ranges/A1:E28/reading.txt' }), options);
+  assert.match(renderText(unit), /1: sample\n<\/content>$/u);
+  assert.equal(renderText(unit).split('sheets/2/ranges/A1:E28 "财务"').length, 2);
   assert.throws(() => renderText({ ...unit, lines: [{ number: 7, text: 'sample' }] }),
     error => error.code === 'DOCUMENT_INTERNAL');
 });
@@ -317,7 +317,7 @@ test('document notes, located duplicates, diagnostics and related resources foll
     reference(`${root}/figures/4/image.png`, 1, 1, { status: 'unavailable', uri: null }),
   ];
   const input = candidate(Array(6).fill('text'), { units, alerts, references, totalLines: 10,
-    source: { displayPath: 'fixture.pptx', format: 'pptx', mount: 'fixture', locationKind: 'slide' } });
+    source: { displayPath: 'fixture.pptx', format: 'pptx', mount: 'fixture (1).xlsx', version: 1, locationKind: 'slide' } });
   const first = planWindow(input, { ...options, explicitLimit: 2 });
   assert.deepEqual(first.notes.map(note => note.code), ['PARTIAL_DOCUMENT', 'TABLE_IMAGE_CELLS']);
   assert.equal(first.notes[1].count, 6);
@@ -327,7 +327,7 @@ test('document notes, located duplicates, diagnostics and related resources foll
   assert.match(printed, /6 table cells contain visual content/u);
   assert.match(printed, /\(\+6 diagnostics: issues\.txt\)/u);
   assert.doesNotMatch(printed, /SmartArt|page=N|more notes/u);
-  assert.match(printed, /"Exhibit" figures\/1\/image\.png; "Exhibit" docio:\/\/external\/slides\/1\/image\.png/u);
+  assert.match(printed, /"Exhibit" figures\/1; "Exhibit" docio:\/\/external\/slides\/1\/image\.png/u);
   assert.doesNotMatch(printed, /DIAGNOSTIC PROSE/u);
 
   const jumpedFull = planWindow({ ...input, offset: 3, lines: input.lines.slice(2) }, { ...options, explicitLimit: 2 });
@@ -338,7 +338,7 @@ test('document notes, located duplicates, diagnostics and related resources foll
   assert.equal(second.documentDisclosure, 'compact');
   assert.deepEqual(second.notes.map(note => note.code), ['KNOWN_LOSS', 'TABLE_GEOMETRY_UNVERIFIED']);
   assert.doesNotMatch(renderText(second), /3 slides|\+6 diagnostics|document note at lines="1-"|more notes/u);
-  assert.match(renderText(second), /^\(pptx document; root docio:\/\/fixture%20%281%29\.xlsx\/versions\/1\)$/mu);
+  assert.match(renderText(second), /^\(Base docio:\/\/fixture%20%281%29\.xlsx\/versions\/1 · pptx\)$/mu);
   assert.deepEqual(second.related.map(item => item.uri), [references[3].uri]);
 });
 
@@ -349,7 +349,7 @@ test('PDF missing text notes merge physical page ranges and word notes preserve 
     alerts: [1, 1, 2, 3, 7, 17].map(index => fact('PDF_NO_NATIVE_TEXT', { unit: { kind: 'page', index } })),
   });
   const rendered = renderText(planWindow(pdf, options));
-  assert.match(rendered, /pdf document, 20 pages; root/u);
+  assert.match(rendered, /· pdf · 20 pages/u);
   assert.doesNotMatch(rendered, /pages without text layer/u);
   assert.match(renderText(planWindow({ ...pdf, alerts: [] }, options)), /5 pages without text layer/u);
   assert.match(rendered, /No extractable text on pages 1-3,7,17 \(5 of 20\)/u);
@@ -368,8 +368,8 @@ test('PDF missing text notes merge physical page ranges and word notes preserve 
   assert.deepEqual(planned.notes.find(note => note.code === 'WORD_EXTERNAL_STORIES').params, { characters: 103 });
   assert.equal(planned.notes[0].code, 'DRAWING_CONTENT_UNSUPPORTED');
   assert.match(renderText(planned), /2 unmapped characters marked \[U\+XXXX\]/u);
-  assert.match(renderText(planned), /1 story is outside the body reading \(103 reading characters\); see index\.txt/u);
-  assert.match(renderText(planned), /Check drawings in layout\/index\.txt/u);
+  assert.match(renderText(planned), /1 story is outside the body reading \(103 reading characters\)/u);
+  assert.match(renderText(planned), /Drawing text and geometry may be incomplete/u);
 });
 
 test('PDF characters without a usable Unicode value are located losses; direction controls are diagnostics', () => {
@@ -390,7 +390,7 @@ test('PDF characters without a usable Unicode value are located losses; directio
   const first = planWindow(pdf, { ...options, explicitLimit: 2 });
   assert.deepEqual(first.notes, []);
   assert.equal(first.omitted.diagnostics, 1);
-  assert.match(renderText(first), /^\(pdf document, 3 pages, known losses in this reading;/mu);
+  assert.match(renderText(first), / · pdf · 3 pages\)/mu);
   const rest = planWindow({ ...pdf, offset: 3, lines: pdf.lines.slice(2) }, options);
   assert.deepEqual(rest.notes.map(note => [note.code, note.unit.index, note.count]),
     [['PDF_CONTROL_CHARACTERS', 2, 2], ['PDF_NONCHARACTERS', 2, 1], ['PDF_REPLACEMENT_CHARACTERS', 3, 1]]);

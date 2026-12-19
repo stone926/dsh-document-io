@@ -1,3 +1,4 @@
+import { isOfficeFormat } from '../document-formats.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { FsVersion } from '@deepseek-ai/dsh-fs';
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
@@ -108,7 +109,10 @@ async function readText(
       planReadWithChangeNotice(service, serviceArgs.workspace, binding, operation.signal, notice => {
         usedDisclosure = disclosureFor(binding, notice, tool.disclosure, disclosureAgent, caps.renderDpi);
         usedDisclosure.imageLimit = imageHintLimit(ctx, caps);
-        usedDisclosure.allowImageGuidance = allowImageGuidance;
+        const format = binding.source.format;
+        usedDisclosure.allowOffice = !isOfficeFormat(format)
+          || service.forWorkspace?.(serviceArgs.workspace)?.officeHost?.available('renderImages') === true;
+        usedDisclosure.allowImageGuidance = allowImageGuidance && usedDisclosure.allowOffice;
         return deliverWindow(binding.view, { ...window, disclosure: usedDisclosure,
           summarizeRepetitions: window.defaultReading }, notice);
       }, async result => {

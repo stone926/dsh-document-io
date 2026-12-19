@@ -81,12 +81,12 @@ test('Word supports visible, hidden, and all modes across vanish, webHidden, spe
   assert.match(visText, /Public clause/);
   assert.match(visText, /Inserted clause/);
   assert.doesNotMatch(visText, /Vanish secret|WebHidden secret|SpecVanish secret|Hidden textbox note|Deleted clause|\[hidden text/);
-  assert.match(visText, /\(Hidden: .*pass content="hidden" or content="all"\)/);
+  assert.match(visText, /\(Hidden: .*content="hidden"\)/);
 
   // Zero-hit search on visible text suggests content="hidden" or content="all".
   const miss = await h.call('read', { file_path: 'contract.docx', find: 'Deleted clause' });
   assert.equal(miss.isError, false);
-  assert.match(miss.content[0].text, /hidden content exists — retry with content="hidden" or content="all"/);
+  assert.match(miss.content[0].text, /hidden content excluded · content="hidden"/);
 
   // content="hidden" and docio://.../hidden return identical hidden items.
   const hiddenByParam = await h.call('read', { file_path: 'contract.docx', content: 'hidden' });

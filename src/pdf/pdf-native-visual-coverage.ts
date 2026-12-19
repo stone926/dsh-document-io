@@ -2,7 +2,6 @@ import { unionVectorBoxes } from './pdfium-engine-vector.js';
 import { isPdfWhitespace } from './pdf-native-source.js';
 import type { PdfLayout } from './pdf-native-layout.js';
 import type { PdfDiagnosticAlert } from './pdf-native-diagnostics.js';
-import { PDF_MIN_LINE_WIDTH } from './pdf-native-policy.js';
 import type { PdfRasterRegion } from './pdf-native-raster-regions.js';
 import type { PdfiumBox, PdfiumCharacter, PdfiumImageObject, PdfiumPage } from './pdfium-engine.js';
 import { IMAGE_RESOURCE_LEAF } from '../resource-uri.js';
@@ -20,10 +19,8 @@ export const PDF_VECTOR_NOTE_REASON = 'vector-diagram-note';
 const PDF_VECTOR_BUDGET_CODE = 'PDF_VECTOR_GEOMETRY_INCOMPLETE';
 export const MAX_PDF_VECTOR_REGIONS = 64;
 
-export function pdfVectorDiagramNote(page: number, count: number): string {
-  const route = `pages/${page}/${IMAGE_RESOURCE_LEAF}`;
-  const note = `[${count} vector diagram region${count === 1 ? '' : 's'}, ${route}]`;
-  return note.length <= PDF_MIN_LINE_WIDTH ? note : `[Vector diagrams. See ${route}]`;
+export function pdfVectorDiagramNote(_page: number, count: number): string {
+  return '[' + count + ' vector region' + (count === 1 ? '' : 's') + ']';
 }
 
 export function pdfVectorDiagramAlert(count: number): PdfDiagnosticAlert {
@@ -42,16 +39,12 @@ export function pdfVectorBudgetAlert(): PdfDiagnosticAlert {
 
 const OCR_FONT_PATTERN = /^(?:\*.+-\d{3,}|.*(?:GlyphLessFont|HiddenHorzOCR).*)$/iu;
 
-export function pdfSparseTextNote(page: number, percent: number): string {
-  const route = `pages/${page}/${IMAGE_RESOURCE_LEAF}`;
-  const note = `[Image ${percent}%, sparse text, ${route}]`;
-  return note.length <= PDF_MIN_LINE_WIDTH ? note : `[Image, sparse text, ${route}]`;
+export function pdfSparseTextNote(_page: number, percent: number): string {
+  return '[Image ' + percent + '% · sparse text]';
 }
 
-export function pdfVisualGraphicsNote(page: number, count: number): string {
-  const route = `pages/${page}/${IMAGE_RESOURCE_LEAF}`;
-  const note = `[${count} large graphic${count === 1 ? '' : 's'}, ${route}]`;
-  return note.length <= PDF_MIN_LINE_WIDTH ? note : `[Large graphics, ${route}]`;
+export function pdfVisualGraphicsNote(_page: number, count: number): string {
+  return '[' + count + ' large graphic' + (count === 1 ? '' : 's') + ']';
 }
 
 function boxArea(box: PdfiumBox): number {

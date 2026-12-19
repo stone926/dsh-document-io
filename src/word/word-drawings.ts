@@ -1,3 +1,4 @@
+import { inkTransform } from '../office/ink.js';
 import { readConnector, type ShapeConnector, type ShapeNode } from '../office/shape-graph.js';
 import { A, child, get, xmlInteger } from '../pptx/pptx-xml.js';
 import { isWord } from './word-package.js';
@@ -165,7 +166,23 @@ function wordShapeId(node: XmlNode) {
   return xmlInteger(get(child(node, node.ns, 'cNvPr'), 'id'));
 }
 
+const W14 = 'http://schemas.microsoft.com/office/word/2010/wordml';
+
+function inkAlternate(element: XmlNode) {
+  const fallback = element.parent;
+  const alternate = fallback?.parent;
+  if (fallback?.ns !== MARKUP_COMPATIBILITY || fallback.local !== 'Fallback' || fallback.children.length !== 1
+    || alternate?.ns !== MARKUP_COMPATIBILITY || alternate.local !== 'AlternateContent') return;
+  const matches: XmlNode[] = [];
+  for (const node of alternate.children) {
+    if (node.ns !== MARKUP_COMPATIBILITY || node.local !== 'Choice') continue;
+    eachNode(node, child => { if (child.ns === W14 && child.local === 'contentPart') matches.push(child); });
+  }
+  if (matches.length === 1) return matches[0];
+}
+
 export class WordDrawings implements DrawingReader {
+  readonly inkJobs: { object: BuildObject; part: string; relationshipId: string; transform: ReturnType<typeof inkTransform> }[] = [];
   readonly imageJobs: ImageJob[] = [];
   readonly embeddedJobs: EmbeddedJob[] = [];
   readonly chartJobs: ChartJob[] = [];
@@ -289,6 +306,14 @@ export class WordDrawings implements DrawingReader {
           { ...builder.targetInfo(image), disposition, excludedFromDefault: drawCtx.excluded, ...(hiddenDrawing ? { hidden: true } : {}), altText, drawingLocator: builder.locator(element),
             ...(pictureLayout ? { layout: pictureLayout } : {}) }, true);
         this.imageAsset(builder, object, image, 'image', crops);
+        const ink = images.length === 1 && !drawCtx.excluded && inkAlternate(element);
+        if (ink) {
+          const info = builder.targetInfo(ink);
+          if (!info.external && typeof info.target === 'string' && typeof info.relationshipId === 'string'
+            && typeof info.relationshipType === 'string' && /\/(?:customXml|ink)$/u.test(info.relationshipType)) {
+            this.inkJobs.push({ object, part: info.target, relationshipId: info.relationshipId, transform: inkTransform(ink) });
+          }
+        }
         builder.issue(object, 'DRAWING_LAYOUT_NOT_RECONSTRUCTED',
           'Saved previews retain source pixels and crop. Effects and drawing placement remain in the drawing evidence.');
       }

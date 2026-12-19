@@ -1,61 +1,68 @@
 import type { SourceDto } from '../resource-types.js';
-import { isResourceRoute, parseResourceUri, resourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
+import { displayRoute, parseResourceUri, resourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import type { ViewGroup } from '../view/result.js';
-import { resourcePart } from './header.js';
+import { baseHeader, resourcePart } from './header.js';
 
-// These two exact containers resolve to their reading.txt leaf. Keep the
-// address independent of any marker that happens to appear in the body.
-const PAGE_CONTAINER = /^(?:pages|slides)\/[1-9]\d*$/u;
 export function unitAddress(route: string, part: ViewGroup['part']): string | undefined {
-  if (!part || part.range || (part.kind !== 'page' && part.kind !== 'slide')) return;
-  const container = part.kind + 's/' + part.index;
-  if (route === container + '/reading.txt' && PAGE_CONTAINER.test(container)) return container;
-  return;
+  if (!part) return;
+  const address = displayRoute(route);
+  return address !== route ? address : undefined;
 }
 
-// The header names either the reading itself or the base for explicit leaves.
-// Keep these distinct so a filtered-out Source line cannot credit the root.
 export function viewAddress(source: SourceDto, groups: readonly ViewGroup[]) {
-  const base = resourceUri(source.mount, '', source.version);
-  const root = groups.length === 1 && groups[0]!.file_path === base + '/reading.txt';
   const part = groups[0]?.part;
-  const common = part && (part.kind === 'page' || part.kind === 'slide') && groups.length > 1
-    && groups.some(group => group.lines.length)
-    && groups.every(group => group.part?.kind === part.kind && group.part.total === part.total);
-  const extent = common && part.total ? ', ' + part.total + ' ' + part.kind + (part.total === 1 ? '' : 's') : '';
+  const common = part && !part.range && groups.length > 1 && groups.some(group => group.lines.length)
+    && groups.every(group => group.part?.kind === part.kind && group.part.total === part.total && !group.part.range);
+  const extent = common && part.total ? part.total + ' ' + part.kind + (part.total === 1 ? '' : 's') : '';
+  const label = (group: ViewGroup) => {
+    const { route, mount, version } = parseResourceUri(group.file_path);
+    if (mount !== source.mount || version !== source.version) return group.file_path;
+    return resourcePart({ source, route, part: group.part });
+  };
   return {
-    header: extent + (root ? '; root ' : '; base ') + base,
+    header(title: string) {
+      const fields = title === 'text' ? [] : [title];
+      if (extent) fields.push(extent);
+      const converted = groups.find(group => group.facts?.converted)?.facts?.converted;
+      if (converted && !groups.some(group => group.hints.some(hint => hint.includes('Converted XLSX cache')))) {
+        fields.push('via ' + converted.toUpperCase());
+      }
+      return baseHeader(source, groups.length === 1 ? label(groups[0]!) : 'selection', fields);
+    },
     common,
     marker(group: ViewGroup) {
-      if (root) return undefined;
-      if (common && group.file_path.startsWith(base + '/')) {
-        const short = unitAddress(group.file_path.slice(base.length + 1), group.part);
-        if (short) return '(Source ' + short + ')';
-      }
-      const { route } = parseResourceUri(group.file_path);
-      const address = route === VERSION_HISTORY_ROUTE ? group.file_path : route;
-      const label = common ? undefined : resourcePart({ source, route, part: group.part });
-      return '(Source ' + address + (label && label !== address ? ', ' + label : '') + ')';
+      if (groups.length === 1) return;
+      const address = label(group);
+      return '(Source ' + (address || group.file_path) + ')';
     },
   };
 }
 
-const HEADER = /^\([a-z0-9]+ (text|outline|literal|regex)\b.* view(?:, \d+ (?:pages?|slides?))?; (root|base) (docio:\/\/[^\s)]+)\)$/mu;
-
-export function deliveredView(text: string) {
-  const match = HEADER.exec(text);
-  if (!match) return;
+function canonicalReading(address: string): string | undefined {
+  if (address === VERSION_HISTORY_ROUTE) return address;
   try {
-    const { mount, version, route, rootUri } = parseResourceUri(match[3]!);
-    if (!version || rootUri !== match[3] || route !== 'reading.txt') return;
-    return { mount, version, body: match[1] === 'text', root: match[2] === 'root' };
-  } catch {
-    return;
-  }
+    const parsed = parseResourceUri('docio://reference/' + address);
+    if (parsed.mount === 'reference' && !parsed.version) return parsed.route;
+  } catch { /* Ignore invalid or truncated locations. */ }
+}
+
+// Read only the plugin's unnumbered location line, never document text.
+export function deliveredView(text: string) {
+  const header = /^\(Base (docio:\/\/[^\s)]+) · ([a-z0-9]+)(?: ([^·\s)]+))?([^\n]*)\)$/mu.exec(text);
+  if (!header) return;
+  try {
+    const { mount, version, route } = parseResourceUri(header[1]!);
+    if (header[1] !== resourceUri(mount, '', version) || route !== 'reading.txt') return;
+    const address = header[3];
+    const grouped = address === 'selection';
+    const leaf = !address ? 'reading.txt' : grouped ? undefined : canonicalReading(address);
+    if (!grouped && !leaf) return;
+    const body = !/ · (?:outline(?: · |$)|(?:literal|regex|search) ")/u.test(header[4]!);
+    return { mount, version, body, grouped, route: leaf, root: leaf === 'reading.txt' };
+  } catch { return; }
 }
 
 export function deliveredRoute(line: string): string | undefined {
-  const route = /^\(Source ([^,\s)]+)(?:, .*)?\)$/u.exec(line)?.[1];
-  if (route && PAGE_CONTAINER.test(route)) return route + '/reading.txt';
-  return route && isResourceRoute(route) && route !== VERSION_HISTORY_ROUTE ? route : undefined;
+  const match = /^\(Source ([^\s)]+)(?: .*)?\)$/u.exec(line);
+  return match && canonicalReading(match[1]!) || undefined;
 }

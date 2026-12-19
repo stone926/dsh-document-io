@@ -32,10 +32,13 @@ export function actionableLabel(counts: ReturnType<typeof issueCounts>) {
 }
 
 export function issueLedgerFooter(counts: ReturnType<typeof issueCounts>, prefix: string, extra = '') {
-  const actionable = actionableLabel(counts) || `0 actionable issues, ${counts.none} info`;
+  const totals = [
+    actionableLabel(counts) || (counts.none ? counts.none + ' info' : ''),
+    counts['deferred-visual'] && counts['deferred-visual'] + ' deferred visual',
+  ].filter(Boolean);
   return [
-    `[Summary] ${actionable}, ${counts['deferred-visual']} deferred visual${extra}`,
-    `[Machine Evidence] ${prefix}meta/report.json, ${prefix}meta/source-map.json`,
+    ...(totals.length || extra ? ['[Summary] ' + totals.join(' · ') + extra] : []),
+    '[Machine Evidence] ' + prefix + 'meta/report.json, ' + prefix + 'meta/source-map.json',
   ];
 }
 
@@ -61,9 +64,9 @@ export function buildIssuesLedger(alerts: readonly ResourceAlert[], prefix = '',
     const first = group[0]!;
     const pages = [...new Set(group.flatMap(a => a.unit && ['page', 'slide'].includes(a.unit.kind) ? [a.unit.index] : []))];
     const line = first.lines?.[0];
-    const where = pages.length ? 'read_image pages="' + formatIntervals(intervalsOf(pages.sort((a, b) => a - b))) + '"'
-      : first.unit?.kind === 'sheet' ? prefix + 'sheets/' + first.unit.index + '/reading.txt'
-      : first.unit?.kind === 'section' ? 'sections/' + first.unit.index + '/reading.txt'
+    const where = pages.length ? 'pages="' + formatIntervals(intervalsOf(pages.sort((a, b) => a - b))) + '"'
+      : first.unit?.kind === 'sheet' ? prefix + 'sheets/' + first.unit.index
+      : first.unit?.kind === 'section' ? 'sections/' + first.unit.index
       : line ? 'lines="' + line.start + '-' + line.end + '"'
       : prefix + 'index.txt';
     const occurrences = group.reduce((sum, a) => sum + (a.count ?? 1), 0);

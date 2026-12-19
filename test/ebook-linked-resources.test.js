@@ -91,7 +91,7 @@ test('public supplementary cover links resolve to readable sections, image resou
   assert.equal(link.target.section, cover.order); assert.ok(link.reading.resourceUri.endsWith(`/sections/${cover.order}/reading.txt`));
   const reading = await service.readResource({ ...args, resourceUri: link.reading.resourceUri, offset: link.reading.offset, limit: 3 });
   assert.ok(reading.lines.some(line => /Linked cover/.test(line.text)));
-  const navigation = await service.readResource({ ...args, resourceUri: route('index.txt') }); assert.ok(navigation.lines.some(line => /Linked resource 3/.test(line.text)));
+  const navigation = await service.readResource({ ...args, resourceUri: route('index.txt') }); assert.ok(navigation.lines.some(line => /sections\/3\b.*\[linked\]/.test(line.text)));
   const picture = raw.pictures.find(picture => picture.section === cover.order); assert.ok(picture.resourceUri);
   const rendered = await service.renderResource({ ...args, resourceUri: picture.resourceUri }); assert.equal(rendered.width, 3); assert.equal(rendered.height, 2);
   const html = await service.exportResource({ ...args, exportFormat: 'html', includeEvidence: true }), from = html.mainFiles.find(file => file.name === 'chapters/00002.html').data.toString();

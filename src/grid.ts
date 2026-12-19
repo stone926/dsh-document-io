@@ -1,3 +1,4 @@
+import { displayRoute } from './resource-uri.js';
 import { annotationLine, conditionalLines, pivotLines } from './xlsx/worksheet-annotations.js';
 import { diagramPointText } from './office/ooxml-diagrams.js';
 import type { WorkbookCell, WorkbookIR, WorksheetIR, WorksheetObject, TableIR, TableCell, Rectangle, GridLimits, GridOptions,
@@ -551,7 +552,7 @@ function worksheetRecords(
     const shown = pictures.slice(0, 8).map(picture => {
       const loc = picture.range ?? (picture.anchor === 'absolute' ? 'absolute' : 'unanchored');
       const base = picture.name && !/^Picture \d+$/iu.test(picture.name) ? `${loc} (${quoteCell(picture.name)})` : loc;
-      return picture.figureRoute ? `${base} [${picture.figureRoute}]` : base;
+      return picture.figureRoute ? `${base} [${displayRoute(picture.figureRoute, 'read_image')}]` : base;
     });
     const more = pictures.length > shown.length ? ` (+${pictures.length - shown.length} more)` : '';
     const firstRange = pictures.find(picture => picture.range)?.range;
@@ -560,7 +561,7 @@ function worksheetRecords(
     let summary = `[Drawing images: ${count} at ${shown.join(', ')}${more}${hint}]`;
     if (summary.length > maxLine) {
       const first = pictures[0]!.figureRoute;
-      summary = `[Drawing images: ${count}${first ? ' — inspect ' + first : hint}]`;
+      summary = `[Drawing images: ${count}${first ? ' — inspect ' + displayRoute(first, 'read_image') : hint}]`;
       if (summary.length > maxLine) summary = `[Drawing images: ${count}]`;
     }
     if (summary.length <= maxLine) {
@@ -758,7 +759,7 @@ function worksheetRecords(
       anchors.set(`${merge.firstRow}:${merge.firstCol}`, merge);
       add(merge.firstRow, merge.firstCol);
     } else if (intersect(box, merge)) {
-      reading.endLine = trackAppend(`[Merged ${merge.range} reaches into this range; its anchor ${merge.anchor} is outside the selection]`);
+      reading.endLine = trackAppend(`[Merged ${merge.range} reaches into this range; its anchor ${merge.anchor} is outside the selection]`, 'sheet:' + index + ':merge');
       if (merge.lastRow > merge.firstRow) {
         reading.merges.push({ firstRow: merge.firstRow, lastRow: merge.lastRow, token: `${merge.range} (anchor ${merge.anchor} outside selection)` });
       }
@@ -905,7 +906,8 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
       failure('Workbook reading exceeds its line or view budget; choose a smaller selection.', true);
     }
     const number = lines.push(line);
-    if (id) blocks.push({ blockId: id, startLine: number, endLine: number, locations });
+    if (id) blocks.push({ blockId: id, startLine: number, endLine: number, locations,
+      ...((id.startsWith('workbook:') || /:(?:summary|drawing:images|merge|separator|chart-sheet)$/u.test(id)) && { generated: true }) });
     return number;
   };
   const explicitSheet = Boolean(selection.sheet);

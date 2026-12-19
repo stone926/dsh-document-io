@@ -393,6 +393,20 @@ function appendSegments(flow: Flow, input: Segment[], ctx: Context, uri?: UriRes
   if (line || pending.length || !input.some(segment => segment.tableBlock)) flush();
 }
 
+function headingText(parts: readonly Segment[]) {
+  const text: string[] = [];
+  const objects = new Set<string>();
+  for (const part of parts) {
+    if (part.resourceLink || part.inlineMarker || part.tableBlock) {
+      const id = part.ids.at(-1);
+      if (id) objects.add(id);
+    } else if (!part.decorationTag && (!part.generated || part.structural || part.math)) text.push(part.text);
+  }
+  const title = text.join('').replace(/\s+/gu, ' ').trim();
+  if (!objects.size || !title.replace(/^#+\s*/u, '')) return;
+  return title + ' [' + objects.size + (objects.size === 1 ? ' object]' : ' objects]');
+}
+
 export function renderWordBlocksToFlow(blocks: readonly WordProjectedBlock[], ctx: Context, flow: Flow, uri?: UriResolver) {
   for (const block of blocks) {
     if (block.kind === 'table') {
@@ -420,7 +434,7 @@ export function renderWordBlocksToFlow(blocks: readonly WordProjectedBlock[], ct
     if (!flow.mapOnly && flow.lineCount >= startLine && (block.kind === 'heading' || block.kind === 'list-item' || block.kind === 'paragraph' || block.kind === 'inline')) {
       flow.blocks.push({
         blockId: block.object.sourceId, startLine, endLine: flow.lineCount, label: block.object.route,
-        ...(block.kind === 'heading' ? { heading: true } : {}), mapping: 'source-order',
+        ...(block.kind === 'heading' ? { heading: true, headingText: headingText(block.parts) } : {}), mapping: 'source-order',
         knownLoss: ctx.knownLossSourceIds.has(block.object.sourceId),
       });
     }

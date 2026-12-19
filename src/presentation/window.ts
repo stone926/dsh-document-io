@@ -20,6 +20,7 @@ export interface DocumentDisclosureFlags extends ImageGuidance {
   explore: boolean;
   notes: boolean;
   formulaLegend?: boolean;
+  allowOffice?: boolean;
   skipWideSheetHeader?: boolean;
   visibleImageRoutes?: ReadonlySet<string>;
   seenNotice?: SeenNotice;
@@ -97,12 +98,11 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
   const documentReading = isDocumentReading(candidate);
   const baseDisclose = options.discloseDocument ?? true;
   const showHeader = documentReading && (options.disclosure ? options.disclosure.header : baseDisclose);
-  const showExplore = documentReading ? (options.disclosure ? options.disclosure.explore : baseDisclose)
+  const showExplore = documentReading ? (options.disclosure ? options.disclosure.explore || !!options.disclosure.seenNotice : baseDisclose)
     : offset === 1 && !!candidate.explore?.length;
-  const explore = showExplore ? undisclosedExplore(candidate, options.disclosure?.seenNotice) : [];
   const showNotes = documentReading && (options.disclosure ? options.disclosure.notes : baseDisclose);
   const showFormulaLegend = options.disclosure?.formulaLegend ?? (documentReading ? showNotes : true);
-  const headerState = headerDisclosure(candidate, documentReading && !showHeader && !showNotes, options.disclosure?.seenNotice);
+  const headerState = headerDisclosure(documentReading && !showHeader && !showNotes);
   const pool = readingNotes(candidate, options.disclosure?.seenNotice);
 
   const facts = { ...candidate.facts };
@@ -118,6 +118,9 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
     compact = false,
   ): DocioTextValue {
     const last = offset + count - 1;
+    const explore = showExplore ? undisclosedExplore(candidate, options.disclosure?.seenNotice,
+      (start, end) => offset <= start && end <= last && !clipped,
+      options.disclosure?.allowImageGuidance !== false && options.disclosure?.allowOffice !== false) : [];
     const units = candidate.units
       ? { ...clipUnits(candidate.units, offset, last), exact: candidate.units.exact }
       : undefined;
@@ -162,7 +165,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
     const exploreLine = renderExplore(pickedExplore);
     const exploreCharacters = exploreLine ? 1 + codePointLength(exploreLine) : 0;
     const pickedNotes = selectNotes(
-      eligibleNotes, pool.diagnostics, diagnosticsRoute,
+      eligibleNotes, showNotes ? pool.diagnostics : 0, diagnosticsRoute,
       compact ? 0 : preambleLimit - reservedCharacters - exploreCharacters, showNotes, pickedExplore,
     );
     const noteCharacters = renderNotes(pickedNotes.notes, pickedNotes.omitted, showNotes)

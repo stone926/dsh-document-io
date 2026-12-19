@@ -1,3 +1,4 @@
+import { displayRoute } from '../resource-uri.js';
 import { reviewObject, wordHiddenKind, wordHiddenSummary } from './word-projection-core.js';
 import { wordSourceOwner, wordEvidencePath, wordObjectPath, wordStoryPath } from '../word/word-routes.js';
 import { wordMediaResource } from '../office/office-media-resources.js';
@@ -315,7 +316,7 @@ function textReadingBoundary(ctx: Context) {
   const bodyIds = visibleSourceIds(rootIds(ctx), ctx);
   const externalIds = new Set<string>();
   const visual = ctx.graph.objects.filter(object => bodyIds.has(object.sourceId) && visualOnly(object, ctx));
-  const drawingsNotExtracted = ctx.graph.objects.filter(object => bodyIds.has(object.sourceId)
+  const drawingsNotExtracted = ctx.graph.objects.filter(object => bodyIds.has(object.sourceId) && !object.attributes.canvas
     && (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED')).length;
   const characters = (ids: Set<string>) => [...ids].reduce((count, id) => {
     const object = ctx.objects.get(id)!, rep = reading(object, ctx);
@@ -326,7 +327,7 @@ function textReadingBoundary(ctx: Context) {
     const outside = new Set([...ids].filter(id => !bodyIds.has(id)));
     for (const id of outside) externalIds.add(id);
     return {
-      id: story.id, kind: story.kind, route: `${wordStoryPath(story.route)}reading.txt`,
+      id: story.id, kind: story.kind, route: `${displayRoute(wordStoryPath(story.route) + 'reading.txt')}`,
       admittedReadingCharacterCount: characters(ids), outsideBodyReadingCharacterCount: characters(outside),
       includedInBody: outside.size === 0,
       outsideBodyResponsibilityCount: [...outside].filter(id => {
@@ -522,7 +523,7 @@ function objectsIndexResource(ctx: Context) {
     '[Stories]',
   ];
   for (const story of ctx.graph.stories) {
-    lines.push(`- ${story.kind}: ${binary && story.route === 'body' ? 'binary/' : ''}${wordStoryPath(story.route)}reading.txt (${story.rootIds.length} source root${story.rootIds.length === 1 ? '' : 's'})`);
+    lines.push(`- ${story.kind}: ${binary && story.route === 'body' ? 'binary/' : ''}${displayRoute(wordStoryPath(story.route) + 'reading.txt')} (${story.rootIds.length} source root${story.rootIds.length === 1 ? '' : 's'})`);
   }
   lines.push('[Objects]');
   for (const object of ctx.graph.objects) {
@@ -564,7 +565,7 @@ function collectIndexBodyStats(ctx: Context, body?: Flow, headinglessLines?: num
       if (block.heading || block.label === 'title' || block.label === 'section_header') {
         headings.push({
           startLine: block.startLine,
-          text: (body.lines[block.startLine - 1] ?? '').trim().slice(0, 120),
+          text: (block.headingText ?? body.lines[block.startLine - 1] ?? '').trim().slice(0, 120),
         });
       }
     }
@@ -592,7 +593,7 @@ function collectIndexBodyStats(ctx: Context, body?: Flow, headinglessLines?: num
         const localIdx = block.startLine - 1 - baseLine;
         headings.push({
           startLine: block.startLine,
-          text: (flow.lines[localIdx] ?? '').trim().slice(0, 120),
+          text: (block.headingText ?? flow.lines[localIdx] ?? '').trim().slice(0, 120),
         });
       }
     }
@@ -687,19 +688,19 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
   }
   lines.push('[Sub-resources]');
   if (revisions > 0) {
-    lines.push(`- Hidden & revision content (${hiddenInfo.summary ?? `${revisions} item${revisions === 1 ? '' : 's'}`}): ${prefix}hidden/reading.txt | ${prefix}all/reading.txt (or pass content="hidden" / content="all")`);
+    lines.push('- Hidden & revisions (' + (hiddenInfo.summary ?? revisions) + ') · ' + prefix + 'hidden');
   }
-  lines.push('- Rendered pages: layout/index.txt');
+  lines.push('- Office layout · layout');
   if (isDoc) {
-    lines.push('- Original unconverted DOC binary & raw fields: binary/reading.txt | binary/fields/index.txt');
+    lines.push('- Original DOC · binary | fields · binary/fields');
   }
   lines.push(`- Issue ledger: ${prefix}issues.txt (${blocking} blocking, ${degraded} degraded)`);
   if (ctx.graph.objects.some(o => o.kind === 'content-control' && !excluded(o))) lines.push('- Form values: forms.txt');
   if (ctx.graph.objects.some(o => (o.kind === 'link' || o.attributes.fieldType === 'HYPERLINK') && !excluded(o))) lines.push('- Hyperlinks: links.txt');
   if (!wordBookmarks(ctx).next().done) lines.push('- Bookmarks: bookmarks.txt');
-  if (ctx.graph.media?.length) lines.push('- Audio and video: media/index.txt');
+  if (ctx.graph.media?.length) lines.push('- Audio and video · media');
   if (ctx.options.embeddedDocuments?.size) {
-    lines.push(`- Embedded documents (${ctx.options.embeddedDocuments.size}): embedded/index.txt`);
+    lines.push(`- Embedded documents (${ctx.options.embeddedDocuments.size}) · embedded`);
   }
 
   const commentStories = ctx.graph.stories.filter(story => story.kind === 'comment');
@@ -725,7 +726,7 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
       const author = typeof story.attributes?.author === 'string' && story.attributes.author ? ` by ${story.attributes.author}` : '';
       const resolvedTag = story.attributes?.resolved === true ? ' [resolved]' : '';
       const indent = '  '.repeat(Math.min(depth, 4));
-      lines.push(`${indent}- comment ${id}${author}${resolvedTag}: ${wordStoryPath(story.route)}reading.txt`);
+      lines.push(`${indent}- comment ${id}${author}${resolvedTag}: ${displayRoute(wordStoryPath(story.route) + 'reading.txt')}`);
       for (const reply of childrenByParent.get(story.route) ?? []) {
         emitComment(reply, depth + 1);
       }
@@ -748,7 +749,7 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
     lines.push('## Linked Textbox Chains');
     for (const [chainId, chain] of textboxChains) {
       chain.sort((a, b) => Number(a.attributes?.chainIndex ?? 0) - Number(b.attributes?.chainIndex ?? 0));
-      const routeSeq = chain.map(s => `${wordStoryPath(s.route)}reading.txt`).join(' -> ');
+      const routeSeq = chain.map(s => displayRoute(wordStoryPath(s.route) + 'reading.txt')).join(' -> ');
       lines.push(`- chain ${chainId} (${chain.length} boxes): ${routeSeq}`);
     }
   }
@@ -1011,7 +1012,7 @@ function readingContext(graph: WordGraph, options: WordProjectionOptions, plain?
   const readingReferenceCount = ctx.refs.size;
   for (const story of graph.stories) if (!['body', 'textbox'].includes(story.kind)
     && story.attributes?.excluded !== true && story.attributes?.excludedFromDefault !== true) {
-    const route = `${wordStoryPath(story.route)}reading.txt`;
+    const route = `${displayRoute(wordStoryPath(story.route) + 'reading.txt')}`;
     if (!ctx.refs.has(ctx.options.uri(route))) ref(ctx, route, `${story.kind} story`, 'story');
   }
   return { ctx, body, sourceAlertCount, readingAlertCount, bodyReferenceCount, readingReferenceCount, documentReferenceUris };

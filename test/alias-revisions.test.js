@@ -139,7 +139,7 @@ test('a PDF image, its caption and its exported pixels stay tied to the same num
     }],
     notes: [],
   });
-  assert.ok(caption.text.includes(pinnedImage));
+  assert.ok(caption.text.includes(pinnedImage.slice(0, -'/image.png'.length) + ')'));
   const bundle = await service.exportResource({ ...args, resourceUri: pinnedPage, exportFormat: 'text', include_assets: true });
   assert.equal(bundle.source.versionRoot, page.source.versionRoot);
   assert.deepEqual(bundle.assetFiles.find(file => file.name === 'page-0001.png').data, evidence.image);

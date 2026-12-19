@@ -10,7 +10,7 @@ import { fitReadingExcerpt } from './excerpt.js';
 import { footerLimit, nextHint, resumeArguments } from './footer.js';
 import { hiddenNotice, isDocumentReading, renderHeader } from './header.js';
 import { isQueryScopedNote, notesInWindow, readingNotes, renderNotes, selectNotes, type NotePool } from './notes.js';
-import { renderExplore, selectExplore } from './related.js';
+import { renderExplore, selectExplore, undisclosedExplore } from './related.js';
 import {
   assertEnvelope, envelopeBytes, escapeReadingLine, fitPrefix, numberedLineBytes, readingPreamble,
   renderEnvelope, renderGroupedEnvelope, type Envelope,
@@ -97,18 +97,13 @@ function footer(value: DocioNavigationValue): string {
     if (next) {
       return `(Outline: ${lines.length} ${noun} through line ${scanned.to}. ${nextHint(next)})`;
     }
-    const listed = `(Outline: ${lines.length} ${noun} for ${range} of ${totalLines}`;
-    return start === undefined ? `${listed})`
-      : `${listed}. Read from an entry with ${resumeArguments(resourceUri, start + '-')})`;
+    return start === undefined ? '(No headings in ' + range + ')' : '';
   }
   const matchNoun = lines.length === 1 ? 'matching line' : 'matching lines';
   if (next) {
     return `(${lines.length} ${matchNoun} through line ${scanned.to}. ${nextHint(next)})`;
   }
-  if (start !== undefined) {
-    return `(Found ${lines.length} ${matchNoun} in ${range} of ${totalLines}. `
-      + `Context: ${resumeArguments(resourceUri, start + '-')})`;
-  }
+  if (start !== undefined) return scanned.from > 1 || scanned.to < totalLines ? '(Searched ' + range + ')' : '';
   const hints: string[] = [];
   const restart = scanned.from > 1 && scanned.from <= scanned.to;
   if (restart) {
@@ -121,8 +116,9 @@ function footer(value: DocioNavigationValue): string {
   if (value.facts.visualOnlyObjectCount) {
     hints.push(`${value.facts.visualOnlyObjectCount} visual-only object${value.facts.visualOnlyObjectCount === 1 ? '' : 's'} not searched`);
   }
-  if (value.facts.hiddenSummary && contentModeFromRoute(value.route) === 'visible') {
-    hints.push('hidden content exists — retry with content="hidden" or content="all"');
+  if (value.facts.hiddenSummary && contentModeFromRoute(value.route) === 'visible'
+    && !value.notes.some(note => note.code === 'SEARCH_SCANNED_SHEETS' || note.code === 'SEARCH_UNREAD_SHEET_MATCH')) {
+    hints.push('hidden content excluded · content="hidden"');
   }
   const scopeLabel = value.part?.kind === 'page' ? `page ${value.part.index} text (${range})`
     : value.part?.kind === 'slide' ? `slide ${value.part.index} text (${range})`
@@ -139,12 +135,12 @@ function footer(value: DocioNavigationValue): string {
   return `(No match ${location}${suffix})`;
 }
 
-function navigationEnvelope(value: DocioNavigationValue): Envelope {
+export function navigationEnvelope(value: DocioNavigationValue): Envelope {
   const { changes, changeLength, limit } = readingPreamble(value);
   const showDocument = isDocumentReading(value) && value.documentDisclosure !== 'compact';
   const part = navigationPart(value, renderHeader(value), limit - changeLength);
   const explore = renderExplore(value.explore);
-  const hidden = showDocument ? hiddenNotice(value) : undefined;
+  const hidden = showDocument && value.kind === 'docio-outline' ? hiddenNotice(value) : undefined;
   return {
     path: value.source.displayPath,
     preamble: [
@@ -189,7 +185,7 @@ function navigationNotes(
   }).filter(note => {
     if (note.code === 'WORKBOOK_FORMULA_LEGEND' || note.code === 'WORKBOOK_FORMULA_ORIGIN') return !zeroMatches;
     if (note.code === 'SEARCH_UNREAD_SHEET_MATCH') return true;
-    if (note.code === 'SEARCH_SCANNED_SHEETS') return zeroMatches || disclosure.notes;
+    if (note.code === 'SEARCH_SCANNED_SHEETS') return true;
     if (note.code === 'SEARCH_WORKBOOK_PROJECTION') return zeroMatches;
     if (isQueryScopedNote(note.code)) return false;
     return (disclosure.notes && note.scope === 'document')
@@ -201,7 +197,8 @@ function navigationNotes(
   const available = limit - changeLength;
   const header = renderHeader(frozen, [], navigationPart(selection, renderHeader(frozen), available));
   const afterHeader = available - 1 - codePointLength(header);
-  const explore = compact || !disclosure.explore ? [] : selectExplore(frozen.explore, Math.max(0, afterHeader));
+  const explore = compact || selection.kind === 'docio-search' || !disclosure.explore ? []
+    : selectExplore(undisclosedExplore(frozen, disclosure.seenNotice, undefined, disclosure.allowImageGuidance), Math.max(0, afterHeader));
   const exploreLine = renderExplore(explore);
   const exploreCost = exploreLine ? 1 + codePointLength(exploreLine) : 0;
   const compactEligible = compact ? eligible.filter(note => note.code === 'SEARCH_UNREAD_SHEET_MATCH' || note.code.startsWith('WORKBOOK_FORMULA_')) : eligible;
@@ -290,7 +287,7 @@ export async function planNavigation(
     seenNotice: options.disclosure?.seenNotice,
     formulaLegend: options.disclosure?.formulaLegend,
   };
-  const headerState = headerDisclosure(frozen, documentReading && !disclosure.header && !disclosure.notes, disclosure.seenNotice);
+  const headerState = headerDisclosure(documentReading && !disclosure.header && !disclosure.notes);
   const headerValue = { ...frozen, ...headerState };
   const pool = readingNotes(frozen, options.disclosure?.seenNotice);
 

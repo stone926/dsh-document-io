@@ -100,7 +100,7 @@ test('hidden worksheet search coverage is disclosed even after body read in the 
 
   const searchMissing = await callTool(agent, 'read', { file_path: 'hidden.xlsx', find: 'NonExistentKeyword' });
   assert.equal(searchMissing.res.isError, false, searchMissing.text);
-  assert.match(searchMissing.text, /Searched 1 of 2 worksheets/u);
+  assert.match(searchMissing.text, /Searched 1\/2 sheets/u);
 });
 
 test('search results render unit headings in model-visible text and keep exact byte budgets', async () => {
@@ -176,8 +176,8 @@ test('tight-budget drop does not suppress Explore on subsequent short read', asy
   const probe = await callTool(tight, 'read', { file_path: 'book.pdf', find: 'x' }, { logged: false });
   assert.equal(probe.res.isError, false, probe.text);
   const explore = '(Explore: index.txt)\n';
-  assert.ok(probe.text.includes(explore), probe.text);
-  const room = readMaxBytes - Buffer.byteLength(probe.text) + 1;
+  assert.doesNotMatch(probe.text, /Explore:/u);
+  const room = readMaxBytes - Buffer.byteLength(probe.text + explore) + 1;
   const find = '界'.repeat(Math.floor(room / 3)) + 'x'.repeat(room % 3 + 1);
   const tightSearch = await callTool(tight, 'read', { file_path: 'book.pdf', find });
   assert.equal(tightSearch.res.isError, false, tightSearch.text);
@@ -319,10 +319,10 @@ test('directory export receipt avoids repeating the long directory prefix while 
     notes: [],
   });
   assert.equal(rendered.split(dirPath).length - 1, 1);
-  assert.match(rendered, /^Main file: index\.html$/m);
-  assert.match(rendered, /^Other files: 1 \(chapters\/00001\.html\)$/m);
-  assert.match(rendered, /^Assets: assets \(1 file, 796 bytes\)$/m);
-  assert.equal(rendered.split('\n').at(-1), `Evidence: ${evidenceDir} (manifest: ${manifestPath}, 2 files)`);
+  assert.match(rendered, /^Main index\.html · 489 bytes$/m);
+  assert.match(rendered, /^Other files: 1 \(chapters\/00001\.html\) · 800 bytes$/m);
+  assert.match(rendered, /^Assets 1 file · assets · 796 bytes$/m);
+  assert.equal(rendered.split('\n').at(-1), `Evidence 2 files · ${manifestPath}`);
 });
 
 test('page searches summarize sparse empty runs and suggest only a runnable batch of still-unseen images', async t => {
@@ -359,13 +359,13 @@ test('page searches summarize sparse empty runs and suggest only a runnable batc
   const remaining = await read(query);
   assert.match(remaining.text, /read_image\(pages="5,7"\)/u);
   const seen = await read({ pages: suggested, find: 'absent' });
-  assert.match(seen.text, /page images already in context/u);
+  assert.doesNotMatch(seen.text, /read_image\(|already in context/u);
   assert.doesNotMatch(seen.text, /read_image\(/u);
   const outside = await read({ ...query, lines: '9-' });
   assert.match(outside.text, /No selected lines on pages/u);
   assert.doesNotMatch(outside.text, /No matches|read_image\(|Known losses/u);
   const mixed = await read({ pages: '1-5', find: 'body' });
-  assert.match(mixed.text, /view, 19 pages; base/u);
+  assert.match(mixed.text, /pdf selection .*19 pages/u);
   assert.match(mixed.text, /\(Source pages\/2\)/u);
   assert.match(mixed.text, /\(Source pages\/4\)/u);
   assert.match(mixed.text, /pages="5"/u);
@@ -374,7 +374,7 @@ test('page searches summarize sparse empty runs and suggest only a runnable batc
   assert.doesNotMatch(short.text, /pages 1, 3|pages="5"/u);
   const next = await read(short.res.value.window.next);
   assert.equal(next.res.value.groups[0].part.index, 3);
-  assert.match(next.text, /Source pages\/3\/reading\.txt/u);
+  assert.match(next.text, /pages\/3\b/u);
 });
 
 
@@ -419,7 +419,7 @@ test('image context deduplication suppresses redundant image suggestions only fo
 
   const page2AfterFull = await callTool(agentA, 'read', { file_path: 'scans.pdf', pages: '2' });
   assert.equal(page2AfterFull.res.isError, false, page2AfterFull.text);
-  assert.match(page2AfterFull.text, /page image already in context\)/u);
+  assert.doesNotMatch(page2AfterFull.text, /already in context/u);
   assert.doesNotMatch(page2AfterFull.text, /read_image\(pages="2"\)/u);
 
   const wholeAfterPage2 = await callTool(agentA, 'read', { file_path: 'scans.pdf' });

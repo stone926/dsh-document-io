@@ -152,8 +152,9 @@ const POLICY: Readonly<Record<string, Policy>> = {
     const total = numberParam(note, 'total');
     const unread = numberParam(note, 'unread');
     return scanned !== undefined && total !== undefined
-      ? `Searched ${scanned} of ${total} worksheets (${unread ?? Math.max(0, total - scanned)} hidden or unselected)`
-      : 'Some hidden or unselected worksheets were not searched';
+      ? 'Searched ' + scanned + '/' + total + ' sheets · ' + (unread ?? Math.max(0, total - scanned))
+        + ' outside scope · content="all"'
+      : 'Hidden or unselected sheets outside scope · content="all"';
   }),
   SEARCH_WORKBOOK_PROJECTION: reader('document', () =>
     'Search covers displayed records and previews. Full cells in worksheet JSON'),
@@ -228,14 +229,14 @@ const POLICY: Readonly<Record<string, Policy>> = {
   WORD_ORIGINAL_BINARY_SOURCE: reader('document', () =>
     'Original DOC main story with selected fields and previews. Superscripts and subscripts may be flattened. Revision visibility unverified'),
   WORD_IMAGE_ONLY_TEXT: reader('document', () =>
-    'No usable source text was extracted; rendered pages and derived reading are listed in layout/index.txt'),
+    'No usable source text'),
   WORD_EXTERNAL_STORIES: reader('document', note => {
     const characters = numberParam(note, 'characters');
     const amount = characters === undefined ? '' : ` (${characters} reading character${characters === 1 ? '' : 's'})`;
-    return `${counted(note, 'story is', 'stories are')} outside the body reading${amount}; see index.txt`;
+    return `${counted(note, 'story is', 'stories are')} outside the body reading${amount}`;
   }),
   DRAWING_CONTENT_UNSUPPORTED: reader('document', () =>
-    'Check drawings in layout/index.txt. Text boxes and previews are listed separately', wordMaterial),
+    'Drawing text and geometry may be incomplete', wordMaterial),
   DOC_BINARY_OTHER_STORIES: reader('document', () =>
     'Other DOC stories remain in the source streams', wordMaterial),
   DOC_INLINE_OBJECT_UNMAPPED: reader('document', note =>

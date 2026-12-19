@@ -1,3 +1,4 @@
+import { slideTiming } from './pptx-timing.js';
 import { diagramPointText } from '../office/ooxml-diagrams.js';
 import { graphSummary } from '../office/shape-graph.js';
 import { mediaPath, officeMedia } from '../office/ooxml-media.js';
@@ -887,6 +888,12 @@ export class PptxSlideReader {
       const recovered = original?.ole?.length ? await this.originalOleBlocks(slide, root, shapes, original, originalPairing) : [];
       this.appendOrdered(slide, positionMath([...(await this.blocks(slide, shapes, true)), ...recovered]), items, true);
       inspectSlideLayout(record, shapes, structure.tables, structure.texts);
+      const timing = slideTiming(root, shapes);
+      if (timing) record.timing = timing;
+      if (timing?.effects) {
+        const label = '[animation · ' + timing.effects + ' actions · slides/' + page + '/timing.txt]';
+        items.push(this.text(slide, 'object_marker', label, null, 'slide:' + page + ':timing', 'body', { generated: true }));
+      }
       const graph = record.shapeGraph;
       if (graph) {
         const route = `slides/${page}/relations.txt`;

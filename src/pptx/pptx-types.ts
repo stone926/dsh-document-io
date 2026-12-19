@@ -145,6 +145,7 @@ export interface PptxPage {
   sourceSlide: number;
   hidden?: true;
   diagramShapes?: PptxOverlayShape[];
+  timing?: import('./pptx-timing.js').SlideTiming;
   shapeGraph?: import('../office/shape-graph.js').ShapeGraph;
 }
 

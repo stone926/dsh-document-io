@@ -186,7 +186,7 @@ test('public page navigation matches its manifest digest and long diagnostics re
     open: async function* () { yield updated; } };
   await service.readResource({ ...args, source: newSource, limit: 1 });
   const oldIndex = await service.readResource({ ...args, source: newSource, resourceUri: `${root.root}/index.txt`, limit: 200 });
-  assert.ok(oldIndex.lines.some(l => l.text.includes('pages/120/reading.txt')));
+  assert.ok(oldIndex.lines.some(l => l.text.includes('pages/120 · root')));
   const reverted = await service.readResource({ ...args, limit: 1 });
   assert.equal(reverted.source.version, root.source.version + 2);
   const revertedDiag = await service.readResource({ ...args, resourceUri: `${reverted.root}/meta/report.json`, limit: 20 });

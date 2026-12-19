@@ -77,9 +77,7 @@ function messages(notes: readonly ReadingNote[], output: NoteOutput) {
     } else if (group.action !== 'image' || !where || output.image || first.params?.imageHidden === true || visual.length > 1) {
       messages.push(located);
     } else if (first.params?.imageVisible === true) {
-      const noun = first.units?.kind ?? first.unit?.kind ?? 'page';
-      const plural = first.units || !first.unit && first.count !== 1;
-      messages.push(located + ' - ' + noun + ' image' + (plural ? 's' : '') + ' already in context');
+      messages.push(located);
     } else if (action) {
       // A complete selector already names the affected units.
       const brief = !batch.partial && (first.units || first.unit);
@@ -89,14 +87,7 @@ function messages(notes: readonly ReadingNote[], output: NoteOutput) {
       messages.push(located);
     }
   }
-  if (visual.length > 1) {
-    if (action) messages.push(action);
-    else if (!targets.length) {
-      const first = visual[0]!.sources[0]!;
-      const kind = first.units?.kind ?? first.unit?.kind ?? 'page';
-      messages.push(kind + ' images already in context');
-    }
-  }
+  if (visual.length > 1 && action) messages.push(action);
   return messages;
 }
 

@@ -181,7 +181,7 @@ test('multi-sheet views respect workbook order, field boundaries, revisions and 
   assert.equal(formula.isError, false, JSON.stringify(formula.error));
   const hits = formula.value.lines;
   assert.deepEqual(hits.map(row => [row.cell, row.field]), [['B1', 'formula']]);
-  assert.match(formula.content[0].text, /in formula view/u);
+  assert.match(formula.content[0].text, /in formula/u);
   assert.match(formula.content[0].text, /\(B1\)/u);
   assert.doesNotMatch(formula.content[0].text, /hidden or unselected not searched/u);
   const value = await h.call('read', { ...args, find: { text: 'A1', field: 'value' } });
@@ -195,7 +195,7 @@ test('multi-sheet views respect workbook order, field boundaries, revisions and 
   assert.equal(allBody.isError, false, JSON.stringify(allBody.error));
   assert.equal(allBody.value.groups.length, 2);
   assert.equal(allBody.value.groups[1].part.visibility, 'hidden');
-  assert.match(allBody.content[0].text, /sheet 2 of 2 "Hidden" \[hidden\]/u);
+  assert.match(allBody.content[0].text, /sheets\/2 "Hidden" \[hidden\]/u);
   assert.match(allBody.content[0].text, /A1=99/u);
   const noCross = await h.call('read', { ...args, find: { regex: '5.*A1' } });
   assert.deepEqual(noCross.value.lines, []);
@@ -223,9 +223,9 @@ test('multi-page and whole-document PDF rendering returns ordered images, honors
   assert.equal(all.value.dpi, 144);
   assert.equal(all.content.length, 9);
   assert.match(all.content[0].text, /pdf rendered 4 of 4 pages, \d+x\d+ px each at 144 DPI; root docio:\/\/four\.pdf/);
-  assert.match(all.content[1].text, /\(page 1; pages\/1\/image\.png\)/);
+  assert.match(all.content[1].text, /\(page 1; pages\/1\)/);
   assert.equal(all.content[2].type, 'image');
-  assert.match(all.content[7].text, /\(page 4; pages\/4\/image\.png\)/);
+  assert.match(all.content[7].text, /\(page 4; pages\/4\)/);
   assert.equal(all.content[8].type, 'image');
   assert.equal(all.meta.docio.imageCount, 4);
   assert.equal(readBaseSchema.oneOf.filter(branch => !validateJsonSchemaValue(branch, all.value).length).length, 1);
@@ -245,7 +245,7 @@ test('multi-page and whole-document PDF rendering returns ordered images, honors
   assert.equal(single.isError, false, JSON.stringify(single.error));
   assert.equal(single.value.images.length, 1);
   assert.equal(single.content.length, 2);
-  assert.match(single.content[0].text, /pdf page 3 of 4, rendered page, \d+x\d+ px at 144 DPI; docio:\/\/four\.pdf\/pages\/3\/image\.png/);
+  assert.match(single.content[0].text, /pdf page 3 of 4, rendered page, \d+x\d+ px at 144 DPI; docio:\/\/four\.pdf\/versions\/1\/pages\/3\)/);
 
   const uriWithDpi = await h.call('read_image', { file_path: single.value.images[0].resourceUri, dpi: 72 });
   assert.equal(uriWithDpi.isError, false, JSON.stringify(uriWithDpi.error));
@@ -372,7 +372,7 @@ test('multi-slide PPTX, multi-page DOCX, and worksheet areas batch-render with m
   assert.ok(deck.value.notes.some(note => note.code === 'OFFICE_MISSING_FONTS'));
   assert.ok(deck.value.notes.some(note => note.code === 'SOURCE_SLIDE_HIDDEN'));
   assert.match(deck.content[0].text, /Fonts not installed and substituted: Calibri, Arial Narrow\)/);
-  assert.match(deck.content[3].text, /\(slide 2; slides\/2\/image\.png\)/);
+  assert.match(deck.content[3].text, /\(slide 2; slides\/2\)/);
 
   const suffix = await h.call('read_image', { file_path: 'deck.pptx', pages: '2-', dpi: 75 });
   assert.equal(suffix.isError, false, JSON.stringify(suffix.error));
@@ -622,7 +622,7 @@ test('PDF outline and structured leaf searches bind to physical pages and ignore
   assert.equal(links.value.lines[0].group, 0);
   assert.match(links.content[0].text, /example.org\/Tuesday/);
   const index = await h.call('read', { file_path: root + 'index.txt' });
-  assert.match(index.content[0].text, /  - 讨论 — pages\/2\/reading.txt/);
+  assert.match(index.content[0].text, /  - 讨论 — pages\/2/);
   const outline = await h.call('read', { file_path, view: 'outline' });
   assert.match(outline.content[0].text, /3: \[page 2\].*讨论/);
   assert.match(outline.content[0].text, /5: \[page 3\].*Conclusion/);
@@ -731,7 +731,7 @@ test('PDF attachment navigation mounts supported payloads and reads inert XML on
   const file_path = 'packet.pdf', base = 'docio://packet.pdf/versions/1/';
   await writeFile(join(h.directory, file_path), await pdfWithAssets());
   const page = await h.call('read', { file_path, pages: '1' });
-  assert.match(page.content[0].text, /embedded\/index\.txt/);
+  assert.match(page.content[0].text, /embedded \[attachments\]/);
   assert.doesNotMatch(page.content[0].text, /invoice|议程|Document inside/);
   const index = await h.call('read', { file_path: base + 'embedded/index.txt' });
   assert.equal(index.isError, false, JSON.stringify(index.error));
@@ -761,7 +761,7 @@ test('PDF figure resources preserve source pixel dimensions, content and extract
   const base = 'docio://image.pdf/versions/1/', figures = base + 'pages/1/figures/';
   await writeFile(join(h.directory, file_path), bytes);
   const page = await h.call('read', { file_path });
-  assert.match(page.content[0].text, /pages\/1\/figures\/index\.txt/);
+  assert.match(page.content[0].text, /pages\/1\/figures\b/);
   const index = await h.call('read', { file_path: figures + 'index.txt' });
   assert.match(index.content[0].text, /31×23 px/);
   const meta = await h.call('read', { file_path: base + 'meta/pages/1/figures/1/record.json' });

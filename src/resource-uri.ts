@@ -117,7 +117,7 @@ const CONTENT_META_ROUTE = routePattern(String.raw`meta/(?:(?:(?:pages|slides)/$
 const READING_ROUTES = [
   mediaIndexRoute, mediaOriginalRoute,
   /^(?:versions|original\.(?:docx?|pptx?|xlsx?|pdf|epub|azw3|mobi)|(?:binary\/|recalculated\/)?(?:reading|index|issues)\.txt|(?:bookmarks|forms|comments|links)\.txt)$/,
-  routePattern(String.raw`(?:${PAGED}/(?:reading\.txt|image\.png)|pages/${INDEX}/(?:forms\.txt|figures/index\.txt)|(?:slides|pages)/${INDEX}/(?:comments|links)\.txt|slides/${INDEX}/(?:notes|relations)\.txt)`),
+  routePattern(String.raw`(?:${PAGED}/(?:reading\.txt|image\.png)|pages/${INDEX}/(?:forms\.txt|figures/index\.txt)|(?:slides|pages)/${INDEX}/(?:comments|links)\.txt|slides/${INDEX}/(?:notes|relations|timing)\.txt)`),
   routePattern(String.raw`(?:${TABLE}/reading\.txt|(?:${FIGURE}|binary(?:/${STORY})?/figures/${INDEX})/image\.png|${WORD_OWNER}equations/${INDEX}/latex\.txt|${WORD_OWNER}drawings/${INDEX}/reading\.txt|(?:(?:binary/)?${STORY}|sections/${INDEX})/reading\.txt)`),
   routePattern(String.raw`(?:(?:slides/${INDEX}/)?embedded/index\.txt|embedded/${INDEX}/reading\.txt|layout/(?:index|recovery)\.txt|binary/fields/(?:index\.txt|reading\.txt|${INDEX}/(?:reading|latex)\.txt))`),
 ];
@@ -258,6 +258,19 @@ function resolveContainerRoute(candidate: string): { defaultRoute: string; image
     const defaultRoute = candidate + '/' + leaf;
     if (isResourceRoute(defaultRoute)) return { defaultRoute, imageRoute };
   }
+}
+
+// A short display name must round-trip through the same tool and basis.
+export function displayRoute(route: string, tool: 'read' | 'read_image' = 'read'): string {
+  const slash = route.lastIndexOf('/');
+  if (slash < 1 || isMetaRoute(route)) return route;
+  const parent = route.slice(0, slash);
+  if (!['reading.txt', 'image.png', 'index.txt', 'latex.txt'].includes(route.slice(slash + 1))) return route;
+  try {
+    const result = parseResourceUri('docio://reference/' + parent, { preferImage: tool === 'read_image' });
+    if (result.mount === 'reference' && result.version === undefined && result.route === route) return parent;
+  } catch { /* A literal leaf is still a valid address. */ }
+  return route;
 }
 
 export function figureImageRoute(route: string): string | undefined {

@@ -8,10 +8,9 @@ import type { ViewResources, TextLeaf } from '../view/resources.js';
 import { flattenGroups, type ViewGroup, type ViewResult } from '../view/result.js';
 import { FORMULA_LEGEND_NOTE_CODE, readingNotes, notesInWindow, selectNotes } from './notes.js';
 import { renderViewHints, type ViewHints } from './view-hints.js';
-import { conversionNotice } from './disclosed.js';
 import { WORD_LAYOUT_FIELD } from './header.js';
 import { needsWordLayoutNote } from '../word/word-image-routes.js';
-import { selectRelated, relatedInWindow, renderRelated, undisclosedExplore } from './related.js';
+import { selectRelated, relatedInWindow, renderRelated, selectExplore, undisclosedExplore } from './related.js';
 import { fitReadingExcerpt } from './excerpt.js';
 import { escapeReadingLine, numberedLineBytes } from './text.js';
 import { unitAddress } from './view-address.js';
@@ -62,17 +61,14 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
   const { part, units, facts, route, root, references } = evidence;
   if (part) group.part = part;
   group.facts = facts;
-  function once(key: string, note: string) {
-    if (shown.has(key) || disclosure?.seenNotice?.(route, note)) return;
-    group.hints.push(note);
-    shown.add(key);
-  }
   const explore = plan.operation.kind === 'text' && lines[0]?.number === 1 && !shown.has(route + ':explore')
-    ? undisclosedExplore(evidence, disclosure?.seenNotice) : [];
+    ? selectExplore(undisclosedExplore(evidence, disclosure?.seenNotice,
+      (start, end) => lines.filter(line => line.number >= start && line.number <= end).length === end - start + 1,
+      disclosure?.allowImageGuidance !== false && disclosure?.allowOffice !== false).filter(item => !shown.has(item.route))) : [];
+  for (const item of explore) shown.add(item.route);
   if (explore.length) shown.add(route + ':explore');
   if (needsWordLayoutNote(route, lines[0])) shown.add('layout');
-  if (facts.converted) once('conversion', conversionNotice(facts.converted));
-  if (facts.recalculated) once('recalculated', '(Recalculated values)');
+
   const first = lines[0]?.number ?? 1, last = lines.at(-1)?.number ?? 0;
   const selected = (range: { start: number; end: number }) => lines.length ? intersects(lines, range)
     : !group.outside && plan.lines.some(part => part.end >= range.start && part.start <= range.end);
@@ -91,15 +87,14 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
     imageLimit: page ? undefined : disclosure?.imageLimit,
     allowImageGuidance: page ? undefined : disclosure?.allowImageGuidance,
     units: visible });
-  const picked = selectNotes(notes, pool.diagnostics, evidence.diagnosticsRoute, undefined, true, explore);
+  const picked = selectNotes(notes, pool.diagnostics, evidence.diagnosticsRoute, undefined, false, explore);
   for (const note of picked.notes) {
     if (note.code === FORMULA_LEGEND_NOTE_CODE || note.code === 'SEARCH_SCANNED_SHEETS'
       || note.code === 'SEARCH_UNREAD_SHEET_MATCH') shown.add(sharedKey(note));
   }
-  const knownLoss = !group.outside && facts.quality === 'known-loss' && !picked.notes.length;
   group.omitted = { ...picked.omitted, related: 0 };
   if (explore.length) group.explore = explore;
-  hints.set(group, { ...picked, explore, knownLoss });
+  hints.set(group, { ...picked, explore });
   if (references?.length) {
     const related = selectRelated(root, relatedInWindow(references, first, last, disclosure?.visibleImageRoutes, selected));
     if (related.related.length) group.related = related.related;
@@ -198,11 +193,11 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
       allowImageGuidance: options.disclosure?.allowImageGuidance }, options.disclosure?.seenNotice);
     if (shown.has('layout')) notes.unshift('(' + WORD_LAYOUT_FIELD[0]!.toUpperCase() + WORD_LAYOUT_FIELD.slice(1) + ')');
     const hiddenHint = (!plan.content || plan.content === 'visible')
-      ? drafts.find(draft => draft.evidence?.facts.hiddenSummary)?.evidence?.facts.hiddenSummary
+      ? groups.find(group => group.facts?.hiddenSummary)?.facts?.hiddenSummary
       : undefined;
     const isSearch = operation.kind === 'literal' || operation.kind === 'regex';
-    if (hiddenHint && isSearch && !groups.some(group => group.lines.some(line => line.role === 'hit'))) {
-      notes.push(`(Note: Hidden content exists (${hiddenHint}) — retry with content="hidden" or content="all")`);
+    if (hiddenHint && isSearch && !evidence.some(n => n.code.startsWith('SEARCH_') || n.code.includes('HIDDEN')) && !groups.some(group => group.lines.some(line => line.role === 'hit'))) {
+      notes.push(`(Note: Hidden content exists (${hiddenHint}) · content="hidden")`);
     }
     return {
       kind: 'docio-view', path, ...(source && { source }), ...options.notice,

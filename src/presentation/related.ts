@@ -2,7 +2,7 @@ import type { SeenNotice } from './disclosed.js';
 import type { ExploreResource, RelatedResource } from '../read-window-types.js';
 import type { ResourceReference } from '../resource-types.js';
 import { rangeInWindow } from '../reading-facts.js';
-import { isMetaRoute, parseResourceUri } from '../resource-uri.js';
+import { displayRoute, isMetaRoute, parseResourceUri } from '../resource-uri.js';
 import { codePointLength, escapeLine, quote, truncate } from './escape.js';
 
 const RELATED_LIMIT = 6;
@@ -63,7 +63,7 @@ export function renderRelated(
   }
   const prefix = root.endsWith('/') ? root : `${root}/`;
   const parts = related.map(({ label, uri }) => {
-    const path = uri.startsWith(prefix) ? uri.slice(prefix.length) : uri;
+    const path = uri.startsWith(prefix) ? displayRoute(uri.slice(prefix.length), 'read') : uri;
     return `${quote(label, 60)} ${escapeLine(path)}`;
   });
   if (omitted) {
@@ -97,13 +97,22 @@ export function renderExplore(explore: readonly ExploreResource[] | undefined): 
     return undefined;
   }
   const parts = explore.map(({ route, summary }) =>
-    escapeLine(route) + (summary ? ` [${escapeLine(truncate(summary, 60))}]` : ''));
+    escapeLine(displayRoute(route)) + (summary ? ` [${escapeLine(truncate(summary, 60))}]` : ''));
   return `(Explore: ${parts.join('; ')})`;
 }
 
-export function undisclosedExplore(reading: { route: string; explore?: ExploreResource[] }, seen?: SeenNotice) {
-  const items = reading.explore ?? [];
-  return seen ? items.filter(item => !seen(reading.route, renderExplore([item])!)) : items;
+export function undisclosedExplore(reading: { route: string; explore?: ExploreResource[] }, seen?: SeenNotice,
+  covers?: (start: number, end: number) => boolean, allowLayout = true) {
+  const eligible: ExploreResource[] = [];
+  for (const { coveredBy, ...item } of reading.explore ?? []) {
+    if (!allowLayout && item.route.startsWith('layout/')) continue;
+    if (coveredBy?.length && covers && coveredBy.every(span => covers(span.start, span.end))) continue;
+    if (seen?.(reading.route, renderExplore([item])!)) continue;
+    eligible.push(item);
+  }
+  const rank = (item: ExploreResource) => item.route.endsWith('issues.txt') ? 1
+    : item.route === 'index.txt' || item.route.endsWith('layout/index.txt') ? 2 : 0;
+  return eligible.sort((a, b) => rank(a) - rank(b));
 }
 
 export function selectExplore(

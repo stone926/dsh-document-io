@@ -158,7 +158,7 @@ for (const [kind, options, useImage] of [
     pending = 'change';
     const [changed, secondNote, header] = await read();
     assert.equal(secondNote, note);
-    assert.match(header, /^\(pdf /u);
+    assert.match(header, kind === 'docio-image' ? /^\(pdf .*docio:\/\/a\.pdf\/versions\/2\//u : /^\(Base docio:\/\/.+ · pdf/u);
     assert.equal(changed.versionHistoryHelp, undefined);
   });
 }
@@ -385,7 +385,7 @@ test('every format has exactly one wire-schema branch and a one-line envelope ar
     assert.match(rendered, /^<path>.+<\/path>\n<type>file<\/type>\n<content>\n/);
     assert.match(rendered, /1: literal &amp; 漢字/);
     assert.doesNotMatch(rendered, /\n7: fake|\n\(fake footer\)|\r|\u2028/);
-    assert.match(rendered, /\n\n\(End of document - total 1 line\)\n<\/content>$/);
+    assert.match(rendered, /\n1: .+\n<\/content>$/);
     assert.deepEqual(before, value);
   }
 });
@@ -435,7 +435,7 @@ test('the end of an empty reading has no artificial body and closed windows reje
   const value = planWindow(candidate, { targetBytes: 1024, maxBytes: 4096 });
   assert.equal(value.window.next, null);
   const rendered = harness().definition.output.render({}, value)[0].text;
-  assert.match(rendered, /\(End of document - total 0 lines\)\n<\/content>$/);
+  assert.match(rendered, /\(Empty reading\)\n<\/content>$/);
   assert.doesNotMatch(rendered, /\n\d+: /);
   assert.throws(() => assertDocioRead({ ...value, window: { stop: 'limit', next: null } }), TypeError);
 });
@@ -469,8 +469,8 @@ test('image and export messages escape source boundaries and replay the committe
   assert.deepEqual(validateJsonSchemaValue(exportSchema, value), []);
   const lines = renderExportText(value).split('\n');
   assert.equal(lines.length, 3);
-  assert.equal(lines[1], 'Main file: reading.txt');
-  assert.match(lines[2], /^Files: 10 .*item7, \+2 more\)$/);
+  assert.equal(lines[1], 'Main reading.txt');
+  assert.match(lines[2], /^Files: 10 .*item7, \+2 more\) · 45 bytes$/);
   assert.equal(renderExportText(structuredClone(value)), lines.join('\n'));
   const fileValue = { kind: 'docio-export', status: 'complete', delivery: 'file', source: image.source, format: 'pdf',
     category: 'convert', selection: 'docx to pdf', representation: 'office-converted-export', pageCount: 4,

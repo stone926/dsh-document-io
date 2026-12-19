@@ -1,3 +1,4 @@
+import { displayRoute } from '../resource-uri.js';
 import { wordSourceOwner, wordEvidencePath } from '../word/word-routes.js';
 import { DEFAULT_CONFIG } from '../config.js';
 import { DocumentError } from '../errors.js';
@@ -476,11 +477,13 @@ export function previewMarker(object: WordObject, ctx: Context, diagnostic?: { m
   const uri = markerRef(ctx, object, route, 'Saved source preview', 'image');
   const data = markerRef(ctx, object, dataRoute, 'Object details', 'data');
   const recovery = diagnostic ? data : undefined;
+  const ink = object.attributes.ink;
+  const strokes = record(ink) && typeof ink.traces === 'number' ? ' · ink ' + ink.traces + (ink.traces === 1 ? ' trace' : ' traces') : '';
   const notice = diagnostic ? diagnostic.formula ? '; formula conversion incomplete' : '; embedded object interpretation incomplete' : '';
   if (diagnostic) ctx.requests.add(object.sourceId);
   const floating = record(object.attributes.layout) && object.attributes.layout.kind === 'floating';
   const segment: Segment = {
-    text: `[${floating ? 'floating image' : 'image'} ${route}${notice}]`,
+    text: `[${floating ? 'floating image' : 'image'} ${displayRoute(route, 'read_image')}${strokes}${notice}]`,
     ids: [object.sourceId],
     generated: true,
     resourceLink: {

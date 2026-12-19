@@ -1,6 +1,6 @@
+import { displayRoute } from './resource-uri.js';
 import { headingStarts } from './reading-navigation.js';
 import { unitTitle } from './view/outline.js';
-import { sheetReference } from './view/worksheet-reference.js';
 import { workbookHiddenSummary } from './xlsx/workbook-hidden.js';
 import type { PdfStructure } from './pdf/pdf-structure.js';
 import { bookmarkLine, structureRoutes } from './pdf/pdf-structure-reading.js';
@@ -195,7 +195,9 @@ export function buildWorkbookIndex(
     });
   };
   lines.push(
-    `[Summary] ${format.toUpperCase()} workbook | ${sheets.length} sheet${sheets.length === 1 ? '' : 's'} (${visibleCount} visible, ${hiddenCount} hidden) | ${prefix ? 'recalculated' : 'root'} reading: lines 1-${rootLines} (covers ${coveredCount}; ${deferredCount} unread/hidden)`,
+    `[Summary] ${format.toUpperCase()} · ${sheets.length} sheet${sheets.length === 1 ? '' : 's'}`
+      + (hiddenCount ? ' · ' + hiddenCount + ' hidden' : '') + ' · ' + rootLines + (prefix ? ' recalculated' : ' root') + ' lines'
+      + (deferredCount ? ' · ' + coveredCount + '/' + sheets.length + ' covered' : ''),
   );
   if (hasProvenance) lines[0] += ['xls', 'ppt'].includes(format) ? ' | converted' : ' | embedded';
   lines.push('[Units]');
@@ -225,10 +227,11 @@ export function buildWorkbookIndex(
     const pictures = sheet.objects?.flatMap(item => item.drawing?.pictures ?? []) ?? [];
     const picture = pictures.length === 1 && !pictures[0]!.hidden ? pictures[0] : undefined;
     const route = `${prefix}sheets/${idx}/reading.txt`;
-    const featureText = features.length ? ` | ${features.join(', ')}` : '';
+
     const direct = drawings === 1 && !rootInfo?.range && !sheet.cells?.length && sheet.expanded && !sheet.sourceChartSheet && picture?.figureRoute;
-    const target = direct ? 'read_image ' + direct : 'range=' + JSON.stringify(sheetReference(sheet.name));
-    lines.push(`- Sheet ${idx} ${quote(sheet.name, 80)} | ${visibility} | ${range} | ${location}${featureText} | ${target}`);
+    const target = direct ? 'read_image ' + displayRoute(direct, 'read_image') : displayRoute(route);
+    const conditions = [visibility !== 'visible' && visibility, range, rootInfo && 'root ' + location, ...features].filter(Boolean);
+    lines.push('- ' + target + ' ' + quote(sheet.name, 80) + (conditions.length ? ' · ' + conditions.join(' · ') : ''));
     if (direct) addRef(direct, 'Sheet image', 'image', lines.length);
     else addRef(route, `Sheet ${idx} ${sheet.name}`, 'text', lines.length);
   }
@@ -331,7 +334,7 @@ export function buildPresentationIndex(
   const headings = headingStarts(view);
   const emitSlideEntry = (slide: number) => {
     const span = spansBySlide.get(slide);
-    const pageRecord = pages[String(slide)] as { hidden?: boolean } | undefined;
+    const pageRecord = pages[String(slide)] as { hidden?: boolean; timing?: { effects: number } } | undefined;
     const blocks = blocksBySlide.get(slide) ?? [];
     const rawTitle = span && unitTitle(view.lines, span.startLine, span.endLine, n => headings.has(n)).text;
     const title = rawTitle ? `: ${quote(rawTitle, 80)}` : '';
@@ -343,13 +346,14 @@ export function buildPresentationIndex(
     const figCount = figureCounts.get(slide) ?? 0;
     if (figCount) extras.push(`${figCount} figure${figCount === 1 ? '' : 's'}`);
     const hasNotes = blocks.some(b => b.contentLayer === 'notes');
-    if (hasNotes) extras.push(`notes -> slides/${slide}/notes.txt`);
+    if (hasNotes) extras.push('notes');
+    if (pageRecord?.timing?.effects) extras.push('animation');
     const slideEmbedded = embeddedBySlide.get(slide) ?? [];
     if (slideEmbedded.length) extras.push(`${slideEmbedded.length} embedded ${slideEmbedded.map(e => e.format.toUpperCase()).join('/')}`);
     const suffix = extras.length ? ` | ${extras.join(', ')}` : '';
-    lines.push(`- Slide ${slide} (${lineSpan})${title}${hidden}${suffix} | slides/${slide}/reading.txt`);
+    lines.push('- slides/' + slide + title + hidden + ' · ' + (span ? 'root ' : '') + lineSpan + suffix);
     addRef(`slides/${slide}/reading.txt`, `Slide ${slide}`, 'text', lines.length);
-    if (hasNotes) addRef(`slides/${slide}/notes.txt`, `Slide ${slide} notes`, 'text', lines.length);
+
   };
   const validSections = (raw.sections ?? []).filter(s => s.slides.some(n => n >= 1 && n <= totalSlides));
   if (validSections.length) {
@@ -380,11 +384,11 @@ export function buildPresentationIndex(
   lines.push('[Sub-resources]', '- Issues: issues.txt');
   addRef('issues.txt', 'Presentation issues', 'text', lines.length);
   if (view.sourceAccounting?.hiddenCount) {
-    lines.push(`- Hidden content (${view.sourceAccounting.hiddenSummary ?? view.sourceAccounting.hiddenCount}): hidden/reading.txt | all/reading.txt (or pass content="hidden" / content="all")`);
+    lines.push(`- Hidden content (${view.sourceAccounting.hiddenSummary ?? view.sourceAccounting.hiddenCount}): hidden`);
     addRef('hidden/reading.txt', 'Hidden presentation content', 'text', lines.length);
   }
   if (embedded.length) {
-    lines.push('- Embedded documents (' + embedded.length + '): embedded/index.txt');
+    lines.push('- Embedded documents (' + embedded.length + ') · embedded');
     addRef('embedded/index.txt', 'Embedded Office documents', 'text', lines.length);
   }
   return {
@@ -436,27 +440,27 @@ export function buildPdfIndex(
     const snippet = title && quote(title, 80);
     const notes: string[] = [];
     if (snippet) notes.push(snippet);
-    if (entry.images?.length) notes.push(entry.images.length + ' image(s) — pages/' + entry.page + '/figures/index.txt');
+    if (entry.images?.length) notes.push(entry.images.length + ' image(s) · ' + displayRoute('pages/' + entry.page + '/figures/index.txt'));
     if (rebuiltTables) notes.push(`${rebuiltTables} ruled table${rebuiltTables === 1 ? '' : 's'}`);
     if (noText) {
-      notes.push(`[NO NATIVE TEXT] pages/${entry.page}/image.png`);
+      notes.push('no native text · read_image');
     } else if (visualGraphics) {
       const pct = visualGraphics.params?.percent;
-      notes.push(`graphics outside text${pct ? ` (${pct}% area)` : ''} — pages/${entry.page}/image.png`);
+      notes.push('graphics outside text' + (pct ? ' (' + pct + '% area)' : ''));
     }
     const detail = notes.length ? ` | ${notes.join(' | ')}` : '';
-    lines.push(`- Page ${entry.page}: lines ${entry.startLine}-${entry.endLine}${detail} | pages/${entry.page}/reading.txt`);
+    lines.push(`- pages/${entry.page} · root lines ${entry.startLine}-${entry.endLine}${detail}`);
     addRef(`pages/${entry.page}/reading.txt`, `Page ${entry.page} text`, 'text', lines.length);
     if (noText || visualGraphics) addRef(`pages/${entry.page}/image.png`, `Page ${entry.page} image`, 'image', lines.length);
   }
   lines.push('[Sub-resources]', '- Issues: issues.txt');
   addRef('issues.txt', 'PDF issue ledger', 'text', lines.length);
   if (hidden && hidden.count > 0) {
-    lines.push(`- Hidden content (${hidden.summary ?? hidden.count}): hidden/reading.txt | all/reading.txt (or pass content="hidden" / content="all")`);
+    lines.push(`- Hidden content (${hidden.summary ?? hidden.count}): hidden`);
     addRef('hidden/reading.txt', 'Hidden PDF content', 'text', lines.length);
   }
   for (const item of structureRoutes(structure)()) {
-    lines.push('- ' + item.label + ' — ' + item.route);
+    lines.push('- ' + item.label + ' · ' + displayRoute(item.route));
     addRef(item.route, item.label, 'text', lines.length);
   }
   if (structure?.incomplete) lines.push('[Partial PDF structure. Records unavailable or inspection limit reached]');

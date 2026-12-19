@@ -253,7 +253,7 @@ test('original binary previews persist verified pixels and survive reading, rend
  const {service,workspace,calls,input,bound,uri}=await setupNativePicture(t);
  const route='binary/figures/1/image.png',args={source:input,format:'doc',resourceUri:uri(route)};
  const read=await service.readResource({...args,resourceUri:uri('binary/reading.txt')});
- assert.match(read.lines.map(line=>line.text).join('\n'),/NATIVE \[image binary\/figures\/1\/image\.png\]/);
+ assert.match(read.lines.map(line=>line.text).join('\n'),/NATIVE \[image binary\/figures\/1\]/);
  assert.doesNotMatch(read.lines.map(line=>line.text).join('\n'),/unresolved/);
  assert.ok(read.references.some(ref=>ref.uri===`${read.root}/${route}`&&ref.kind==='image'));
  assert.equal(read.facts.quality,'not-verified');
@@ -368,7 +368,7 @@ test('a planned preview is made once from the saved image and stored for every o
  const bound=await changedGraph(service,input,g=>plannedPictures(g,'sharp',2)),registry=service.resources.registry;
  const render=(owner,index)=>owner.renderResource({source:input,format:'docx',resourceUri:registry.uri(bound.state.mount,`figures/${index}/image.png`)});
  const read=await service.readResource({source:input,format:'docx'});
- assert.match(read.lines.map(line=>line.text).join('\n'),/\[image figures\/1\/image\.png\]/);
+ assert.match(read.lines.map(line=>line.text).join('\n'),/\[image figures\/1\]/);
  assert.equal(requests.length,0,'a reading names a planned preview without making its pixels');
  const first=await render(service,1);
  assert.deepEqual(first.image,nativePicturePng);assert.equal(first.evidenceKind,'saved-preview');assert.equal(first.width,1);assert.equal(first.height,1);
@@ -904,8 +904,8 @@ test('Word exports share identical previews and embedded parts while preserving 
  const copied=out.evidenceFiles.find(file=>file.name===embedded[0].relativePath);assert.equal(copied.encoding,'binary');assert.deepEqual(copied.data,payload);
  assert.equal(out.assetRecords.length,2);assert.equal(out.assetRecords[0].relativePath,out.assetRecords[1].relativePath);assert.notEqual(out.assetRecords[0].sourceRoute,out.assetRecords[1].sourceRoute);
  const readingText=out.evidenceFiles.find(file=>file.name==='reading.txt').data.toString();
- assert.ok(readingText.includes('[image figures/1/image.png]: assets/image-001.png'));
- assert.ok(readingText.includes('[image figures/2/image.png]: assets/image-001.png'));
+ assert.ok(readingText.includes('[image figures/1]: assets/image-001.png'));
+ assert.ok(readingText.includes('[image figures/2]: assets/image-001.png'));
  for (const index of [1,2]) {
   const data=JSON.parse(out.evidenceFiles.find(file=>file.name===`objects/body/objects/${index}/record.json`).data);
   assert.equal(data.sourceEvidence.relativePath,`objects/body/objects/${index}/source.xml`);

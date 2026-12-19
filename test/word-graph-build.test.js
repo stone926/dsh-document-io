@@ -144,7 +144,7 @@ test('unlabelled title decoration stays in Word evidence outside the heading', a
 
   const options = { uri: route => `docio://fixture/${route}`, lineWidth: 160 };
   const result = projectWord(graph, options);
-  const marker = index => `[drawing figures/${drawings[index].attributes.figureIndex}/image.png]`;
+  const marker = index => `[drawing figures/${drawings[index].attributes.figureIndex}]`;
   assert.deepEqual(result.lines, [
     '# Readable title', '# Diagram', marker(2), 'Body', marker(3), '# Explicit decoration', '# VML fallback',
     `# ${marker(6)}Linked rule`, `# ${marker(7)}Scale`,
@@ -180,7 +180,7 @@ test('verified nonwrapping opaque drawings follow the paragraph without splittin
   assert.deepEqual(drawings.slice(0, 2).map(drawing => drawing.attributes.layout?.anchorParagraphId), [anchorParagraphId, anchorParagraphId]);
   const options = { uri: route => `docio://fixture/${route}`, lineWidth: 160 };
   const result = projectWord(graph, options);
-  const marker = drawing => `[drawing figures/${drawing.attributes.figureIndex}/image.png]`;
+  const marker = drawing => `[drawing figures/${drawing.attributes.figureIndex}]`;
   assert.deepEqual(result.lines, ['<u>12345678</u>', ...drawings.slice(0, 2).map(marker),
     ...drawings.slice(2).map(drawing => `<u>1234</u>${marker(drawing)}<u>5678</u>`)]);
   assert.equal(graph.objects.filter(object => object.kind === 'text' && object.attributes.text === '1234').length, 5);
@@ -212,7 +212,7 @@ test('Word groups single-paragraph textbox labels under their parent drawingLoca
   assert.equal(item.attributes.savedPage, 2);
   const options = { uri: route => `docio://fixture/${route}`, lineWidth: 160 };
   const result = projectWord(graph, options);
-  assert.ok(result.lines.some(line => line.includes('[drawing figures/1/image.png; saved-page 2; labels: "A", "B"]')));
+  assert.ok(result.lines.some(line => line.includes('[drawing figures/1; saved-page 2; labels: "A", "B"]')));
   assert.ok(!result.lines.some(line => line === '[textbox: A]' || line === '[textbox: B]'));
   const { projectWordResource } = await import('../dist/word/word-projector.js');
   const rec = projectWordResource(graph, 'meta/objects/body/drawings/1/record.json', options);
@@ -290,4 +290,25 @@ test('Word canvas keeps anonymous endpoints, explicit arrows and independent bra
   assert.ok(detail.lines.includes('#4 rect "Yes"'));
   assert.equal(detail.raw.edges[0].start.site, 0);
   assert.equal(detail.raw.edges[0].label, undefined);
+});
+
+test('a selected VML picture keeps InkML trace and transformation evidence from its own alternate', async () => {
+  const alt = `<w:p><w:r><mc:AlternateContent>
+   <mc:Choice Requires="wpi" xmlns:wpi="http://schemas.microsoft.com/office/word/2010/wordprocessingInk">
+    <w:drawing><w14:contentPart xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" r:id="ink">
+    <w14:xfrm><a:off x="3" y="4"/><a:ext cx="2520" cy="1440"/></w14:xfrm>
+    </w14:contentPart></w:drawing></mc:Choice>
+   <mc:Fallback><w:pict><v:shape><v:imagedata r:id="pic"/></v:shape></w:pict></mc:Fallback>
+   </mc:AlternateContent></w:r></w:p>`;
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC','base64');
+  const graph = await build(alt + '<w:p><w:r><w:pict><v:shape><v:imagedata r:id="pic"/></v:shape></w:pict></w:r></w:p>', {
+    extra: { 'word/media/ink.png': bytes, 'word/ink/data.xml':
+      '<ink xmlns="http://www.w3.org/2003/InkML"><trace>1 2</trace><trace>3 4</trace></ink>' },
+    rels: [['pic', R+'image', 'media/ink.png', false], ['ink', R+'customXml', 'ink/data.xml', false]],
+  });
+  const [one, two] = objectsOf(graph, 'picture');
+  assert.equal(one.attributes.ink.traces, 2);
+  assert.equal(one.attributes.ink.transform.extent.cy, '1440');
+  assert.equal(one.attributes.ink.previewPart, 'word/media/ink.png');
+  assert.equal(two.attributes.ink, undefined);
 });

@@ -3,11 +3,17 @@ import { AttachmentId } from '@deepseek-ai/dsh-attachment';
 import type { ImageReadItem, ImageReadResult } from '../resource-types.js';
 import { escapeLine, quote } from './escape.js';
 import { formatNoteLines } from './note-lines.js';
+import { displayRoute, parseResourceUri, resourceUri } from '../resource-uri.js';
 import { displayResourceRoot, sourceChangeNotes } from './header.js';
 
-function relativeResource(uri: string, root: string): string {
-  const prefix = root.endsWith('/') ? root : `${root}/`;
-  return uri.startsWith(prefix) ? uri.slice(prefix.length) : uri;
+function location(value: ImageReadResult, item: ImageReadItem, relative = false) {
+  try {
+    const parsed = parseResourceUri(item.resourceUri, { preferImage: true });
+    if (parsed.mount !== value.source.mount || parsed.version && parsed.version !== value.source.version) return item.resourceUri;
+    const path = displayRoute(parsed.route, 'read_image');
+    if (relative) return path;
+    return resourceUri(parsed.mount, '', parsed.version ?? value.source.version) + '/' + path;
+  } catch { return item.resourceUri; }
 }
 
 function itemDescription(item: ImageReadItem, includeFormat: boolean, dpi?: number, locationUri?: string): string {
@@ -47,13 +53,10 @@ function pageBatch(value: ImageReadResult) {
 
 function docioImageHeaderText(value: ImageReadResult, batch: ReturnType<typeof pageBatch>): string {
   const header = value.images.length === 1
-    ? itemDescription(value.images[0]!, true, value.dpi)
+    ? itemDescription(value.images[0]!, true, value.dpi, location(value, value.images[0]!))
     : `(${escapeLine(value.source.format)} rendered ${value.images.length}${batch ? '' : ' images'}${unitTotalLabel(value)}${batch?.dimensions ?? ''}${value.dpi !== undefined ? ` at ${value.dpi} DPI` : ''}; root ${displayResourceRoot(value)})`;
   const notes = formatNoteLines(value.notes, { image: true }).map(line => escapeLine(line));
   if (value.panels) notes.push(`(Overview: ${value.panels.length} panels in reading order. Request one page or smaller range for detail)`);
-  if (value.images.some(item => item.label.evidence.startsWith('isolated drawing'))) {
-    notes.push('(Note: For surrounding text boxes and other shapes, see the full pages in layout/index.txt)');
-  }
   const envelope = [
     '<path>' + escapeLine(value.source.displayPath, { embedded: true }) + '</path>', '<type>image</type>',
     '<content>', ...sourceChangeNotes(value), header, ...notes, '</content>',
@@ -88,7 +91,7 @@ export function docioImageContent(value: ImageReadResult): ContentBlock[] {
     return blocks;
   }
   for (const item of value.images) {
-    const route = relativeResource(item.resourceUri, value.root);
+    const route = location(value, item, true);
     const size = batch && !batch.dimensions ? `, ${item.image.width}x${item.image.height} px` : '';
     const line = batch ? `(${batch.unitKind} ${item.label.index}${size}; ${escapeLine(route)})`
       : itemDescription(item, false, undefined, route);

@@ -78,7 +78,7 @@ test('sparse scans retain measured ranges and share one executable selector with
   assert.match(limited.text, /first batch/u);
   const visibleImageUnits = new Set([21,22,32,33,35,59].map(n => 'page:' + n));
   const seen = await pages(alerts, args, { visibleImageUnits });
-  assert.equal(seen.text.match(/already in context/gu).length, 1);
+  assert.doesNotMatch(seen.text, /already in context/u);
   assert.deepEqual(selectors(seen.text), []);
   const single = await pages(scans, { pages: '22,32-33' }, { imageLimit: 2 });
   assert.deepEqual(selectors(single.text), ['22,32']);
@@ -116,14 +116,14 @@ test('real indexed routes share an exact list only inside the window. Delivery c
   const args = { pages: '2,4-5,8', limit: 6 };
   const { text, value } = await pages(alarms, args, undefined, entries);
   assert.match(text, /Explore: pages\/<N>\/figures\/index\.txt \(N=2,4-5\)/u);
-  assert.equal(text.match(/\+1 diagnostic: issues\.txt/gu)?.length, 2);
-  assert.match(text, /\+2 diagnostics: issues\.txt/u);
+  assert.doesNotMatch(text, /diagnostic[s]?: issues\.txt/u);
+  assert.ok(value.groups.some(group => group.omitted?.diagnostics > 0));
   assert.doesNotMatch(text, /92%|pages\/8\//u);
   assert.match(text, /\(Source pages\/4\)/u);
   assert.equal(parseResourceUri(root + '/pages/4').canonicalUri, value.groups[1].file_path);
   const next = await pages(alarms, value.window.next, undefined, entries);
   assert.match(next.text, /92%/u);
-  assert.match(next.text, /Explore: pages\/8\/figures\/index\.txt/u);
+  assert.match(next.text, /Explore: pages\/8\/figures\b/u);
   assert.deepEqual(selectors(next.text), ['8']);
 
   const tracker = new SessionDisclosureTracker();
@@ -136,8 +136,8 @@ test('real indexed routes share an exact list only inside the window. Delivery c
   const subset = { pages: '2,4-5' };
   const delivered = await pages(alarms, subset, plan(text), entries);
   assert.doesNotMatch(delivered.text, /issues\.txt|figures\/index/u);
-  const filtered = text.replaceAll('(+1 diagnostic: issues.txt)', '2: (+1 diagnostic: issues.txt)');
-  assert.match((await pages(alarms, subset, plan(filtered), entries)).text, /diagnostic: issues\.txt/u);
+  const filtered = text.replace(/^\(Explore: .+\)$/mu, line => '2: ' + line);
+  assert.match((await pages(alarms, subset, plan(filtered), entries)).text, /Explore: pages\/<N>\/figures/u);
   assert.match((await pages(alarms, subset, plan(text, 3), entries)).text, /Explore:/u);
   const unlisted = await pages([alert('PDF_DIRECTION_CONTROLS', 3)], { pages: '3' }, plan(text), entries);
   assert.doesNotMatch(unlisted.text, /issues\.txt/u); // The ledger is shared across pages.
@@ -167,8 +167,8 @@ test('batch captions share only equal facts and keep the resource next to each i
   assert.match(body[0].text, /rendered 2 of 5 pages, 800x600 px each at 144 DPI/u);
   assert.match(body[0].text, /page 1: graphics outside the text layer/u);
   assert.doesNotMatch(body[0].text, /view="image"/u);
-  assert.equal(body[1].text, '(page 1; pages/1/image.png)');
-  assert.equal(body[3].text, '(page 2; pages/2/image.png)');
+  assert.equal(body[1].text, '(page 1; pages/1)');
+  assert.equal(body[3].text, '(page 2; pages/2)');
   images[1].image.width = 804;
   const mixed = docioImageContent(value);
   assert.doesNotMatch(mixed[0].text, /px each/u);
@@ -220,7 +220,7 @@ test('export keeps warnings and limits image suggestions to unseen pages at the 
   assert.equal((await h.call('read_image', { file_path, pages: '2' })).isError, false);
   const seen = await output();
   assert.deepEqual(selectors(seen), []);
-  assert.match(seen, /page images already in context/u);
+  assert.doesNotMatch(seen, /already in context/u);
   await writeFile(file, pdfDocumentBytes([[], [], ['Changed body']]));
   assert.deepEqual(selectors(await output()), ['1']);
 });
@@ -319,14 +319,15 @@ test('tool output guidance descriptions omit terminal punctuation', () => {
   }
 });
 
-test('an isolated Word drawing points to surrounding page content', () => {
+test('an isolated Word drawing identifies its own scope without unrelated layout guidance', () => {
   const item = {
     label: { format: 'docx', evidence: 'isolated drawing' },
     resourceUri: 'docio://sample.docx/figures/1/image.png',
     image: { width: 800, height: 600, bytes: 100, attachmentRef: 'drawing', mimeType: 'image/png' },
   };
-  const [header] = docioImageContent({ source: { format: 'docx', displayPath: 'sample.docx' },
+  const [header] = docioImageContent({ source: { format: 'docx', displayPath: 'sample.docx', mount: 'sample.docx', version: 1 },
     root: 'docio://sample.docx', images: [item], notes: [] });
-  assert.match(header.text, /isolated drawing.*figures\/1\/image\.png[\s\S]*text boxes.*layout\/index\.txt/);
+  assert.match(header.text, /isolated drawing.*versions\/1\/figures\/1\)/);
+  assert.doesNotMatch(header.text, /layout\/index/);
   assert.doesNotMatch(header.text, /rendered page/);
 });

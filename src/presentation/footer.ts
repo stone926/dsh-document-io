@@ -2,7 +2,6 @@ import type { DocioTextValue, ReadingUnits } from '../read-window-types.js';
 import type { TextQuery } from '../view/plan.js';
 import { jsonLine } from '../line-escape.js';
 import { codePointLength, quote } from './escape.js';
-import { isDocumentReading } from './header.js';
 
 export function footerLimit(uri?: string, find?: string): number {
   return 300 + (uri ? codePointLength(jsonLine(uri)) : 0) + (find ? codePointLength(jsonLine(find)) : 0);
@@ -36,10 +35,7 @@ export function renderFooter(
   value: Pick<DocioTextValue, 'source' | 'route' | 'part' | 'totalLines' | 'offset' | 'units' | 'window'>,
 ): string {
   const next = value.window.next;
-  if (!next) {
-    const subject = value.part?.range ? 'range' : value.part?.kind ?? (isDocumentReading(value) ? 'document' : 'resource');
-    return `(End of ${subject} - total ${value.totalLines} line${value.totalLines === 1 ? '' : 's'})`;
-  }
+  if (!next) return value.totalLines ? '' : '(Empty reading)';
   const capped = value.window.stop === 'cap' ? 'Output capped. ' : '';
   const start = `(${capped}Lines ${value.offset}-${Number.parseInt(next.lines, 10) - 1} of ${value.totalLines}`;
   return `${start}${locator(value.units, value.part)}. ${nextHint(next)})`;

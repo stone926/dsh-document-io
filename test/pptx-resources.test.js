@@ -107,30 +107,30 @@ test('progressive slides retain figure routes and exported images when the deck 
     `[repeated figures 1–2; same as slide 1 figures 1–2; see slides/${n}/reading.txt]`));
   for (const n of pages) {
     for (const id of n % 2 ? [3, 4, 5, 7] : [3, 4, 5]) {
-      assert.ok(lines.includes(`[figure slides/${n}/figures/${id}/image.png]`));
+      assert.ok(lines.includes(`[figure slides/${n}/figures/${id}]`));
     }
-    assert.ok(!lines.includes(`[figure slides/${n}/figures/6/image.png]`));
+    assert.ok(!lines.includes(`[figure slides/${n}/figures/6]`));
     assert.ok(lines.includes('[video · original unavailable]'));
-    if (n % 2 === 0) assert.ok(!lines.includes(`[figure slides/${n}/figures/7/image.png]`));
+    if (n % 2 === 0) assert.ok(!lines.includes(`[figure slides/${n}/figures/7]`));
     assert.ok(lines.includes(`Step ${n}: position ${n * 5}`));
   }
   const hiddenDeck = await app.readResource({ ...args, resourceUri: deck.root + '/hidden/reading.txt', limit: 100 });
   for (const n of [2, 4, 6]) {
-    assert.ok(hiddenDeck.lines.some(line => line.text.includes(`slides/${n}/figures/7/image.png`)));
+    assert.ok(hiddenDeck.lines.some(line => line.text.includes(`slides/${n}/figures/7`)));
   }
   const allDeck = await app.readResource({ ...args, resourceUri: deck.root + '/all/reading.txt', limit: 100 });
   for (const n of pages) {
-    assert.ok(allDeck.lines.some(line => line.text.includes(`slides/${n}/figures/7/image.png`)));
+    assert.ok(allDeck.lines.some(line => line.text.includes(`slides/${n}/figures/7`)));
   }
   const leaf = await app.readResource({ ...args, resourceUri: deck.root + '/slides/5/reading.txt' });
-  assert.ok(leaf.lines.some(line => line.text === '[figure slides/5/figures/1/image.png]'));
+  assert.ok(leaf.lines.some(line => line.text === '[figure slides/5/figures/1]'));
   assert.deepEqual((await app.renderResource({ ...args, resourceUri: deck.root + '/slides/5/figures/1/image.png' })).image, png);
   const exported = await app.exportResource({ ...args, exportFormat: 'html', pages: '1-', include_assets: true });
   assert.equal(exported.assetRecords.filter(asset => asset.status === 'available').length, 39);
   assert.equal(exported.mainFiles[0].data.toString().match(/<img /gu)?.length, 39);
   const narrow = await service(t, deckBytes, { readMaxLineLength: 48 });
   const narrowView = await narrow.app.readResource({ ...narrow.args, limit: 100 });
-  assert.ok(narrowView.lines.some(line => line.text === '[figure slides/5/figures/1/image.png]'));
+  assert.ok(narrowView.lines.some(line => line.text === '[figure slides/5/figures/1]'));
   assert.ok(narrowView.lines.every(line => !line.text.includes('[repeated')));
 });
 
@@ -174,7 +174,9 @@ test('PPTX exposes visual layers beside a table and keeps numeric overlay rows a
   const { app, args } = await service(t, Buffer.from(zipSync(parts)));
   const read = await app.readResource({ ...args, page: 1, limit: 80 });
   const lines = read.lines.map(line => line.text).join('\n');
-  assert.match(lines, /positioned drawing overlays; overlaps another table; inspect slides\/1\/image\.png/u);
+  assert.ok(read.alerts.some(a => a.code === 'TABLE_OVERLAP_DETECTED'));
+  assert.ok(read.alerts.some(a => a.code === 'TABLE_OVERLAY_SHAPES'));
+  assert.doesNotMatch(lines, /inspect slides\//u);
   assert.match(lines, /r1c1="9\.14" r1c2="9\.15"/u);
   const data = await app.readResource({ ...args, resourceUri: read.root + '/meta/slides/1/tables/2/record.json', limit: 250 });
   const evidence = JSON.parse(data.lines.map(line => line.text).join('\n'));
@@ -233,10 +235,10 @@ test('positioned decoded equation previews remain available as table cell eviden
   const view = item => item.lines.map(line => line.text).join('\n');
   const reading = await app.readResource({ ...args, page: 1, limit: 150 });
   assert.match(view(reading), /r2c1="\$x\$"/u);
-  assert.match(view(reading), /1 positioned formula outside the grid; inspect slides\/1\/image\.png/u);
+  assert.match(view(reading), /1 positioned formula outside the grid/u);
   assert.match(view(reading), /^\$z\$$/mu);
   assert.doesNotMatch(view(reading), /\[(?:figure|equation preview) slides\/1\/figures\/2\//u);
-  assert.match(view(reading), /\[equation preview slides\/1\/figures\/3\/image\.png\]/u);
+  assert.match(view(reading), /\[equation preview slides\/1\/figures\/3\]/u);
   const grid = await app.readResource({ ...args, resourceUri: reading.root + '/slides/1/tables/1/reading.txt' });
   assert.ok(grid.references.some(reference => reference.label === 'Saved formula previews by cell'));
   assert.ok(grid.references.some(reference => reference.label === 'Slide text with positioned formulas'));
@@ -294,8 +296,8 @@ test('embedded Office routes expose native reading and are bound to the verified
   const uri = `${root}/reading.txt`;
   assert.ok(reading.includes(`[embedded PPTX ${uri}; preview slides/1/figures/2/image.png]`), reading);
   assert.ok(reading.includes(`[embedded PPTX ${uri}; preview slides/1/figures/3/image.png]`), reading);
-  assert.ok(!reading.includes('[figure slides/1/figures/2/image.png]'), reading);
-  assert.ok(reading.includes('[figure slides/1/figures/1/image.png]'), reading);
+  assert.ok(!reading.includes('[figure slides/1/figures/2]'), reading);
+  assert.ok(reading.includes('[figure slides/1/figures/1]'), reading);
   assert.ok(parent.references.some(reference => reference.uri === uri && reference.inline));
   const index = await app.readResource({ ...args, resourceUri: parent.root + '/slides/1/embedded/index.txt' });
   assert.match(index.lines[0].text, /PPTX.*preview slides\/1\/figures\/2\/image\.png/);
@@ -427,11 +429,11 @@ test('multiple embedded workbooks on one slide group each preview and sheet inve
   const uri1 = `docio://${parent.source.mount}/embedded/Revenue.xlsx/versions/1/reading.txt`;
   const uri2 = `docio://${parent.source.mount}/embedded/Headcount.xlsx/versions/1/reading.txt`;
 
-  assert.ok(text.includes('[figure slides/1/figures/1/image.png]'), text);
+  assert.ok(text.includes('[figure slides/1/figures/1]'), text);
   assert.ok(text.includes(`[embedded XLSX ${uri1}; sheets: "Revenue", "Costs"; preview slides/1/figures/2/image.png]`), text);
   assert.ok(text.includes(`[embedded XLSX ${uri2}; sheets: "Headcount"; preview slides/1/figures/3/image.png]`), text);
-  assert.ok(!text.includes('[figure slides/1/figures/2/image.png]'), text);
-  assert.ok(!text.includes('[figure slides/1/figures/3/image.png]'), text);
+  assert.ok(!text.includes('[figure slides/1/figures/2]'), text);
+  assert.ok(!text.includes('[figure slides/1/figures/3]'), text);
 
   const previewImg = await app.renderResource({ ...args, resourceUri: `${parent.root}/slides/1/figures/2/image.png` });
   assert.equal(previewImg.width, 1);

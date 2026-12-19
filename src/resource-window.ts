@@ -149,7 +149,7 @@ function buildExploreResources(
   if (!unit && rest !== 'reading.txt') return [];
   const explore: ExploreResource[] = [];
   const push = (rel: string, summary = '') => {
-    if (explore.length >= 4 || explore.some(item => item.route === rel)) return;
+    if (explore.some(item => item.route === rel)) return;
     explore.push({ route: rel, summary, uri: resourceUri(mount, rel, shownVersion) });
   };
   const prefix = sourceBasis ? `${sourceBasis}/` : '';
@@ -163,7 +163,7 @@ function buildExploreResources(
     const outside = accounting?.externalStoryCount;
     if (outside) tags.push(`${outside} external ${outside === 1 ? 'story' : 'stories'}`);
     if (isEbook(state.format) && units?.total) tags.push('TOC');
-    push(prefix + 'index.txt', tags.join(', '));
+    if (tags.length || (units?.total ?? 0) > 1) push(prefix + 'index.txt', tags.join(', '));
   }
   const add = (leaf: string, label: string, count?: number) => {
     const path = (unit ?? '') + leaf;
@@ -187,14 +187,17 @@ function buildExploreResources(
       if (path) push(path);
     }
   }
-  const issues = actionableLabel(isWord(state.format)
+  const counts = isWord(state.format)
     ? wordIssueCounts(resource.alerts.filter(item => item.source?.startsWith(WORD_ISSUE_SOURCE)))
-    : issueCounts(resource.alerts));
-  if (issues) push(issueRoute(route), issues);
+    : issueCounts(resource.alerts);
+  if (!unit && counts.blocking + counts.degraded > 1) push(issueRoute(route), actionableLabel(counts));
   if (unit) {
     add('figures/index.txt', 'images');
     add('links.txt', 'links');
     add('notes.txt', 'speaker notes');
+    const notes = explore.find(item => item.route === unit + 'notes.txt');
+    if (notes) notes.coveredBy = (resource.blocks ?? []).filter(b => b.contentLayer === 'notes')
+      .map(b => ({ start: b.startLine, end: b.endLine }));
   }
   if (state.format === 'doc' && !prefix) push('binary/reading.txt', 'original DOC binary');
   if (isWord(state.format) && accounting?.visualOnlyObjectCount) push('layout/index.txt', 'page images');

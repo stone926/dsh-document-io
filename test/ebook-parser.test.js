@@ -42,7 +42,7 @@ test('read-window readLimit does not truncate or reject a full electronic book',
 test('inline formulas in headings/tables and ordered list numbering retain meaning with control-removal evidence', async t => {
   const html = '<h1>Formula <math><mfrac><mn>1</mn><mn>2</mn></mfrac></math><img src="heading.png" alt="heading visual"/></h1><table><tr><td><math><mfrac><mn>1</mn><mn>2</mn></mfrac></math></td></tr></table><ol start="4"><li>Fourth</li><li value="8">Eighth</li><li>Ninth</li></ol><ol reversed><li>Two</li><li>One</li></ol><p>a\u202eb</p>';
   const { parsed } = await parseFixture(t, epubFixture({ html }));
-  assert.match(parsed.view, /Formula \[formula: \(1\)\/\(2\)\]\[figure figures\/1\/image\.png; alt="heading visual"\]/);
+  assert.match(parsed.view, /Formula \[formula: \(1\)\/\(2\)\]\[figure figures\/1; alt="heading visual"\]/);
   assert.equal(parsed.document.tables[0].data.table_cells[0].text, '[formula: (1)/(2)]');
   assert.match(parsed.view, /4\. Fourth\n8\. Eighth\n9\. Ninth/); assert.match(parsed.view, /2\. Two\n1\. One/);
   assert.equal(parsed.document.pictures[0].alt, 'heading visual');

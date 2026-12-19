@@ -369,7 +369,7 @@ export function searchScopeAlerts(frozen: FrozenReading, pattern: string | undef
     extra.push({ code: 'WORKSHEET_HIDDEN_CONTENT', severity: 'info', message: 'The worksheet is hidden in the source workbook.',
       params: { visibility: ctx.sheetVisibility } });
   }
-  if (ctx?.unreadSheets?.length) {
+  if (!frozen.part && ctx?.unreadSheets?.length) {
     const folded = pattern && searchKey(pattern);
     const matched = folded && ctx.unreadSheets.find(name => {
       const key = searchKey(name);

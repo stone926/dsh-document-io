@@ -1,3 +1,4 @@
+import { timingLines } from '../pptx/pptx-timing.js';
 import { relationLines } from './shape-graph.js';
 import { wordStoryPath } from '../word/word-routes.js';
 import type { DocumentConfig } from '../service-types.js';
@@ -81,6 +82,9 @@ export function wordFields(ctx: Context, field: DocumentField | 'form' | 'bookma
 export function presentationFields(raw: PptxStructure, config: DocumentConfig, slide?: number) {
   const result: [string, PublishedResource][] = [];
   for (const page of Object.values(raw.pages ?? {})) {
+    if (page.timing) result.push(['slides/' + page.page_no + '/timing.txt', {
+      ...fieldReading('animation timing', timingLines(page.timing), config), raw: page.timing,
+    }]);
     if (!page.shapeGraph) continue;
     const graph = page.shapeGraph;
     result.push([`slides/${page.page_no}/relations.txt`, {

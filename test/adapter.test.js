@@ -618,9 +618,9 @@ test('the scoped DSH prompt and schema advertise only accepted read selectors', 
   const prompts = sections.filter(part => part.name === 'tool:read');
   assert.equal(prompts.length, 1);
   const prompt = prompts[0].text;
-  assert.match(prompt, /Use read for text, structure and search/u);
-  assert.match(prompt, /Use read_image to inspect/u);
-  assert.match(prompt, /Use export to convert/u);
+  assert.match(prompt, /Use read for document text and search/u);
+  assert.match(prompt, /read_image for visuals/u);
+  assert.match(prompt, /export for files/u);
   assert.doesNotMatch(prompt, /offset|resume|docio|Next|versions/u);
   const definition = tools.find(tool => tool.name === 'read');
   assert.ok(definition);

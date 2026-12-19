@@ -400,7 +400,10 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
   const tableCount = raw.tables.length;
   const formatName = String(format ?? (raw.metadata as { format?: string } | undefined)?.format ?? 'EBOOK').toUpperCase();
   const indexLines = [
-    `[Summary] ${formatName} book | ${spineCount} spine section${spineCount === 1 ? '' : 's'}${supplementalCount ? ` (${supplementalCount} supplemental)` : ''} | ${view.lines.length} reading lines | ${figureCount} figure${figureCount === 1 ? '' : 's'}, ${tableCount} table${tableCount === 1 ? '' : 's'}`,
+    ['[Summary] ' + formatName, spineCount + ' spine section' + (spineCount === 1 ? '' : 's'),
+      supplementalCount && supplementalCount + ' supplemental', view.lines.length + ' root lines',
+      figureCount && figureCount + (figureCount === 1 ? ' figure' : ' figures'),
+      tableCount && tableCount + (tableCount === 1 ? ' table' : ' tables')].filter(Boolean).join(' · '),
     '[Units]',
   ];
   const indexLinesBySection = new Map<number, LineRange[]>();
@@ -408,6 +411,7 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
     indexLines.push(text);
     const lines = indexLinesBySection.get(section); if (lines) lines.push(lineRange(indexLines.length)); else indexLinesBySection.set(section, [lineRange(indexLines.length)]);
   };
+  const listed = new Set<number>();
   if (raw.navigation?.length) {
     indexLines.push('## Table of Contents');
     for (const item of raw.navigation) {
@@ -415,23 +419,31 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
       const reading = annotateTarget(item.target);
       if (reading) {
         const section = item.target!.section!;
-        const rootLine = (sectionStarts.get(section) ?? 1) + reading.offset - 1;
+
         Object.assign(item, { reading });
         recordLandmark(section, reading.offset, item.text);
-        indexLine(section, `${indent}- ${item.text} — sections/${section}/reading.txt (line ${reading.offset}, root line ${rootLine})`);
+        const where = reading.offset > 1 ? ' · line ' + reading.offset : '';
+        const features = reading.offset === 1 && !listed.has(section) ? sectionFeatures.get(section) ?? '' : '';
+        indexLine(section, `${indent}- sections/${section} · ${item.text}${where}${features}`);
+        if (reading.offset === 1) listed.add(section);
       } else indexLines.push(`${indent}- ${item.text} [target unavailable]`);
     }
   }
-  indexLines.push('## Sections');
+  let sectionsStarted = false;
   for (const section of raw.sections) {
     const extent = sectionExtents.get(section.order);
-    const range = extent && extent.end >= extent.start ? ` (lines ${extent.start}-${extent.end})` : ' (empty)';
+    const range = extent && extent.end >= extent.start ? ` (root lines ${extent.start}-${extent.end})` : ' (empty)';
     const tags = [
       section.nonlinear ? '[nonlinear]' : '',
       section.hiddenBlocks?.length ? `${section.hiddenBlocks.length} hidden block${section.hiddenBlocks.length === 1 ? '' : 's'}` : '',
     ].filter(Boolean);
     const extra = tags.length ? ` | ${tags.join(', ')}` : '';
-    indexLine(section.order, `- ${section.supplemental ? `Linked resource ${section.order}` : `${section.spineOrdinal ?? section.order}.`} ${section.title} — sections/${section.order}/reading.txt${range}${sectionFeatures.get(section.order) ?? ''}${extra}`);
+    if (listed.has(section.order) && !extra && !section.supplemental) continue;
+    if (!sectionsStarted) {
+      indexLines.push(raw.navigation?.length ? '## Additional sections' : '## Sections');
+      sectionsStarted = true;
+    }
+    indexLine(section.order, `- sections/${section.order} · ${section.title}${section.supplemental ? ' [linked]' : ''}${range}${sectionFeatures.get(section.order) ?? ''}${extra}`);
   }
   const hiddenBlockTotal = raw.sections.reduce((sum, s) => sum + (s.hiddenBlocks?.length ?? 0), 0);
   const nonlinearSections = raw.sections.filter(s => s.nonlinear);
@@ -445,7 +457,7 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
     { label: 'Ebook issues', kind: 'text', uri: uri('issues.txt'), status: 'available', reason: null, inline: true, lines: [lineRange(indexLines.length)] },
   ];
   if (hiddenCount > 0) {
-    indexLines.push(`- Hidden content (${hiddenSummary}): hidden/reading.txt | all/reading.txt (or pass content="hidden" / content="all")`);
+    indexLines.push(`- Hidden content (${hiddenSummary}): hidden`);
     indexRefs.push({ label: 'Hidden ebook content', kind: 'text', uri: uri('hidden/reading.txt'), status: 'available', reason: null, inline: true, lines: [lineRange(indexLines.length)] });
   }
   resources.push(['index.txt', {

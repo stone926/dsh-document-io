@@ -32,7 +32,7 @@ test('all-sheet search parses one revision once, resumes in source order and pre
   assert.match(next.content[0].text, /worksheet is hidden/);
   const all = await read(a, query);
   assert.match(all.content[0].text, /A1=99/);
-  assert.match(all.content[0].text, /No matches on sheet 1 of 2/);
+  assert.match(all.content[0].text, /No matches on sheet 1/);
   const none = await read(a, { ...query, find: 'definitely missing' });
   assert.match(none.content[0].text, /No matches on sheets 1-2 of 2/);
   const visible = await read(b, { file_path, find: { text: '99', field: 'value' } });
@@ -65,6 +65,6 @@ test('very hidden sheets are searchable and chart sheets retain their position w
   const response = await read(h, query);
   assert.deepEqual(response.value.groups.map(group => group.part.index), [1, 3]);
   assert.match(response.content[0].text, /very hidden/);
-  assert.match(response.content[0].text, /sheets\/3\/reading\.txt/);
+  assert.match(response.content[0].text, /sheets\/3\b/);
   assert.doesNotMatch(response.content[0].text, /No matches on sheets 1-2/);
 });

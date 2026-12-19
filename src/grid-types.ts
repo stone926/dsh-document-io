@@ -295,6 +295,7 @@ export interface LineBlock {
   blockId?: string; mergedBlockIds?: string[]; startLine: number; endLine: number; locations?: GridLocation[];
   prose?: SlideProse;
   heading?: boolean;
+  headingText?: string;
   fieldStart?: number;
   generated?: boolean;
   tablePictures?: TablePictureFact[];

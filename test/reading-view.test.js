@@ -426,8 +426,8 @@ test('grouped disclosure learns only delivered notices, keeps line roles and exp
   const tracker = new SessionDisclosureTracker();
   const diagnostic = '(+2 diagnostics: issues.txt)';
   const story = '(Note: 1 story is outside the body reading (1 reading character); see index.txt)';
-  const conversion = '(Read through a converted DOCX copy)';
-  const body = ['<path>/a.doc</path>', '<type>file</type>', '<content>', '(doc text view; root docio://a.doc/versions/1)',
+  const conversion = '(Via DOCX)';
+  const body = ['<path>/a.doc</path>', '<type>file</type>', '<content>', '(Base docio://a.doc/versions/1 · doc)',
     conversion, diagnostic, story, '1: (+3 diagnostics: issues.txt)', '2: body', '4: tail', '</content>'].join('\n');
   const blocks = [{ type: 'text', text: body }];
   const memory = { session: { header: { id: 'notices' } } };
@@ -446,7 +446,8 @@ test('grouped disclosure learns only delivered notices, keeps line roles and exp
     assert.equal(plan(agent).notes, true);
     assert.equal(plan(agent, 2).skipWideSheetHeader, true);
     assert.equal(plan(agent, 3).skipWideSheetHeader, false);
-    for (const notice of [diagnostic, conversion, story]) {
+    assert.equal(seen(agent, conversion), false);
+    for (const notice of [diagnostic, story]) {
       assert.ok(seen(agent, notice));
       assert.ok(!seen(agent, notice, 2));
     }
@@ -456,8 +457,8 @@ test('grouped disclosure learns only delivered notices, keeps line roles and exp
     assert.ok(!seen(agent, '(+1 more note, 2 diagnostics: issues.txt)'));
   }
   assert.ok(!seen(replay(body.replace(diagnostic, '')), diagnostic));
-  assert.equal(plan(replay(body.replace('view; root', 'view; base'))).skipWideSheetHeader, false);
-  assert.equal(plan(replay(body.replace('text view', 'regex "echo" view'))).skipWideSheetHeader, false);
+  assert.equal(plan(replay(body.replace(' · doc)', ' · doc selection)'))).skipWideSheetHeader, false);
+  assert.equal(plan(replay(body.replace(' · doc)', ' · doc · regex "echo")'))).skipWideSheetHeader, false);
   tracker.resetSession(memory);
   assert.ok(!seen(memory, diagnostic));
 });
@@ -467,9 +468,9 @@ test('delivery and session replay keep exact per-resource spans and ignore navig
   const tracker = new SessionDisclosureTracker();
   const a = 'pages/1/reading.txt', b = 'pages/2/reading.txt';
   const body = [
-    '<path>/a.pdf</path>', '<type>file</type>', '<content>', '(pdf text view; base docio://a.pdf/versions/1)',
-    '(Source ' + a + ', page 1 of 2)', '1: first', '3: third',
-    '(Source ' + b + ', page 2 of 2)', '2: second', '</content>',
+    '<path>/a.pdf</path>', '<type>file</type>', '<content>', '(Base docio://a.pdf/versions/1 · pdf selection)',
+    '(Source pages/1)', '1: first', '3: third',
+    '(Source pages/2)', '2: second', '</content>',
   ].join('\n');
   const blocks = [{ type: 'text', text: body }];
   const memory = { session: { header: { id: 'mem' } } };
@@ -484,6 +485,6 @@ test('delivery and session replay keep exact per-resource spans and ignore navig
     assert.ok(!seen(agent, b, 1) && seen(agent, b, 2) && !seen(agent, b, 3));
   }
   const nav = { session: { deriveMessages: () => [{ role: 'tool',
-    content: [{ type: 'text', text: body.replace('text view;', 'regex "term" view;') }] }] } };
+    content: [{ type: 'text', text: body.replace('selection)', 'selection · regex "term")') }] }] } };
   assert.equal(seen(nav, a, 1), false);
 });

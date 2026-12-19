@@ -41,6 +41,8 @@ export function createOutline(frozen: FrozenReading, options?: { allowImageGuida
     labels.push(label);
     landmarks.set(line, labels);
   }
+  const titles = new Map<number, string>();
+  for (const block of frozen.searchContext?.blocks ?? []) if (block.headingText) titles.set(block.startLine, block.headingText);
   const heading = (number: number) => frozen.headingStarts.has(number);
   const paged = frozen.units?.kind === 'page' || frozen.units?.kind === 'slide';
   const allowImageGuidance = options?.allowImageGuidance !== false;
@@ -62,7 +64,7 @@ export function createOutline(frozen: FrozenReading, options?: { allowImageGuida
     let titleLine = 0;
     for (let number = offset; number <= last; number += 1) {
       if (++scanned % SCAN_CHUNK_LINES === 0) yield undefined;
-      const text = frozen.lines[number - 1]!;
+      const text = titles.get(number) ?? frozen.lines[number - 1]!;
       const span = unitStarts.get(number);
       const labels = landmarks.get(number);
       if (!span && !labels && !heading(number)) {

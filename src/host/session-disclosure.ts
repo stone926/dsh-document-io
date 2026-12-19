@@ -2,6 +2,7 @@ import { CACHED_LEGEND, RECALCULATED_LEGEND } from '../formula-legend.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
 import type { ToolCallParent, ToolExecutionToken } from '@deepseek-ai/dsh-tools';
+import { isImageResourceRoute, parseResourceUri, splitRouteBases } from '../resource-uri.js';
 import { deliveredView, deliveredRoute } from '../presentation/view-address.js';
 import { SOURCE_CHANGE_NOTE } from '../presentation/header.js';
 import { deliveredNoticeKeys, noticeKey } from '../presentation/disclosed.js';
@@ -39,6 +40,7 @@ interface LineSpan {
 }
 
 export interface SeenImageRecord {
+  attachmentId?: string;
   mount: string;
   version: number;
   route: string;
@@ -80,6 +82,7 @@ export interface PendingDelivery {
   hasVersionHistoryHelp?: boolean;
   lineSpan?: LineSpan;
   view?: boolean;
+  receipt?: { hints: Set<string>; rows: Map<string, Set<string>> };
   onDelivered?: () => void;
 }
 
@@ -95,15 +98,9 @@ const COMPACTION_EVENT_TYPES = new Set([
 
 const RESET_AGENT_SOURCES = new Set(['compact', 'clear', 'resume']);
 
-const ROOT_HEADER_PATTERN = /^\(([^\n]*); root docio:\/\/([^\s)]+)\)$/mu;
-const FOOTER_URI_PATTERN = /^\([^\n]*file_path="docio:\/\/([^"\s]+)"/mu;
-const IMAGE_HEADER_URI_PATTERN = /^\([^\n]*; docio:\/\/([^\s)]+)\)$/mu;
-const SINGLE_IMAGE_PATTERN = /\([^()\n]*?(?: at ([1-9]\d*) DPI)?; docio:\/\/([^\s)]+)\)/u;
-const BATCH_IMAGE_HEADER_PATTERN = /\([^()\n]*?(?: at ([1-9]\d*) DPI)?; root docio:\/\/([^\s)]+)\)/u;
+const IMAGE_LOCATION = /^\([^\n]*?(?: at ([1-9]\d*) DPI)?; (root )?(docio:\/\/[^\s)]+)\)$/mu;
 const BATCH_IMAGE_ITEM_PATTERN = /; ([^\s)]+)\)$/u;
 const UNIT_IMAGE_ROUTE_PATTERN = /^(?:layout\/)?(pages|slides)\/([1-9]\d*)\/image\.png$/u;
-const DOC_FACT_HINT = /\b(?:\d+ (?:pages?|slides?|sheets?|sections?)|read through a converted |visual (?:object|asset)|drawing|without text layer|known losses)\b/u;
-
 function emptyFacts(): SessionFacts {
   return {
     headers: new Set(),
@@ -136,9 +133,8 @@ export function hasLiveSessionProjection(target: unknown): boolean {
 }
 
 function routeDisclosureBasis(route: string): string {
-  if (route.startsWith('recalculated/')) return 'recalculated';
-  if (route.startsWith('review/')) return 'review';
-  if (route.startsWith('binary/')) return 'binary';
+  const { sourceBasis, contentBasis } = splitRouteBases(route);
+  if (sourceBasis || contentBasis) return [sourceBasis, contentBasis].filter(Boolean).join('/');
   return '';
 }
 
@@ -148,40 +144,6 @@ function isCompactionSessionEvent(event: unknown): boolean {
   if (typeof record.type === 'string' && COMPACTION_EVENT_TYPES.has(record.type)) return true;
   if (record.surfaceOp && typeof record.surfaceOp === 'object' && record.surfaceOp.op === 'replace') return true;
   return false;
-}
-
-function decodeSegmentSafe(segment: string): string {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
-  }
-}
-
-function parseDocioBody(rawBody: string): {
-  mount: string;
-  version?: number;
-  basis: string;
-  route?: string;
-} | undefined {
-  const parts = rawBody.split('/').filter(Boolean);
-  if (!parts.length) return undefined;
-  const mountParts = [decodeSegmentSafe(parts[0]!)];
-  let index = 1;
-  while (parts[index] === 'embedded' && index + 1 < parts.length) {
-    mountParts.push('embedded', decodeSegmentSafe(parts[index + 1]!));
-    index += 2;
-  }
-  const mount = mountParts.join('/');
-  let version: number | undefined;
-  if (parts[index] === 'versions' && index + 1 < parts.length && /^[1-9]\d*$/.test(parts[index + 1]!)) {
-    version = Number(parts[index + 1]!);
-    index += 2;
-  }
-  const rest = parts.slice(index);
-  const route = rest.length ? rest.join('/') : undefined;
-  const basis = route ? routeDisclosureBasis(route) : '';
-  return { mount, version, basis, route };
 }
 
 function addSeenVersion(facts: SessionFacts, mount: string, version: number | undefined): void {
@@ -226,55 +188,43 @@ function addSeenImage(facts: SessionFacts, mount: string, version: number | unde
   }
 }
 
-function countImageBlocks(blocks: readonly ContentBlock[] | undefined): number {
-  if (!blocks?.length) return 0;
-  let count = 0;
-  for (const block of blocks) {
-    if (block.type === 'image') count += 1;
+// A label without its adjacent attachment is not an image receipt. Validate
+// each pair, even when a host kept the number of attachments unchanged.
+function absorbImageBlocksFromMessage(facts: SessionFacts, blocks?: readonly ContentBlock[],
+  expected?: readonly SeenImageRecord[]): boolean {
+  const first = blocks?.[0];
+  if (!blocks || first?.type !== 'text' || !first.text.includes('<type>image</type>') || first.text.includes('\n(Overview:')) return false;
+  const header = IMAGE_LOCATION.exec(first.text);
+  if (!header) return false;
+  const dpi = header[1] ? Number(header[1]) : undefined;
+  const batch = !!header[2];
+  const base = header[3]!;
+  let received = false;
+  for (let i = 1; i < blocks.length; i++) {
+    const block = blocks[i]!, label = blocks[i - 1]!;
+    if (block.type !== 'image' || !('attachment' in block) || !block.attachment
+      || !block.attachment.attachmentId || !(block.attachment.bytes > 0) || label.type !== 'text') continue;
+    const path = batch ? BATCH_IMAGE_ITEM_PATTERN.exec(label.text.trim())?.[1] : i === 1 ? base : undefined;
+    if (!path) continue;
+    try {
+      const uri = path.startsWith('docio://') ? path : base + '/' + path;
+      const item = parseResourceUri(uri, { preferImage: true });
+      if (!isImageResourceRoute(item.route)) continue;
+      const version = item.version ?? 1;
+      const record = expected?.find(r => r.mount === item.mount && r.version === version && r.route === item.route
+        && (!r.attachmentId || r.attachmentId === block.attachment.attachmentId));
+      if (expected && !record) continue;
+      const original = block.attachment.originalDimensions;
+      const ratio = original && original.width && original.height ? Math.min(1, block.attachment.width / original.width,
+        block.attachment.height / original.height) : 1;
+      const requested = Math.min(dpi ?? Infinity, record?.dpi ?? Infinity);
+      const effective = Number.isFinite(requested) ? Math.floor(requested * ratio) : undefined;
+      addSeenVersion(facts, item.mount, version);
+      addSeenImage(facts, item.mount, version, item.route, effective);
+      received = true;
+    } catch { /* Ignore truncated locations and unrelated image tools. */ }
   }
-  return count;
-}
-
-function absorbImageBlocksFromMessage(facts: SessionFacts, blocks: readonly ContentBlock[] | undefined): void {
-  if (!blocks?.length || countImageBlocks(blocks) === 0) return;
-  const firstText = blocks.find((b): b is Extract<ContentBlock, { type: 'text' }> => b.type === 'text' && typeof b.text === 'string')?.text;
-  if (!firstText || !firstText.includes('<type>image</type>')) return;
-
-  const single = SINGLE_IMAGE_PATTERN.exec(firstText);
-  if (single) {
-    const dpi = single[1] ? Number(single[1]) : undefined;
-    const parsed = parseDocioBody(single[2]!);
-    if (parsed?.route) {
-      addSeenImage(facts, parsed.mount, parsed.version ?? 1, parsed.route, dpi);
-    }
-    return;
-  }
-
-  const batchHeader = BATCH_IMAGE_HEADER_PATTERN.exec(firstText);
-  if (!batchHeader) return;
-  const batchDpi = batchHeader[1] ? Number(batchHeader[1]) : undefined;
-  const parsedRoot = parseDocioBody(batchHeader[2]!);
-  if (!parsedRoot) return;
-  const baseVersion = parsedRoot.version ?? 1;
-
-  for (let i = 0; i < blocks.length - 1; i += 1) {
-    const current = blocks[i];
-    const next = blocks[i + 1];
-    if (!current || current.type !== 'text' || typeof current.text !== 'string' || !next || next.type !== 'image') {
-      continue;
-    }
-    const itemMatch = BATCH_IMAGE_ITEM_PATTERN.exec(current.text.trim());
-    if (!itemMatch) continue;
-    const rawLocation = itemMatch[1]!;
-    if (rawLocation.startsWith('docio://')) {
-      const parsedItem = parseDocioBody(rawLocation.slice('docio://'.length));
-      if (parsedItem?.route) {
-        addSeenImage(facts, parsedItem.mount, parsedItem.version ?? baseVersion, parsedItem.route, batchDpi);
-      }
-    } else {
-      addSeenImage(facts, parsedRoot.mount, baseVersion, rawLocation, batchDpi);
-    }
-  }
+  return received;
 }
 
 function contentText(blocks: readonly ContentBlock[] | undefined): string {
@@ -288,13 +238,13 @@ function contentText(blocks: readonly ContentBlock[] | undefined): string {
   return text;
 }
 
-function factKey(mount: string, version: number | undefined, routeOrBasis: string, isBasis = false): string {
-  const basis = isBasis ? routeOrBasis : routeDisclosureBasis(routeOrBasis);
+function factKey(mount: string, version: number | undefined, route: string): string {
+  const basis = routeDisclosureBasis(route);
   return `${mount}\0${version ?? 0}\0${basis}`;
 }
 
 function recordReading(facts: SessionFacts, text: string, mount: string, version: number | undefined,
-  options: { route?: string; body: boolean; bounds?: LineSpan }) {
+  options: { route?: string; body: boolean; bounds?: LineSpan; receipt?: PendingDelivery['receipt'] }) {
   const prefix = factKey(mount, version, '');
   let route = options.route;
   for (const line of text.split('\n')) {
@@ -303,12 +253,14 @@ function recordReading(facts: SessionFacts, text: string, mount: string, version
       continue;
     }
     if (line.startsWith('(')) {
+      if (options.receipt && !options.receipt.hints.has(line)) continue;
       for (const key of deliveredNoticeKeys(route, line, MAX_CALL_RECORDS)) {
         setBounded(facts.notices, prefix + key, true, MAX_CALL_RECORDS);
       }
       continue;
     }
     if (!route || !options.body || /… \(line truncated: \d+ of \d+ chars\)$/u.test(line)) continue;
+    if (options.receipt && !options.receipt.rows.get(route)?.has(line)) continue;
     const number = Number(/^([1-9]\d*): /u.exec(line)?.[1]);
     const bounds = options.bounds;
     if (!Number.isSafeInteger(number) || bounds && (number < bounds.start || number > bounds.end)) continue;
@@ -323,45 +275,20 @@ function absorbFromPending(
   blocks?: readonly ContentBlock[],
 ): boolean {
   if (!text.includes('<content>')) return false;
+  if (pending.headerText && !text.split('\n').includes(pending.headerText)) return false;
   if (pending.hasSourceChanged && !text.includes(SOURCE_CHANGE_NOTE)) {
     return false;
   }
   if (pending.view) {
     const view = deliveredView(text);
     if (!view || view.mount !== pending.mount || view.version !== pending.version) return false;
-    absorbLegends(facts, text);
-    recordReading(facts, text, view.mount, view.version, { body: view.body, route: view.root ? 'reading.txt' : undefined });
+    absorbLegends(facts, text, pending.receipt);
+    recordReading(facts, text, view.mount, view.version, { body: view.body, route: view.route, receipt: pending.receipt });
   }
+  if (pending.isImage && !absorbImageBlocksFromMessage(facts, blocks, pending.deliveredImages)) return false;
   addSeenVersion(facts, pending.mount, pending.version);
-  if (pending.hasVersionHistoryHelp && text.includes('/versions')) {
-    facts.versionHistoryHelpShown = true;
-  }
-  if (pending.isImage) {
-    if (!text.includes('<type>image</type>') || countImageBlocks(blocks) === 0) {
-      return false;
-    }
-    const deliveredCount = countImageBlocks(blocks);
-    if (pending.deliveredImages?.length) {
-      if (pending.deliveredImages.length === 1) {
-        const item = pending.deliveredImages[0]!;
-        if (text.includes(item.route)) {
-          addSeenImage(facts, item.mount, item.version, item.route, item.dpi);
-        }
-      } else if (deliveredCount >= pending.deliveredImages.length) {
-        for (const item of pending.deliveredImages) {
-          if (text.includes(item.route)) {
-            addSeenImage(facts, item.mount, item.version, item.route, item.dpi);
-          }
-        }
-      } else {
-        absorbImageBlocksFromMessage(facts, blocks);
-      }
-    } else {
-      absorbImageBlocksFromMessage(facts, blocks);
-    }
-    return true;
-  }
-
+  if (pending.hasVersionHistoryHelp && text.includes('/versions')) facts.versionHistoryHelpShown = true;
+  if (pending.isImage) return true;
   const key = factKey(pending.mount, pending.version, pending.route);
   if (pending.isDocumentReading) {
     const headerDelivered = Boolean(
@@ -377,16 +304,16 @@ function absorbFromPending(
     }
   }
   if (!pending.view) {
-    absorbLegends(facts, text);
+    absorbLegends(facts, text, pending.receipt);
     recordReading(facts, text, pending.mount, pending.version,
-      { route: pending.route, body: !!pending.lineSpan, bounds: pending.lineSpan });
+      { route: pending.route, body: !!pending.lineSpan, bounds: pending.lineSpan, receipt: pending.receipt });
   }
   return true;
 }
 
-function absorbLegends(facts: SessionFacts, text: string) {
+function absorbLegends(facts: SessionFacts, text: string, receipt?: PendingDelivery['receipt']) {
   for (const line of text.split('\n')) {
-    if (!line.startsWith('(Note: ')) continue;
+    if (!line.startsWith('(Note: ') || (receipt && !receipt.hints.has(line))) continue;
     if (line.includes(CACHED_LEGEND)) facts.formulaLegend = true;
     if (line.includes(RECALCULATED_LEGEND)) facts.recalcFormulaLegend = true;
   }
@@ -399,44 +326,10 @@ function absorbFromText(facts: SessionFacts, text: string, blocks?: readonly Con
   if (view) {
     absorbLegends(facts, text);
     addSeenVersion(facts, view.mount, view.version);
-    recordReading(facts, text, view.mount, view.version, { body: view.body, route: view.root ? 'reading.txt' : undefined });
+    recordReading(facts, text, view.mount, view.version, { body: view.body, route: view.route });
     return;
   }
-  const rootMatch = ROOT_HEADER_PATTERN.exec(text);
-  const footerMatch = FOOTER_URI_PATTERN.exec(text);
-  const imageMatch = !rootMatch ? IMAGE_HEADER_URI_PATTERN.exec(text) : null;
-  const parsedRoot = rootMatch ? parseDocioBody(rootMatch[2]!) : undefined;
-  const parsedFooter = footerMatch ? parseDocioBody(footerMatch[1]!) : undefined;
-  const parsedImage = imageMatch ? parseDocioBody(imageMatch[1]!) : undefined;
-
-  const mount = parsedRoot?.mount ?? parsedFooter?.mount ?? parsedImage?.mount;
-  if (!mount) return;
-  absorbLegends(facts, text);
-  const version = parsedFooter?.version ?? parsedRoot?.version ?? parsedImage?.version ?? 1;
-  addSeenVersion(facts, mount, version);
-
-  if (text.includes('<type>image</type>')) {
-    absorbImageBlocksFromMessage(facts, blocks);
-    return;
-  }
-
-  const route = parsedFooter?.route ?? (parsedRoot?.basis ? `${parsedRoot.basis}/reading.txt` : 'reading.txt');
-  const basis = parsedRoot?.basis || routeDisclosureBasis(route);
-  const key = factKey(mount, version, basis, true);
-  const hasExplore = /^\(Explore: .+\)$/mu.test(text);
-  const headerFields = rootMatch?.[1] ?? '';
-  const isPart = /\b(?:page|slide|sheet|section) \d+/.test(headerFields);
-  const isNav = /\b(?:outline|search ")/.test(headerFields);
-
-  if (!isPart) {
-    if (hasExplore) facts.explores.add(key);
-    if (hasExplore || DOC_FACT_HINT.test(headerFields) || /^\(\+\d+ diagnostics?\b/mu.test(text) || (Boolean(rootMatch) && !isNav)) {
-      facts.headers.add(key);
-      facts.notes.add(key);
-    }
-  }
-
-  recordReading(facts, text, mount, version, { route, body: !isNav && (!isPart || !!parsedFooter?.route) });
+  if (text.includes('<type>image</type>')) absorbImageBlocksFromMessage(facts, blocks);
 }
 
 function setBounded<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
@@ -546,6 +439,7 @@ export class SessionDisclosureTracker {
     const skipWideSheetHeader = Boolean(
       options.sheetHeaderLines && facts && this.hasSeenLinesInFacts(facts, mount, version, route, options.sheetHeaderLines),
     );
+    const notices = facts?.notices.size && !options.forceHeader ? new Set(facts.notices.keys()) : undefined;
     const { visibleImageUnits, visibleImageRoutes } = this.visibleImagesInFacts(facts, mount, version, options.targetDpi);
     return {
       header,
@@ -553,10 +447,10 @@ export class SessionDisclosureTracker {
       notes,
       formulaLegend,
       skipWideSheetHeader,
-      ...(facts?.notices.size && !options.forceHeader ? {
+      ...(notices ? {
         seenNotice(leaf: string, text: string) {
           const notice = noticeKey(leaf, text);
-          return !!notice && facts.notices.has(factKey(mount, version, '') + notice);
+          return !!notice && notices.has(factKey(mount, version, '') + notice);
         },
       } : {}),
       ...(visibleImageUnits.size ? { visibleImageUnits } : {}),

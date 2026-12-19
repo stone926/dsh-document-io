@@ -1,3 +1,4 @@
+import { inkEvidence } from '../office/ink.js';
 import { diagramPointText } from '../office/ooxml-diagrams.js';
 import { wordObjectPath } from '../word/word-routes.js';
 import { wordObjectImageRoute } from './word-image-routes.js';
@@ -677,6 +678,21 @@ async function materializeWordChartsAndDiagrams(
 async function materializeReading(pkg: WordPackage, builder: WordGraphBuilder, drawings: WordDrawings, extra: Materialized,
   sourceSha256: string, limits: WordBuildLimits, original?: OriginalDocument): Promise<void> {
   materializeGraphText(builder, extra, original);
+  const knownInk = new Map<string, ReturnType<typeof inkEvidence>>();
+  for (const { object, part, relationshipId, transform } of drawings.inkJobs) {
+    if (!pkg.partMap.has(part) || !pkg.isXml(part)) continue;
+    if (!knownInk.has(part)) {
+      try { knownInk.set(part, inkEvidence(await pkg.tree(part))); }
+      catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === 'DOCUMENT_CORRUPT')) throw error;
+        knownInk.set(part, undefined);
+      }
+    }
+    const evidence = knownInk.get(part);
+    if (!evidence) continue;
+    builder.usedParts.add(part);
+    object.attributes.ink = { ...evidence, part, relationshipId, transform, previewPart: object.attributes.target };
+  }
   if (drawings.chartJobs.length || drawings.diagramJobs.length) await materializeWordChartsAndDiagrams(pkg, builder, drawings, limits);
   if (drawings.embeddedJobs.length) await materializeEmbeddedObjects(builder, drawings.embeddedJobs, pkg, sourceSha256);
   await materializeWordAltChunks(pkg, builder, limits);
@@ -757,7 +773,7 @@ export async function readWordBodyBatches(pkg: WordPackage, options: Omit<WordBu
     await materializeReading(pkg, builder, drawings, extra, sourceSha256, options.limits);
     project(finishGraph(pkg, builder, extra, sourceSha256, undefined, false, media), { lines: plain, paragraphs, texts, hasText });
     builder.drainReadingBatch(stream.story);
-    drawings.imageJobs.length = drawings.embeddedJobs.length = drawings.chartJobs.length = drawings.diagramJobs.length = 0;
+    drawings.inkJobs.length = drawings.imageJobs.length = drawings.embeddedJobs.length = drawings.chartJobs.length = drawings.diagramJobs.length = 0;
     plain.clear();
     paragraphs = texts = 0;
     hasText = false;

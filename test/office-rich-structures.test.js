@@ -313,7 +313,7 @@ test('Excel projects chartEx, SmartArt Mermaid, richData cell images, and direct
   assert.match(text, /\[Diagram 1 C11:F15 \(process\) · layout order — inspect sheets\/1\/ranges\/C11:F15\/image\.png\]/u);
   assert.match(text, /```mermaid\nflowchart LR\n  n1\["Submit"\] -->\|"Approved"\| n2\["Publish"\]\n```/u);
   assert.match(text, /A2=\[image sheets\/1\/figures\/1\/image\.png; alt="Company Badge"\]/u);
-  assert.match(text, /A9 \("Logo"\) \[sheets\/1\/figures\/2\/image\.png\]/u);
+  assert.match(text, /A9 \("Logo"\) \[sheets\/1\/figures\/2\]/u);
 
   // Direct lossless render of cell image and floating image WITHOUT OfficeKit!
   const badgeImg = await service.renderResource({
@@ -359,4 +359,24 @@ test('axis identity survives reordering, missing data and repeated categories ke
   const invalid = chartDetailLines(await combo(left,left));
   assert.match(invalid[1], /axis #2 unresolved/);
   assert.match(invalid[2], /axis #3 unresolved/);
+});
+
+test('timing preserves concurrent child nodes, triggers and references without inventing click steps', async () => {
+  const { slideTiming, timingLines } = await import('../dist/pptx/pptx-timing.js');
+  const root = await parseXml(`<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+    <p:transition advTm="750"><p:fade/></p:transition><p:timing><p:tnLst><p:seq concurrent="1"><p:cTn id="3">
+      <p:childTnLst><p:par><p:cTn id="4" nodeType="clickEffect"><p:stCondLst>
+        <p:cond delay="indefinite" evt="onClick"><p:tgtEl><p:spTgt spid="5"/></p:tgtEl></p:cond>
+      </p:stCondLst><p:childTnLst><p:animEffect filter="fade" transition="in"><p:cBhvr>
+        <p:cTn id="5" dur="500"/><p:tgtEl><p:spTgt spid="12"/></p:tgtEl></p:cBhvr></p:animEffect>
+        <p:set><p:cBhvr><p:cTn id="5" dur="1"/><p:tgtEl><p:spTgt spid="13"/></p:tgtEl></p:cBhvr></p:set>
+      </p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:seq></p:tnLst></p:timing></p:sld>`);
+  const result = slideTiming(root, [{ shapeId: 12, children: [], shapeName: 'Caption' }]);
+  assert.equal(result.effects, 2);
+  assert.deepEqual(result.nodes.map(n => n.parent), [undefined, 1, 2, 2]);
+  const lines = [...timingLines(result)].join('\n');
+  assert.match(lines, /transition fade after 750ms/);
+  assert.match(lines, /start onClick shape #5 delay=indefinite/);
+  assert.match(lines, /duration=500ms shape #12 "Caption"/);
+  assert.match(lines, /duration=1ms shape #13 unresolved/);
 });

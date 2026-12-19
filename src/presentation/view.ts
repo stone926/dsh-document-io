@@ -62,7 +62,7 @@ function body(group: ViewGroup, search: boolean, field?: string): string[] {
       const cells = cellRun(hits, field);
       if (cells) details.push(cells);
       for (const hit of hits) {
-        if (hit.cell && !cells) {
+        if (hit.cell && !cells && !(hit.field === field && !hit.matches && hit.text.startsWith(hit.cell + '=') && !/\s[A-Z]+[1-9]\d*(?::[A-Z]+[1-9]\d*)?=/u.test(hit.text))) {
           const prefix = hits.length === 1 ? '' : 'L' + hit.number + ' ';
           details.push(prefix + cellLabels(hit, field));
         }
@@ -115,7 +115,7 @@ export function renderView(value: ViewResult): string {
   const address = source && viewAddress(source, groups);
   if (source && address) {
     out.push(...sourceChangeNotes({ ...value, source }));
-    out.push('(' + source.format + ' ' + title + ' view' + address.header + ')', ...(value.hints ?? []));
+    out.push(address.header(title), ...(value.hints ?? []));
   } else if (mode !== 'text') out.push('(' + title + ' view)');
   let count = 0, hits = 0;
   for (let i = 0; i < groups.length; i++) {

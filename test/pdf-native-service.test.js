@@ -144,8 +144,8 @@ test('after one page was read, the leaves named under the resource root are extr
   assert.deepEqual(operations(), ['pdf_text_page', 'pdf_text_page']);
 
   const index = await leaf('index.txt');
-  assert.ok(index.lines.some(line => line.text.includes('pages/1/reading.txt')));
-  assert.ok(index.lines.some(line => line.text.includes('pages/3/reading.txt')));
+  assert.ok(index.lines.some(line => line.text.includes('pages/1 · root')));
+  assert.ok(index.lines.some(line => line.text.includes('pages/3 · root')));
   for (const route of ['meta/ir.json', 'meta/source-map.json', 'meta/report.json', 'issues.txt']) {
     assert.ok((await leaf(route)).lines.length > 0, route);
   }

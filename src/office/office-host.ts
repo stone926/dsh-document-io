@@ -34,6 +34,16 @@ export class OfficeHost {
 
   readonly snapshotSource = snapshotHostSource;
 
+  // Optional guidance checks registration only. Actual requests still bind
+  // and validate the provider generation at the execution boundary.
+  available(capability: Capability): boolean {
+    try {
+      const provider = this.resolveProvider() as OfficeProvider | undefined;
+      return typeof provider?.[capability] === 'function'
+        && (typeof provider.generation === 'string' && !!provider.generation || typeof provider.getGeneration === 'function');
+    } catch { return false; }
+  }
+
   outputOwner(source: Source): string { return source.outputOwner || source.scope || this.fallbackOwner; }
 
   async bind(capability: Capability, signal?: AbortSignal): Promise<OfficeHostBinding> {
