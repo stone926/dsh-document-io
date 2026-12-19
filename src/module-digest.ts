@@ -7,10 +7,11 @@ import { distRoot } from './package-root.js';
 
 // Development builds split worker implementations across domain and shared modules.
 // Production builds carry their code in the worker entries at the root.
-const images = [
+const imageContainers = [
   'image/{gif,jpeg,original,png,webp}-image', 'image/image-{delivery,exif}', 'image/png-animation',
-  'image/media-containers', 'image/sharp-{installation,runtime}', 'package-identity',
+  'image/media-containers',
 ];
+const images = [...imageContainers, 'image/sharp-{installation,runtime}', 'package-identity'];
 const officeContainers = [
   'cfb/cfb-*', 'office/{legacy-*,ooxml-*,embedded-office-artifacts,embedded-document-payload}',
   'pptx/legacy-*', 'xlsx/legacy-*', 'office/{binary-art,chart-*,shape-graph,object-coverage}', 'mermaid-projection', 'zip-inflate', 'xml-feed', 'opc-paths',
@@ -34,7 +35,7 @@ const modules = {
     'cell-records', 'config', 'digest-file',
   ],
   xlsx: [
-    ...officeContainers, ...images, 'office/office-image-crop', 'recovery-policy', 'xlsx-worker', 'xlsx/{xlsx-*,biff-*}', 'pptx/pptx-ole-native', 'font/{font-pua-policy,symbol-maps}',
+    ...officeContainers, ...imageContainers, 'office/office-image-crop', 'recovery-policy', 'xlsx-worker', 'xlsx/{xlsx-*,biff-*}', 'pptx/pptx-ole-native', 'font/{font-pua-policy,symbol-maps}',
   ],
   ebook: [
     ...images, 'document-formats', 'value-interner', 'recovery-policy',

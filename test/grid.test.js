@@ -13,14 +13,15 @@ function book(cells, extra = {}, workbook = {}) {
 const cell = (address, kind, value, extra = {}) => ({ address, kind, ...(value === undefined ? {} : { value }), ...extra });
 const errorCode = code => error => error.code === code;
 
-test('a converted chart sheet keeps chart values without advertising a synthetic worksheet range', () => {
+test('a native chart sheet keeps chart values without advertising a synthetic worksheet range', () => {
   const chart = { range: 'A2:J38', title: 'Growth', chartTypes: ['line'], columns: ['n', 'value'], rows: [['1', '2']] };
   const input = book([], { name: 'Chart1', objects: [{ type: 'drawing', drawing: { charts: [chart] } }] });
-  const load = sourceChartSheets => takeWorkbookStructure({
-    metadata: { normalization: { sourceChartSheets } },
-    artifacts: { 'document.json': Buffer.from(JSON.stringify(input)) },
+  const chartBook = takeWorkbookStructure({
+    metadata: { format: 'xls' },
+    artifacts: { 'document.json': Buffer.from(JSON.stringify(book([], {
+      ...input.sheets[0], type: 'chartsheet', sourceChartSheet: true,
+    }))) },
   });
-  const chartBook = load([{ name: 'Chart1', order: 1 }]);
   for (const raw of [chartBook, mergeRecalculatedWorkbook(chartBook, input, {})]) {
     for (const selection of [{}, { sheet: 'Chart1' }]) {
       const view = projectWorkbook(raw, { selection }).text;
@@ -30,11 +31,9 @@ test('a converted chart sheet keeps chart values without advertising a synthetic
       assert.doesNotMatch(view, /image\.png|A2:J38/u);
     }
   }
-  for (const raw of [input, load([{ name: 'Other', order: 1 }]), load([{ name: 'Chart1', order: 2 }])]) {
-    const text = projectWorkbook(raw).text;
-    assert.match(text, /Chart 1 A2:J38.*Growth/u);
-    assert.doesNotMatch(text, /inspect sheets\//u);
-  }
+  const text = projectWorkbook(input).text;
+  assert.match(text, /Chart 1 A2:J38.*Growth/u);
+  assert.doesNotMatch(text, /inspect sheets\//u);
 });
 
 test('date and clock formula records keep the saved and recalculated display values', () => {

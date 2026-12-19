@@ -39,16 +39,17 @@ test('bundled fingerprints include the worker entries shared by Word and Office'
 
 test('development fingerprints distinguish parser, renderer and unrelated host modules', async t => {
   const digest = await fixture(t, [
+    'image/original-image.js', 'office/chart-series.js', 'xlsx/biff-drawings.js',
     'package-identity.js', 'xlsx/xlsx-cell.js', 'xlsx/workbook-view.js', 'pptx/pptx-slide-reader.js',
     'office/ooxml-charts.js', 'word/word-xml.js', 'ebook-worker.js', 'ebook/ebook-parser.js',
     'ebook/ebook-export.js', 'pdf/pdf-native-source.js', 'pdf/pdfium-raster.js', 'pdf/pdfium-engine-font.js',
     'pdf/pdf-resources.js', 'font/font-cmap.js', 'image/sharp-runtime.js', 'image/sharp-runtime.js.map',
   ]);
-  const images = ['package-identity.js', 'image/sharp-runtime.js'];
-  const office = ['office/ooxml-charts.js', 'word/word-xml.js', 'font/font-cmap.js', ...images];
-  assert.equal(await digest('word'), expected(...office, 'xlsx/xlsx-cell.js'));
+  const images = ['package-identity.js', 'image/sharp-runtime.js', 'image/original-image.js'];
+  const office = ['office/chart-series.js', 'office/ooxml-charts.js', 'word/word-xml.js', 'font/font-cmap.js', ...images];
+  assert.equal(await digest('word'), expected(...office, 'xlsx/xlsx-cell.js', 'xlsx/biff-drawings.js'));
   assert.equal(await digest('office'), expected(...office, 'pptx/pptx-slide-reader.js'));
-  assert.equal(await digest('xlsx'), expected('office/ooxml-charts.js', 'xlsx/xlsx-cell.js'));
+  assert.equal(await digest('xlsx'), expected('office/chart-series.js', 'office/ooxml-charts.js', 'xlsx/xlsx-cell.js', 'xlsx/biff-drawings.js', 'image/original-image.js'));
   assert.equal(await digest('ebook'), expected('ebook-worker.js', 'ebook/ebook-parser.js', 'font/font-cmap.js', ...images));
   const pdf = ['pdf/pdfium-engine-font.js', 'font/font-cmap.js'];
   assert.equal(await digest('pdfText'), expected(...pdf, 'pdf/pdf-native-source.js'));
