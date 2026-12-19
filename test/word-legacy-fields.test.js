@@ -14,9 +14,11 @@ test('original field reads keep the complete equation, source identity and indep
   const reading=legacyFieldResource(input,'binary/fields/reading.txt',uri);
   assert.ok(reading.lines.some(line=>line.includes('1\\leq x_i\\leq9')));
   assert.ok(reading.lines.some(line=>line.includes('CP 1117–1139')&&line.includes('admission=accepted')));
-  assert.ok(reading.alerts.some(alert=>alert.message.includes('Verified source-position mappings are recorded with normalized objects')));
+  assert.ok(reading.alerts.some(alert=>alert.message.includes('character position in the saved DOC')));
   assert.doesNotMatch(reading.lines.join('\n'),/docio:\/\//);
-  assert.ok(reading.lines.includes('Resources: binary/fields/1/reading.txt; binary/fields/1/latex.txt'));
+  assert.doesNotMatch(reading.lines.join('\n'),/reading\.txt|latex\.txt|normalized objects/);
+  assert.equal(reading.lines.filter(line=>line.includes('binary/fields/1')).length,1);
+  assert.ok(reading.references.some(ref=>ref.uri===uri('binary/fields/1/latex.txt') && ref.role==='evidence'));
   const equationLine=reading.lines.indexOf(`$${input.entries[0].equation.text}$`)+1;
   const details=reading.references.find(ref=>ref.uri===uri('meta/objects/binary/fields/1/record.json'));
   assert.equal(details.role,'evidence');
@@ -36,8 +38,9 @@ test('field inventory groups repeated diagnostics while retaining exact evidence
   assert.equal(reading.lines.filter(line=>line.includes('DOC_FIELD_SPRM_UNSUPPORTED')).length,1);
   assert.match(reading.lines.join('\n'),/Unknown property \(2 occurrences\)/);
   assert.deepEqual(legacyFieldResource(input,'meta/objects/binary/fields/record.json',uri).raw.issues,input.issues);
-  const local=legacyFieldResource(input,'binary/fields/reading.txt',uri,path=>`evidence/${path}`);
-  assert.ok(local.lines.includes('Resources: evidence/binary/fields/1/reading.txt; evidence/binary/fields/1/latex.txt'));
+  const local=legacyFieldResource(input,'binary/fields/index.txt',uri,path=>`evidence/${path}`);
+  assert.ok(local.lines.some(line=>line.startsWith('evidence/binary/fields/1/reading.txt · body CP')));
+  assert.doesNotMatch(local.lines.join('\n'),/latex\.txt/);
   assert.ok(local.references.some(ref=>ref.uri===uri('meta/objects/binary/fields/record.json')));
 });
 

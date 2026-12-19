@@ -369,7 +369,7 @@ test('Word root Explore surfaces external stories and layout/index.txt when visu
   const source = memorySource('visual-header.docx', bytes);
   const candidate = await service.readResource({ source, format: 'docx', modelRead: true });
   const rendered = renderText(planWindow(candidate, { targetBytes: 16384, maxBytes: 51200 }));
-  assert.match(rendered, /\(Explore: index\.txt \[outline, 1 external story\]; layout \[page images\]\)/u);
+  assert.match(rendered, /\(Explore: index\.txt \[1 external story\]; layout \[page images\]\)/u);
 });
 
 test('reading containers expand to canonical leaves and reject unscoped evidence', () => {
@@ -462,7 +462,8 @@ test('Word reading, review and form navigation retain business values and isolat
   const args = { source: memorySource('review.docx', docx(body)), format: 'docx' };
   const reading = await service.readResource(args);
   const read = async path => (await service.readResource({ ...args, resourceUri: reading.root + '/' + path })).lines.map(l => l.text).join('\n');
-  assert.equal(reading.explore[0].route, 'index.txt');
+  assert.equal(reading.explore[0].route, 'forms.txt');
+  assert.ok(reading.explore.every(item => !item.summary?.includes('outline')), 'a bookmark is independent of heading styles');
   assert.match(reading.facts.hiddenSummary ?? '', /deleted revision|tracked insertion/);
   assert.ok(reading.explore.some(item => item.route === 'forms.txt'));
   const index = await read('index.txt');

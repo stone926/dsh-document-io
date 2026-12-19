@@ -34,7 +34,7 @@ export function legacyFieldResource(inventory: LegacyFieldInventory | undefined,
     const type = field.fieldTypeName ?? field.sourceKind ?? ('field ' + (field.fieldType ?? '?'));
     const position = `${field.story ?? 'body'} CP ${field.beginCp}–${field.endCp ?? '?'}`;
     const view = field.resultSourceId ? 'result in reading'
-      : `${field.currentViewVisibility ?? 'visibility unknown'}, ${field.currentViewAdmission ?? 'not-established'}`;
+      : `${field.currentViewVisibility ?? 'visibility unknown'}, admission=${field.currentViewAdmission ?? 'not-established'}`;
     return `${position} · ${type} · ${field.mappingStatus}, ${view}`;
   };
   const formula = (field: LegacyFieldEvidence, latexOnly = false) => {
