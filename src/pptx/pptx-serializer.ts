@@ -24,6 +24,7 @@ export interface PptxViewBlock {
   label: PptxItem['label'] | 'slide_marker' | 'slide_notice';
   contentLayer: PptxItem['content_layer'];
   generated?: true;
+  visualDetail?: true;
   sourceFurniture?: Record<string, unknown>;
 }
 
@@ -59,6 +60,7 @@ function itemEntry(item: PptxItem): ViewEntry | undefined {
     const prefix = item.equationPreview === 'partial' ? 'EquationPreview' : 'Figure';
     return { text: `[${prefix} ${item.self_ref}]`, block };
   }
+  if (item.visualDetail || item.partlyOccluded || item.positionedOverText) block.visualDetail = true;
   if (item.generated) return { text: escapeMultiline(item.text), block: { ...block, generated: true } };
   if (item.prose && item.content_layer === 'body' && item.label === 'paragraph'
     && !item.positionedOverText && !item.partlyOccluded) block.prose = item.prose;
@@ -69,8 +71,8 @@ function itemEntry(item: PptxItem): ViewEntry | undefined {
   text = text.replace(RESERVED_MARKER, match => '\\' + match);
   if (item.label !== 'title') text = text.replace(/^([^\S\n]*)(#{1,6}\s)/gm, '$1\\$2');
   if (item.label === 'title') text = '# ' + text;
-  if (item.partlyOccluded) text = `[covered shape; text visibility unverified — inspect slides/${item.prov[0]!.page_no}/image.png] ${text}`;
-  if (item.positionedOverText) text = `[positioned equation; verify text association — inspect slides/${item.prov[0]!.page_no}/image.png] ${text}`;
+  if (item.partlyOccluded) text = `[covered shape; text visibility unverified] ${text}`;
+  if (item.positionedOverText) text = `[positioned equation; verify text association] ${text}`;
   if (item.label === 'list_item') {
     const depth = Math.max(0, Math.min(MAX_LIST_INDENT, (item.depth ?? 1) - 1));
     text = '  '.repeat(depth) + escapeMultiline(item.marker || '-') + ' ' + text;
@@ -90,13 +92,14 @@ function itemEntry(item: PptxItem): ViewEntry | undefined {
 }
 
 function slideEntry(page: number, label: 'slide_marker' | 'slide_notice', suffix: string, text: string): ViewEntry {
-  return { text, block: { blockId: `slide:${page}:${suffix}`, locations: [{ page }], label, contentLayer: 'body', generated: true } };
+  return { text, block: { blockId: `slide:${page}:${suffix}`, locations: [{ page }], label, contentLayer: 'body', generated: true,
+    ...(label === 'slide_notice' && { visualDetail: true }) } };
 }
 
-function mergeDrawingEntries(page: number, entries: readonly ViewEntry[]): ViewEntry {
+function mergeDrawingEntries(entries: readonly ViewEntry[]): ViewEntry {
   if (entries.length === 1) return entries[0]!;
   return {
-    text: `[${entries.length} drawings — inspect slides/${page}/image.png]`,
+    text: `[${entries.length} drawings]`,
     block: {
       ...entries[0]!.block,
       mergedBlockIds: entries.map(entry => entry.block.blockId),
@@ -107,7 +110,7 @@ function mergeDrawingEntries(page: number, entries: readonly ViewEntry[]): ViewE
 
 export function* slideView(page: number, items: readonly PptxItem[], suppressed: ReadonlySet<string>): IterableIterator<ViewEntry> {
   yield slideEntry(page, 'slide_marker', 'marker', `[Slide ${page}]`);
-  const drawingMarker = `[drawing — inspect slides/${page}/image.png]`;
+  const drawingMarker = '[drawing]';
   const pendingDrawings: ViewEntry[] = [];
   let announced = false;
   for (const item of items) {
@@ -120,13 +123,13 @@ export function* slideView(page: number, items: readonly PptxItem[], suppressed:
       continue;
     }
     if (pendingDrawings.length) {
-      yield mergeDrawingEntries(page, pendingDrawings);
+      yield mergeDrawingEntries(pendingDrawings);
       pendingDrawings.length = 0;
     }
     yield entry;
   }
-  if (pendingDrawings.length) yield mergeDrawingEntries(page, pendingDrawings);
-  if (!announced) yield slideEntry(page, 'slide_notice', 'no-extracted-text', `[no extracted text — inspect slides/${page}/image.png]`);
+  if (pendingDrawings.length) yield mergeDrawingEntries(pendingDrawings);
+  if (!announced) yield slideEntry(page, 'slide_notice', 'no-extracted-text', '[no extracted text]');
 }
 
 export function* viewLines(text: string, maxLineChars: number): IterableIterator<string> {

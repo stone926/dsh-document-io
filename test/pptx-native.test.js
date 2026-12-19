@@ -168,7 +168,7 @@ test('selected PPTX slide preserves source numbering and follows only its relate
   assert.equal(document.pages['2'].hidden, true);
   assert.deepEqual(document.pages['2'].size, { width: 9144000, height: 6858000 });
   assert.match(view, /^\[Slide 2\]\n# Hidden title\n\[chart: Quarterly results; bar\]/);
-  assert.match(view, /\[diagram: text only — inspect slides\/2\/image\.png\]\n- Parent level\n  - Child level/);
+  assert.match(view, /\[diagram: text only\]\n- Parent level\n  - Child level/);
   assert.match(view, /Geometric lower\n\[notes\] Speaker text\n\[comment\] Editor: Comment text/);
   assert.doesNotMatch(view, /Not a note|First source slide|Inherited prompt/);
   assert.equal(view.match(/🚀/gu).length, 90);
@@ -314,7 +314,7 @@ test('PPTX resolves DrawingML symbol fonts through list, layout, master, theme a
   const { view, files, document } = await parse(source, join(dir, 'font-output'), DEFAULTS, { start: 2 });
   assert.equal(document.texts.find(text => text.sourceObject === 'deck/slides/First.xml#shape-25/paragraph-1').text, '→');
   for (const reading of ['theme →', '→ list →[U+F0AE]', 'layout →', 'master 🟓', 'presentation →',
-    '[chart: chart 🟓 — inspect slides/2/image.png]', '[chart: extended chart → — inspect slides/2/image.png]', 'diagram →', 'unknown [U+F0AE]']) assert.ok(view.includes(reading), reading);
+    '[chart: chart 🟓]', '[chart: extended chart →]', 'diagram →', 'unknown [U+F0AE]']) assert.ok(view.includes(reading), reading);
   const { mappings, unmapped } = JSON.parse(files['compatibility-audit.json']);
   assert.deepEqual(mappings.filter(item => item.sourceKind !== 'drawingml-bullet').map(({ part, decoded, fontSource }) =>
     [part, decoded, fontSource.scope, fontSource.part, fontSource.themePart]), [
@@ -408,8 +408,8 @@ test('PPTX folds consecutive identical drawing markers on the same slide while p
   const { dir, source } = await workspace(t, slideFixture({ selectedContent }));
   const { index, view } = await parse(source, join(dir, 'drawings'), DEFAULTS, { start: 2 });
   const lines = view.split('\n');
-  assert.ok(lines.includes('[3 drawings — inspect slides/2/image.png]'));
-  assert.equal(lines.filter(line => line === '[drawing — inspect slides/2/image.png]').length, 1);
+  assert.ok(lines.includes('[3 drawings]'));
+  assert.equal(lines.filter(line => line === '[drawing]').length, 1);
   const folded = index.blocks.find(block => Array.isArray(block.mergedBlockIds));
   assert.ok(folded);
   assert.equal(folded.mergedBlockIds.length, 3);

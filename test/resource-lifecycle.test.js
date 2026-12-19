@@ -346,7 +346,7 @@ test('slide resources and portable exports follow the relative markers without r
   const read = await service.readResource(args);
   assert.equal(read.root, 'docio://deck.pptx/versions/1');
   assert.deepEqual(read.lines.filter(line => line.text.startsWith('[figure')).map(line => line.text), [
-    `[figure ${pictureRoute.slice(0, -'/image.png'.length)}]`, '[figure: not extracted — inspect slides/1/image.png]',
+    `[figure ${pictureRoute.slice(0, -'/image.png'.length)}]`, '[figure: not extracted]',
   ]);
   assert.ok(read.lines.some(line => line.text.startsWith('[table slides/1/tables/1; 1x2')));
   assert.ok(!read.lines.some(line => /^\[(?:Figure .* provenance|Table data|Reading source map|Extracted structure)\]/.test(line.text)));

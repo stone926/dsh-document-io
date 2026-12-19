@@ -12,7 +12,7 @@ import {
   ooxmlChartData,
   parseChartFormulaRange,
 } from '../dist/office/ooxml-charts.js';
-import { enrichOoxmlDiagramWithDrawing, ooxmlDiagramOutline } from '../dist/office/ooxml-diagrams.js';
+import { diagramCompanion, enrichOoxmlDiagramWithDrawing, ooxmlDiagramOutline } from '../dist/office/ooxml-diagrams.js';
 import { extractStaticHtmlText } from '../dist/word/word-altchunk.js';
 import { readXmlTree, XmlBudget } from '../dist/word/word-xml.js';
 import { fixtureWorkbook } from '../scripts/fixture-workbook.mjs';
@@ -433,9 +433,9 @@ test('PPTX supports sections in outline/index, text & jump hyperlinks, media mar
 
   const heuristicFull = await service.readResource({ source, format: 'pptx', recoveryMode: 'heuristic', limit: 200 });
   const heuristicText = linesText(heuristicFull);
-  assert.match(heuristicText, /\[inferred connections or labels/);
+  assert.match(heuristicText, /\[inferred connections/);
   assert.match(heuristicText, /```mermaid/);
-  assert.match(heuristicText, /"Validate"\] -->\|"Yes"\| n2\["Approve"\]/);
+  assert.match(heuristicText, /"Validate"\] -->\|"inferred label: Yes"\| n2\["Approve"\]/);
   assert.doesNotMatch(heuristicText, /\[connections\]/);
 
   const rootUri = full.resourceUri.replace(/\/reading\.txt$/, '');
@@ -715,4 +715,23 @@ test('Excel supports PivotTable metadata, ListObject tables, active autoFilter c
   const unresolved = await changed('wrong-id.xlsx');
   assert.match(unresolved, /Region unresolved item #3/);
   assert.doesNotMatch(unresolved, /timeline Year|filter Region=/);
+});
+
+test('SmartArt companions are local to the data or explicitly linked from the containing part', async () => {
+  const model = async (...references) => parseXml('<dataModel>' +
+    references.map(id => '<dataModelExt relId="' + id + '"/>').join('') + '</dataModel>');
+  const link = part => ({ type: 'urn:office/diagramDrawing', external: false, part });
+  const a = link('drawings/a.xml'), b = link('drawings/b.xml');
+  const local = new Map([['r1', a]]);
+  const container = new Map([['r2', b], ['r1', a]]);
+  assert.equal(diagramCompanion(await model(), undefined, container), undefined);
+  assert.equal(diagramCompanion(await model(), local, container), a);
+  assert.equal(diagramCompanion(await model('r2'), local, container), b);
+  assert.equal(diagramCompanion(await model('r1'), local, new Map([['r1', b]])), undefined);
+  assert.equal(diagramCompanion(await model(), container, undefined), undefined);
+  assert.equal(diagramCompanion(await model('missing'), local, container), undefined);
+  assert.equal(diagramCompanion(await model('r1', 'r2'), local, container), undefined);
+  for (const bad of [{ ...a, external: true }, { ...a, type: 'urn:office/image' }]) {
+    assert.equal(diagramCompanion(await model('r1'), new Map([['r1', bad]])), undefined);
+  }
 });

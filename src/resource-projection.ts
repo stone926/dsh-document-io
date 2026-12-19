@@ -555,6 +555,7 @@ function rebuildProjectedLines(params: {
       ...(sourceBlock?.contentLayer ? { contentLayer: sourceBlock.contentLayer } : {}),
       ...(sourceBlock?.sourceFurniture ? { sourceFurniture: sourceBlock.sourceFurniture } : {}),
       ...(sourceBlock?.knownLoss ? { knownLoss: true } : {}),
+      ...(sourceBlock?.visualDetail && { visualDetail: true }),
       startLine: start, endLine: lines.length, label: sourceBlock?.label ?? 'document block', mapping: replacementBlock?.tableFormat ? `source-table-${replacementBlock.tableFormat}`
           : sourceBlock?.repeatedFigures ? sourceBlock.mapping : sourceBlock ? 'source-block' : 'unavailable' });
   }
@@ -861,7 +862,8 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         const tag = eqPreview ? 'equation preview' : 'figure';
         const { id, imageRoute, reason } = publishFigure(Number(pictureMatch[1]), base, slide);
         const text = imageRoute ? `[${tag} ${displayRoute(imageRoute, 'read_image')}]` : reason === EMBEDDED_IMAGE_RENDERER_UNAVAILABLE ? `[${tag}: Sharp unavailable]`
-          : `[${tag}: not extracted${slide ? ` — inspect slides/${slide}/image.png` : ''}]`;
+          : `[${tag}: not extracted]`;
+        if (!imageRoute && slide) entry.visualDetail = true;
         const compact = presentation && text.length > maxLineChars;
         const marker = imageRoute ? `[${tag} ${id}]` : `[${tag} not read]`;
         replacement.set(entry.startLine, { end: entry.endLine, lines: [compact ? marker : text], markerOffset: 0 });
@@ -907,6 +909,19 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     if (sheetSpans.length) units = { kind: 'sheet', total: raw.sheets!.length, spans: sheetSpans };
   } else if (isPresentation(state.format)) {
     const spans = foldUnitSpans(blocks.map(block => ({ unit: block.locations?.[0]?.page, startLine: block.startLine, endLine: block.endLine })));
+    const visual = new Map<number, ReturnType<typeof lineRange>[]>();
+    const alreadyLocated = new Set(alerts.filter(item => item.code === 'PPTX_DIAGRAM_LAYOUT').map(item => item.unit?.index));
+    for (const block of blocks) {
+      const page = block.locations?.[0]?.page;
+      if (!block.visualDetail || !page || alreadyLocated.has(page)) continue;
+      const spans = visual.get(page) ?? [];
+      spans.push(lineRange(block.startLine, block.endLine));
+      visual.set(page, spans);
+    }
+    for (const [index, ranges] of visual) {
+      alerts.push(alert('PPTX_VISUAL_DETAIL', 'Slide layout or visual content is only partly represented in the text.', 'info',
+        { unit: { kind: 'slide', index }, lines: mergeRanges(ranges) }));
+    }
     const recorded = metadata.pageCount ?? Math.max(0, ...Object.keys(raw.pages ?? {}).map(Number), ...spans.map(span => span.unit));
     const total = sourceSlideCount(alerts, recorded);
     if (total > 0) units = { kind: 'slide', total, spans };

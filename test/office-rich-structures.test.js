@@ -214,7 +214,7 @@ test('Word projects chartEx with drawing image route, process SmartArt as Mermai
   const exportData = await service.exportResource({ source, format: 'docx', exportFormat: 'csv',
     resourceUri: reading.root + '/drawings/1/reading.txt' });
   assert.match(exportData.mainFiles[0].data.toString(), /Start,12\.5%\r\nGrowth,5%\r\nEnd,17\.5%\r\n/u);
-  assert.match(text, /\[diagram \(process\) · layout order — inspect figures\/2\/image\.png\]/u);
+  assert.match(text, /\[diagram \(process\) · layout order\]/u);
   assert.match(text, /```mermaid\nflowchart LR\n  n1\["Submit"\] -->\|"Approved"\| n2\["Publish"\]\n```/u);
 });
 

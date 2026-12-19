@@ -442,9 +442,6 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
       customLabel = `[diagram · ${graphSummary(graph)} · read ${wordObjectPath(object.route)}]`;
     } else if (isDrawing && !ctx.portable && !ctx.options.review) {
       const details: string[] = [];
-      if (typeof attr.savedPage === 'number' && Number.isSafeInteger(attr.savedPage) && attr.savedPage >= 1) {
-        details.push(`saved-page ${attr.savedPage}`);
-      }
       const grouped = drawingLabelGroups(ctx).byDrawingId.get(object.sourceId);
       if (grouped?.size) {
         details.push(`labels: ${[...grouped.values()].map(text => JSON.stringify(text)).join(', ')}`);

@@ -5,7 +5,7 @@ import { DocumentError } from '../errors.js';
 import { columnName, worksheetDrawingInRange } from '../grid.js';
 import type { Rectangle, WorksheetDrawingAnchor, WorksheetDrawingChart, WorksheetDrawingDiagram, WorksheetDrawingPicture, WorksheetDrawingText, WorksheetObject } from '../grid-types.js';
 import { collectOoxmlChartFormulas, ooxmlChartData, ooxmlChartTitle, type OoxmlChartOptions } from '../office/ooxml-charts.js';
-import { enrichOoxmlDiagramWithDrawing, ooxmlDiagramDataModelDrawingRelId, ooxmlDiagramOutline, type OoxmlDiagramOptions } from '../office/ooxml-diagrams.js';
+import { diagramCompanion, enrichOoxmlDiagramWithDrawing, ooxmlDiagramOutline, type OoxmlDiagramOptions } from '../office/ooxml-diagrams.js';
 import { readXmlTree, XmlBudget } from '../word/word-xml.js';
 import { workbookFailures, xlsxCorrupt, xlsxTooLarge, type WorkbookBudget } from './xlsx-budget.js';
 import { readOfficeXml, readRelationships, relationshipKind, type XlsxRelationship } from './xlsx-opc.js';
@@ -406,32 +406,13 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
       const root = await readXmlTree(archive.read(diagramPart, xmlLimit), xmlBudget);
       budget.add('xmlNodes', xmlBudget.nodes);
       let outline = ooxmlDiagramOutline(root, undefined, drawingOptions?.diagram);
-      const drawingRelId = ooxmlDiagramDataModelDrawingRelId(root);
       let companionDrawingPart: string | undefined;
-      if (drawingRelId && drawingRels?.get(drawingRelId)?.part) {
-        companionDrawingPart = archive.physicalName(drawingRels.get(drawingRelId)!.part!);
-      }
-      if (!companionDrawingPart) {
-        const dataRels = await readRelationships(archive, diagramPart, budget, signal).catch(() => undefined);
-        if (drawingRelId && dataRels?.get(drawingRelId)?.part) {
-          companionDrawingPart = archive.physicalName(dataRels.get(drawingRelId)!.part!);
-        }
-        if (!companionDrawingPart && dataRels) {
-          for (const dRel of dataRels.values()) {
-            if (!dRel.external && dRel.part && dRel.type.endsWith('/diagramDrawing')) {
-              companionDrawingPart = archive.physicalName(dRel.part);
-              break;
-            }
-          }
-        }
-      }
-      if (!companionDrawingPart && drawingRels) {
-        for (const dRel of drawingRels.values()) {
-          if (!dRel.external && dRel.part && dRel.type.endsWith('/diagramDrawing')) {
-            companionDrawingPart = archive.physicalName(dRel.part);
-            break;
-          }
-        }
+      try {
+        const related = diagramCompanion(root, await readRelationships(archive, diagramPart, budget, signal), drawingRels);
+        if (related?.part) companionDrawingPart = archive.physicalName(related.part);
+      } catch (error) {
+        if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_CORRUPT') throw error;
+        partial = true;
       }
       if (companionDrawingPart) {
         try {
@@ -440,8 +421,9 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
           const drawingRoot = await readXmlTree(archive.read(companionDrawingPart, dXmlLimit), dXmlBudget);
           budget.add('xmlNodes', dXmlBudget.nodes);
           outline = enrichOoxmlDiagramWithDrawing(outline, drawingRoot, undefined, drawingOptions?.diagram) ?? outline;
-        } catch {
-          // ignore malformed companion diagram drawing
+        } catch (error) {
+          if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_CORRUPT') throw error;
+          partial = true;
         }
       }
       if (outline.points.length) {

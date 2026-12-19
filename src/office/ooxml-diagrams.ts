@@ -79,14 +79,28 @@ export function ooxmlDiagramRelationship(frame: XmlNode): string | undefined {
   return qattr(reference, R, 'dm');
 }
 
-export function ooxmlDiagramDataModelDrawingRelId(root: XmlNode): string | undefined {
+interface DiagramLink { type: string; external: boolean; part?: string }
+
+// Relationship IDs are local to their owner. A data part can own its companion,
+// or name one on the containing story/slide. A sibling diagram is never a match.
+export function diagramCompanion<T extends DiagramLink>(root: XmlNode, data: ReadonlyMap<string, T> | undefined,
+  owner: ReadonlyMap<string, T> | undefined): T | undefined {
+  let reference: string | undefined;
   for (const node of descendants(root)) {
-    if (node.local === 'dataModelExt') {
-      const relId = get(node, 'relId') ?? qattr(node, R, 'id');
-      if (relId) return relId;
-    }
+    if (node.local !== 'dataModelExt') continue;
+    const id = get(node, 'relId') ?? qattr(node, R, 'id');
+    if (!id) continue;
+    if (reference && reference !== id) return;
+    reference = id;
   }
-  return undefined;
+  const candidates = reference ? [data?.get(reference), owner?.get(reference)] : data?.values() ?? [];
+  let selected: T | undefined;
+  for (const link of candidates) {
+    if (!link || !link.type.endsWith('/diagramDrawing')) continue;
+    if (link.external || !link.part || selected && selected.part !== link.part) return;
+    selected = link;
+  }
+  return selected;
 }
 
 function ooxmlDiagramDrawingFallback(

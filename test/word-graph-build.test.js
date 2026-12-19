@@ -212,7 +212,7 @@ test('Word groups single-paragraph textbox labels under their parent drawingLoca
   assert.equal(item.attributes.savedPage, 2);
   const options = { uri: route => `docio://fixture/${route}`, lineWidth: 160 };
   const result = projectWord(graph, options);
-  assert.ok(result.lines.some(line => line.includes('[drawing figures/1; saved-page 2; labels: "A", "B"]')));
+  assert.ok(result.lines.some(line => line.includes('[drawing figures/1; labels: "A", "B"]')));
   assert.ok(!result.lines.some(line => line === '[textbox: A]' || line === '[textbox: B]'));
   const { projectWordResource } = await import('../dist/word/word-projector.js');
   const rec = projectWordResource(graph, 'meta/objects/body/drawings/1/record.json', options);
@@ -269,7 +269,7 @@ test('Word projects embedded OOXML charts and SmartArt diagrams using shared par
   assert.ok(joined.includes('[chart: Word Sales; bar; drawings/1]'));
   assert.ok(joined.includes('| Jan | 10 |'));
   assert.ok(joined.includes('| Feb | 25 |'));
-  assert.ok(joined.includes('[diagram: text only — inspect figures/2/image.png]'));
+  assert.ok(joined.includes('[diagram: text only · figures/2]'));
   assert.ok(joined.includes('- Plan'));
   assert.ok(joined.includes('  - Build'));
 });

@@ -202,7 +202,11 @@ test('PPTX binds independent equations to literal gaps in a single line and loca
   const read = await app.readResource({ ...args, page: 1, limit: 80 });
   const lines = read.lines.map(line => line.text).join('\n');
   assert.match(lines, /^For \$x\$ and \$y\$ define\.$/mu);
-  assert.match(lines, /^\[positioned equation; verify text association — inspect slides\/1\/image\.png\] \$z\$$/mu);
+  assert.match(lines, /^\[positioned equation; verify text association\] \$z\$$/mu);
+  const visual = read.alerts.find(item => item.code === 'PPTX_VISUAL_DETAIL');
+  const number = read.lines.find(line => line.text.includes('positioned equation')).number;
+  assert.deepEqual(visual?.lines, [{ start: number, end: number }]);
+  assert.deepEqual(visual.unit, { kind: 'slide', index: 1 });
   const detail = await app.readResource({ ...args, resourceUri: read.root + '/meta/slides/1/ir.json', limit: 1000 });
   const records = JSON.parse(detail.lines.map(line => line.text).join('\n')).records.map(({ item }) => item);
   const prose = records.find(item => item.text === 'For    and    define.');

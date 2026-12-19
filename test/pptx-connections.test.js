@@ -45,7 +45,7 @@ test('PPTX rotated block arrows snap into clean Mermaid connections only in heur
   const heurOut = join(dir, 'heuristic');
   await withRecoveryMode('heuristic', () => parsePresentation(pptxPath, heurOut, DEFAULT_CONFIG, 'test', { start: 1 }));
   const heurView = await readFile(join(heurOut, 'view.txt'), 'utf8');
-  assert.match(heurView, /\[inferred connections or labels · verify visually\]/);
+  assert.match(heurView, /\[inferred connections · verify visually\]/);
   assert.match(heurView, /```mermaid/);
   assert.match(heurView, /"Top"\] -->\|"Start"\| n2\["Middle"\]/);
   assert.match(heurView, /"Right"\] <--> n4\["Left"\]|"Left"\] <--> n4\["Right"\]/);

@@ -168,6 +168,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
     'drawings overlap the table')),
   TABLE_OVERLAP_DETECTED: reader('located', () => onImage(
     'overlapping tables')),
+  PPTX_VISUAL_DETAIL: reader('located', () => onImage('visual details outside the text')),
   PPTX_DIAGRAM_LAYOUT: reader('unit', () => onImage(
     'check diagram connections')),
   PDF_DIRECTION_CONTROLS: diagnostics,

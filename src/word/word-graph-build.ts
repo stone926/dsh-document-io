@@ -1,6 +1,7 @@
 import { inkEvidence } from '../office/ink.js';
 import { diagramPointText } from '../office/ooxml-diagrams.js';
 import { wordObjectPath } from '../word/word-routes.js';
+import { displayRoute } from '../resource-uri.js';
 import { wordObjectImageRoute } from './word-image-routes.js';
 import type { MediaPart } from '../image/media-containers.js';
 import { wordPackageMedia } from '../office/ooxml-media.js';
@@ -10,7 +11,7 @@ import { integer, WordContext } from './word-context.js';
 import { chartDetailLines } from '../office/chart-analysis.js';
 import { formatOoxmlChartSummary, ooxmlChartData, ooxmlChartTitle, collectOoxmlChartFormulas, type OoxmlChartData } from '../office/ooxml-charts.js';
 import { resolveEmbeddedChartWorkbookFormula } from '../office/ooxml-chart-fallback.js';
-import { enrichOoxmlDiagramWithDrawing, ooxmlDiagramDataModelDrawingRelId, ooxmlDiagramOutline } from '../office/ooxml-diagrams.js';
+import { diagramCompanion, enrichOoxmlDiagramWithDrawing, ooxmlDiagramOutline } from '../office/ooxml-diagrams.js';
 import { renderDiagramMermaid } from '../mermaid-projection.js';
 import { materializeWordAltChunks } from './word-altchunk.js';
 import { WordDrawings } from './word-drawings.js';
@@ -606,7 +607,8 @@ async function materializeWordChartsAndDiagrams(
           ...(fallback.sourceWorkbookPart ? { sourceWorkbookPart: fallback.sourceWorkbookPart } : {}),
         };
       }
-    } catch {
+    } catch (error) {
+      if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_CORRUPT') throw error;
     }
     builder.issue(job.object, 'DRAWING_CONTENT_UNSUPPORTED',
       'Embedded chart has no readable cached series data; inspect the rendered drawing or page image.');
@@ -620,30 +622,16 @@ async function materializeWordChartsAndDiagrams(
         maxDepth: limits.maxDiagramDepth,
       };
       let outline = ooxmlDiagramOutline(root, undefined, diagramOpts);
-      const drawingRelId = ooxmlDiagramDataModelDrawingRelId(root);
-      let drawingPart: string | undefined;
-      const dataRels = pkg.relationships.get(job.part);
-      const mainRels = pkg.relationships.get(pkg.main);
-      if (drawingRelId) {
-        drawingPart = dataRels?.get(drawingRelId)?.part ?? mainRels?.get(drawingRelId)?.part ?? undefined;
-      }
-      if (!drawingPart && dataRels) {
-        for (const rel of dataRels.values()) {
-          if (!rel.external && rel.part && rel.type.endsWith('/diagramDrawing')) { drawingPart = rel.part; break; }
-        }
-      }
-      if (!drawingPart && mainRels) {
-        for (const rel of mainRels.values()) {
-          if (!rel.external && rel.part && rel.type.endsWith('/diagramDrawing')) { drawingPart = rel.part; break; }
-        }
-      }
+      const storyPart = job.object.locator.part;
+      const drawingPart = diagramCompanion(root, pkg.relationships.get(job.part),
+        typeof storyPart === 'string' ? pkg.relationships.get(storyPart) : undefined)?.part;
       if (drawingPart && pkg.partMap.has(drawingPart)) {
         try {
           builder.usedParts.add(drawingPart);
           const drawingRoot = await pkg.tree(drawingPart);
           outline = enrichOoxmlDiagramWithDrawing(outline, drawingRoot, undefined, diagramOpts) ?? outline;
-        } catch {
-          // ignore malformed companion drawing*.xml
+        } catch (error) {
+          if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_CORRUPT') throw error;
         }
       }
       if (outline.points.length) {
@@ -655,20 +643,22 @@ async function materializeWordChartsAndDiagrams(
           ...(outline.embeddedImageCount ? { embeddedImageCount: outline.embeddedImageCount } : {}),
         };
         job.object.attributes.disposition = 'represented';
-        const imageRoute = job.object.attributes.drawingLocator ? wordObjectImageRoute(job.object) : undefined;
         const mermaidLines = outline.source !== 'drawing-fallback' ? renderDiagramMermaid(outline, limits) : undefined;
         const layoutTag = outline.layoutKind ? ` (${outline.layoutKind})` : '';
         const imageNote = outline.embeddedImageCount ? `; ${outline.embeddedImageCount} embedded image${outline.embeddedImageCount === 1 ? '' : 's'}` : '';
         const sourceNote = outline.source === 'drawing-fallback' ? '; from drawing fallback' : '';
+        const preview = job.object.attributes.drawingLocator && (!mermaidLines || outline.embeddedImageCount)
+          ? ' · ' + displayRoute(wordObjectImageRoute(job.object), 'read_image') : '';
         const head = mermaidLines
-          ? `[diagram${layoutTag} · layout order${imageNote}${imageRoute ? ` — inspect ${imageRoute}` : ''}]`
-          : `[diagram${layoutTag}: text only${imageNote}${sourceNote}${imageRoute ? ` — inspect ${imageRoute}` : ''}]`;
+          ? `[diagram${layoutTag} · layout order${imageNote}${preview}]`
+          : `[diagram${layoutTag}: text only${imageNote}${sourceNote}${preview}]`;
         const bodyLines = mermaidLines
           ?? outline.points.map(point => `${'  '.repeat(Math.max(0, point.depth - 1))}- ${diagramPointText(point)}`);
         builder.representation(job.object, [head, ...bodyLines].join('\n'));
         continue;
       }
-    } catch {
+    } catch (error) {
+      if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_CORRUPT') throw error;
     }
     builder.issue(job.object, 'DRAWING_CONTENT_UNSUPPORTED',
       'Embedded SmartArt diagram has no readable text outline; inspect the rendered drawing or page image.');

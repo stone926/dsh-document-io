@@ -59,6 +59,7 @@ export interface PptxText {
   prov: PptxProvenance[];
   sourceObject?: string;
   generated?: boolean;
+  visualDetail?: true;
   marker?: string;
   depth?: number;
   furniture?: Record<string, unknown>;
