@@ -5,6 +5,7 @@ import { assertDocioRead } from '../dist/contracts.js';
 import { diagnosticText, diagnosticWriter } from '../dist/diagnostic-text.js';
 import { validateExportOptions } from '../dist/export/plan.js';
 import { parseImageRequest, parseReadRequest } from '../dist/host/request.js';
+import { notesInWindow } from '../dist/presentation/notes.js';
 import { SessionDisclosureTracker } from '../dist/host/session-disclosure.js';
 import { renderExportText } from '../dist/presentation/export.js';
 import {
@@ -330,4 +331,18 @@ test('an isolated Word drawing identifies its own scope without unrelated layout
   assert.match(header.text, /isolated drawing.*versions\/1\/figures\/1\)/);
   assert.doesNotMatch(header.text, /layout\/index/);
   assert.doesNotMatch(header.text, /rendered page/);
+});
+
+test('a range preview belongs to one drawing line and remains conditional on the exact delivered image', () => {
+  const route = 'sheets/1/ranges/E17:N32/image.png';
+  const alert = { code: 'WORKSHEET_DRAWING_PREVIEW', severity: 'info', lines: [{ start: 4, end: 4 }],
+    params: { route, estimated: true }, unit: { kind: 'sheet', index: 1 } };
+  const pool = { groups: [{ alert, scope: 'unit' }], diagnostics: 0 };
+  const show = overrides => notesInWindow(pool, { first: 4, last: 4, showDocument: true,
+    units: { kind: 'sheet', spans: [{ unit: 1, startLine: 1, endLine: 10 }] }, ...overrides }).map(noteText);
+  assert.deepEqual(show({ first: 5, last: 6 }), []);
+  assert.deepEqual(show({ allowImageGuidance: false }), []);
+  assert.deepEqual(show({ visibleImageRoutes: new Set([route]) }), []);
+  assert.match(show({ visibleImageRoutes: new Set(['sheets/1/ranges/E17:E17/image.png']) })[0],
+    /Estimated drawing area · read_image sheets\/1\/ranges\/E17:N32$/u);
 });

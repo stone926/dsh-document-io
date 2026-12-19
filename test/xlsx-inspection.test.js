@@ -123,7 +123,7 @@ test('worksheet drawing text uses package relationships, anchor ranges and saved
     <xdr:row>${row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:${tag}>`;
   const files = drawingFixture(`<xdr:twoCellAnchor>${marker('from', 1, 1)}${marker('to', 4, 7)}
       <xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr hidden="1"/></xdr:nvGrpSpPr><xdr:grpSp>${shape}</xdr:grpSp></xdr:grpSp></xdr:twoCellAnchor>
-    <xdr:absoluteAnchor><xdr:sp><xdr:txBody><a:p><a:r><a:t>Absolute note</a:t></a:r></a:p></xdr:txBody></xdr:sp></xdr:absoluteAnchor>
+    <xdr:absoluteAnchor><xdr:pos x="-5" y="100"/><xdr:ext cx="600000" cy="70000"/><xdr:sp><xdr:txBody><a:p><a:r><a:t>Absolute note</a:t></a:r></a:p></xdr:txBody></xdr:sp></xdr:absoluteAnchor>
     <xdr:oneCellAnchor>${marker('from', 0, 8)}<xdr:pic/></xdr:oneCellAnchor>`);
   const bytes = Buffer.from(zipSync(files));
   const { book } = await readXlsxWorkbook(bytes, {});
@@ -133,7 +133,8 @@ test('worksheet drawing text uses package relationships, anchor ranges and saved
   assert.deepEqual(object.drawing.textShapes, [
     { anchor: 'two-cell', range: 'B2:D7', sourceOrder: 3,
       sourceAnchor: { from: { col: 2, colOff: 0, row: 2, rowOff: 0 }, to: { col: 5, colOff: 0, row: 8, rowOff: 0 } }, name: 'Plan', hidden: true, paragraphs: ['工作\nplan', '', longText] },
-    { anchor: 'absolute', range: undefined, sourceOrder: 4, sourceAnchor: { from: {}, to: {} }, paragraphs: ['Absolute note'] },
+    { anchor: 'absolute', range: undefined, sourceOrder: 4, sourceAnchor: { from: {}, to: {}, position: { x: -5, y: 100 },
+      extent: { width: 600000, height: 70000 } }, paragraphs: ['Absolute note'] },
   ]);
   const { lines: visibleLines } = projectWorkbook(book, { maxLineChars: 170 });
   assert.doesNotMatch(visibleLines.join('\n'), /工作\\nplan/);
@@ -567,11 +568,21 @@ test('XLSX embedded charts project cached OOXML series data and preserve no-cach
   withSize['xl/drawings/drawing1.xml'] = strToU8(drawing.replace('</xdr:from><xdr:graphicFrame>',
     '</xdr:from><xdr:ext cx="5400000" cy="2700000"/><xdr:graphicFrame>'));
   const sized = (await readXlsxWorkbook(Buffer.from(zipSync(withSize)), {})).book;
+  const other = { ...withSize, 'xl/charts/chart1.xml': strToU8('<chart>' + 'x'.repeat(4_200_000) + '</chart>') };
+  const sub = await readXlsxWorkbook(Buffer.from(zipSync(other)), {}, { sheet: 'Summary', range: 'E17:E18' });
+  const subset = sub.book.sheets[0].objects[0].drawing;
+  assert.equal(subset.inventory.outsideSelection, 1);
+  assert.deepEqual(subset.charts.map(item => [item.sourceOrder, item.range]), [[2, 'E17']]);
+  await assert.rejects(readXlsxWorkbook(Buffer.from(zipSync(other)), {}), { code: 'DOCUMENT_TOO_LARGE' });
   const second = sized.sheets[0].objects[0].drawing.charts[1];
   assert.equal(second.range, 'E17');
   assert.equal(second.previewRange, 'E17:N32');
-  assert.match(projectWorkbook(sized).text, /estimated preview sheets\/1\/ranges\/E17:N32\/image\.png/u);
-  assert.doesNotMatch(projectWorkbook(sized, { maxRangeCells: 10 }).text, /image\.png/u);
+  const projection = projectWorkbook(sized);
+  assert.doesNotMatch(projection.text, /image\.png/u);
+  const [preview] = projection.sheets[0].drawingPreviews;
+  assert.deepEqual(preview, { estimated: true, route: 'sheets/1/ranges/E17:N32/image.png', line: preview.line });
+  assert.match(projection.lines[preview.line - 1], /Chart 2/u);
+  assert.equal(projectWorkbook(sized, { maxRangeCells: 10 }).sheets[0].drawingPreviews, undefined);
   const md = exportWorkbookPortable(parsed.book, {}, 'markdown');
   const html = exportWorkbookPortable(parsed.book, {}, 'html');
   assert.match(md, /### Quarterly Revenue \(E2:K14\)/);

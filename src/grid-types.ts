@@ -24,8 +24,10 @@ export type WorkbookComment = { text: string; author?: string } & (
 );
 export interface WorkbookMerge { range: string; anchor?: string }
 export interface WorksheetDrawingAnchor {
+  hidden?: boolean;
   sourceOrder?: number;
-  sourceAnchor?: { from: Record<string, number>; to: Record<string, number>; extent?: { width: number; height: number } };
+  sourceAnchor?: { from: Record<string, number>; to: Record<string, number>;
+    position?: { x: number; y: number }; extent?: { width: number; height: number } };
   anchor: 'absolute' | 'one-cell' | 'two-cell';
   range?: string;
   previewRange?: string;
@@ -36,7 +38,6 @@ export interface WorksheetDrawingText extends WorksheetDrawingAnchor {
   geometry?: string;
   connector?: import('./office/shape-graph.js').ShapeConnector;
   name?: string;
-  hidden?: boolean;
   paragraphs: string[];
 }
 export interface WorksheetDrawingPicture extends WorksheetDrawingAnchor {
@@ -44,13 +45,11 @@ export interface WorksheetDrawingPicture extends WorksheetDrawingAnchor {
   description?: string;
   target?: string;
   figureRoute?: string;
-  hidden?: boolean;
 }
 export interface WorksheetDrawingChart extends WorksheetDrawingAnchor {
   name?: string;
   title?: string;
   target?: string;
-  hidden?: boolean;
   columns?: string[];
   rows?: string[][];
   chartTypes?: string[];
@@ -73,7 +72,6 @@ export interface WorksheetEmbeddedDocument {
 export interface WorksheetDrawingDiagram extends WorksheetDrawingAnchor {
   name?: string;
   target?: string;
-  hidden?: boolean;
   layoutKind?: import('./office/ooxml-diagrams.js').OoxmlDiagramLayoutKind;
   truncated?: boolean;
   points?: import('./office/ooxml-diagrams.js').OoxmlDiagramPoint[];
@@ -329,6 +327,7 @@ export interface WorksheetReading {
   header?: { startLine: number; endLine: number };
   rows: WorksheetRowRun[]; merges: WorksheetMergeContext[]; hasFormulas: boolean;
   chartContexts?: TableContinuationContext[];
+  drawingPreviews?: { line: number; route: string; estimated: boolean }[];
   formulaLines?: { start: number; end: number }[];
 }
 export interface TableReadingLine { line: number; row: number; columns: number[]; pictures?: TablePictureFact[] }

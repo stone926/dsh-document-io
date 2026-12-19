@@ -130,6 +130,10 @@ function workbookGrid(config: DocumentConfig, state: ResourceState, book: Workbo
       },
     });
   }
+  for (const sheet of grid.sheets) for (const preview of sheet.drawingPreviews ?? []) {
+    alerts.push({ code: 'WORKSHEET_DRAWING_PREVIEW', severity: 'info', lines: [lineRange(preview.line)],
+      message: 'Worksheet drawing position', params: { route: preview.route, estimated: preview.estimated } });
+  }
   if (grid.selectionDetails && grid.sheets[0]) {
     alerts.push({
       code: 'WORKSHEET_SELECTION_DETAILS',

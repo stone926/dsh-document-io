@@ -27,6 +27,7 @@ function withImageHint(note: ReadingNote, options: ImageGuidance, noTextPages?: 
 }
 
 export interface NoteWindows extends ImageGuidance {
+  visibleImageRoutes?: ReadonlySet<string>;
   selected?: (range: { start: number; end: number }) => boolean;
   first: number;
   last: number;
@@ -47,8 +48,8 @@ function matchesWindow(alert: ResourceAlert, window: NoteWindows, visibleUnits: 
     }
     return true;
   }
-  if (alert.lines?.some(range => window.selected?.(range) ?? rangeInWindow(range, window.first, window.last))) {
-    return true;
+  if (alert.lines?.length) {
+    return alert.lines.some(range => window.selected?.(range) ?? rangeInWindow(range, window.first, window.last));
   }
   return !!alert.unit && alert.unit.kind === units?.kind && visibleUnits.has(alert.unit.index);
 }
@@ -290,6 +291,10 @@ export function notesInWindow(pool: NotePool, window: NoteWindows): ReadingNote[
         : matchesWindow(alert, window, visibleUnits);
     }
     if (!visible) continue;
+    if (alert.code === 'WORKSHEET_DRAWING_PREVIEW') {
+      const route = alert.params?.route;
+      if (window.allowImageGuidance === false || typeof route !== 'string' || window.visibleImageRoutes?.has(route)) continue;
+    }
     const note = asNote(alert, scope);
     if (note.code === FORMULA_LEGEND_NOTE_CODE && window.showFormulaLegend === false) note.code = FORMULA_ORIGIN_NOTE_CODE;
     const key = JSON.stringify([note.code, note.scope, note.unit ?? null, note.impact ?? null, note.params ?? null]);

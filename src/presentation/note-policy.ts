@@ -1,4 +1,5 @@
 import type { ReadingNote, ReadingPart } from '../read-window-types.js';
+import { displayRoute } from '../resource-uri.js';
 import type { ResourceAlert } from '../resource-types.js';
 import { delimitedFormulaLegend, formulaLegend, formulaOrigin } from '../formula-legend.js';
 import { isPresentation } from '../document-formats.js';
@@ -216,6 +217,11 @@ const POLICY: Readonly<Record<string, Policy>> = {
     formulaOrigin({ recalculated: note.params?.recalculated === true, converted: note.params?.converted === true })),
   WORKBOOK_FORMULA_LEGEND: reader('located', note =>
     formulaLegend({ recalculated: note.params?.recalculated === true, converted: note.params?.converted === true })),
+  WORKSHEET_DRAWING_PREVIEW: reader('located', note => {
+    const route = textParam(note, 'route');
+    const label = note.params?.estimated ? 'Estimated drawing area' : 'Drawing area';
+    return route ? label + ' · read_image ' + displayRoute(route, 'read_image') : label;
+  }),
   WORKSHEET_SELECTION_DETAILS: reader('unit', note => {
     const details = textParam(note, 'details');
     return details
@@ -386,6 +392,8 @@ const NOTE_PARAMETERS: Readonly<Record<string, readonly string[]>> = {
   WORKBOOK_FORMULA_ORIGIN: ['recalculated', 'converted'],
   WORKSHEET_HIDDEN_CONTENT: ['sheet', 'visibility', 'rows', 'columns', 'defaultRowsHidden', 'defaultColumnsHidden', 'worksheetFilterRemoved'],
   WORKSHEET_HIDDEN_ROWS_EXCLUDED: ['rows', 'columns'],
+  SLIDE_REGION: ['overlay'],
+  WORKSHEET_DRAWING_PREVIEW: ['route', 'estimated'],
   WORKSHEET_SELECTION_DETAILS: ['details'],
   WORD_EXTERNAL_STORIES: ['characters'],
 };

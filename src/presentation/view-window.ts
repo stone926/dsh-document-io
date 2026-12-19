@@ -87,6 +87,7 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
   const page = part?.kind === 'page' || part?.kind === 'slide';
   const notes = notesInWindow(pool, { first, last, part, selected, showDocument: true,
     showFormulaLegend: disclosure?.formulaLegend !== false && !shown.has(FORMULA_LEGEND_NOTE_CODE),
+    visibleImageRoutes: disclosure?.visibleImageRoutes,
     visibleImageUnits: page ? undefined : disclosure?.visibleImageUnits,
     imageLimit: page ? undefined : disclosure?.imageLimit,
     allowImageGuidance: page ? undefined : disclosure?.allowImageGuidance,

@@ -123,6 +123,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       : undefined;
     const eligibleNotes = notesInWindow(pool, {
       first: offset, last, units, part, showDocument: showNotes, showFormulaLegend,
+      visibleImageRoutes: options.disclosure?.visibleImageRoutes,
       visibleImageUnits: options.disclosure?.visibleImageUnits,
       imageLimit: options.disclosure?.imageLimit,
       allowImageGuidance: options.disclosure?.allowImageGuidance,

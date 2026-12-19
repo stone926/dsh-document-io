@@ -479,13 +479,13 @@ function worksheetRecords(
   const pictures = (sheet?.objects?.flatMap(item => item.drawing?.pictures ?? []) ?? []).filter(item => keepObject(item.hidden));
   const charts = sheet?.objects?.flatMap(item => item.drawing?.charts ?? []) ?? [];
   const diagrams = (sheet?.objects?.flatMap(item => item.drawing?.diagrams ?? []) ?? []).filter(item => keepObject(item.hidden));
-  const imageHint = (item: WorksheetDrawingAnchor) => {
-    if (sheet?.sourceChartSheet) return '';
+  const offerPreview = (item: WorksheetDrawingAnchor, line: number) => {
+    if (sheet?.sourceChartSheet || item.hidden || item.anchor === 'absolute') return;
     const estimated = item.anchor === 'one-cell';
     const area = estimated ? item.previewRange : item.range;
-    if (!area || exceedsArea(parseRange(area), options.maxRangeCells)) return '';
+    if (!area || exceedsArea(parseRange(area), options.maxRangeCells)) return;
     const route = `${prefix}sheets/${index}/ranges/${worksheetRangeSegment(area)}/image.png`;
-    return (estimated ? ' — estimated preview ' : ' — inspect ') + route;
+    (reading.drawingPreviews ??= []).push({ line, route, estimated });
   };
   const embeddedObjects = sheet?.objects?.flatMap(item => item.embeddedDocument ? [item.embeddedDocument] : []) ?? [];
   let startLine: number;
@@ -559,17 +559,17 @@ function worksheetRecords(
     });
     const more = pictures.length > shown.length ? ` (+${pictures.length - shown.length} more)` : '';
     const firstRange = pictures.find(picture => picture.range)?.range;
-    const hint = pictures.slice(0, 8).filter(picture => !picture.figureRoute).map(imageHint).find(Boolean) ?? '';
     const count = pictures.length;
-    let summary = `[Drawing images: ${count} at ${shown.join(', ')}${more}${hint}]`;
+    let summary = `[Drawing images: ${count} at ${shown.join(', ')}${more}]`;
     if (summary.length > maxLine) {
       const first = pictures[0]!.figureRoute;
-      summary = `[Drawing images: ${count}${first ? ' — inspect ' + displayRoute(first, 'read_image') : hint}]`;
+      summary = `[Drawing images: ${count}${first ? ' · ' + displayRoute(first, 'read_image') : ''}]`;
       if (summary.length > maxLine) summary = `[Drawing images: ${count}]`;
     }
     if (summary.length <= maxLine) {
       reading.endLine = trackAppend(summary, `sheet:${index}:drawing:images`,
         [{ sheet: name, range: firstRange, coordinateSpace: 'worksheet-drawing-anchor' }]);
+      for (const item of pictures.slice(0, 8)) if (!item.figureRoute) offerPreview(item, reading.endLine);
     }
   }
   const pipeCell = (value: string) => value.replace(/\r\n?|\n/g, ' ').replaceAll('|', '\\|').trim();
@@ -599,11 +599,11 @@ function worksheetRecords(
       || [chart.columns!, ...chart.rows!].some(row => row.reduce((n, v) => n + pipeCell(v).length + 3, 1) > maxLine)
       || details.some(line => line.length > maxLine));
     const chartGrid = defer ? '; ' + worksheetChartRoute(index, chartIndex + 1, selection.range, prefix) : '';
-    const header = `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}${data}${sourcePart}${chartGrid}${hasData ? '' : imageHint(chart)}]`;
+    const header = `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}${data}${sourcePart}${chartGrid}]`;
     const compactHeader = '[Chart ' + (chartIndex + 1) + chartGrid + ']';
     reading.endLine = trackAppend(header.length <= maxLine ? header : compactHeader, `sheet:${index}:chart:${chartIndex + 1}:header`,
       [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
-    if (!hasData) continue;
+    if (!hasData) { offerPreview(chart, reading.endLine); continue; }
     const chartStart = reading.endLine;
     if (details.length > 8) continue;
     for (const [n, detail] of details.entries()) {
@@ -642,9 +642,10 @@ function worksheetRecords(
     const imageNote = diagram.embeddedImageCount ? `; ${diagram.embeddedImageCount} embedded image${diagram.embeddedImageCount === 1 ? '' : 's'}` : '';
     const sourceNote = diagram.source === 'drawing-fallback' ? '; from drawing fallback' : '';
     const modeSuffix = mermaidLines ? ' · layout order' : points.length ? ': text only' : '; no readable text';
-    const header = `[Diagram ${diagIndex + 1}${anchor}${layoutTag}${hiddenPart}${modeSuffix}${imageNote}${sourceNote}${imageHint(diagram)}]`;
+    const header = `[Diagram ${diagIndex + 1}${anchor}${layoutTag}${hiddenPart}${modeSuffix}${imageNote}${sourceNote}]`;
     reading.endLine = trackAppend(header, `sheet:${index}:diagram:${diagIndex + 1}:header`,
       [{ sheet: name, range: diagram.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
+    if (!mermaidLines || diagram.embeddedImageCount) offerPreview(diagram, reading.endLine);
     if (mermaidLines) {
       for (const [mIdx, line] of mermaidLines.entries()) {
         reading.endLine = trackAppend(line.length <= maxLine ? line : line.slice(0, Math.max(1, maxLine - 1)) + '…',

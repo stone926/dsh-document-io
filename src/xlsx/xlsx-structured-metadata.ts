@@ -32,17 +32,18 @@ function intAttr(node: XmlNode | undefined, name: string): number | undefined {
   return Number.isSafeInteger(n) ? n : undefined;
 }
 
-export async function readPartTree(archive: XlsxZip, part: string, budget: WorkbookBudget): Promise<XmlNode | undefined> {
+export async function readPartTree(archive: XlsxZip, part: string, budget: WorkbookBudget, nodeLimit = 200_000): Promise<XmlNode | undefined> {
   const xmlLimit = Math.min(budget.remaining('xmlBytes'), 4 * 1024 * 1024);
-  const xmlBudget = new XmlBudget(workbookFailures, Math.min(budget.remaining('xmlNodes'), 200_000), budget.maxDepth, budget.maxTextChars);
+  const xmlBudget = new XmlBudget(workbookFailures, Math.min(budget.remaining('xmlNodes'), nodeLimit), budget.maxDepth, budget.maxTextChars);
   try {
     const root = await readXmlTree(archive.read(part, xmlLimit), xmlBudget);
-    budget.add('xmlNodes', xmlBudget.nodes);
-    budget.add('xmlBytes', archive.size(part) ?? 0);
     return root;
   } catch (error) {
     if (error instanceof DocumentError && error.code === 'DOCUMENT_CORRUPT') return undefined;
     throw error;
+  } finally {
+    budget.add('xmlNodes', xmlBudget.nodes);
+    budget.add('xmlBytes', archive.size(part) ?? 0);
   }
 }
 

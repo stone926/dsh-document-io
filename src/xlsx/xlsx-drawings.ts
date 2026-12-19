@@ -6,8 +6,8 @@ import { columnName, worksheetDrawingInRange } from '../grid.js';
 import type { Rectangle, WorksheetDrawingAnchor, WorksheetDrawingChart, WorksheetDrawingDiagram, WorksheetDrawingPicture, WorksheetDrawingText, WorksheetObject } from '../grid-types.js';
 import { collectOoxmlChartFormulas, ooxmlChartData, ooxmlChartTitle, type OoxmlChartOptions } from '../office/ooxml-charts.js';
 import { diagramCompanion, enrichOoxmlDiagramWithDrawing, ooxmlDiagramOutline, type OoxmlDiagramOptions } from '../office/ooxml-diagrams.js';
-import { readXmlTree, XmlBudget } from '../word/word-xml.js';
-import { workbookFailures, xlsxCorrupt, xlsxTooLarge, type WorkbookBudget } from './xlsx-budget.js';
+import { readPartTree } from './xlsx-structured-metadata.js';
+import { xlsxCorrupt, xlsxTooLarge, type WorkbookBudget } from './xlsx-budget.js';
 import { readOfficeXml, readRelationships, relationshipKind, type XlsxRelationship } from './xlsx-opc.js';
 import { attr, type XlsxXmlTag } from './xlsx-xml.js';
 import type { XlsxZip } from './xlsx-zip.js';
@@ -43,6 +43,7 @@ interface Anchor {
   kind: WorksheetDrawingText['anchor'];
   from: Coordinate;
   to: Coordinate;
+  position?: { x: number; y: number };
   extent?: { width: number; height: number };
 }
 interface Shape {
@@ -55,6 +56,10 @@ interface Shape {
   textDepth?: number;
   nodes: number;
   bytes: number;
+}
+
+function drawingCoordinate(value: string | undefined): number {
+  return value && /^[+-]?\d+$/u.test(value.trim()) ? Number(value) : NaN;
 }
 
 function anchorRange(anchor: Anchor): string | undefined {
@@ -74,7 +79,8 @@ function anchorRange(anchor: Anchor): string | undefined {
 // Selection and source coordinates continue to use the actual anchor.
 function drawingAnchor(anchor: Anchor): WorksheetDrawingAnchor {
   const result: WorksheetDrawingAnchor = { anchor: anchor.kind, range: anchorRange(anchor),
-    sourceAnchor: { from: anchor.from, to: anchor.to, ...(anchor.extent && { extent: anchor.extent }) } };
+    sourceAnchor: { from: anchor.from, to: anchor.to,
+      ...(anchor.position && { position: anchor.position }), ...(anchor.extent && { extent: anchor.extent }) } };
   const { from, extent } = anchor;
   if (anchor.kind !== 'one-cell' || !extent || !result.range || !from.row || !from.col) return result;
   const x = from.colOff ?? 0, y = from.rowOff ?? 0;
@@ -151,8 +157,13 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
           anchor = { kind, from: {}, to: {} };
         } else partial = true;
       } else if (anchor && !shape && !picture && !graphicChart) {
-        if (depth === 3 && anchor.kind === 'one-cell' && isSheetDrawing(tag, 'ext')) {
-          const width = Number(attr(tag, 'cx')), height = Number(attr(tag, 'cy'));
+        if (depth === 3 && anchor.kind === 'absolute' && isSheetDrawing(tag, 'pos')) {
+          const x = drawingCoordinate(attr(tag, 'x')), y = drawingCoordinate(attr(tag, 'y'));
+          if (Number.isSafeInteger(x) && Number.isSafeInteger(y)) anchor.position = { x, y };
+          else partial = true;
+        }
+        if (depth === 3 && anchor.kind !== 'two-cell' && isSheetDrawing(tag, 'ext')) {
+          const width = drawingCoordinate(attr(tag, 'cx')), height = drawingCoordinate(attr(tag, 'cy'));
           if (Number.isSafeInteger(width) && Number.isSafeInteger(height) && width > 0 && height > 0) {
             anchor.extent = { width, height };
           }
@@ -306,7 +317,7 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
         shape.paragraph = undefined;
       } else if (shape?.textDepth === depth) shape.textDepth = undefined;
       else if (coordinate && depth === 4) {
-        const value = /^[+-]?\d+$/.test(coordinate.text.trim()) ? Number(coordinate.text) : NaN;
+        const value = drawingCoordinate(coordinate.text);
         const { axis, target } = coordinate;
         if (axis === 'colOff' || axis === 'rowOff') {
           if (Number.isSafeInteger(value)) target[axis] = value;
@@ -339,6 +350,7 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
   const chartRecords: WorksheetDrawingChart[] = [];
   let chartInterpreted = false;
   for (const item of charts) {
+    if (!item.selected) continue;
     const rel = item.chartId && drawingRels ? drawingRels.get(item.chartId) : undefined;
     const chartPart = rel?.part && (relationshipKind(rel) === 'chart' || rel.type.endsWith('/chartEx'))
       ? archive.physicalName(rel.part) : undefined;
@@ -349,10 +361,8 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
     item.record.target = chartPart;
     let extracted = false;
     try {
-      const xmlLimit = Math.min(budget.remaining('xmlBytes'), 4 * 1024 * 1024);
-      const xmlBudget = new XmlBudget(workbookFailures, Math.min(budget.remaining('xmlNodes'), 100_000), budget.maxDepth, budget.maxTextChars);
-      const root = await readXmlTree(archive.read(chartPart, xmlLimit), xmlBudget);
-      budget.add('xmlNodes', xmlBudget.nodes);
+      const root = await readPartTree(archive, chartPart, budget, 100_000);
+      if (!root) xlsxCorrupt('Invalid worksheet drawing XML.');
       const title = ooxmlChartTitle(root, undefined, drawingOptions?.chart?.resolveFormula);
       if (title) item.record.title = title;
       const data = ooxmlChartData(root, drawingOptions?.chart);
@@ -375,15 +385,14 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
     }
     if (extracted) chartInterpreted = true;
     else partial = true;
-    if (item.selected) {
-      artifactBytes += Buffer.byteLength(JSON.stringify(item.record)) + 1;
-      if (artifactBytes > budget.remaining('artifactBytes')) xlsxTooLarge('Worksheet chart data exceeds its artifact budget.');
-      chartRecords.push(item.record);
-    }
+    artifactBytes += Buffer.byteLength(JSON.stringify(item.record)) + 1;
+    if (artifactBytes > budget.remaining('artifactBytes')) xlsxTooLarge('Worksheet chart data exceeds its artifact budget.');
+    chartRecords.push(item.record);
   }
   const diagramRecords: WorksheetDrawingDiagram[] = [];
   let diagramInterpreted = false;
   for (const item of diagrams) {
+    if (!item.selected) continue;
     const rel = item.diagramId && drawingRels ? drawingRels.get(item.diagramId) : undefined;
     const diagramPart = rel?.part && relationshipKind(rel) === 'diagramData'
       ? archive.physicalName(rel.part) : undefined;
@@ -391,20 +400,11 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
       partial = true;
       continue;
     }
-    const diagRecord: WorksheetDrawingDiagram = {
-      anchor: item.record.anchor,
-      ...(item.record.range ? { range: item.record.range } : {}),
-      ...(item.record.previewRange ? { previewRange: item.record.previewRange } : {}),
-      ...(item.record.name ? { name: item.record.name } : {}),
-      ...(item.record.hidden ? { hidden: true } : {}),
-      target: diagramPart,
-    };
+    const diagRecord: WorksheetDrawingDiagram = { ...item.record, target: diagramPart };
     let extracted = false;
     try {
-      const xmlLimit = Math.min(budget.remaining('xmlBytes'), 4 * 1024 * 1024);
-      const xmlBudget = new XmlBudget(workbookFailures, Math.min(budget.remaining('xmlNodes'), 100_000), budget.maxDepth, budget.maxTextChars);
-      const root = await readXmlTree(archive.read(diagramPart, xmlLimit), xmlBudget);
-      budget.add('xmlNodes', xmlBudget.nodes);
+      const root = await readPartTree(archive, diagramPart, budget, 100_000);
+      if (!root) xlsxCorrupt('Invalid worksheet diagram XML.');
       let outline = ooxmlDiagramOutline(root, undefined, drawingOptions?.diagram);
       let companionDrawingPart: string | undefined;
       try {
@@ -415,16 +415,9 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
         partial = true;
       }
       if (companionDrawingPart) {
-        try {
-          const dXmlLimit = Math.min(budget.remaining('xmlBytes'), 4 * 1024 * 1024);
-          const dXmlBudget = new XmlBudget(workbookFailures, Math.min(budget.remaining('xmlNodes'), 100_000), budget.maxDepth, budget.maxTextChars);
-          const drawingRoot = await readXmlTree(archive.read(companionDrawingPart, dXmlLimit), dXmlBudget);
-          budget.add('xmlNodes', dXmlBudget.nodes);
-          outline = enrichOoxmlDiagramWithDrawing(outline, drawingRoot, undefined, drawingOptions?.diagram) ?? outline;
-        } catch (error) {
-          if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_CORRUPT') throw error;
-          partial = true;
-        }
+        const drawingRoot = await readPartTree(archive, companionDrawingPart, budget, 100_000);
+        if (!drawingRoot) partial = true;
+        else outline = enrichOoxmlDiagramWithDrawing(outline, drawingRoot, undefined, drawingOptions?.diagram) ?? outline;
       }
       if (outline.points.length) {
         diagRecord.points = outline.points;
@@ -439,11 +432,9 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
     }
     if (extracted) diagramInterpreted = true;
     else partial = true;
-    if (item.selected) {
-      artifactBytes += Buffer.byteLength(JSON.stringify(diagRecord)) + 1;
-      if (artifactBytes > budget.remaining('artifactBytes')) xlsxTooLarge('Worksheet diagram data exceeds its artifact budget.');
-      diagramRecords.push(diagRecord);
-    }
+    artifactBytes += Buffer.byteLength(JSON.stringify(diagRecord)) + 1;
+    if (artifactBytes > budget.remaining('artifactBytes')) xlsxTooLarge('Worksheet diagram data exceeds its artifact budget.');
+    diagramRecords.push(diagRecord);
   }
   const inventory = { kinds, ranges, hidden, outsideSelection,
     relationships: relationshipEvidence(drawingRels?.values() ?? [], used, path => archive.has(path)) };
