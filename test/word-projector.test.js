@@ -700,7 +700,7 @@ test('rich source cells share projection, keep formula order, and expose immutab
     span.startLine === 1 && span.endLine === 1 && span.reason === 'table dimensions'));
   const cell = projectWordResource(graph, 'meta/objects/body/tables/1/cells/1/reading.txt', options);
   assert.equal(cell.lines.join('\n'), 'A$z$^{B}');
-  assert.deepEqual(projectWordResource(graph, 'tables/1/grid.txt', options).lines, projection.lines);
+  assert.deepEqual(projectWordResource(graph, 'tables/1/reading.txt', options).lines, projection.lines);
   const data = projectWordResource(graph, 'meta/objects/body/tables/1/cells/1/record.json', options).raw;
   assert.deepEqual(data.object.childIds, ['p']); assert.equal(data.children[0].sourceId, 'p');
   assert.ok(projection.sourceMap.spans.some(span => span.sourceId === 'e' && span.precision === 'block'));
@@ -988,7 +988,7 @@ test('every Word table starts with its dimensions, so adjacent tables stay apart
   assert.deepEqual(out.lines, [
     '[table 2x2]', '| a | b |', '| --- | --- |', '| c | d |',
     '[table 2x2]', '| e | f |', '| --- | --- |', '| g | h |',
-    '[table tables/3/grid.txt; 3x2; coordinate records (rNcM="text", rNcM:rPcQ=merged, omitted=empty)]', 'r1c1:r1c2="wide"', 'r2c1="i"', 'r3c1=""',
+    '[table tables/3; 3x2; coordinate records (rNcM="text", rNcM:rPcQ=merged, omitted=empty)]', 'r1c1:r1c2="wide"', 'r2c1="i"', 'r3c1=""',
     '[table 2x1]', 'only', 'column',
   ]);
   assert.deepEqual(out.sourceMap.generated.filter(item => item.reason === 'table dimensions').map(item => item.startLine),
@@ -1017,7 +1017,7 @@ test('wide tables split between complete records and keep all source cells for p
     text(g, `t${column}`, `c${column}`, '字'.repeat(1000));
   }
   const out = projectWord(g, { ...options, maxTableRowBytes: 8192 });
-  assert.equal(out.lines[0], '[table tables/1/grid.txt; 1x60; coordinate records (rNcM="text", rNcM:rPcQ=merged, omitted=empty)]');
+  assert.equal(out.lines[0], '[table tables/1; 1x60; coordinate records (rNcM="text", rNcM:rPcQ=merged, omitted=empty)]');
   assert.ok(out.lines.slice(1).every(line => Buffer.byteLength(line) <= 8192 && /^r1c\d+=/.test(line)));
   assert.ok(out.lines.length > 2);
   assert.ok(out.lines.some(line => line.includes('r1c60=')));

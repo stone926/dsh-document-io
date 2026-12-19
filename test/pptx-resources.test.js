@@ -235,7 +235,7 @@ test('positioned decoded equation previews remain available as table cell eviden
   assert.match(view(reading), /^\$z\$$/mu);
   assert.doesNotMatch(view(reading), /\[(?:figure|equation preview) slides\/1\/figures\/2\//u);
   assert.match(view(reading), /\[equation preview slides\/1\/figures\/3\/image\.png\]/u);
-  const grid = await app.readResource({ ...args, resourceUri: reading.root + '/slides/1/tables/1/grid.txt' });
+  const grid = await app.readResource({ ...args, resourceUri: reading.root + '/slides/1/tables/1/reading.txt' });
   assert.ok(grid.references.some(reference => reference.label === 'Saved formula previews by cell'));
   assert.ok(grid.references.some(reference => reference.label === 'Slide text with positioned formulas'));
   const path = 'slides/1/figures/2/image.png';
@@ -263,7 +263,7 @@ test('positioned decoded equation previews remain available as table cell eviden
   const narrow = await service(t, Buffer.from(zipSync(parts)), { readMaxLineLength: 18 });
   const selected = await narrow.app.readResource({ ...narrow.args, page: 1 });
   const state = await narrow.app.resources.registry.load(selected.source.mount);
-  const wrapped = state.resources['slides/1/tables/1/grid.txt'];
+  const wrapped = state.resources['slides/1/tables/1/reading.txt'];
   const overlay = wrapped.alerts.find(alert => alert.params?.positionedFormulaOverlay);
   assert.deepEqual(overlay.lines, [{ start: 1, end: wrapped.lines.length }]);
 });
@@ -619,7 +619,7 @@ for (const readMaxLineLength of [18, 26]) test(`narrow PPTX readings keep tables
   const { app, args } = await service(t, file(), { readMaxLineLength });
   const root = await app.readResource({ ...args, limit: 200 });
   const slide = await app.readResource({ ...args, page: 2, limit: 200 });
-  const table = 'slides/2/tables/1/grid.txt', figure = 'slides/2/figures/1/image.png';
+  const table = 'slides/2/tables/1/reading.txt', figure = 'slides/2/figures/1/image.png';
   for (const read of [root, slide]) {
     const { lines } = read;
     assert.ok(lines.every(line => line.text.length <= readMaxLineLength));
@@ -642,7 +642,7 @@ for (const readMaxLineLength of [18, 26]) test(`narrow PPTX readings keep tables
   assert.ok(exported.assetRecords.some(record => record.sourceRoute === figure && record.status === 'available'));
   const evidenceMap = new Map(exported.evidenceFiles.map(file => [file.name, file.data]));
   assert.ok(evidenceMap.has(`tables/${table}`));
-  assert.match(evidenceMap.get(`tables/${table.replace('grid.txt', 'record.json')}`).toString(), /Merged heading/);
+  assert.match(evidenceMap.get(`tables/${table.replace('reading.txt', 'record.json')}`).toString(), /Merged heading/);
 });
 
 test('whole-deck table formula pointers resolve against published structure and map IDs', async t => {

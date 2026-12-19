@@ -21,21 +21,21 @@
 
 - [legacy-xls.ts](../../src/xlsx/legacy-xls.ts) 依据 BIFF 的 `BOUNDSHEET` 类型和同版本子流 `BOF` 类型识别独立图表页。归一化元数据的 `sourceChartSheets` 记录名称与顺序，`takeWorkbookStructure` 对照转换后的工作表身份设置 `sourceChartSheet`。整本、选表和重算阅读保留图表数据并标注 `chart sheet`，普通工作表截图提示仅用于具备工作表坐标的对象。
 - [xlsx-drawings.ts](../../src/xlsx/xlsx-drawings.ts) 分别记录绘图锚点 `range` 和可选的 `previewRange`。两格锚点按实际矩形生成图片地址。单格锚点依据 DrawingML 尺寸和偏移量，按 96 DPI、64×20 像素的名义单元格及一格边距计算估算预览区。显示时标为 `estimated preview`，选区相交检查与位置记录仍使用原始锚点。预览地址受工作表范围读图开关、表格边界和单元格数量预算约束。图片已有 `figureRoute` 时在图片清单中直接显示资源路径。
-- 系列数据完整的图表在标题行给出 `sheets/<N>/charts/<K>/grid.txt`。闭合选区的图表地址包含 `ranges/<A1>:<B2>/`，序号对应该选区中的绘图顺序。[workbook-resource-detail.ts](../../src/xlsx/workbook-resource-detail.ts) 从冻结的单表证据读取系列。[office-chart-grid.ts](../../src/office/office-chart-grid.ts) 将列名与数据行投影为 `TableIR`，使用表格阅读与导出的同一套单元格处理函数。
+- 系列数据完整的图表在标题行给出 `sheets/<N>/charts/<K>`。闭合选区的图表地址包含 `ranges/<A1>:<B2>/`，序号对应该选区中的绘图顺序。[workbook-resource-detail.ts](../../src/xlsx/workbook-resource-detail.ts) 从冻结的单表证据读取系列。[office-chart-grid.ts](../../src/office/office-chart-grid.ts) 将列名与数据行投影为 `TableIR`，使用表格阅读与导出的同一套单元格处理函数。
 
 - `read.range` 与 `read_image.range` 支持表名、`Sales!$B$2:$F$18`、`'Q 1'!C:C`、`'O''Brien'!2:8`、数组及 `"*"`；`export.range` 支持单个表名或区域字符串。可与单元格混淆的表名用单引号表示。省略表名的地址按工作表 URI 或唯一可见 worksheet 解析，多候选时返回表名提示。
 - `workbook_inventory` 按需检查行列范围。`parseWorksheet` 的坐标扫描覆盖值、公式、内联文本、合并区域和链接。批注与绘图的位置也计入边界。`xlsx/xlsx-areas.ts` 按相交的记录确定开放维度的起止坐标，空选区以首个坐标生成空范围读数。确定的区域使用闭合 A1 资源路由。
 - 文本与图像选择按工作簿顺序取表，同表内按请求顺序取区。相同选区归并一次，独立矩形合计面积受 `maxRangeCells` 约束。`range` 在每张表内使用原始 A1 坐标，`lines` 在各个工作表或选区的阅读叶内解释。`view/search-projection.ts` 将单元格记录拆为值、公式、批注和链接片段，各片段带单元格位置。带筛选的分组窗口保留整行及首个命中字段，合并跨入提示按原选区显示。
 
 - **工作簿单元格记录**：整本工作簿与整表读取以 `[Sheet i/N "Name" A1:F20]` 开头，逐行输出稀疏记录（如 `A1:C4="Header"`、`B3=11{=A1*2}`、`D3="文本"[comment "批注"]`）；显式矩形选区从第 1 行直接输出选区数据（空范围输出 `[Empty range ...]`），公式表示说明通过 `WORKBOOK_FORMULA_LEGEND` 告警按会话首次披露，选区附加属性通过 `WORKSHEET_SELECTION_DETAILS` 告警呈现；超长单元格按 `readMaxLineLength` 优先保留公式/缓存/链接证据并附 `[+N chars meta/sheets/1/cells/K17.json]` 追读路径；工作表跨版本序号变更时，经未版本化别名访问会在首部提示原表名与当前表名。
-- **文档表格（Word / PPTX / Ebook）**：无合并且宽度在预算内的简单多列表输出 Markdown 管道表；含合并跨度、结构疑点（`TABLE_STRUCTURE_UNVERIFIED`）、跨度修复（`TABLE_SPAN_OVERLAP_REPAIRED`）或超宽行时改用 `rNcM` 坐标记录，并在首次出现时附自解释微图例；父文表格预览被截断时在表格标记中附目标 `grid.txt` 的剩余行起点 `offset`。
+- **文档表格（Word / PPTX / Ebook）**：无合并且宽度在预算内的简单多列表输出 Markdown 管道表；含合并跨度、结构疑点（`TABLE_STRUCTURE_UNVERIFIED`）、跨度修复（`TABLE_SPAN_OVERLAP_REPAIRED`）或超宽行时改用 `rNcM` 坐标记录，并在首次出现时附自解释微图例；父文表格预览被截断时在表格标记中附表格资源的剩余行起点 `lines`。
 - **冻结证据与惰性路由**：`xlsx/workbook-evidence.ts` 按内容摘要分别保存工作簿元数据与各工作表记录，单表、范围、单格 JSON 与导出按需读取，无需重复解析。
 
 | 路由 | 内容 |
 | --- | --- |
 | `index.txt`、`issues.txt`、`comments.txt`、`links.txt` | 工作表清单、问题账本、已提取的批注和链接 |
-| `sheets/<N或表名>/{reading.txt,grid.txt,image.png}` | 整表正文、紧凑记录和图像 |
-| `sheets/<N>/ranges/A1:B2/{reading.txt,grid.txt,image.png}` | 选区正文、网格和区域图，单格写为 `A1:A1` |
+| `sheets/<N或表名>/{reading.txt,image.png}` | 整表正文和图像 |
+| `sheets/<N>/ranges/A1:B2/{reading.txt,image.png}` | 选区正文和区域图，单格写为 `A1:A1` |
 | `meta/sheets/<N>/cells/A1.json`、`meta/sheets/<N>/figures/<K>/record.json` | 单格详情、插图记录 |
 | `meta/{report.json,source-map.json,ir.json}` | 诊断与 `workbook` 审计、逐行映射和完整 IR。工作表和范围的证据路径在 `meta/` 后插入相应单元路径 |
 | `recalculated/` | Office 重算后的工作簿、单元与证据 |

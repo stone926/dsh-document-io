@@ -119,7 +119,7 @@ test('URI normalization handles repeated slashes, mount punctuation and default 
   assert.equal(parseResourceUri('docio://book.xlsx/sheets/2').route, 'sheets/2/reading.txt');
   assert.equal(parseResourceUri('docio://book.xlsx/sheets/2', { preferImage: true }).route, 'sheets/2/image.png');
   assert.equal(parseResourceUri('docio://book.xlsx/sheets/2/ranges/A1:D10').route, 'sheets/2/ranges/A1:D10/reading.txt');
-  assert.equal(parseResourceUri('docio://spec.docx/tables/1').route, 'tables/1/grid.txt');
+  assert.equal(parseResourceUri('docio://spec.docx/tables/1').route, 'tables/1/reading.txt');
   assert.equal(parseResourceUri('docio://spec.docx/equations/2').route, 'equations/2/latex.txt');
   assert.equal(parseResourceUri('docio://spec.docx/figures/1').route, 'figures/1/image.png');
 
@@ -375,12 +375,12 @@ test('Word root Explore surfaces external stories and layout/index.txt when visu
 test('reading containers expand to canonical leaves and reject unscoped evidence', () => {
   const mount = 'docio://sample.docx/versions/3/';
   for (const [path, leaf] of [
-    ['figures/1', 'image.png'], ['tables/1', 'grid.txt'], ['equations/3', 'latex.txt'],
-    ['stories/footnotes/4', 'reading.txt'], ['stories/headers/2/tables/3', 'grid.txt'],
+    ['figures/1', 'image.png'], ['tables/1', 'reading.txt'], ['equations/3', 'latex.txt'],
+    ['stories/footnotes/4', 'reading.txt'], ['stories/headers/2/tables/3', 'reading.txt'],
     ['embedded', 'index.txt'], ['media', 'index.txt'], ['slides/1/media', 'index.txt'],
     ['slides/1/embedded', 'index.txt'], ['pages/2/figures', 'index.txt'], ['layout', 'index.txt'],
     ['sections/5', 'reading.txt'], ['binary/fields', 'index.txt'], ['binary/fields/2', 'reading.txt'],
-    ['sheets/Q3/charts/1', 'grid.txt'], ['recalculated/sheets/Q3/ranges/A1:B2', 'reading.txt'],
+    ['sheets/Q3/charts/1', 'reading.txt'], ['recalculated/sheets/Q3/ranges/A1:B2', 'reading.txt'],
   ]) {
     for (const root of [mount, 'docio://sample.docx/']) {
       const parsed = parseResourceUri(root + path + '/');
@@ -398,7 +398,8 @@ test('reading containers expand to canonical leaves and reject unscoped evidence
     assert.ok(isMetaRoute(route));
   }
   for (const path of ['data.json', 'source-map.json', 'provenance.json', 'structure.json', 'audit.json',
-    'diagnostics.json', 'meta/diagnostics.json', 'body/reading.txt', 'body/tables/1/grid.txt',
+    'tables/1/grid.txt', 'sheets/1/grid.txt', 'sheets/1/ranges/A1:B2/grid.txt', 'slides/1/tables/2/grid.txt',
+    'diagnostics.json', 'meta/diagnostics.json', 'body/reading.txt', 'body/tables/1/reading.txt',
     'objects/index.txt', 'headers/2/reading.txt', 'review/changes.json', 'tables/1/table.html',
     'tables/1/data.json', 'sheets/1/cells/A1.json', 'slides/2/diagnostics.json', 'embedded-documents/index.txt']) {
     assert.throws(() => parseResourceUri(mount + path), { code: 'DOCUMENT_INVALID_URI' }, path);
@@ -408,11 +409,11 @@ test('reading containers expand to canonical leaves and reject unscoped evidence
 test('worksheet routes accept only canonical audit and reading leaves and safe names', () => {
   for (const route of [
     'meta/sheets/Quarter%20%231/ranges/A1:B2/source-map.json', 'sheets/Plan/figures/1/image.png',
-    'sheets/Q1/ranges/A1:B2/charts/3/grid.txt', 'recalculated/meta/sheets/1/figures/2/record.json',
+    'sheets/Q1/ranges/A1:B2/charts/3/reading.txt', 'recalculated/meta/sheets/1/figures/2/record.json',
   ]) assert.equal(isResourceRoute(route), true, route);
   for (const route of [
     'sheets/%2F/reading.txt', 'sheets/%5c/reading.txt', 'sheets/%/reading.txt', 'sheets/%2e%2e/reading.txt',
-    'sheets/Plan/report.json', 'meta/sheets/Q1/charts/1/grid.txt', 'sheets/Plan/figures/1/record.json',
+    'sheets/Plan/report.json', 'meta/sheets/Q1/charts/1/reading.txt', 'sheets/Plan/figures/1/record.json',
     'meta/sheets/Plan/figures/1/image.png', 'sheets/Plan/ranges/A1:B2/cells/A1.json',
   ]) assert.equal(isResourceRoute(route), false, route);
 });

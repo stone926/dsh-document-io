@@ -927,12 +927,11 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
     if (excluded(object)) alert(ctx, 'MATH_EXCLUDED_SOURCE', 'This LaTeX describes stored math excluded from the current reading view; enclosing field instructions were not evaluated.');
     return textResource(boundedText(content(rep)!, ctx), ctx, { sourceId: object.sourceId, representation: rep });
   }
-  if (leaf === 'reading.txt' || leaf === 'grid.txt') {
-    if (leaf === 'grid.txt' && object.kind === 'drawing' && object.attributes.drawingKind === 'chart') {
+  if (leaf === 'reading.txt') {
+    if (object.kind === 'drawing' && object.attributes.drawingKind === 'chart') {
       return chartGrid(object.attributes.chart, route, { ...ctx.options.grid, maxLineChars: ctx.width,
         maxViewBytes: ctx.maxBytes, cellPath: () => wordEvidencePath(base) }) ?? null;
     }
-    if (leaf === 'grid.txt' && object.kind !== 'table') return null;
     if (object.kind === 'field') ctx.fieldScope = object.sourceId;
     const { flow } = flowFor([object.sourceId], ctx);
     return textResource(flow.lines, ctx, dataFor(object, ctx), flow.blocks, flow.spans, undefined, undefined, flow.tableContexts);

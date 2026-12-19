@@ -558,7 +558,7 @@ test('XLSX embedded charts project cached OOXML series data and preserve no-cach
   assert.deepEqual(drawingObj.drawing.charts[0].rows, [['Q1', '100'], ['Q2', '150']]);
   assert.equal(drawingObj.drawing.charts[1].rows, undefined);
   const projected = projectWorkbook(parsed.book);
-  assert.ok(projected.lines.includes('[Chart 1 E2:K14 "Quarterly Revenue"; bar; sheets/1/charts/1/grid.txt — inspect sheets/1/ranges/E2:K14/image.png]'));
+  assert.ok(projected.lines.includes('[Chart 1 E2:K14 "Quarterly Revenue"; bar; sheets/1/charts/1 — inspect sheets/1/ranges/E2:K14/image.png]'));
   assert.ok(projected.lines.includes('|  | North |'));
   assert.ok(projected.lines.includes('| Q1 | 100 |'));
   assert.ok(projected.lines.includes('[Chart 2 E17 "Empty Cache Chart"; no cached chart values; refs: Sheet1!B2:B3]'));

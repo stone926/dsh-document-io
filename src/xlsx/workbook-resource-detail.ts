@@ -87,7 +87,7 @@ export async function frozenDetail(owner: WorkbookReadingResources, state: Resou
     for (const route of Object.keys(state.resources).sort()) {
       if (!route.startsWith(folder) || candidates.includes(route)) continue;
       const match = parseWorksheetRoute(route);
-      if (match?.leaf === 'reading.txt' && match.range && encloses(parseRange(match.range), want)) candidates.push(route);
+      if (match?.kind === 'reading' && match.range && encloses(parseRange(match.range), want)) candidates.push(route);
     }
   }
   for (const route of candidates) {

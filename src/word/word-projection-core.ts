@@ -694,7 +694,7 @@ export function rootIds(ctx: Context) {
 
 export function scopeIds(route: string, ctx: Context): string[] | null {
   if (['', 'reading.txt', 'meta/ir.json', 'all/reading.txt'].includes(route)) return rootIds(ctx);
-  if (!route.endsWith('/reading.txt') && !route.endsWith('/grid.txt') && !route.endsWith('/table.html')) return null;
+  if (!route.endsWith('/reading.txt') && !route.endsWith('/table.html')) return null;
   const base = wordSourceOwner(route);
   const story = ctx.graph.stories.find(item => item.route === base);
   if (story) return story.rootIds;

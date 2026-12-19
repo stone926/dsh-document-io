@@ -304,7 +304,7 @@ test('Word table CSV/TSV, universal original (including archived versions), Word
   assert.match(origHint.content[0].text, /format="original"/);
   assert.doesNotMatch(origHint.content[0].text, /format=source/);
 
-  const tableUri = `${wordRead.value.root}/tables/1/grid.txt`;
+  const tableUri = `${wordRead.value.root}/tables/1/reading.txt`;
   const wordCsv = await h.call('export', { file_path: tableUri, format: 'csv', output: 'table.csv' });
   assert.equal(wordCsv.isError, false, JSON.stringify(wordCsv.error));
   assert.equal(wordCsv.value.delivery, 'file');

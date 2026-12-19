@@ -136,7 +136,7 @@ test('the canonical forms of references and alerts drop the stored facts', () =>
     label: 'Table 1 full grid',
     kind: 'grid',
     status: 'available',
-    uri: 'docio://deck.pptx/slides/2/tables/1/grid.txt',
+    uri: 'docio://deck.pptx/slides/2/tables/1/reading.txt',
     reason: null,
     inline: true,
     lines: [{ start: 4, end: 4 }],
@@ -375,7 +375,7 @@ test('a presentation reading stores slide units, line-bound references and unit 
     assert.equal(reference.lines.length, 1, reference.label);
     assert.equal(reference.scope, undefined);
     if (reference.inline && reference.uri) {
-      assert.ok(boundText(leaf, reference).join('\n').includes(parseResourceUri(reference.uri).route), reference.label);
+      assert.ok(boundText(leaf, reference).join('\n').includes(parseResourceUri(reference.uri).route.replace(/\/reading\.txt$/u, '')), reference.label);
     } else if (!reference.inline) {
       assert.ok(reference.role === 'evidence' || reference.role === undefined, reference.label);
     }
@@ -429,7 +429,7 @@ test('a presentation reading stores slide units, line-bound references and unit 
   assert.deepEqual(first.references, []);
   assert.deepEqual(first.units.spans.map(span => span.unit), [1]);
 
-  const tableLeaf = slides['slides/2/tables/1/grid.txt'];
+  const tableLeaf = slides['slides/2/tables/1/reading.txt'];
   const sourceTable = slides['meta/slides/2/tables/1/record.json'].raw;
   assert.equal(tableLeaf.lines.length, 4);
   for (const line of tableLeaf.lines) assert.match(line, /r[12]c[12]=.*meta\/slides\/2\/tables\/1\/record\.json\]/);
@@ -517,12 +517,13 @@ test('a workbook freezes sheet records and reads detail leaves on demand', async
   assert.equal(JSON.parse(cell.lines.map(line => line.text).join('\n')).address, 'A1');
   const data = await service.readResource({ ...args, resourceUri: registry.uri(state.mount, 'meta/sheets/1/ranges/A1:A1/report.json') });
   assert.deepEqual(JSON.parse(data.lines.map(line => line.text).join('\n')).workbook.sheets[0].cells.map(item => item.address), ['A1']);
-  const sheetUri = registry.uri(state.mount, 'sheets/2/grid.txt');
+  const sheetUri = registry.uri(state.mount, 'sheets/2/reading.txt');
   const worksheet = await service.readResource({ ...args, resourceUri: sheetUri });
   assert.equal(worksheet.root, whole.root);
-  const sheetLeaf = (await registry.load(whole.source.mount)).resources['sheets/2/grid.txt'];
+  const sheetLeaf = (await registry.load(whole.source.mount)).resources['sheets/2/reading.txt'];
   assert.deepEqual(sheetLeaf.workbookEvidence.selection, { sheet: 'Notes' });
-  assert.equal(sheetLeaf.workbookEvidence.sheets.length, 1);
+  assert.equal(sheetLeaf.workbookEvidence.sheets.length, 3);
+  assert.equal(state.resources['sheets/2/grid.txt'], undefined);
   const [sheetSpan] = sheetLeaf.units.spans;
   assert.deepEqual([sheetLeaf.units.total, sheetSpan.unit, sheetSpan.label], [3, 2, 'Notes']);
   assert.ok(sheetLeaf.lines[sheetSpan.startLine - 1].startsWith('[Sheet 2/3 "Notes"'));

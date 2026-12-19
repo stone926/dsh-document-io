@@ -403,7 +403,7 @@ function projectTableEntry(params: {
     }
   }
   const directory = `${base ? base + '/' : ''}tables/${id}`;
-  const route = `${directory}/grid.txt`, dataRoute = `meta/${directory}/record.json`;
+  const route = `${directory}/reading.txt`, dataRoute = `meta/${directory}/record.json`;
   const grid = projectTable(table, { maxCellCharacters: maxLineChars, tableId: id, maxViewBytes: maxArtifactBytes,
     maxLineChars: presentation ? Math.max(maxLineChars, dataRoute.length + TABLE_RECORD_OVERHEAD) : maxLineChars,
     cellPath: () => dataRoute });
@@ -431,7 +431,7 @@ function projectTableEntry(params: {
     const match = /^#\/tables\/(\d+)$/.exec(child.self_ref);
     if (!match) return [];
     const childId = Number(match[1]) + 1;
-    const nestedRoute = `${base}/tables/${childId}/grid.txt`;
+    const nestedRoute = `${base}/tables/${childId}`;
     return [{
       reference: ref(uri(nestedRoute), `Nested table ${childId}`, 'grid'),
       line: `[table ${nestedRoute}; nested in r${child.row + 1}c${child.column + 1}]`,
@@ -475,7 +475,7 @@ function projectTableEntry(params: {
     references: previewIndex ? [{ ...previewIndex, inline: false, role: 'evidence' }, ...previews] : [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
   const showLegend = grid.format === 'records' && !recordsLegendShown;
   if (showLegend) recordsLegendShown = true;
-  const { marker, body, hasPath } = tableReadingMarker(table, grid, route, tableLoss, slide, showLegend);
+  const { marker, body, hasPath } = tableReadingMarker(table, grid, directory, tableLoss, slide, showLegend);
   const compact = presentation && marker.length > maxLineChars;
   const { rows, columns } = grid.preview;
   const generated: LineReplacement = {

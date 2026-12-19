@@ -15,7 +15,7 @@ import { worksheetSelections, workbookWarnings } from './xlsx-projections.js';
 import { readWorkbookEvidence, storeWorkbookEvidence, type SharedSheetFiles } from './workbook-evidence.js';
 import { gridCoverageAlert } from '../reading-semantics.js';
 import { takeDecodedStructure } from '../decoded-structure.js';
-import { lineRange, type LineExtent } from '../reading-facts.js';
+import { lineRange } from '../reading-facts.js';
 import { followsDocumentAlias } from '../resource-binding.js';
 import { RECALCULATED_WORKBOOK, workbookAuditRoute, parseWorksheetRoute,
   worksheetDirectory, worksheetReadingRoute } from './workbook-routes.js';
@@ -358,23 +358,6 @@ function worksheetProjection(
   };
 }
 
-function worksheetGridLeaf(reading: TextResource): TextResource {
-  const sheet = reading.workbookSheets![0]!;
-  const lines = reading.lines.slice(sheet.startLine - 1, sheet.endLine);
-  const shift = 1 - sheet.startLine;
-  const move = <T extends LineExtent>(extent: T): T => ({
-    ...extent, startLine: extent.startLine + shift, endLine: extent.endLine + shift,
-  });
-  const facts = move({ ...sheet, rows: sheet.rows.map(item => ({ ...item, startLine: item.startLine + shift })),
-    header: sheet.header && move(sheet.header) });
-  return {
-    type: 'text', lines, blocks: reading.blocks?.filter(item => item.startLine >= sheet.startLine
-      && item.endLine <= sheet.endLine).map(move), workbookSheets: [facts],
-    selection: reading.selection, representation: reading.representation, references: [], alerts: reading.alerts,
-    units: { ...reading.units!, spans: reading.units!.spans.map(move) }, processedUnits: 1, totalUnits: 1,
-  };
-}
-
 async function freezeWorksheet(owner: WorkbookReadingResources, state: ResourceState, book: WorkbookIR,
   selection: Selection, prefix: string, metadata?: ParseMetadata, signal?: AbortSignal,
   embeddedById?: ReadonlyMap<string, EmbeddedOfficeReference>, shared?: SharedSheetFiles) {
@@ -386,9 +369,7 @@ async function freezeWorksheet(owner: WorkbookReadingResources, state: ResourceS
   const alerts = metadata ? readingExtractionAlerts(metadata) : [];
   const reading = worksheetProjection(owner, state, book, selection, route, alerts, embeddedById);
   const evidence = { ...await storeWorkbookEvidence(owner.registry, state, { ...book, selection }, signal, shared), selection };
-  const grid = worksheetGridLeaf(reading);
   reading.workbookEvidence = evidence;
-  grid.workbookEvidence = { metadata: evidence.metadata, sheets: [evidence.sheets[index - 1]!], selection };
   state.workbook ??= { sheetNames };
   const diagnostics = {
     sheet: selection.sheet,
@@ -398,7 +379,6 @@ async function freezeWorksheet(owner: WorkbookReadingResources, state: ResourceS
   reading.reportSections = { diagnostics, coverage: metadata?.coverage ?? reading.coverage };
   const meta = worksheetDirectory(index, selection.range, prefix + 'meta/');
   owner.registry.publish(state, route, reading);
-  owner.registry.publish(state, directory + 'grid.txt', grid);
   owner.registry.publish(state, meta + 'ir.json', worksheetSidecar(reading, 'extracted-ir', [], {
     workbookEvidence: { ...evidence, text: true },
   }));

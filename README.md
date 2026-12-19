@@ -87,7 +87,7 @@ The document root opens `reading.txt`. The human-readable `index.txt` lists unit
 
 PDF attachments are listed in `embedded/index.txt`. Follow the returned URI to read an embedded Office document, PDF or Unicode text attachment. For pictures on page 3, open `pages/3/figures/index.txt` and pass an image URI to `read_image`. The PNG uses the source pixel dimensions. Page rendering includes clipping, masks and overlays.
 
-To export chart series, pass the `grid.txt` URI shown next to the chart to `export` with `format="csv"` or `format="tsv"`. The file contains the series labels and values, including empty data points.
+To export chart series, pass the table or chart URI shown next to the chart to `export` with `format="csv"` or `format="tsv"`. The file contains the series labels and values, including empty data points.
 
 For embedded audio and video, open `media/index.txt` on a DOCX or PPTX, or `slides/3/media/index.txt` on slide 3. Pass the listed URI to `export` with `format="original"` to save the packaged file. The index groups repeated references to the same media part.
 

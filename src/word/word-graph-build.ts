@@ -525,7 +525,7 @@ function formatWordChartText(title: string, data: OoxmlChartData, route: string,
   const summary = formatOoxmlChartSummary(data);
   const parts = [title ? `chart: ${title}` : 'chart'];
   if (summary) parts.push(summary);
-  parts.push(wordObjectPath(route) + '/grid.txt');
+  parts.push(wordObjectPath(route));
   const head = imageRoute ? `[${parts.join('; ')} — inspect ${imageRoute}]` : `[${parts.join('; ')}]`;
   const lines = [
     head,

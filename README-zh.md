@@ -85,7 +85,7 @@ dsh plugin --profile <profile-name> add <tarball>
 
 PDF 附件清单位于 `embedded-documents/index.txt`。清单中的 URI 可直接读取内嵌 Office 文档、PDF 或 Unicode 文本附件。第 3 页的独立图片列在 `pages/3/figures/index.txt`，图片 URI 可交给 `read_image`。独立 PNG 使用源像素尺寸，整页图包含页面裁剪、遮罩与叠加内容。
 
-将图表旁的 `grid.txt` URI 交给 `export` 并指定 `format="csv"` 或 `format="tsv"`，可导出系列标签和数据，空数据点保留为空字段。
+将图表旁的数据 URI 交给 `export` 并指定 `format="csv"` 或 `format="tsv"`，可导出系列标签和数据，空数据点保留为空字段。
 
 DOCX 和 PPTX 的内嵌音视频列在 `media/index.txt`，幻灯片还提供 `slides/3/media/index.txt` 等单页清单。同一部件的多次引用在整篇清单中合并。将所列 URI 交给 `export` 并指定 `format="original"`，可保存包内原件。
 

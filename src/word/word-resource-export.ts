@@ -83,13 +83,13 @@ async function exportWordDelimited(
     const tableObj = graph.objects.find(object => object.route === ownerRoute && (object.kind === 'table'
       || object.kind === 'drawing' && object.attributes.drawingKind === 'chart'));
     if (tableObj) {
-      const projected = projectWordResource(graph, `${wordObjectPath(tableObj.route)}/grid.txt`, projectionOptions) as TextResource | null;
+      const projected = projectWordResource(graph, `${wordObjectPath(tableObj.route)}/reading.txt`, projectionOptions) as TextResource | null;
       const candidate = tableData(projected);
       if (candidate?.data?.table_cells) table = candidate;
     }
   }
   if (!table?.data?.table_cells?.length) {
-    fail('INVALID_ARGUMENT', 'CSV/TSV export for Word documents requires a single table or chart resource URI (such as tables/1/grid.txt or drawings/1/grid.txt).');
+    fail('INVALID_ARGUMENT', 'CSV/TSV export for Word documents requires a single table or chart resource URI (such as tables/1 or drawings/1).');
   }
   const cells = table.data.table_cells;
   const numRows = table.data.num_rows ?? cells.reduce((max, cell) => Math.max(max, (cell.start_row_offset_idx ?? 0) + (cell.row_span ?? 1)), 0);

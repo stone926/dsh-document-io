@@ -52,7 +52,7 @@ async function directory(t) {
 test('the body reading uses the document root and the leaves whose projection is stored are text leaves of objects', () => {
   for (const route of ['reading.txt']) assert.equal(isBodyReading(route), true, route);
   for (const route of ['binary/reading.txt', 'stories/headers/1/reading.txt', 'review/reading.txt', 'reading.txt/x', 'index.txt']) assert.equal(isBodyReading(route), false, route);
-  for (const route of ['reading.txt', 'meta/objects/body/paragraphs/1/reading.txt', 'equations/2/latex.txt', 'tables/1/grid.txt', 'review/reading.txt']) {
+  for (const route of ['reading.txt', 'meta/objects/body/paragraphs/1/reading.txt', 'equations/2/latex.txt', 'tables/1/reading.txt', 'review/reading.txt']) {
     assert.equal(isStoredWordLeaf(route), true, route);
   }
   for (const route of ['index.txt', 'issues.txt', 'meta/ir.json', 'meta/objects/body/paragraphs/1/record.json', 'meta/objects/body/paragraphs/1/source.xml', 'meta/report.json']) {

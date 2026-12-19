@@ -39,7 +39,7 @@ test('all-sheet search parses one revision once, resumes in source order and pre
   assert.equal(visible.value.lines.length, 0);
   for (const [i, sheet] of ['Sheet1', 'Hidden'].entries()) {
     await read(b, { file_path, range: sheet });
-    for (const leaf of ['reading.txt', 'grid.txt', 'meta/ir.json', 'meta/source-map.json', 'meta/report.json']) {
+    for (const leaf of ['reading.txt', 'meta/ir.json', 'meta/source-map.json', 'meta/report.json']) {
       const args = { file_path: 'docio://search.xlsx/versions/1/' + (leaf.startsWith('meta/') ? 'meta/' : '') + 'sheets/' + (i + 1) + '/' + leaf.split('/').at(-1), lines: '1-' };
       const [one, two] = await Promise.all([read(a, args), read(b, args)]);
       const rows = response => response.value.lines;

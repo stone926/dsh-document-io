@@ -229,7 +229,7 @@ export async function portableResource(
     const route = parseResourceUri(reference.uri).route;
     const table = state.resources[route];
     if (!table || table.type === 'image') continue;
-    const evidence = state.resources['meta/' + route.replace(/\/grid\.txt$/, '/record.json')];
+    const evidence = state.resources['meta/' + route.replace(/\/reading\.txt$/, '/record.json')];
     const tableRaw = (table.raw ?? (evidence?.type !== 'image' && evidence?.ebookEvidence
       ? await readEbookRaw(owner.registry, state, evidence.ebookEvidence, signal) : undefined)) as TableIR | undefined;
     if (!tableRaw?.data?.table_cells) continue;

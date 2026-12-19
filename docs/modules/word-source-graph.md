@@ -22,7 +22,7 @@
 
 - **样式、编号、批注线程与链接文本框**：`word/word-context.ts` 解析样式链、主题字体、`rFonts` 字体槽与 ECMA-376 多级编号；脚注、尾注、批注与文本框作为独立 story（短内容在正文内联，长内容以相对路由链接）；`word/word-graph-build.ts` 同时解析 `word/commentsExtended.xml`（`w15:commentEx` 按 `paraId`/`paraIdParent`/`done` 关联批注回复线程与 `[resolved]` 状态，并在正文、单条 `stories/comments/<id>/reading.txt` 头行与 `index.txt` 线程树中呈现）；对 `<wps:txbx id="...">` 与 `<wps:linkedTxbx id="..." seq="..."/>` 串联链接文本框链并在正文、文本框 story 头行与 `index.txt` 标注链序号与前后继路由；同一 `drawingLocator` 绘图容器下含 2 个及以上单段短文本子文本框时，正文投影将其标签收拢至该 `drawing` 标记中并保留各 `stories/textboxes/<id>/reading.txt` 独立可读。主正文存在显式 `<w:lastRenderedPageBreak/>`、`<w:br w:type="page"/>` 或 `<w:pageBreakBefore/>` 标记时，记录 `savedPage` 证据。
 - **嵌入式图表、SmartArt、`w:altChunk` 与未解析节点**：`word/word-drawings.ts` 与 `word/word-graph-build.ts` 复用共享 `office/ooxml-charts.ts`、`office/ooxml-chart-fallback.ts`、`office/ooxml-diagrams.ts` 与 `mermaid-projection.ts` 提取 `word/charts/chart*.xml`（含现代 `chartEx`）的类型、坐标轴单位与格式化缓存数据表（无缓存图表在 `maxUncompressedBytes` 预算内回退读取图表关联的内部嵌入工作簿），以及 `word/diagrams/data*.xml` 的 SmartArt 布局语义、`sibTrans` 过渡文字、`diagrams/drawing*.xml` 文本回退与节点内嵌图片计数及 Mermaid `flowchart`（drawing 回退时输出缩进大纲），并在标头暴露单图隔离渲染路由 `figures/<K>/image.png`；`word/word-altchunk.ts` 在 `maxUncompressedBytes` 预算内对内部 `w:altChunk` 部件（静态 HTML/XHTML、`text/plain` 与内嵌 DOCX）执行只读静态正文提取或嵌入文档挂载（剥离脚本与样式，绝不访问外部目标）；其余矢量绘图节点归类为 `drawing`，正文直接内联 `[drawing figures/<K>/image.png]`；未解析 XML / 兼容性 / 外部 `altChunk` 节点归类为 `unresolved`（记录 `meta/objects/body/unresolved/<n>/record.json`）。
-- 有可读系列的图表附带 `<对象路径>/grid.txt`。`word/word-projector.ts` 按该对象的 `attributes.chart` 生成网格，`word/word-resources.ts` 导出 CSV、TSV 时从源图恢复表格数据。
+- 有可读系列的图表附带 `<对象路径>`。`word/word-projector.ts` 按该对象的 `attributes.chart` 生成网格，`word/word-resources.ts` 导出 CSV、TSV 时从源图恢复表格数据。
 - 原始 DOCX 的 `audio`、`video` 和 `media` 内部关系在源图中形成 `media` 清单。正文与分批窗口共用 `media/index.txt` 导航，原件叶的文字视图列出部件名、大小和导出格式。
 - [word-hyperlink.ts](../../src/word/word-hyperlink.ts) 从已保存的简单域或完整复杂域读取静态 `HYPERLINK` 地址和书签。域记录含原始指令、目标及执行状态，`links.txt` 按源图顺序汇集域目标和关系链接，标明对应源对象 ID。无法核实的目标通过 `WORD_LINK_TARGET_UNRESOLVED` 提示。
 - **内容控件、字段、修订与隐藏内容**：`word/word-graph-builder.ts` 与 `word/word-drawings.ts` 解析 `w:sdtPr` 内容控件（`w14:checkbox` 勾选状态在正文输出 `[x]`/`[ ]`、`w:date/@w:fullDate`、`w:alias`/`w:tag` 及下拉候选项写入对象 `record.json`）、旧式表单域 `w:ffData`（`FORMCHECKBOX`、`FORMDROPDOWN` 还原真实勾选/选中值）、隐藏样式（`w:vanish`、`w:webHidden`、`w:specVanish`）以及隐藏绘图/文本框（`docPr/@hidden`、`cNvPr/@hidden`、VML `visibility:hidden`/`display:none`）；默认正文（`content="visible"`）仅输出当前可见内容（包含 `insert`/`moveTo`）；隐藏内容与删除修订通过通用的 `hidden/reading.txt`（`content="hidden"`）与 `all/reading.txt`（`content="all"`）读取。跨段复杂字段通过 `field-fragment` 保持物理段落归属。
@@ -42,7 +42,7 @@ Word 阅读、表格单元格和便携 HTML、Markdown 使用同一行内投影�
 | --- | --- |
 | `reading.txt`、`index.txt`、`issues.txt` | 主正文、标题与行区间、外部故事清单、按影响分组的问题。无标题时索引与大纲使用正文摘要 |
 | `hidden/reading.txt`、`all/reading.txt` | 稀疏隐藏/删除修订摘录与原位完整上下文视图（含修订作者、日期与隐藏内容） |
-| `tables/<K>/grid.txt`、`figures/<K>/image.png`、`equations/<K>/latex.txt`、`drawings/<K>/grid.txt` | 主正文的表格、插图、公式及图表数据 |
+| `tables/<K>`、`figures/<K>/image.png`、`equations/<K>/latex.txt`、`drawings/<K>` | 主正文的表格、插图、公式及图表数据 |
 | `stories/<kind>/<id>/reading.txt` | `headers`、`footers`、`footnotes`、`endnotes`、`comments`、`textboxes` 各故事，故事内表格、插图及公式使用同一前缀 |
 | `meta/report.json`、`meta/source-map.json`、`meta/ir.json` | 来源、诊断与覆盖率，逐行映射以及包含修订属性的完整源图 |
 | `meta/objects/index.txt`、`meta/objects/<story>/<type>/<K>/record.json` | 对象目录及对象记录，包含源定位、表示、候选与恢复依据。嵌套符号和单元格保留 `symbols/<M>` 和 `cells/r<R>c<C>` 段。源片段位于 `source.xml`，单一嵌入源的二进制载体位于 `payload.bin` |

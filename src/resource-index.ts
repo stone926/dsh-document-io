@@ -324,7 +324,7 @@ export function buildPresentationIndex(
     const lineSpan = span ? `lines ${span.startLine}-${span.endLine}` : 'unread';
     const extras: string[] = [];
     const tableBlocks = [...new Set(blocks.filter(b => b.mapping?.startsWith('source-table-')).map(b => b.blockId ?? b.startLine))];
-    if (tableBlocks.length) extras.push(`${tableBlocks.length} table${tableBlocks.length === 1 ? '' : 's'} (slides/${slide}/tables/1/grid.txt)`);
+    if (tableBlocks.length) extras.push(`${tableBlocks.length} table${tableBlocks.length === 1 ? '' : 's'}`);
     const figCount = figureCounts.get(slide) ?? 0;
     if (figCount) extras.push(`${figCount} figure${figCount === 1 ? '' : 's'}`);
     const hasNotes = blocks.some(b => b.contentLayer === 'notes');

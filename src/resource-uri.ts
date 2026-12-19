@@ -118,7 +118,7 @@ const READING_ROUTES = [
   mediaIndexRoute, mediaOriginalRoute,
   /^(?:versions|original\.(?:docx?|pptx?|xlsx?|pdf|epub|azw3|mobi)|(?:binary\/|recalculated\/)?(?:reading|index|issues)\.txt|(?:bookmarks|forms|comments|links)\.txt)$/,
   routePattern(String.raw`(?:${PAGED}/(?:reading\.txt|image\.png)|pages/${INDEX}/(?:forms\.txt|figures/index\.txt)|(?:slides|pages)/${INDEX}/(?:comments|links)\.txt|slides/${INDEX}/notes\.txt)`),
-  routePattern(String.raw`(?:${TABLE}/grid\.txt|(?:${FIGURE}|binary(?:/${STORY})?/figures/${INDEX})/image\.png|${WORD_OWNER}equations/${INDEX}/latex\.txt|${WORD_OWNER}drawings/${INDEX}/grid\.txt|(?:(?:binary/)?${STORY}|sections/${INDEX})/reading\.txt)`),
+  routePattern(String.raw`(?:${TABLE}/reading\.txt|(?:${FIGURE}|binary(?:/${STORY})?/figures/${INDEX})/image\.png|${WORD_OWNER}equations/${INDEX}/latex\.txt|${WORD_OWNER}drawings/${INDEX}/reading\.txt|(?:(?:binary/)?${STORY}|sections/${INDEX})/reading\.txt)`),
   routePattern(String.raw`(?:(?:slides/${INDEX}/)?embedded/index\.txt|embedded/${INDEX}/reading\.txt|layout/(?:index|recovery)\.txt|binary/fields/(?:index\.txt|reading\.txt|${INDEX}/(?:reading|latex)\.txt))`),
 ];
 
@@ -254,7 +254,7 @@ function resolveContainerRoute(candidate: string): { defaultRoute: string; image
   if (isMetaRoute(candidate)) return;
   const image = candidate + '/' + IMAGE_RESOURCE_LEAF;
   const imageRoute = isResourceRoute(image) ? image : undefined;
-  for (const leaf of ['index.txt', 'reading.txt', 'grid.txt', 'latex.txt', IMAGE_RESOURCE_LEAF]) {
+  for (const leaf of ['index.txt', 'reading.txt', 'latex.txt', IMAGE_RESOURCE_LEAF]) {
     const defaultRoute = candidate + '/' + leaf;
     if (isResourceRoute(defaultRoute)) return { defaultRoute, imageRoute };
   }

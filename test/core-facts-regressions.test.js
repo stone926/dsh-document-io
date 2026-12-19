@@ -174,7 +174,7 @@ test('two image-cell tables of one slide keep their own alert facts', async t =>
     const facts = window.alerts.filter(alert => alert.code === 'TABLE_VISUAL_ONLY');
     assert.deepEqual(facts.map(alert => alert.source), ['slide:1:tables:1', 'slide:1:tables:2']);
     assert.deepEqual(facts.map(alert => alert.unit), Array(2).fill({ kind: 'slide', index: 1 }));
-    const blocks = window.lines.filter(line => /^\[table slides\/1\/tables\/[12]\/grid\.txt; /u.test(line.text));
+    const blocks = window.lines.filter(line => /^\[table slides\/1\/tables\/[12]; /u.test(line.text));
     assert.equal(blocks.length, 2);
     assert.ok(blocks.every(line => line.text.includes('2 image cells')));
     assert.deepEqual(facts.map(alert => alert.lines[0].start), blocks.map(line => line.number));

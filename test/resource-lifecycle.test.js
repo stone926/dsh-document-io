@@ -295,7 +295,7 @@ test('slide resources and portable exports follow the relative markers without r
   const { workspace } = await setup(t);
   const pictureRoute = 'slides/1/figures/1/image.png';
   const unavailableRoute = 'meta/slides/1/figures/2/record.json';
-  const tableRoute = 'slides/1/tables/1/grid.txt';
+  const tableRoute = 'slides/1/tables/1/reading.txt';
   const pictureUri = `docio://deck.pptx/${pictureRoute}`;
   const literal = `A literal reference is ${pictureUri}`;
   const raw = {
@@ -348,7 +348,7 @@ test('slide resources and portable exports follow the relative markers without r
   assert.deepEqual(read.lines.filter(line => line.text.startsWith('[figure')).map(line => line.text), [
     `[figure ${pictureRoute}]`, '[figure: not extracted — inspect slides/1/image.png]',
   ]);
-  assert.ok(read.lines.some(line => line.text.startsWith(`[table ${tableRoute}; 1x2`)));
+  assert.ok(read.lines.some(line => line.text.startsWith('[table slides/1/tables/1; 1x2')));
   assert.ok(!read.lines.some(line => /^\[(?:Figure .* provenance|Table data|Reading source map|Extracted structure)\]/.test(line.text)));
 
   const slideUri = read.root + '/slides/2/reading.txt';
@@ -372,12 +372,12 @@ test('slide resources and portable exports follow the relative markers without r
     assert.deepEqual(exported.assetFiles.find(file => file.name === 'image-001.png').data, picture);
     assert.equal(exported.coverage.assets, 'partial');
     assert.ok(exported.evidenceFiles.some(file => file.name === `tables/${tableRoute}`));
-    assert.ok(exported.evidenceFiles.some(file => file.name === `tables/${tableRoute.replace('grid.txt', 'record.json')}`));
+    assert.ok(exported.evidenceFiles.some(file => file.name === `tables/${tableRoute.replace('reading.txt', 'record.json')}`));
     const body = exported.mainFiles.find(file => file.name === exported.main).data.toString();
     assert.ok(body.includes(literal), 'source text with a literal URI remains unchanged');
     if (exportFormat === 'text') {
       assert.ok(body.includes(pictureRoute));
-      assert.ok(body.includes(tableRoute));
+      assert.ok(body.includes('slides/1/tables/1'));
     } else {
       assert.ok(body.includes('assets/image-001.png'));
       assert.equal(body.split('A merged cell').length - 1, 1, 'one full table replaces the preview');
@@ -605,7 +605,7 @@ test('a selected slide JSON/portable export cannot include another slide table',
   const tableRef = whole.references.find(r => r.kind === 'grid');
   assert.ok(whole.lines.some(line => line.text === '[table 1x2]'));
   const evidence = whole.references.find(reference => reference.role === 'evidence');
-  assert.ok(evidence.uri.endsWith('/slides/1/tables/2/grid.txt'));
+  assert.ok(evidence.uri.endsWith('/slides/1/tables/2/reading.txt'));
   const html = await service.exportResource({ ...input, resourceUri: tableRef.uri, exportFormat: 'html' });
   assert.match(html.mainFiles[0].data.toString(), /colspan="2"/);
 });
@@ -752,7 +752,7 @@ test('a structurally unreliable table reaches the reading alert and uses explici
   assert.ok(read.lines.some(line => /^r1c1=/.test(line.text)));
   assert.ok(!read.lines.some(line => line.text.startsWith('| Row |')));
   const state = await service.resources.registry.load(read.source.mount);
-  const grid = state.resources['slides/1/tables/1/grid.txt'];
+  const grid = state.resources['slides/1/tables/1/reading.txt'];
   assert.ok(grid.alerts.some(item => item.code === 'TABLE_STRUCTURE_UNVERIFIED'));
   assert.match(grid.lines[0], /^r1c1=/);
   assert.ok(grid.lines.some(line => line.includes('新课程代码')));

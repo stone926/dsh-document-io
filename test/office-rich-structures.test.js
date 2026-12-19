@@ -208,10 +208,10 @@ test('Word projects chartEx with drawing image route, process SmartArt as Mermai
   assert.match(text, /Approved: \[x\] Rejected: \[ \]/u);
   assert.match(text, /Date: 2026-05-15/u);
   assert.match(text, /Legacy: \[x\] Option: High/u);
-  assert.match(text, /\[chart: Margin Bridge; waterfall; Y: Rate \(millions\); drawings\/1\/grid\.txt — inspect figures\/1\/image\.png\]/u);
+  assert.match(text, /\[chart: Margin Bridge; waterfall; Y: Rate \(millions\); drawings\/1 — inspect figures\/1\/image\.png\]/u);
   assert.match(text, /\| Start \| 12\.5% \|/u);
   const exportData = await service.exportResource({ source, format: 'docx', exportFormat: 'csv',
-    resourceUri: reading.root + '/drawings/1/grid.txt' });
+    resourceUri: reading.root + '/drawings/1/reading.txt' });
   assert.match(exportData.mainFiles[0].data.toString(), /Start,12\.5%\r\nGrowth,5%\r\nEnd,17\.5%\r\n/u);
   assert.match(text, /\[diagram \(process\) — inspect figures\/2\/image\.png\]/u);
   assert.match(text, /```mermaid\nflowchart LR\n  n1\["Submit"\] -->\|"Approved"\| n2\["Publish"\]\n```/u);
@@ -304,10 +304,10 @@ test('Excel projects chartEx, SmartArt Mermaid, richData cell images, and direct
   const reading = await service.readResource({ source, format: 'xlsx', limit: 200 });
   const text = reading.lines.map(l => l.text).join('\n');
 
-  assert.match(text, /\[Chart 1 C2:F8 "Margin Bridge"; waterfall; Y: Rate \(millions\); sheets\/1\/charts\/1\/grid\.txt — inspect sheets\/1\/ranges\/C2:F8\/image\.png\]/u);
+  assert.match(text, /\[Chart 1 C2:F8 "Margin Bridge"; waterfall; Y: Rate \(millions\); sheets\/1\/charts\/1 — inspect sheets\/1\/ranges\/C2:F8\/image\.png\]/u);
   assert.match(text, /\| Start \| 12\.5% \|/u);
   const exportData = await service.exportResource({ source, format: 'xlsx', exportFormat: 'csv',
-    resourceUri: reading.root + '/sheets/1/charts/1/grid.txt' });
+    resourceUri: reading.root + '/sheets/1/charts/1/reading.txt' });
   assert.match(exportData.mainFiles[0].data.toString(), /Start,12\.5%\r\nGrowth,5%\r\nEnd,17\.5%\r\n/u);
   assert.match(text, /\[Diagram 1 C11:F15 \(process\) — inspect sheets\/1\/ranges\/C11:F15\/image\.png\]/u);
   assert.match(text, /```mermaid\nflowchart LR\n  n1\["Submit"\] -->\|"Approved"\| n2\["Publish"\]\n```/u);

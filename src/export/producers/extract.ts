@@ -36,7 +36,7 @@ export type ExtractOwner = Pick<
 >;
 
 const DELIMITED_SOURCE = 'CSV/TSV export applies to a workbook, a worksheet or cell range, or one table or chart resource '
-  + '(use its grid.txt path); export this selection as text, markdown, html, or json.';
+  + '(use its table path); export this selection as text, markdown, html, or json.';
 
 const ASSET_EXPORT_FAILURES = [
   'FS_ABORTED', 'DOCUMENT_TOO_LARGE', 'DOCUMENT_SOURCE_CHANGED',
@@ -88,9 +88,9 @@ function* tableMarkerEvidenceFiles(
   for (const reference of references) {
     if (reference.status !== 'available' || (reference.kind !== 'grid' && reference.kind !== 'data')) continue;
     const route = parseResourceUri(reference.uri).route;
-    if (reference.kind === 'grid' && (reference.inline || reference.role === undefined) && route.endsWith('/grid.txt')) {
+    if (reference.kind === 'grid' && (reference.inline || reference.role === undefined) && route.endsWith('/reading.txt')) {
       paths.add(route);
-      paths.add('meta/' + route.replace(/grid\.txt$/, 'record.json'));
+      paths.add('meta/' + route.replace(/reading\.txt$/, 'record.json'));
     } else if (reference.kind === 'data' && /^meta\/slides\/\d+\/(?:tables|figures)\/\d+\/record\.json$/.test(route)) {
       paths.add(route);
     }
@@ -233,7 +233,13 @@ async function materializeExtractResource(
   let frozenJson: Buffer | undefined;
   if (format === 'json') {
     if (ebookEvidence) frozenJson = await exportEbookEvidence(owner.registry, state, ebookEvidence, signal, owner.config.maxArtifactBytes);
-    else if (resource.workbookEvidence) frozenJson = await exportWorkbookEvidence(owner.registry, state, resource.workbookEvidence, signal);
+    else if (resource.workbookEvidence) {
+      const evidence = resource.workbookEvidence;
+      const index = evidence.selection?.sheet && !evidence.text ? resource.workbookSheets?.[0]?.index : undefined;
+      const selected = index && evidence.sheets[index - 1];
+      frozenJson = await exportWorkbookEvidence(owner.registry, state,
+        selected ? { ...evidence, sheets: [selected] } : evidence, signal);
+    }
     else if (resource.presentationEvidence) frozenJson = resource.presentationEvidence.preformatted
       ? Buffer.from(await readPresentationText(owner.registry, state, resource.presentationEvidence, signal))
       : jsonBytes(await readPresentationEvidence(owner.registry, state, resource, signal));

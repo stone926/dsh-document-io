@@ -23,7 +23,7 @@
 - 电子书无固定物理页（拒绝原书 `page` 与整书 PNG 导出）；图片叶支持 `read_image` 与 PNG 导出，表格叶支持 CSV/TSV。
 - `ebook/ebook-export.ts` 输出独立离线 HTML 目录包：每章保留源 DOM、CSS、竖排与本地化字体/图片/媒体，禁用脚本与外部请求，并在 `export-manifest.json` 记录清理与缺失依赖。
 
-索引在 `[Units]` 下分别列出目录和章节，含阅读行区间及可用的图片和表格数量。章节正文由 `sections/<N>/reading.txt` 提供，章节源记录位于 `meta/sections/<N>/report.json` 的 `diagnostics` 字段。章节报告与正文共享章节范围，读取与导出按证据存储的行检查点定位源记录。表格使用 `tables/<K>/grid.txt`，结构与 HTML 分别保存在 `meta/tables/<K>/record.json` 和 `meta/tables/<K>/table.html`。全书结构与逐行映射位于 `meta/ir.json` 和 `meta/source-map.json`。
+索引在 `[Units]` 下分别列出目录和章节，含阅读行区间及可用的图片和表格数量。章节正文由 `sections/<N>/reading.txt` 提供，章节源记录位于 `meta/sections/<N>/report.json` 的 `diagnostics` 字段。章节报告与正文共享章节范围，读取与导出按证据存储的行检查点定位源记录。表格使用 `tables/<K>`，结构与 HTML 分别保存在 `meta/tables/<K>/record.json` 和 `meta/tables/<K>/table.html`。全书结构与逐行映射位于 `meta/ir.json` 和 `meta/source-map.json`。
 
 MOBI 最后一个分页符之后仅含空白、无属性的空锚点和文档外壳、且没有文件位置引用的尾段保留章节序号与源内容。该尾段按空结构处理，其他缺少阅读块的章节记录 `EBOOK_EMPTY_SECTION`。
 

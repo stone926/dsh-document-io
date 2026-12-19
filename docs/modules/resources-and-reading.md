@@ -19,7 +19,7 @@
 - 绑定状态包含阅读配方（`ReadingRecipe`：`version` 为构建产物指纹、行宽、`renderDpi`、恢复模式、`grid`、后端指纹及 Office 代次）。从原路径或当前别名访问时，模式切换登记下一版。旧版入口按冻结的配方派生内容，窗口从首次阅读起便返回带版本号的续读地址。
 - PPTX、Word 与 XLSX 中的嵌入 Office/PDF 文档（支持 `pptx`、`ppt`、`docx`、`doc`、`xls`、`xlsx`、`pdf`，含 `Ole10Native`、`Package` 与 CFB `CONTENTS` 流解包）挂载在 `<parent>/embedded/<name>`，递归深度受 `maxEmbeddedDepth`（默认 `4`）控制，在 `parseResourceUri` 与提取层共享校验，访问时重新授权最外层来源。嵌入别名按 `L1 原文件名 → L2 包内文档标题 → L3 宿主对象非默认标题 → L4 非默认工作表名` 依次选取，无有效语义名时使用首次内容的 6 位短指纹；挂载前做大小写不敏感重名检测，不重名直接挂载，重名追加自增序号（`-2`、`-3`），并在注册表持久化 `identity → alias` 指针，同一嵌入件后续内容变化时沿用原挂载别名递增版本号而不重命名。
 - `parseResourceUri` 将合法 URI 归类为三级节点（Level A 文档/版本/嵌入/基线根、Level B 结构单元/对象容器、Level C 终端叶），折叠路由段多余连续斜线，并对 `<mount>` 中的未编码空格与括号执行幂等重编码匹配；图像叶多 DPI 变体按 `dpi` 保存在 `ImageResource.variants` 中，公开路由统一为规范 `<base>/image.png`。
-- `docio://<mount>[/embedded/<child>…][/versions/<N>][/<sourceBasis>][/<contentBasis>]/<route>` 中的版本号绑定最近的挂载。`sourceBasis` 可为 `recalculated` 或 `binary`，`contentBasis` 可为 `hidden` 或 `all`（反序写法在解析时自动规范化为 `<sourceBasis>/<contentBasis>`）。`versions/<N>/embedded/<child>` 进入子挂载时重新确定版本，子路径可显式指定版本号。`embedded` 和 `media` 默认选择 `index.txt`。单元与基线根默认选择 `reading.txt`，图像视图选择 `image.png`。表格与图表默认选择 `grid.txt`，公式选择 `latex.txt`。
+- `docio://<mount>[/embedded/<child>…][/versions/<N>][/<sourceBasis>][/<contentBasis>]/<route>` 中的版本号绑定最近的挂载。`sourceBasis` 可为 `recalculated` 或 `binary`，`contentBasis` 可为 `hidden` 或 `all`（反序写法在解析时自动规范化为 `<sourceBasis>/<contentBasis>`）。`versions/<N>/embedded/<child>` 进入子挂载时重新确定版本，子路径可显式指定版本号。`embedded` 和 `media` 默认选择 `index.txt`。单元与基线根默认选择 `reading.txt`，图像视图选择 `image.png`。表格与图表默认选择 `reading.txt`，公式选择 `latex.txt`。
 - 文档存在隐藏内容（如 Word 隐藏文字/绘图/删除修订、PPT 隐藏幻灯片/隐藏形状/遮挡形状、Excel 隐藏表/隐藏行列/筛选行/隐藏绘图、PDF 非扫描页 `Tr=3|7` 不可见文字/OCG 关闭图层/隐藏表单与注释、Ebook 静态隐藏块与非线性章节）时，默认 `visible` 阅读首屏输出 `(Hidden: … — pass content="hidden" or content="all")`，默认搜索 0 命中时提示改用 `content="hidden"` 或 `content="all"`。PDF 扫描页 OCR 层与被正文引用的 EPUB3 弹窗脚注保留在 `visible` 视图中。
 - 持久化注册表目录（`.agents/docio/resources`）由 `ResourceRegistry` 按 `cacheMaxBytes`（默认 `2 GiB`，`0` 关闭）执行增量 LRU 回收：超出容量时跳过加锁及当前受保护的 mount 并淘汰最久未使用的 `r_<hex>` 目录（保留 `id-*`/`claim-*` 语义别名指针），后续访问已淘汰来源的原路径时自动重建新 mount。
 
@@ -98,7 +98,7 @@
 | `reading.txt`、`index.txt`、`issues.txt`、`versions`、`versions/<N>` | 主正文、三段式导航、问题账本、版本列表与版本根 |
 | `comments.txt`、`links.txt`、`forms.txt`、`bookmarks.txt`、`embedded/index.txt`、`media/index.txt` | 批注、超链接、表单、书签、嵌入清单与音视频清单，按格式及提取内容发布 |
 | `pages/<N>/`、`slides/<N>/`、`sheets/<N或表名>/`、`sections/<N>/` | 物理页、幻灯片、工作表与电子书章节。幻灯片备注位于 `slides/<N>/notes.txt` |
-| `tables/<K>/grid.txt`、`figures/<K>/image.png`、`equations/<K>/latex.txt` | 正文表格、图片、Word 公式。页、幻灯片、工作表与 Word 故事内的对象以单元路径为前缀 |
+| `tables/<K>`、`figures/<K>/image.png`、`equations/<K>/latex.txt` | 正文表格、图片、Word 公式。页、幻灯片、工作表与 Word 故事内的对象以单元路径为前缀 |
 | `meta/report.json`、`meta/source-map.json`、`meta/ir.json` | 报告、逐行映射和结构数据。页、幻灯片、工作表及范围的单元路径位于 `meta/` 与文件名之间 |
 | `meta/…/record.json`、`meta/…/table.html`、`meta/objects/…/source.xml`、`meta/objects/…/payload.bin` | 对象记录、表格 HTML、Word 源片段与嵌入字节 |
 

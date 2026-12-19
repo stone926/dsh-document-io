@@ -19,7 +19,7 @@ export function isBodyReading(route: string): boolean {
 }
 
 export function isStoredWordLeaf(route: string): boolean {
-  return /(?:reading|latex|grid)\.txt$/.test(route);
+  return /(?:reading|latex)\.txt$/.test(route);
 }
 
 export function hasOriginalFieldEquations(graph: WordGraph): boolean {

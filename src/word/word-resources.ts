@@ -1185,7 +1185,7 @@ export class WordResources {
     const node = wordObjectForKey(selected.graph, ownerRoute);
     const xml = node && (await this.evidence.sourceXml(state, selected.graph, [node], bound.args.signal)).get(node.sourceId);
     if (!node || xml === undefined) {
-      fail('RESOURCE_NOT_FOUND', 'The selected Word object has no source XML fragment; pass a Word object URI such as .../source.xml or .../tables/1/grid.txt.');
+      fail('RESOURCE_NOT_FOUND', 'The selected Word object has no source XML fragment; pass a Word object URI such as .../source.xml or .../tables/1.');
     }
     return {
       xml,

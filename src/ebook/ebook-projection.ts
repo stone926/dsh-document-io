@@ -201,8 +201,8 @@ function tablePicturePositions(resources: [string, PublishedResource][]) {
   const positions = new Map<number, TablePicturePosition>();
   const leaves = new Map(resources);
   for (const [route, grid] of resources) {
-    if (grid.type !== 'text' || !route.endsWith('/grid.txt')) continue;
-    const data = leaves.get('meta/' + route.replace(/grid\.txt$/u, 'record.json'));
+    if (grid.type !== 'text' || grid.representation !== 'table-cell-records') continue;
+    const data = leaves.get('meta/' + route.replace(/reading\.txt$/u, 'record.json'));
     for (const block of grid.blocks ?? []) {
       for (const { occurrence, inline } of block.tablePictures ?? []) {
         positions.set(occurrence, { grid, lines: lineRange(block.startLine, block.endLine), inline,
