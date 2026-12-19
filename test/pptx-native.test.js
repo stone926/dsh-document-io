@@ -438,7 +438,7 @@ test('PPTX projects deterministic stCxn/endCxn connector edges without guessing 
   assert.ok(lines.includes('  n1["Input Source"] --> n2["Parser Stage"]'));
   assert.ok(lines.includes('  n2 <--> n3["Output IR"]'));
   assert.ok(lines.includes('  n3 --- n1'));
-  assert.deepEqual(document.pages[2].diagramConnections.map(({ from, relation, to }) => [from, relation, to]), [
+  assert.deepEqual(document.pages[2].shapeGraph.edges.map(({ from, relation, to }) => [from, relation, to]), [
     ['Input Source', '->', 'Parser Stage'],
     ['Parser Stage', '<->', 'Output IR'],
     ['Output IR', '--', 'Input Source'],
@@ -464,4 +464,16 @@ test('PPTX table image cells register embedded blip pictures and expose their sl
   assert.ok(imgCell);
   assert.equal(typeof imgCell.imageSources[0].picture, 'string');
   assert.ok(document.pictures.some(pic => pic.self_ref === imgCell.imageSources[0].picture));
+});
+
+test('shape graph preserves repeated edges past the diagnostic sample, excludes ambiguous IDs and keeps self-loops', async () => {
+  const { shapeGraph } = await import('../dist/office/shape-graph.js');
+  const nodes = [1, 2, 3, 3].map(id => ({ id, sourceObject: String(id) }));
+  const graph = shapeGraph(nodes, Array.from({ length: 68 }, (_, i) => ({
+    sourceObject: String(i), start: { id: 1 }, end: { id: i === 67 ? 3 : i === 66 ? 1 : 2 }, head: 'arrow',
+  })));
+  assert.equal(graph.edges.length, 67);
+  assert.equal(graph.edges[66].toShape, 1);
+  assert.equal(graph.edges[0].relation, '<-');
+  assert.equal(graph.unresolved.length, 1);
 });

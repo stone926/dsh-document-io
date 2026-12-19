@@ -50,3 +50,7 @@ Word 阅读、表格单元格和便携 HTML、Markdown 使用同一行内投影�
 | `binary/{reading.txt,index.txt,issues.txt}`、`binary/meta/`、`binary/fields/`、`meta/objects/binary/` | 原始 DOC 正文、原始图证据、原始字段与 CFB 存储记录 |
 
 [word-routes.ts](../../src/word/word-routes.ts) 将源图中的 `body/` 与各故事键映射到公开路径，并从公开路径定位源对象。表格、插图记录使用 `meta/tables/<K>/record.json` 和 `meta/figures/<K>/record.json`。图片、对象预览与独立绘图按故事共用插图序号。[word-image-routes.ts](../../src/word/word-image-routes.ts) 将插图序号关联到相应的源对象。`bookmarks.txt` 和索引使用同一份书签列表，归一化时创建的 DOC 字段定位书签依据原件绑定记录过滤。
+
+## 画布连接
+
+`word-drawings.ts` 在选中的 WordprocessingCanvas 中读取形状及连接点。正文以 `drawings/<K>` 提供关系明细，节点文字取自已准入的文本框内容，独立的旁置文字保留为未绑定标签。同一兼容块有独立 VML 表示且文本序列核对一致时，隔离图可采用保存的 VML 并标记来源。

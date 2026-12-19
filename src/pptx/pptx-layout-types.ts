@@ -13,16 +13,7 @@ export interface PptxOverlayShape {
   rotation?: number;
 }
 
-export interface PptxDiagramConnection {
-  sourceObject: string;
-  fromShape: number;
-  toShape: number;
-  from: string;
-  to: string;
-  relation: '->' | '<-' | '<->' | '--';
-  label?: string;
-  inferred?: true;
-}
+export type PptxDiagramConnection = import('../office/shape-graph.js').ShapeEdge;
 
 export interface PptxTableLayers {
   visualOverlays?: PptxOverlayShape[];

@@ -1,7 +1,9 @@
+import { readConnector, type ShapeConnector, type ShapeNode } from '../office/shape-graph.js';
+import { A, child, get, xmlInteger } from '../pptx/pptx-xml.js';
 import { isWord } from './word-package.js';
 import { DRAWING_NAMESPACES, MARKUP_COMPATIBILITY, VML_NAMESPACE } from './word-graph-builder.js';
 import type { Attributes, BuildIssue, BuildObject, BuildRepresentation, DrawingReader, StoryState, WalkContext, WordGraphBuilder } from './word-graph-builder.js';
-import { attr, clarkName, plainAttr, someNode } from './word-xml.js';
+import { attr, eachNode, clarkName, plainAttr, someNode } from './word-xml.js';
 import type { XmlNode } from './word-xml.js';
 import { wordPictureCrop, wordPictureCropContext } from './word-picture-crop.js';
 import type { WordPictureTransform } from './word-types.js';
@@ -122,6 +124,47 @@ export interface EmbeddedJob { object: BuildObject; evidence: EmbeddedEvidence[]
 export interface ChartJob { object: BuildObject; part: string }
 export interface DiagramJob { object: BuildObject; part: string }
 
+// The selected drawing branch supplies the binding IDs. Text is taken later
+// from admitted story projections, never from unfiltered XML runs.
+function wordCanvas(elements: readonly XmlNode[]) {
+  const nodes: ShapeNode[] = [], connectors: ShapeConnector[] = [];
+  for (const node of elements) {
+    if (node.local !== 'wsp' || !SHAPE_NAMESPACES.has(node.ns)) continue;
+    const id = wordShapeId(node);
+    if (!id) continue;
+    const sourceObject = 'shape-' + id;
+    const properties = child(node, node.ns, 'spPr');
+    const binding = child(node, node.ns, 'cNvCnPr');
+    const group = node.parent?.local === 'wgp' ? wordShapeId(node.parent) : undefined;
+    if (binding) connectors.push({ ...readConnector(sourceObject, binding, properties), group });
+    else nodes.push({ id, sourceObject, group, geometry: get(child(properties, A, 'prstGeom'), 'prst') });
+  }
+  return connectors.length ? { nodes, connectors } : undefined;
+}
+
+// A saved alternate can be a better visual representation than reflowing a
+// canvas. Use only a single self-contained sibling with the same text runs.
+function canvasPreview(element: XmlNode): XmlNode | undefined {
+  const choice = element.parent, alternate = choice?.parent;
+  if (choice?.ns !== MARKUP_COMPATIBILITY || choice.local !== 'Choice' || choice.children.length !== 1
+    || alternate?.ns !== MARKUP_COMPATIBILITY || alternate.local !== 'AlternateContent') return;
+  const fallback = alternate.children.find(n => n.ns === MARKUP_COMPATIBILITY && n.local === 'Fallback');
+  const pict = fallback?.children[0];
+  if (fallback?.children.length !== 1 || !pict || !isWord(pict, 'pict')
+    || someNode(pict, node => ['imagedata', 'OLEObject', 'object', 'blip', 'hyperlink', 'instrText', 'altChunk'].includes(node.local))) return;
+  const runs = (node: XmlNode) => {
+    const texts: string[] = [];
+    eachNode(node, child => { if (isWord(child, 't')) texts.push(child.text); });
+    return texts;
+  };
+  const source = runs(element), preview = runs(pict);
+  return source.length && source.length === preview.length && source.every((text, i) => text === preview[i]) ? pict : undefined;
+}
+
+function wordShapeId(node: XmlNode) {
+  return xmlInteger(get(child(node, node.ns, 'cNvPr'), 'id'));
+}
+
 export class WordDrawings implements DrawingReader {
   readonly imageJobs: ImageJob[] = [];
   readonly embeddedJobs: EmbeddedJob[] = [];
@@ -183,8 +226,10 @@ export class WordDrawings implements DrawingReader {
     const decoration = carried.length === 0 && residuals.length === 1 && residuals[0]!.kind === 'vector-shape'
       && !elements.some(node => node.local === 'OLEObject') ? drawingDecoration(element, elements) : undefined;
     this.opaquePlacement(builder, object, element, parent);
+    const canvas = wordCanvas(elements);
+    const preview = canvas && canvasPreview(element);
     Object.assign(object.attributes, {
-      drawingResiduals: residuals, drawingLocator: builder.locator(element), ...(decoration && { drawingDecoration: decoration }),
+      ...(canvas && { canvas }), ...(preview && { canvasPreview: builder.locator(preview) }), drawingResiduals: residuals, drawingLocator: builder.locator(element), ...(decoration && { drawingDecoration: decoration }),
     });
     return true;
   }
@@ -258,6 +303,7 @@ export class WordDrawings implements DrawingReader {
         const chainId = txbxParent ? plainAttr(txbxParent, 'id')?.trim() : undefined;
         const chain = chainId ? { id: chainId, seq: 0 } : undefined;
         const anchor = builder.textboxAnchor(box, story, parent, drawCtx, chain);
+        if (txbxParent?.parent?.local === 'wsp') anchor.attributes.canvasId = wordShapeId(txbxParent.parent);
         anchor.attributes.drawingLocator = builder.locator(element);
         if (hiddenDrawing) anchor.attributes.hidden = true;
         if (layout) anchor.attributes.layout = layout;

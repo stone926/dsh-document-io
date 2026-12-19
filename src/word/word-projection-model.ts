@@ -1,4 +1,5 @@
-import { wordEvidencePath, wordStoryPath } from '../word/word-routes.js';
+import { graphSummary, shapeGraph, type ShapeNode, type ShapeConnector } from '../office/shape-graph.js';
+import { wordEvidencePath, wordObjectPath, wordStoryPath } from '../word/word-routes.js';
 import type { TableIR } from '../grid-types.js';
 import {
   alert, containers, content, conversionReasons, drawingLocatorKey, escapeWordText, excluded, fail, fieldContainsSource, fieldPieces,
@@ -106,6 +107,16 @@ export function floatingAnchor(object: WordObject): string | undefined {
   if (record(layout) && layout.kind === 'floating' && typeof layout.anchorParagraphId === 'string') return layout.anchorParagraphId;
 }
 
+export function wordRelations(object: WordObject, ctx: Context) {
+  const canvas = object.attributes.canvas as { nodes: ShapeNode[]; connectors: ShapeConnector[] } | undefined;
+  if (!canvas || excluded(object)) return;
+  const group = drawingLabelGroups(ctx).byDrawingId.get(object.sourceId);
+  const nodes = canvas.nodes.map(node => ({ ...node, text: group?.get(node.id) }));
+  const connectors = canvas.connectors.map(connector => ({ ...connector,
+    label: group?.get(Number(connector.sourceObject.slice('shape-'.length))) }));
+  return shapeGraph(nodes, connectors);
+}
+
 function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGroups']> {
   if (ctx.drawingGroups) return ctx.drawingGroups;
   const result: NonNullable<Context['drawingGroups']> = { byDrawingId: new Map(), swallowedAnchors: new Set() };
@@ -135,9 +146,9 @@ function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGroups']>
   for (const [locator, anchors] of anchorsByLocator) {
     if (anchors.length < 2) continue;
     const drawing = drawingByLocator.get(locator)!;
-    const labels: string[] = [];
+    const labels = new Map<number, string>();
     let allShort = true;
-    for (const { story } of anchors) {
+    for (const { story, anchor } of anchors) {
       const visibleRoots: { root: WordObject; parts: Segment[] }[] = [];
       for (const rootId of story.rootIds) {
         const root = ctx.objects.get(rootId);
@@ -153,9 +164,12 @@ function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGroups']>
       if (!short) { allShort = false; break; }
       const text = short.map(part => part.text).join('').trim();
       if (!text) { allShort = false; break; }
-      labels.push(text);
+      const id = anchor.attributes.canvasId;
+      if (drawing.attributes.canvas && typeof id !== 'number') { allShort = false; break; }
+      if (typeof id === 'number' && labels.has(id)) { allShort = false; break; }
+      labels.set(typeof id === 'number' ? id : -1 - labels.size, text);
     }
-    if (!allShort || labels.length < 2) continue;
+    if (!allShort || labels.size < 2) continue;
     result.byDrawingId.set(drawing.sourceId, labels);
     for (const { anchor } of anchors) result.swallowedAnchors.add(anchor.sourceId);
   }
@@ -422,14 +436,17 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     const isDrawing = object.kind === 'drawing'
       && (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED');
     const renderableDrawing = isDrawing && Boolean(drawingLocatorKey(attr.drawingLocator)) && hasSourceXml(object);
-    if (isDrawing && !ctx.portable && !ctx.options.review) {
+    const graph = isDrawing && !ctx.portable && !ctx.options.review ? wordRelations(object, ctx) : undefined;
+    if (graph) {
+      customLabel = `[diagram · ${graphSummary(graph)} · read ${wordObjectPath(object.route)}]`;
+    } else if (isDrawing && !ctx.portable && !ctx.options.review) {
       const details: string[] = [];
       if (typeof attr.savedPage === 'number' && Number.isSafeInteger(attr.savedPage) && attr.savedPage >= 1) {
         details.push(`saved-page ${attr.savedPage}`);
       }
       const grouped = drawingLabelGroups(ctx).byDrawingId.get(object.sourceId);
-      if (grouped?.length) {
-        details.push(`labels: ${grouped.map(text => JSON.stringify(text)).join(', ')}`);
+      if (grouped?.size) {
+        details.push(`labels: ${[...grouped.values()].map(text => JSON.stringify(text)).join(', ')}`);
       }
       if (renderableDrawing) {
         const imageRoute = wordObjectImageRoute(object);
@@ -441,7 +458,11 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
       }
     }
     const parts = marker(object, ctx, 'source content is unresolved or unsupported', customLabel);
-    if (renderableDrawing) {
+    if (graph && parts[0]) {
+      const route = wordObjectPath(object.route) + '/reading.txt';
+      parts[0].evidenceRoutes = [route];
+      parts[0].evidenceUris = [markerRef(ctx, object, route, 'Shape relations', 'text')];
+    } else if (renderableDrawing) {
       const imageRoute = wordObjectImageRoute(object);
       const imageUri = markerRef(ctx, object, imageRoute, 'Drawing preview', 'image');
       if (parts[0]) {

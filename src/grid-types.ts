@@ -29,6 +29,10 @@ export interface WorksheetDrawingAnchor {
   previewRange?: string;
 }
 export interface WorksheetDrawingText extends WorksheetDrawingAnchor {
+  shapeId?: number;
+  group?: number;
+  geometry?: string;
+  connector?: import('./office/shape-graph.js').ShapeConnector;
   name?: string;
   hidden?: boolean;
   paragraphs: string[];

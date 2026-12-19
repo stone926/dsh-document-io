@@ -1,3 +1,4 @@
+import { endpoint } from '../office/shape-graph.js';
 import { DocumentError } from '../errors.js';
 import { columnName, worksheetDrawingInRange } from '../grid.js';
 import type { Rectangle, WorksheetDrawingAnchor, WorksheetDrawingChart, WorksheetDrawingDiagram, WorksheetDrawingPicture, WorksheetDrawingText, WorksheetObject } from '../grid-types.js';
@@ -108,7 +109,7 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
   signal?: AbortSignal, drawingOptions?: WorksheetDrawingOptions) {
   const stack: XlsxXmlTag[] = [], textShapes: WorksheetDrawingText[] = [], pictures: Picture[] = [], charts: GraphicChart[] = [];
   const diagrams: GraphicChart[] = [];
-  const groups: { depth: number; hidden: boolean }[] = [];
+  const groups: { depth: number; hidden: boolean; id?: number }[] = [];
   let namespace = '', anchor: Anchor | undefined, shape: Shape | undefined, picture: Picture | undefined, graphicChart: GraphicChart | undefined;
   let interpreted = false, pictureAnchors = false, partial = false, hasChildren = false;
   let artifactBytes = 0;
@@ -156,13 +157,16 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
         const group = groups.at(-1);
         if (group && depth === group.depth + 2 && isSheetDrawing(parent, 'nvGrpSpPr') && isSheetDrawing(tag, 'cNvPr')) {
           group.hidden ||= enabled(tag, 'hidden');
+          group.id = endpoint(attr(tag, 'id'), undefined)?.id;
         }
         const shapePosition = anchorChild || group?.depth === depth - 1;
         if (!shapePosition) return;
-        if (isSheetDrawing(tag, 'sp')) {
+        if (isSheetDrawing(tag, 'sp') || isSheetDrawing(tag, 'cxnSp')) {
           budget.add('objects');
           const record: WorksheetDrawingText = { anchor: anchor.kind, range: anchorRange(anchor), paragraphs: [] };
           if (group?.hidden) record.hidden = true;
+          if (group?.id) record.group = group.id;
+          if (tag.local === 'cxnSp') record.connector = { sourceObject: part, group: group?.id };
           shape = { depth, record, selected: worksheetDrawingInRange(record, range), hasText: false, textBox: false, nodes: 1, bytes: 0 };
         } else if (isSheetDrawing(tag, 'pic')) {
           budget.add('objects');
@@ -213,14 +217,29 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
       } else if (shape) {
         if (shape.selected && ++shape.nodes > budget.maxObjects) xlsxTooLarge('Worksheet drawing shape exceeds its per-record object budget.');
         const offset = depth - shape.depth;
-        if (offset === 2 && isSheetDrawing(parent, 'nvSpPr') && isSheetDrawing(tag, 'cNvPr')) {
-          if (shape.selected) shape.record.name = attr(tag, 'name');
+        const connector = shape.record.connector;
+        if (connector && offset === 3 && isSheetDrawing(parent, 'cNvCxnSpPr')) {
+          const point = endpoint(attr(tag, 'id'), attr(tag, 'idx'));
+          if (isDrawing(tag, 'stCxn')) connector.start = point;
+          if (isDrawing(tag, 'endCxn')) connector.end = point;
+        } else if (connector && offset === 3 && isDrawing(parent, 'ln')) {
+          if (isDrawing(tag, 'headEnd')) connector.head = attr(tag, 'type');
+          if (isDrawing(tag, 'tailEnd')) connector.tail = attr(tag, 'type');
+          if (isDrawing(tag, 'prstDash')) connector.dash = attr(tag, 'val');
+        } else if (offset === 2 && isSheetDrawing(parent, connector ? 'nvCxnSpPr' : 'nvSpPr') && isSheetDrawing(tag, 'cNvPr')) {
+          if (shape.selected) {
+            shape.record.name = attr(tag, 'name');
+            const id = endpoint(attr(tag, 'id'), undefined)?.id;
+            if (id) shape.record.shapeId = id;
+            if (id && connector) connector.sourceObject = 'shape-' + id;
+          }
           if (enabled(tag, 'hidden')) shape.record.hidden = true;
         } else if (offset === 2 && isSheetDrawing(parent, 'nvSpPr') && isSheetDrawing(tag, 'cNvSpPr')) {
           shape.textBox = enabled(tag, 'txBox');
         } else if (isDrawing(tag, 'blipFill') || (offset === 2 && isSheetDrawing(parent, 'spPr')
           && (isDrawing(tag, 'custGeom') || (isDrawing(tag, 'prstGeom') && !(shape.textBox && attr(tag, 'prst') === 'rect'))))) {
           partial = true;
+          if (isDrawing(tag, 'prstGeom')) shape.record.geometry = attr(tag, 'prst');
         } else if (offset === 2 && isSheetDrawing(parent, 'txBody') && isDrawing(tag, 'p')) {
           shape.paragraph = { parts: [], chars: 0 };
           if (shape.selected) shape.bytes += 3;
@@ -260,7 +279,7 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
       } else if (shape && depth === shape.depth) {
         if (shape.hasText) interpreted = true;
         else partial = true;
-        if (shape.selected && shape.hasText) {
+        if (shape.selected && (shape.hasText || shape.record.shapeId || shape.record.connector)) {
           artifactBytes += Buffer.byteLength(JSON.stringify(shape.record)) + 1;
           if (artifactBytes > budget.remaining('artifactBytes')) xlsxTooLarge('Worksheet drawing text exceeds its artifact budget.');
           textShapes.push(shape.record);
@@ -430,7 +449,7 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
   const empty = !hasChildren && !partial && !interpreted && !chartInterpreted && !diagramInterpreted && !pictureAnchors;
   return {
     empty,
-    interpreted: interpreted || diagramInterpreted,
+    interpreted: interpreted || diagramInterpreted || textShapes.some(item => !!item.connector),
     chartInterpreted,
     pictureAnchors,
     partial,

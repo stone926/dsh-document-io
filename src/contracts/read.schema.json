@@ -860,6 +860,7 @@
                     "enum": [
                       "rendered page",
                       "isolated drawing",
+                      "isolated drawing (saved VML alternate)",
                       "embedded image",
                       "saved preview",
                       "page crop",

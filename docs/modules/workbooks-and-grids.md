@@ -49,3 +49,7 @@
 [workbook-routes.ts](../../src/xlsx/workbook-routes.ts) 解析工作表、范围、图表、图像与证据路由。[workbook-view.ts](../../src/xlsx/workbook-view.ts) 在给定工作表 URI 和 `range` 的组合请求中，用绑定后的工作表序号解析文本和图像选区。
 
 [cell-matches.ts](../../src/view/cell-matches.ts) 为单叶字面搜索与分组搜索提供共同的坐标结构和显示文本。同一行的值、公式、批注和链接按 `cell` 与 `field` 去重。首个命中保留在行字段中，两个及以上命中同时写入 `matches`，行号与计数按源行计算。
+
+## 工作表形状
+
+绘图按部件内的形状 ID 解析显式连接。选区和可见性过滤后分别绑定两端，缺失或重复 ID 保留为未决关系。行投影保存组、锚定范围、绘图类型和连接线型。

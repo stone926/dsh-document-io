@@ -17,6 +17,9 @@ export interface OoxmlDiagramPoint {
   id?: string;
   parentId?: string;
   sibTransition?: string;
+  parentTransition?: string;
+  childOrder?: number;
+  assistant?: true;
   hasImage?: true;
 }
 
@@ -35,7 +38,7 @@ interface PointSource {
 
 interface Connection {
   target: string;
-  order: number;
+  order?: number;
   sibTransId?: string;
   parTransId?: string;
 }
@@ -193,14 +196,14 @@ export function ooxmlDiagramOutline(
     const sibTransId = get(connection, 'sibTransId');
     const parTransId = get(connection, 'parTransId');
     links.push({
-      order: xmlInteger(get(connection, 'srcOrd')) ?? 0,
+      order: xmlInteger(get(connection, 'srcOrd')),
       target,
       ...(sibTransId ? { sibTransId } : {}),
       ...(parTransId ? { parTransId } : {}),
     });
     hasParent.add(target);
   }
-  for (const links of childrenMap.values()) links.sort((a, b) => a.order - b.order);
+  for (const links of childrenMap.values()) links.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 
   const pointText = (point: XmlNode) =>
     Array.from(descendants(point, A, 'p'), paragraph => formatParagraph(paragraph).trim()).filter(Boolean).join(' ');
@@ -213,7 +216,7 @@ export function ooxmlDiagramOutline(
 
   const outline: OoxmlDiagramPoint[] = [], visited = new Set<string>();
   const visit = (rootId: string): void => {
-    const pending: { id: string; depth: number; parentVisibleId?: string; sibTransition?: string }[] = [
+    const pending: { id: string; depth: number; parentVisibleId?: string; sibTransition?: string; parentTransition?: string; childOrder?: number }[] = [
       { id: rootId, depth: 1 },
     ];
     while (pending.length) {
@@ -231,6 +234,9 @@ export function ooxmlDiagramOutline(
           ordinal: point.ordinal,
           id: next.id,
           ...(next.parentVisibleId ? { parentId: next.parentVisibleId } : {}),
+          ...(type === 'asst' && { assistant: true as const }),
+          ...(next.childOrder !== undefined && { childOrder: next.childOrder }),
+          ...(next.parentTransition && { parentTransition: next.parentTransition }),
           ...(next.sibTransition ? { sibTransition: next.sibTransition } : {}),
         });
         currentParentId = next.id;
@@ -239,11 +245,13 @@ export function ooxmlDiagramOutline(
       const links = childrenMap.get(next.id) ?? [];
       for (let index = links.length - 1; index >= 0; index--) {
         const link = links[index]!;
-        const transText = textOfId(link.sibTransId) || textOfId(link.parTransId) || undefined;
+        const transText = textOfId(link.sibTransId), parentTransition = textOfId(link.parTransId);
         pending.push({
           id: link.target,
           depth: childDepth,
           parentVisibleId: currentParentId,
+          childOrder: link.order,
+          ...(parentTransition && { parentTransition }),
           ...(transText ? { sibTransition: transText } : {}),
         });
       }
@@ -272,4 +280,10 @@ export function ooxmlDiagramOutline(
     source: 'data',
     ...(dataBlips.size > 0 ? { embeddedImageCount: dataBlips.size } : {}),
   };
+}
+
+export function diagramPointText(point: OoxmlDiagramPoint): string {
+  const tags = [point.assistant && 'assistant', point.parentTransition && 'parent: ' + point.parentTransition,
+    point.sibTransition].filter(Boolean);
+  return (tags.length ? '[' + tags.join(' · ') + '] ' : '') + point.text + (point.hasImage ? ' [image]' : '');
 }

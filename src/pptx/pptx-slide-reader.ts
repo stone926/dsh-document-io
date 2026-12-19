@@ -1,3 +1,5 @@
+import { diagramPointText } from '../office/ooxml-diagrams.js';
+import { graphSummary } from '../office/shape-graph.js';
 import { mediaPath, officeMedia } from '../office/ooxml-media.js';
 import { DEFAULT_CONFIG } from '../config.js';
 import { renderConnectionsMermaid, renderDiagramMermaid } from '../mermaid-projection.js';
@@ -572,7 +574,7 @@ export class PptxSlideReader {
       const layoutTag = outline?.layoutKind ? ` (${outline.layoutKind})` : '';
       const imageNote = outline?.embeddedImageCount ? `; ${outline.embeddedImageCount} embedded image${outline.embeddedImageCount === 1 ? '' : 's'}` : '';
       const sourceNote = outline?.source === 'drawing-fallback' ? '; from drawing fallback' : '';
-      const modeSuffix = mermaidLines ? '' : outline?.points.length ? ': text only' : '';
+      const modeSuffix = mermaidLines ? ' · layout order' : outline?.points.length ? ': text only' : '';
       const items: PptxItem[] = [this.marker(slide, node, 'diagram',
         `[diagram${layoutTag}${modeSuffix}${imageNote}${sourceNote} — inspect slides/${slide.page}/image.png]`)];
       const source = part ?? locator + '/diagram';
@@ -580,9 +582,7 @@ export class PptxSlideReader {
         items.push(this.text(slide, 'object_marker', mermaidLines.join('\n'), node.box, `${source}#mermaid`, 'body', { generated: true }));
       } else {
         for (const point of outline?.points ?? []) {
-          const prefix = point.sibTransition ? `[${point.sibTransition}] ` : '';
-          const suffix = point.hasImage ? ' [image]' : '';
-          items.push(this.text(slide, 'list_item', `${prefix}${point.text}${suffix}`, node.box,
+          items.push(this.text(slide, 'list_item', diagramPointText(point), node.box,
             `${source}#point-${point.ordinal}`, 'body', { marker: '-', depth: point.depth }));
         }
       }
@@ -886,49 +886,35 @@ export class PptxSlideReader {
       const recovered = original?.ole?.length ? await this.originalOleBlocks(slide, root, shapes, original, originalPairing) : [];
       this.appendOrdered(slide, positionMath([...(await this.blocks(slide, shapes, true)), ...recovered]), items, true);
       inspectSlideLayout(record, shapes, structure.tables, structure.texts);
-      if (record.diagramConnections?.length) {
-        const edges = record.diagramConnections;
-        const mermaidLines = renderConnectionsMermaid(
-          edges.map(edge => ({
-            fromId: String(edge.fromShape),
-            toId: String(edge.toShape),
-            fromText: edge.from,
-            toText: edge.to,
-            relation: edge.relation,
-            ...(edge.label ? { label: edge.label } : {}),
-          })),
-        );
-        items.push({
-          self_ref: `slide:${page}:connections`,
-          label: 'object_marker',
-          text: '[connections]',
-          content_layer: 'body',
-          prov: [{ page_no: page }],
-          generated: true,
-        });
-        if (mermaidLines) {
-          items.push(this.text(
-            slide,
-            'object_marker',
-            mermaidLines.join('\n'),
-            null,
-            `slide:${page}:connections:mermaid`,
-            'body',
-            { generated: true },
-          ));
-        } else {
-          for (const edge of edges) {
-            const labelPart = edge.label ? ` [${edge.label}]` : '';
-            items.push(this.text(
-              slide,
-              'list_item',
-              `${JSON.stringify(edge.from)} ${edge.relation}${labelPart} ${JSON.stringify(edge.to)}`,
-              null,
-              `${edge.sourceObject}/connection`,
-              'body',
-              { marker: '-', depth: 1 },
-            ));
+      const graph = record.shapeGraph;
+      if (graph) {
+        const route = `slides/${page}/relations.txt`;
+        const marker = (suffix: string, text: string) => items.push(this.text(slide, 'object_marker', text, null,
+          `slide:${page}:connections:${suffix}`, 'body', { generated: true }));
+        const dense = graph.edges.some(edge => edge.from.startsWith('#') || edge.to.startsWith('#'))
+          || graph.edges.length > this.config.readMaxLineLength;
+        const sections: string[] = [];
+        if (!dense) {
+          for (const inferred of [false, true]) {
+            const edges = graph.edges.filter(edge => !!(edge.inferred || edge.inferredLabel) === inferred);
+            if (!edges.length) continue;
+            const lines = renderConnectionsMermaid(edges.map(edge => ({
+              fromId: String(edge.fromShape), toId: String(edge.toShape), fromText: edge.from,
+              toText: edge.to, relation: edge.relation, label: edge.label,
+            })), { mermaidMaxNodes: this.config.readMaxLineLength, mermaidMaxEdges: this.config.readMaxLineLength,
+              mermaidMaxNodeChars: this.config.readMaxLineLength });
+            if (!lines || lines.some(line => line.length > this.config.readMaxLineLength)) {
+              sections.length = 0;
+              break;
+            }
+            sections.push(inferred ? '[inferred connections or labels · verify visually]' : '[connections]', lines.join('\n'));
           }
+        }
+        if (sections.length && sections.join('\n').length <= this.config.readMaxLineLength) {
+          sections.forEach((text, index) => marker(String(index), text));
+          if (graph.unresolved.length) marker('unresolved', `[${graph.unresolved.length} unresolved connectors · ${route}]`);
+        } else if (graph.edges.length || graph.unresolved.some(edge => edge.start || edge.end)) {
+          marker('summary', `[diagram · ${graphSummary(graph)} · ${route}]`);
         }
       }
       if (record.diagramShapes?.length) this.warnings.add(

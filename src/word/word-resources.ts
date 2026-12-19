@@ -814,6 +814,7 @@ export class WordResources {
   }
   private async renderDrawing(bound: BoundResource, state: ResourceState, graph: WordGraph, object: WordObject, route: string): Promise<ResourceRenderResult> {
     const ownerRoute = object.route;
+    const renderLocator = object.attributes.canvasPreview ?? object.attributes.drawingLocator;
     if (!object.attributes.drawingLocator || !hasSourceXml(object)) {
       fail('RESOURCE_UNAVAILABLE', 'This Word drawing object has no renderable drawing XML.');
     }
@@ -830,8 +831,8 @@ export class WordResources {
       height = dims.height;
     } else {
       const rendered = await this.owner.flights.run(`${state.mount}:word-drawing:${cacheKey}`, async signal => {
-        const drawingTarget = object.attributes.drawingLocator && typeof object.attributes.drawingLocator === 'object'
-          ? { ...object, locator: object.attributes.drawingLocator as Record<string, unknown> }
+        const drawingTarget = renderLocator && typeof renderLocator === 'object'
+          ? { ...object, locator: renderLocator as Record<string, unknown> }
           : object;
         const xmlMap = await this.evidence.sourceXml(state, graph, [drawingTarget], signal);
         const drawingXml = xmlMap.get(object.sourceId);
@@ -890,7 +891,7 @@ export class WordResources {
       representation: 'word-drawing-image',
       selectionLabel: `rendered Word drawing ${ownerRoute}`,
       evidenceKind: 'isolated-drawing-render',
-      label: { format: state.format, evidence: 'isolated drawing' },
+      label: { format: state.format, evidence: object.attributes.canvasPreview ? 'isolated drawing (saved VML alternate)' : 'isolated drawing' },
       alerts: fontAlert ? [fontAlert] : [],
     };
   }

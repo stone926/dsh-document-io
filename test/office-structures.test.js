@@ -428,10 +428,10 @@ test('PPTX supports sections in outline/index, text & jump hyperlinks, media mar
 
   const heuristicFull = await service.readResource({ source, format: 'pptx', recoveryMode: 'heuristic', limit: 200 });
   const heuristicText = linesText(heuristicFull);
-  assert.match(heuristicText, /\[connections\]/);
+  assert.match(heuristicText, /\[inferred connections or labels/);
   assert.match(heuristicText, /```mermaid/);
   assert.match(heuristicText, /"Validate"\] -->\|"Yes"\| n2\["Approve"\]/);
-  assert.doesNotMatch(heuristicText, /\[inferred/);
+  assert.doesNotMatch(heuristicText, /\[connections\]/);
 
   const rootUri = full.resourceUri.replace(/\/reading\.txt$/, '');
   const idx = await service.readResource({ source, format: 'pptx', resourceUri: `${rootUri}/index.txt`, limit: 200 });

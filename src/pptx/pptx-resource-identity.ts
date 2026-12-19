@@ -103,6 +103,7 @@ export class SlideObjects {
 
 export function standaloneSlidePictureCount(raw: ExtractedStructure, page?: number): number {
   const tablePictures = new Set<string>();
+  for (const text of raw.texts ?? []) if (text.media?.previewPicture) tablePictures.add(text.media.previewPicture);
   for (const table of raw.tables ?? []) {
     for (const preview of table.formulaPreviews ?? []) tablePictures.add(preview.picture);
     for (const cell of table.imageCells ?? []) {

@@ -1,5 +1,7 @@
+import { diagramPointText } from './office/ooxml-diagrams.js';
 import type { WorkbookCell, WorkbookIR, WorksheetIR, WorksheetObject, TableIR, TableCell, Rectangle, GridLimits, GridOptions,
   GridLocation, LineBlock, WorksheetDrawingAnchor, WorksheetReading } from './grid-types.js';
+import { relationLines, shapeGraph } from './office/shape-graph.js';
 import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError } from './errors.js';
 import { hasStoredValue, quoteCell, quotedTextRecord, worksheetCellPortable, worksheetCellRecord, worksheetPortableValue } from './cell-records.js';
@@ -440,7 +442,14 @@ function worksheetRecords(
   const revealSelected = Boolean(selection.sheet && (selection.range || hiddenMeta.isHiddenSheet));
   const keepObject = (hidden?: boolean) => contentMode === 'all'
     || (contentMode === 'hidden' ? hiddenMeta.isHiddenSheet || Boolean(hidden) : revealSelected || !hidden);
-  const drawings = (sheet?.objects?.flatMap(item => item.drawing?.textShapes ?? []) ?? []).filter(item => keepObject(item.hidden));
+  const shapeSets = (sheet?.objects ?? []).flatMap(item => {
+    const shapes = item.drawing?.textShapes.filter(shape => keepObject(shape.hidden));
+    return shapes?.length ? [shapes] : [];
+  });
+  const drawings = shapeSets.flatMap(shapes => {
+    const linked = shapes.some(shape => shape.connector);
+    return shapes.filter(shape => !shape.connector && (!linked || !shape.shapeId) && shape.paragraphs.length);
+  });
   const pictures = (sheet?.objects?.flatMap(item => item.drawing?.pictures ?? []) ?? []).filter(item => keepObject(item.hidden));
   const charts = (sheet?.objects?.flatMap(item => item.drawing?.charts ?? []) ?? []).filter(item => keepObject(item.hidden));
   const diagrams = (sheet?.objects?.flatMap(item => item.drawing?.diagrams ?? []) ?? []).filter(item => keepObject(item.hidden));
@@ -478,6 +487,21 @@ function worksheetRecords(
   const maxLine = options.maxLineChars ?? 2000;
   const maxCell = cellRecordLimit(options);
   let drawingCuts = 0;
+  for (const [scope, shapes] of shapeSets.entries()) {
+    const connectors = shapes.flatMap(shape => shape.connector ? [{ ...shape.connector,
+      ...(shape.paragraphs.length && { label: shape.paragraphs.join(' ') }) }] : []);
+    if (!connectors.length) continue;
+    const graph = shapeGraph(shapes.flatMap(shape => !shape.connector && shape.shapeId ? [{
+      id: shape.shapeId, sourceObject: 'shape-' + shape.shapeId, range: shape.range,
+      geometry: shape.geometry, group: shape.group, text: shape.paragraphs.join(' '),
+    }] : []), connectors);
+    for (const [i, line] of relationLines(graph).entries()) {
+      const item = quotedTextRecord('', line, maxLine, dataPath);
+      if (item.cut) drawingCuts++;
+      reading.endLine = trackAppend(item.cut ? item.text : line, `sheet:${index}:graph:${scope + 1}:${i + 1}`,
+        [{ sheet: name, coordinateSpace: 'worksheet-drawing-anchor' }]);
+    }
+  }
   for (const [shapeIndex, shape] of drawings.entries()) {
     const anchor = shape.range ? ` ${shape.range}` : shape.anchor === 'absolute' ? ' (absolute anchor)' : ' (cell anchor unavailable)';
     const label = `[Drawing text ${shapeIndex + 1}${anchor}${shape.hidden ? '; hidden' : ''}]`;
@@ -573,7 +597,7 @@ function worksheetRecords(
     const layoutTag = diagram.layoutKind ? ` (${diagram.layoutKind})` : '';
     const imageNote = diagram.embeddedImageCount ? `; ${diagram.embeddedImageCount} embedded image${diagram.embeddedImageCount === 1 ? '' : 's'}` : '';
     const sourceNote = diagram.source === 'drawing-fallback' ? '; from drawing fallback' : '';
-    const modeSuffix = mermaidLines ? '' : points.length ? ': text only' : '; no readable text';
+    const modeSuffix = mermaidLines ? ' · layout order' : points.length ? ': text only' : '; no readable text';
     const header = `[Diagram ${diagIndex + 1}${anchor}${layoutTag}${hiddenPart}${modeSuffix}${imageNote}${sourceNote}${imageHint(diagram)}]`;
     reading.endLine = trackAppend(header, `sheet:${index}:diagram:${diagIndex + 1}:header`,
       [{ sheet: name, range: diagram.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
@@ -586,7 +610,7 @@ function worksheetRecords(
     } else {
       for (const [pIdx, point] of points.entries()) {
         const prefixIndent = '  '.repeat(Math.max(0, point.depth - 1));
-        const text = `${prefixIndent}- ${point.sibTransition ? `[${point.sibTransition}] ` : ''}${point.text}${point.hasImage ? ' [image]' : ''}`;
+        const text = `${prefixIndent}- ${diagramPointText(point)}`;
         reading.endLine = trackAppend(text.length <= maxLine ? text : text.slice(0, Math.max(1, maxLine - 1)) + '…',
           `sheet:${index}:diagram:${diagIndex + 1}:point:${pIdx + 1}`,
           [{ sheet: name, range: diagram.range, coordinateSpace: 'worksheet-drawing-anchor' }]);

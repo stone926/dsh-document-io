@@ -577,3 +577,19 @@ test('XLSX embedded charts project cached OOXML series data and preserve no-cach
   assert.match(md, /\| Q2 \| 150 \|/);
   assert.match(html, /<figcaption>Quarterly Revenue<\/figcaption>/);
 });
+
+test('worksheet connections resolve explicit sites in one drawing scope and suppress hidden endpoints', async () => {
+  const anchor = body => `<xdr:absoluteAnchor>${body}</xdr:absoluteAnchor>`;
+  const node = (id, hidden = 0) => anchor(`<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="${id}" hidden="${hidden}"/></xdr:nvSpPr>
+    <xdr:txBody><a:p><a:r><a:t>Title${id}</a:t></a:r></a:p></xdr:txBody></xdr:sp>`);
+  const link = anchor(`<xdr:cxnSp><xdr:nvCxnSpPr><xdr:cNvPr id="3"/><xdr:cNvCxnSpPr>
+    <a:stCxn id="1" idx="2"/><a:endCxn id="2" idx="0"/></xdr:cNvCxnSpPr></xdr:nvCxnSpPr>
+    <xdr:spPr><a:ln><a:tailEnd type="triangle"/></a:ln></xdr:spPr></xdr:cxnSp>`);
+  const { book } = await readXlsxWorkbook(Buffer.from(zipSync(drawingFixture(node(1) + link + node(2, 1)))), {});
+  const visible = projectWorkbook(book).text;
+  assert.match(visible, /unresolved connectors/u);
+  assert.doesNotMatch(visible, /Title2/u);
+  const all = projectWorkbook(book, { content: 'all' }).text;
+  assert.match(all, /#1 -> #2/u);
+  assert.match(all, /Title2/u);
+});

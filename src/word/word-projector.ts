@@ -30,7 +30,8 @@ import {
   WORD_VIEW_MAX_LINES, wordParagraphSemantics, wordRunDecorations, wordRunScript,
   type Context, type Flow, type UriResolver, type WordProjectedDocument,
 } from './word-projection-core.js';
-import { floatingAnchor, projectWordBlocks, projectWordDocument, projectWordTable, visibleSourceIds, wordTableEvidence } from './word-projection-model.js';
+import { relationLines } from '../office/shape-graph.js';
+import { floatingAnchor, wordRelations, projectWordBlocks, projectWordDocument, projectWordTable, visibleSourceIds, wordTableEvidence } from './word-projection-model.js';
 import { formatWordResourcesAppendix, renderWordBlocksToFlow, renderWordFlow, renderWordTableFlow } from './word-render-text.js';
 import { htmlWithReferences, renderWordHtml, renderWordHtmlBlocks, renderWordMarkdown, renderWordMarkdownBlocks } from './word-render-portable.js';
 
@@ -928,6 +929,12 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
     return textResource(boundedText(content(rep)!, ctx), ctx, { sourceId: object.sourceId, representation: rep });
   }
   if (leaf === 'reading.txt') {
+    const graph = wordRelations(object, ctx);
+    if (graph) {
+      const lines = relationLines(graph);
+      if (hasSourceXml(object) && object.attributes.drawingLocator) lines.push('[isolated drawing · read_image ' + wordObjectImageRoute(object).replace(/\/image\.png$/u, '') + ']');
+      return textResource(boundedText(lines.join('\n'), ctx), ctx, graph);
+    }
     if (object.kind === 'drawing' && object.attributes.drawingKind === 'chart') {
       return chartGrid(object.attributes.chart, route, { ...ctx.options.grid, maxLineChars: ctx.width,
         maxViewBytes: ctx.maxBytes, cellPath: () => wordEvidencePath(base) }) ?? null;

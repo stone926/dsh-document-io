@@ -1,3 +1,4 @@
+import { relationLines } from './shape-graph.js';
 import { wordStoryPath } from '../word/word-routes.js';
 import type { DocumentConfig } from '../service-types.js';
 import { fieldReading, type FieldEntry, type DocumentField } from '../document-fields.js';
@@ -79,6 +80,13 @@ export function wordFields(ctx: Context, field: DocumentField | 'form' | 'bookma
 
 export function presentationFields(raw: PptxStructure, config: DocumentConfig, slide?: number) {
   const result: [string, PublishedResource][] = [];
+  for (const page of Object.values(raw.pages ?? {})) {
+    if (!page.shapeGraph) continue;
+    const graph = page.shapeGraph;
+    result.push([`slides/${page.page_no}/relations.txt`, {
+      ...fieldReading('shape connections', relationLines(graph), config), raw: graph,
+    }]);
+  }
   const comments = new Map<number, string[]>();
   for (const text of raw.texts ?? []) {
     if (text.label !== 'comment') continue;

@@ -1,3 +1,4 @@
+import { readConnector, shapeGraph, type ShapeConnector, type ShapeNode } from '../office/shape-graph.js';
 import { nonnegativeConfigValue } from '../config.js';
 import { currentRecoveryMode } from '../recovery-policy.js';
 import { intersectsBox } from './pptx-geometry.js';
@@ -24,11 +25,11 @@ interface ShapeInfo {
   diagram?: PptxOverlayShape;
 }
 
-function* visibleShapes(nodes: readonly PptxShapeNode[]): Generator<PptxShapeNode> {
+function* visibleShapes(nodes: readonly PptxShapeNode[], group?: number): Generator<{ node: PptxShapeNode; group?: number }> {
   for (const node of nodes) {
     if (node.hidden) continue;
-    if (node.isGroup) yield* visibleShapes(node.children);
-    else yield node;
+    if (node.isGroup) yield* visibleShapes(node.children, node.shapeId);
+    else yield { node, group };
   }
 }
 
@@ -131,7 +132,22 @@ export function inspectSlideLayout(
 ): void {
   const snapTolerance = nonnegativeConfigValue(config?.connectorSnapToleranceEmu, 180000);
   const labelDistance = nonnegativeConfigValue(config?.connectorLabelDistanceEmu, 270000);
-  const shapes = Array.from(visibleShapes(trees), (node, index) => shapeInfo(node, page.sourcePart, index));
+  const labels = shapeTextMap(page.sourcePart, sourceTexts);
+  const nodes: ShapeNode[] = [], connectors: ShapeConnector[] = [];
+  const shapes = Array.from(visibleShapes(trees), ({ node, group }, index) => {
+    const shape = shapeInfo(node, page.sourcePart, index);
+    const { element, shapeId } = node;
+    const properties = child(element, P, 'spPr');
+    const text = labels.get(shapeId);
+    if (isXml(element, P, 'cxnSp')) {
+      const binding = child(child(element, P, 'nvCxnSpPr'), P, 'cNvCxnSpPr');
+      connectors.push({ ...readConnector(shape.sourceObject, binding, properties), group, label: text });
+    } else if (shapeId > 0) {
+      nodes.push({ id: shapeId, sourceObject: shape.sourceObject, text, group,
+        geometry: get(child(properties, A, 'prstGeom'), 'prst') ?? element.local });
+    }
+    return shape;
+  });
   const ordered = new Map(shapes.map(shape => [shape.sourceObject, shape]));
   const tables = sourceTables.flatMap(table => {
     if (!table.geometryTrusted || !table.sourceObject.endsWith('/table')) return [];
@@ -168,36 +184,17 @@ export function inspectSlideLayout(
   if (links >= 2 || (diagram.length >= 3 && shapes.filter(shape => shape.hasText).length >= 3)) {
     page.diagramShapes = diagram.slice(0, MAX_EVIDENCE_PER_OBJECT);
   }
-  const labels = shapeTextMap(page.sourcePart, sourceTexts);
-  if (labels.size) {
+  if (connectors.length || labels.size) {
     const heuristic = currentRecoveryMode() === 'heuristic';
-    const connections: PptxDiagramConnection[] = [];
+    const graph = shapeGraph(nodes, connectors);
+    const connections = graph.edges;
     const textShapes = shapes.flatMap(shape =>
       shape.hasText && !shape.diagram && shape.box && labels.has(shape.shapeId)
         ? [{ shapeId: shape.shapeId, box: shape.box, text: labels.get(shape.shapeId)!, isTitle: Boolean(shape.isTitlePlaceholder) }]
         : [],
     );
 
-    // 1) Deterministic source-bound connectors (stCxn / endCxn)
-    for (const shape of shapes) {
-      const connector = shape.diagram;
-      if (!connector || connector.geometry !== 'connector' || !connector.startShape || !connector.endShape) continue;
-      if (connector.startShape === connector.endShape) continue;
-      const from = labels.get(connector.startShape);
-      const to = labels.get(connector.endShape);
-      if (!from || !to) continue;
-      connections.push({
-        sourceObject: connector.sourceObject,
-        fromShape: connector.startShape,
-        toShape: connector.endShape,
-        from,
-        to,
-        relation: connectorRelation(connector),
-      });
-      if (connections.length === MAX_EVIDENCE_PER_OBJECT) break;
-    }
-
-    // 2) Heuristic geometric snap for unbound connectors, arrow strokes, and single-axis block arrows
+    // Heuristic geometric snap for unbound connectors, arrow strokes, and single-axis block arrows
     if (heuristic && snapTolerance > 0 && textShapes.length >= 2 && connections.length < MAX_EVIDENCE_PER_OBJECT) {
       const targets = textShapes.filter(candidate => !candidate.isTitle);
       for (const shape of shapes) {
@@ -222,8 +219,8 @@ export function inspectSlideLayout(
       }
     }
 
-    // 3) Heuristic attachment of standalone short text boxes near connector midpoints as edge labels
-    if (heuristic && labelDistance > 0 && connections.length > 0) {
+    // Heuristic attachment of standalone short text boxes near connector midpoints as edge labels
+    if (heuristic && labelDistance > 0 && connections.length > 0 && connections.length <= MAX_EVIDENCE_PER_OBJECT) {
       const endpointIds = new Set<number>();
       for (const conn of connections) {
         endpointIds.add(conn.fromShape);
@@ -261,11 +258,14 @@ export function inspectSlideLayout(
         });
         if (best) {
           conn.label = best.text;
+          conn.inferredLabel = true;
           usedLabelIds.add(best.shapeId);
         }
       }
     }
 
-    if (connections.length) page.diagramConnections = connections;
+    const inferred = new Set(connections.filter(edge => edge.inferred).map(edge => edge.sourceObject));
+    graph.unresolved = graph.unresolved.filter(edge => !inferred.has(edge.sourceObject));
+    if (connections.length || graph.unresolved.length) page.shapeGraph = graph;
   }
 }

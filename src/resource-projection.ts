@@ -805,7 +805,16 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       const first = original[entry.startLine - 1] ?? '';
       const tableMatch = /^#\/tables\/(\d+)$/.exec(entry.blockId ?? '');
       const pictureMatch = PICTURE_REF.exec(entry.blockId ?? '');
-      const textMatch = embeddedById.size ? /^#\/texts\/(\d+)$/.exec(entry.blockId ?? '') : null;
+      const textMatch = presentation || embeddedById.size ? /^#\/texts\/(\d+)$/.exec(entry.blockId ?? '') : null;
+      const poster = textMatch && raw.texts?.[Number(textMatch[1])]?.media?.previewPicture;
+      const posterIndex = poster && PICTURE_REF.exec(poster)?.[1];
+      if (posterIndex && slide) {
+        const { imageRoute, id } = publishFigure(Number(posterIndex), base, slide);
+        if (imageRoute) {
+          replacement.set(entry.startLine, { end: entry.endLine, lines: original.slice(entry.startLine - 1, entry.endLine), markerOffset: 0 });
+          bind({ ...ref(uri(imageRoute), `Media poster ${id}`, 'image'), role: 'poster', inline: false }, entry.startLine);
+        }
+      }
       const embeddedDocument = textMatch && embeddedById.get(raw.texts?.[Number(textMatch[1])]?.sourceObject ?? '');
       if (embeddedDocument) {
         const type = embeddedDocument.format.toUpperCase();

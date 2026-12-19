@@ -59,69 +59,22 @@ export function renderDiagramMermaid(
   const { maxNodes, maxEdges, maxNodeChars } = resolveMermaidLimits(limits);
   if (maxNodes <= 0 || maxEdges <= 0 || diagram.truncated) return undefined;
   const kind = diagram.layoutKind;
-  if (kind !== 'process' && kind !== 'cycle' && kind !== 'hierarchy') return undefined;
+  if (kind !== 'process' && kind !== 'cycle') return undefined;
+  // A Mermaid edge here conveys layout sequence, never a business dependency.
+  if (diagram.points.some(point => point.assistant || point.parentTransition || point.parentId || point.hasImage)) return undefined;
   const points = diagram.points;
   if (points.length < 2 || points.length > maxNodes) return undefined;
   for (const point of points) {
     if (Array.from(cleanMermaidLabel(point.text)).length > maxNodeChars) return undefined;
   }
 
-  const idOf = new Map<string, string>();
-  const labels = new Map<string, string>();
-  for (let i = 0; i < points.length; i++) {
-    const point = points[i]!;
-    const rawKey = point.id ?? `ord-${point.ordinal}-${i}`;
-    const mermaidId = `n${i + 1}`;
-    idOf.set(rawKey, mermaidId);
-    labels.set(mermaidId, point.text);
-  }
-
-  const edges: { from: string; to: string; label?: string }[] = [];
-  const emittedNodes = new Set<string>();
-  const topLevelIndices: number[] = [];
-
-  for (let i = 0; i < points.length; i++) {
-    const point = points[i]!;
-    const key = point.id ?? `ord-${point.ordinal}-${i}`;
-    const targetId = idOf.get(key)!;
-    if (point.parentId && idOf.has(point.parentId)) {
-      edges.push({ from: idOf.get(point.parentId)!, to: targetId, ...(point.sibTransition ? { label: point.sibTransition } : {}) });
-    } else if (point.depth === 1) {
-      topLevelIndices.push(i);
-    }
-  }
-
-  if ((kind === 'process' || kind === 'cycle') && topLevelIndices.length >= 2) {
-    for (let i = 0; i < topLevelIndices.length - 1; i++) {
-      const curr = points[topLevelIndices[i]!]!;
-      const next = points[topLevelIndices[i + 1]!]!;
-      const from = idOf.get(curr.id ?? `ord-${curr.ordinal}-${topLevelIndices[i]!}`)!;
-      const to = idOf.get(next.id ?? `ord-${next.ordinal}-${topLevelIndices[i + 1]!}`)!;
-      edges.push({ from, to, ...(next.sibTransition ? { label: next.sibTransition } : {}) });
-    }
-    if (kind === 'cycle') {
-      const last = points[topLevelIndices.at(-1)!]!;
-      const first = points[topLevelIndices[0]!]!;
-      const from = idOf.get(last.id ?? `ord-${last.ordinal}-${topLevelIndices.at(-1)!}`)!;
-      const to = idOf.get(first.id ?? `ord-${first.ordinal}-${topLevelIndices[0]!}`)!;
-      edges.push({ from, to, ...(first.sibTransition ? { label: first.sibTransition } : {}) });
-    }
-  }
-
-  if (edges.length === 0 || edges.length > maxEdges) return undefined;
-
-  const direction = kind === 'hierarchy' ? 'TD' : 'LR';
-  const bodyLines = [`flowchart ${direction}`];
-  const nodeRef = (id: string) => {
-    if (emittedNodes.has(id)) return id;
-    emittedNodes.add(id);
-    return `${id}[${quoteMermaid(labels.get(id)!)}]`;
-  };
-  for (const edge of edges) {
-    bodyLines.push(`  ${nodeRef(edge.from)} ${mermaidArrow('->', edge.label)} ${nodeRef(edge.to)}`);
-  }
-  const fence = mermaidFence(bodyLines);
-  return [`${fence}mermaid`, ...bodyLines, fence];
+  const count = kind === 'cycle' ? points.length : points.length - 1;
+  if (count > maxEdges || points.some(point => point.depth !== 1)) return;
+  return renderConnectionsMermaid(points.slice(0, count).map((point, i) => {
+    const j = (i + 1) % points.length, next = points[j]!;
+    return { fromId: String(i), toId: String(j), fromText: point.text, toText: next.text,
+      relation: '->', label: next.sibTransition };
+  }), limits);
 }
 
 export function renderConnectionsMermaid(
@@ -148,6 +101,7 @@ export function renderConnectionsMermaid(
 
   const resolved: { from: string; to: string; relation: '->' | '<->' | '--'; label?: string }[] = [];
   for (const edge of edges) {
+    if (edge.label && Array.from(edge.label).length > maxNodeChars) return;
     const from = register(edge.fromId, edge.fromText);
     const to = register(edge.toId, edge.toText);
     if (!from || !to) return undefined;

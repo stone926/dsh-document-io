@@ -167,7 +167,7 @@ export interface Context {
   fieldRange?: WordObject;
   htmlReferences?: (markup: string, uris: readonly string[]) => string;
   drawingGroups?: {
-    byDrawingId: Map<string, string[]>;
+    byDrawingId: Map<string, Map<number, string>>;
     swallowedAnchors: Set<string>;
   };
 }

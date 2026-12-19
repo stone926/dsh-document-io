@@ -24,6 +24,7 @@ export const DRAWING_NAMESPACES: ReadonlySet<string> = new Set([
   'http://schemas.openxmlformats.org/drawingml/2006/picture', 'http://purl.oclc.org/ooxml/drawingml/picture',
   VML_NAMESPACE, 'urn:schemas-microsoft-com:office:office',
 ]);
+const WORD_CANVAS = 'http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas';
 const SUPPORTED_NAMESPACES: ReadonlySet<string> = new Set([...WORD_NAMESPACES, ...OMML_NAMESPACES, ...DRAWING_NAMESPACES, MARKUP_COMPATIBILITY]);
 
 export type Attributes = Record<string, unknown>;
@@ -465,7 +466,11 @@ export class WordGraphBuilder {
     for (const child of element.children) {
       if (child.ns !== MARKUP_COMPATIBILITY || child.local !== 'Choice') continue;
       const required = wordTokens(attr(child, 'Requires'));
-      if (required.length && required.every(prefix => SUPPORTED_NAMESPACES.has(child.scope.get(prefix) ?? ''))) {
+      if (required.length && required.every(prefix => {
+        const ns = child.scope.get(prefix) ?? '';
+        return SUPPORTED_NAMESPACES.has(ns) || (ns === WORD_CANVAS && someNode(child,
+          node => node.ns === WORD_CANVAS && node.local === 'wpc'));
+      })) {
         selected = child;
         reason = 'supported-requires';
         break;

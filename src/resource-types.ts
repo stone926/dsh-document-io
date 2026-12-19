@@ -28,7 +28,7 @@ export type ResourceReference = ReferenceDto & {
   lines?: LineRange[];
   scope?: 'document';
   itemCount?: number;
-  role?: 'navigation' | 'evidence';
+  role?: 'navigation' | 'evidence' | 'poster';
 };
 export type UnitKind = 'page' | 'slide' | 'sheet' | 'section';
 export interface AlertUnit { kind: UnitKind; index: number }
@@ -161,6 +161,7 @@ export interface BoundResource {
   state: ResourceState; source: Source; args: ServiceArgs; version: number; useStableAlias?: true; refreshed?: true;
 }
 export interface ExtractedObject {
+  media?: import('./pptx/pptx-types.js').PptxText['media'];
   prov?: Provenance[]; self_ref?: string; sourceObject?: string; description?: string; title?: string;
   plainPlacement?: true; sourceOrdinal?: number; equationPreview?: 'complete' | 'partial';
 }
@@ -228,7 +229,7 @@ export interface ImageLabel {
   total?: number;
   sheet?: string;
   range?: string;
-  evidence: 'rendered page' | 'isolated drawing' | 'embedded image' | 'saved preview' | 'page crop' | 'worksheet range' | 'printed page' | 'overview';
+  evidence: 'rendered page' | 'isolated drawing' | 'isolated drawing (saved VML alternate)' | 'embedded image' | 'saved preview' | 'page crop' | 'worksheet range' | 'printed page' | 'overview';
 }
 export type {
   ExportAssetRecord,

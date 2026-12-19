@@ -106,9 +106,11 @@ test('progressive slides retain figure routes and exported images when the deck 
   assert.deepEqual(lines.filter(line => line.includes('[repeated')), pages.slice(1).map(n =>
     `[repeated figures 1–2; same as slide 1 figures 1–2; see slides/${n}/reading.txt]`));
   for (const n of pages) {
-    for (const id of n % 2 ? [3, 4, 5, 6, 7] : [3, 4, 5, 6]) {
+    for (const id of n % 2 ? [3, 4, 5, 7] : [3, 4, 5]) {
       assert.ok(lines.includes(`[figure slides/${n}/figures/${id}/image.png]`));
     }
+    assert.ok(!lines.includes(`[figure slides/${n}/figures/6/image.png]`));
+    assert.ok(lines.includes('[video · original unavailable]'));
     if (n % 2 === 0) assert.ok(!lines.includes(`[figure slides/${n}/figures/7/image.png]`));
     assert.ok(lines.includes(`Step ${n}: position ${n * 5}`));
   }

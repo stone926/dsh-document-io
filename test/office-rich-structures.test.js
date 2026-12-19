@@ -213,7 +213,7 @@ test('Word projects chartEx with drawing image route, process SmartArt as Mermai
   const exportData = await service.exportResource({ source, format: 'docx', exportFormat: 'csv',
     resourceUri: reading.root + '/drawings/1/reading.txt' });
   assert.match(exportData.mainFiles[0].data.toString(), /Start,12\.5%\r\nGrowth,5%\r\nEnd,17\.5%\r\n/u);
-  assert.match(text, /\[diagram \(process\) — inspect figures\/2\/image\.png\]/u);
+  assert.match(text, /\[diagram \(process\) · layout order — inspect figures\/2\/image\.png\]/u);
   assert.match(text, /```mermaid\nflowchart LR\n  n1\["Submit"\] -->\|"Approved"\| n2\["Publish"\]\n```/u);
 });
 
@@ -309,7 +309,7 @@ test('Excel projects chartEx, SmartArt Mermaid, richData cell images, and direct
   const exportData = await service.exportResource({ source, format: 'xlsx', exportFormat: 'csv',
     resourceUri: reading.root + '/sheets/1/charts/1/reading.txt' });
   assert.match(exportData.mainFiles[0].data.toString(), /Start,12\.5%\r\nGrowth,5%\r\nEnd,17\.5%\r\n/u);
-  assert.match(text, /\[Diagram 1 C11:F15 \(process\) — inspect sheets\/1\/ranges\/C11:F15\/image\.png\]/u);
+  assert.match(text, /\[Diagram 1 C11:F15 \(process\) · layout order — inspect sheets\/1\/ranges\/C11:F15\/image\.png\]/u);
   assert.match(text, /```mermaid\nflowchart LR\n  n1\["Submit"\] -->\|"Approved"\| n2\["Publish"\]\n```/u);
   assert.match(text, /A2=\[image sheets\/1\/figures\/1\/image\.png; alt="Company Badge"\]/u);
   assert.match(text, /A9 \("Logo"\) \[sheets\/1\/figures\/2\/image\.png\]/u);

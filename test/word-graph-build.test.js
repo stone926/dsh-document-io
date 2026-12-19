@@ -273,3 +273,21 @@ test('Word projects embedded OOXML charts and SmartArt diagrams using shared par
   assert.ok(joined.includes('- Plan'));
   assert.ok(joined.includes('  - Build'));
 });
+
+test('Word canvas keeps anonymous endpoints, explicit arrows and independent branch labels', async () => {
+  const wps = 'http://schemas.microsoft.com/office/word/2010/wordprocessingShape';
+  const shape = (id, label = '') => `<s:wsp><s:cNvPr id="${id}"/><s:spPr><a:prstGeom prst="rect"/></s:spPr>${label ?
+    `<s:txbx><w:txbxContent><w:p><w:r><w:t>${label}</w:t></w:r></w:p></w:txbxContent></s:txbx>` : ''}</s:wsp>`;
+  const graph = await build(`<w:p><w:r><w:drawing xmlns:s="${wps}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+    ${shape(1, 'Start')}${shape(2)}${shape(4,'Yes')}
+    <s:wsp><s:cNvPr id="3"/><s:cNvCnPr><a:stCxn id="1" idx="0"/><a:endCxn id="2" idx="3"/></s:cNvCnPr>
+    <s:spPr><a:ln><a:tailEnd type="triangle"/></a:ln></s:spPr></s:wsp>
+    </w:drawing></w:r></w:p>`);
+  const options = { uri: route => 'docio://drawing.docx/' + route, lineWidth: 180 };
+  assert.match(projectWord(graph, options).lines.join(' '), /2 connected nodes.*read drawings\/1/u);
+  const detail = projectWordResource(graph, 'drawings/1/reading.txt', options);
+  assert.ok(detail.lines.includes('#1 -> #2'));
+  assert.ok(detail.lines.includes('#4 rect "Yes"'));
+  assert.equal(detail.raw.edges[0].start.site, 0);
+  assert.equal(detail.raw.edges[0].label, undefined);
+});

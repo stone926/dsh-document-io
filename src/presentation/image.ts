@@ -51,7 +51,7 @@ function docioImageHeaderText(value: ImageReadResult, batch: ReturnType<typeof p
     : `(${escapeLine(value.source.format)} rendered ${value.images.length}${batch ? '' : ' images'}${unitTotalLabel(value)}${batch?.dimensions ?? ''}${value.dpi !== undefined ? ` at ${value.dpi} DPI` : ''}; root ${displayResourceRoot(value)})`;
   const notes = formatNoteLines(value.notes, { image: true }).map(line => escapeLine(line));
   if (value.panels) notes.push(`(Overview: ${value.panels.length} panels in reading order. Request one page or smaller range for detail)`);
-  if (value.images.some(item => item.label.evidence === 'isolated drawing')) {
+  if (value.images.some(item => item.label.evidence.startsWith('isolated drawing'))) {
     notes.push('(Note: For surrounding text boxes and other shapes, see the full pages in layout/index.txt)');
   }
   const envelope = [

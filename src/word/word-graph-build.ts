@@ -1,3 +1,4 @@
+import { diagramPointText } from '../office/ooxml-diagrams.js';
 import { wordObjectPath } from '../word/word-routes.js';
 import { wordObjectImageRoute } from './word-image-routes.js';
 import type { MediaPart } from '../image/media-containers.js';
@@ -656,10 +657,10 @@ async function materializeWordChartsAndDiagrams(
         const imageNote = outline.embeddedImageCount ? `; ${outline.embeddedImageCount} embedded image${outline.embeddedImageCount === 1 ? '' : 's'}` : '';
         const sourceNote = outline.source === 'drawing-fallback' ? '; from drawing fallback' : '';
         const head = mermaidLines
-          ? `[diagram${layoutTag}${imageNote}${imageRoute ? ` — inspect ${imageRoute}` : ''}]`
+          ? `[diagram${layoutTag} · layout order${imageNote}${imageRoute ? ` — inspect ${imageRoute}` : ''}]`
           : `[diagram${layoutTag}: text only${imageNote}${sourceNote}${imageRoute ? ` — inspect ${imageRoute}` : ''}]`;
         const bodyLines = mermaidLines
-          ?? outline.points.map(point => `${'  '.repeat(Math.max(0, point.depth - 1))}- ${point.sibTransition ? `[${point.sibTransition}] ` : ''}${point.text}${point.hasImage ? ' [image]' : ''}`);
+          ?? outline.points.map(point => `${'  '.repeat(Math.max(0, point.depth - 1))}- ${diagramPointText(point)}`);
         builder.representation(job.object, [head, ...bodyLines].join('\n'));
         continue;
       }
