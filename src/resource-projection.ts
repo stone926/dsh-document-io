@@ -1,6 +1,6 @@
 import { presentationCoverage } from './office/object-coverage.js';
 import { resourceReport } from './resource-report.js';
-import { presentationMediaResources } from './office/office-media-resources.js';
+import { packageMediaResources, presentationMediaResources } from './media-resources.js';
 import { applyPresentationContentViews } from './pptx/pptx-content-views.js';
 import { jsonLines } from './resource-payloads.js';
 import type { DerivedArtifact } from './service-types.js';
@@ -951,6 +951,8 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     }
   }
   if (book) {
+    if (book.media?.length) resources.push(...packageMediaResources(book.media, uri,
+      { lineWidth: owner.config.readMaxLineLength, maxViewBytes: owner.config.maxArtifactBytes }));
     finalizeEbookProjection(book, raw, view, metadata, pictureResources, owner.config.readMaxLineLength, uri, resources, alerts);
   }
   if (presentation) {

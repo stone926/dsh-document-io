@@ -185,7 +185,7 @@ export async function freezeEbookEvidence(
   const sectionViews = new Map(resources);
   const figureMetas: TextResource[] = [];
   await eachBounded(resources, FILE_TASKS, async ([route, resource]) => {
-    if (resource.type !== 'text' || resource.raw === undefined) return;
+    if (resource.type !== 'text' || resource.raw === undefined || resource.representation === 'embedded-media-original') return;
     if (/^sections\/\d+\/reading\.txt$/.test(route)) {
       resource.ebookEvidence = sectionEvidence(index, resource.raw as EbookDocument);
     } else if (/^meta\/sections\/\d+\/report\.json$/.test(route)) {

@@ -2,7 +2,7 @@ import { wordObjectCoverage } from '../office/object-coverage.js';
 import { displayRoute } from '../resource-uri.js';
 import { reviewObject, wordHiddenKind, wordHiddenSummary } from './word-projection-core.js';
 import { wordSourceOwner, wordEvidencePath, wordObjectPath, wordStoryPath } from '../word/word-routes.js';
-import { wordMediaResource } from '../office/office-media-resources.js';
+import { wordMediaResource } from '../media-resources.js';
 import { chartGrid } from '../office/office-chart-grid.js';
 import { documentField } from '../document-fields.js';
 import { commentHeader, wordBookmarks, wordFields } from '../office/office-field-readings.js';

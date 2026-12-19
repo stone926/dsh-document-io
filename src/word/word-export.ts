@@ -1,4 +1,4 @@
-import { mediaPath } from '../office/ooxml-media.js';
+import { mediaPath } from '../image/media-containers.js';
 import { excluded, wordHiddenSummary } from './word-projection-core.js';
 import type { WordGraph, WordPortableProjection, WordSourceMap } from './word-types.js';
 import type { ExportFile } from '../resource-types.js';

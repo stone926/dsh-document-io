@@ -28,3 +28,7 @@
 MOBI 最后一个分页符之后仅含空白、无属性的空锚点和文档外壳、且没有文件位置引用的尾段保留章节序号与源内容。该尾段按空结构处理，其他缺少阅读块的章节记录 `EBOOK_EMPTY_SECTION`。
 
 启发式大纲在章节标签为“未知”等占位文本、首行缺少标题且无附加目录定位时，以 `excerpt` 显示选区内的可读摘录。章节标题与索引保留源值。未决私用字符的候选随 `characterRecovery` 存入章节证据，`meta/source-map.json` 中的 `unresolvedCharacters` 按章节、节点和字符偏移定位，`issues.txt` 提供候选样例。
+
+## EPUB 音视频
+
+[ebook-media.ts](../../src/ebook/ebook-media.ts) 依据包清单、已核对的文件头和源成员建立媒体索引。正文按 `src` 与 `source` 的声明顺序关联首个类型相符的本地原件，保留全部来源及每个出现位置。同一包成员共用 `media/K.ext`，编号按首次引用分配。无可用原件的对象标明外部或不可用。视频封面保存在 HTML 和图片证据中。`read` 返回原件说明，`export(format="original")` 读取固定版本的包成员并核对长度和摘要。

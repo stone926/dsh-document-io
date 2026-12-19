@@ -12,6 +12,7 @@ import { parseEbook } from '../dist/ebook/ebook-parser.js';
 import { buildEbookHtmlExport } from '../dist/ebook/ebook-export.js';
 import { DocumentService } from '../dist/document-service.js';
 import sharp from 'sharp';
+import { hostHarness } from './host-document-fixture.js';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const config = { maxInputBytes: 16 << 20, maxArtifactBytes: 16 << 20, maxXmlBytes: 1 << 20, maxImageBytes: 1024, maxArchiveEntries: 100 };
@@ -31,6 +32,11 @@ test('public EPUB export retains audio above image limits and video poster pixel
   const service = new DocumentService({ maxImageBytes: 1024 }, { workspace, officeWorker: { request: async () => { throw Error('Unexpected Office worker request'); }, dispose: async () => {} } });
   t.after(() => service.close()); const args = { source, format: 'epub', workspace };
   const reading = await service.readResource(args); assert.ok(reading.lines.some(line => line.text.includes('Static explanation')));
+  const lines = reading.lines.map(row => row.text).join('\n');
+  assert.match(lines, /\[audio media\/1\.mp3 · export only\]/u);
+  assert.doesNotMatch(lines, /poster\.png|figures\//u);
+  const original = await service.exportResource({ ...args, resourceUri: reading.root + '/media/1.mp3', exportFormat: 'original' });
+  assert.deepEqual(original.mainFiles[0].data, sound);
   const exported = await service.exportResource({ ...args, exportFormat: 'html' }), html = exported.mainFiles.find(file => file.name.startsWith('chapters/')).data.toString();
   assert.deepEqual(exported.assetFiles.find(file => file.name.endsWith('.mp3')).data, sound);
   assert.deepEqual(exported.assetFiles.find(file => file.name.endsWith('.png')).data, poster);
@@ -90,4 +96,37 @@ test('media budgets use input/artifact bounds; missing and invalid declared stre
   assert.deepEqual(manifest.issues.map(issue => issue.code).sort(), ['EBOOK_MEDIA_RESOURCE_MISSING', 'EBOOK_MEDIA_TYPE_UNAVAILABLE']); assert.equal(manifest.resources.length, 0); assert.equal(manifest.files.length, 1);
   const output = join(root, 'bounded'); await mkdir(output);
   await assert.rejects(extractEbookPackage(new EbookArchive(bytes, config), output, inventory(), { ...config, maxArtifactBytes: 1 }, { packagePath: 'book.opf' }), { code: 'DOCUMENT_TOO_LARGE' });
+});
+
+test('EPUB reads and original exports bind the first admitted local source and keep repeated occurrences', async t => {
+  const h = await hostHarness(t), name = 'chapter.epub', body = '<html><body>'
+    + '<video src="video.mp4#t=0,1"></video><audio><source src="bad.mp3"/><source src="a%201.mp3"/></audio>'
+    + '<p>Repeat</p><video src="video.mp4"/><audio src="https://example.invalid/a.mp3"/>'
+    + '<audio src="bad.mp3"/><video src="a%201.mp3"/></body></html>';
+  const bytes = zipSync({ mimetype: Buffer.from('application/epub+zip'),
+    'META-INF/container.xml': Buffer.from('<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>'),
+    'book.opf': Buffer.from('<package><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/>'
+      + '<item id="sound" href="a%201.mp3" media-type="audio/mpeg"/><item id="bad" href="bad.mp3" media-type="audio/mpeg"/>'
+      + '<item id="video" href="video.mp4" media-type="video/mp4"/></manifest><spine><itemref idref="c"/></spine></package>'),
+    'c.xhtml': Buffer.from(body), 'a 1.mp3': mp3(), 'video.mp4': mp4(), 'bad.mp3': Buffer.from('wrong') });
+  await writeFile(join(h.directory, name), bytes);
+  const file = 'docio://chapter.epub/versions/1/';
+  const read = await h.call('read', { file_path: name });
+  const text = read.content[0].text;
+  assert.equal(read.isError, false, text);
+  assert.equal(text.match(/video media\/1\.mp4 · export only/gu)?.length, 2, text);
+  assert.match(text, /audio media\/2\.mp3 · export only/u);
+  assert.match(text, /audio · external/u);
+  assert.match(text, /audio · original unavailable/u);
+  assert.match(text, /video · original unavailable/u);
+  assert.doesNotMatch(text, /media\/3|example\.invalid|media\/index|figures\//);
+  for (const [route, expected] of [['media/1.mp4', mp4()], ['media/2.mp3', mp3()]]) {
+    const file_path = file + route;
+    const handle = await h.call('read', { file_path });
+    assert.match(handle.content[0].text, /format="original"/u);
+    const exportResult = await h.call('export', { file_path, format: 'original' });
+    assert.equal(exportResult.isError, false, JSON.stringify(exportResult.error));
+    assert.deepEqual(await readFile(exportResult.value.file.path), expected);
+  }
+  assert.ok((await h.call('export', { file_path: file + 'media/1.mp3', format: 'original' })).isError);
 });

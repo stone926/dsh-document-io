@@ -333,7 +333,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
     'invisible or direction-changing source controls were removed'),
   EBOOK_NO_READABLE_CONTENT: reader('document', () => 'The selected book content produced no readable text'),
   EBOOK_IMAGE_UNAVAILABLE: reader('located', () => 'Some embedded images are unavailable; see issues.txt'),
-  EBOOK_MEDIA_STATIC_PLACEHOLDER: reader('located', () => 'Embedded media appear as text placeholders'),
+  EBOOK_MEDIA_STATIC_PLACEHOLDER: diagnostics,
   EBOOK_MULTIPLE_RENDITIONS: reader('document', () =>
     'Only the selected package rendition is included in this reading'),
 };

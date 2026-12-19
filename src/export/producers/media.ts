@@ -1,14 +1,15 @@
+import { createHash } from 'node:crypto';
+import { EbookArchive } from '../../ebook/ebook-archive.js';
 import { basename } from 'node:path';
 import type { DocumentResources } from '../../document-resources.js';
 import { checkedExportBytes } from '../../export-options.js';
-import { matchesMediaContainer, type MediaPart } from '../../image/media-containers.js';
-import { mediaOriginalRoute } from '../../office/ooxml-media.js';
+import { matchesMediaContainer, mediaOriginalRoute, type MediaPart } from '../../image/media-containers.js';
 import { fail } from '../../resource-projection-utils.js';
 import type { BoundResource, PublishedResource } from '../../resource-types.js';
 import { XlsxZip } from '../../xlsx/xlsx-zip.js';
 import { safeExportStem } from '../capabilities.js';
 
-export async function originalOfficeMedia(owner: Pick<DocumentResources, 'config' | 'registry' | 'word' | 'ensureSlide'>,
+export async function originalPackageMedia(owner: Pick<DocumentResources, 'config' | 'registry' | 'word' | 'ensureSlide' | 'ensureUnit'>,
   bound: BoundResource, route: string) {
   const { registry, config } = owner;
   const { state, args: { signal } } = bound;
@@ -19,15 +20,31 @@ export async function originalOfficeMedia(owner: Pick<DocumentResources, 'config
     const selected = state.resources[route] ? state : await owner.ensureSlide(bound, Number(slide), signal);
     resource = selected.resources[route];
     registry.verify(resource);
+  } else if (!slide && state.format === 'epub') {
+    const selected = state.resources[route] ? state : await owner.ensureUnit(bound, signal);
+    resource = selected.resources[route];
+    registry.verify(resource);
   } else if (!slide && state.format === 'docx') {
     resource = (await owner.word.resource(bound, route)).resource;
   }
-  const item = resource?.type === 'text' && resource.representation === 'office-media-original'
+  const item = resource?.type === 'text' && resource.representation === 'embedded-media-original'
     ? resource.raw as MediaPart | undefined : undefined;
-  if (!item || item.extension !== extension || !item.part.toLowerCase().endsWith('.' + extension)) {
+  if (!item || item.extension !== extension || state.format !== 'epub' && !item.part.toLowerCase().endsWith('.' + extension)) {
     fail('RESOURCE_NOT_FOUND', 'Select the exact audio or video resource from media/index.txt.');
   }
   checkedExportBytes(item.bytes, Math.min(config.maxArtifactBytes, config.maxInputBytes, config.maxUncompressedBytes));
+  if (state.format === 'epub') {
+    const archive = new EbookArchive(await registry.bytes(state, 'source.bin'), config);
+    const entry = archive.byName.get(item.part);
+    if (!entry || entry.name !== item.part || entry.size !== item.bytes) {
+      fail('RESOURCE_REPRODUCTION_MISMATCH', 'Media part does not match the frozen EPUB inventory.');
+    }
+    const data = archive.read(entry, item.bytes);
+    if (!matchesMediaContainer(data, item.extension) || createHash('sha256').update(data).digest('hex') !== item.sha256) {
+      fail('RESOURCE_REPRODUCTION_MISMATCH', 'EPUB media bytes differ from the verified source.');
+    }
+    return { data, fileName: safeExportStem(basename(item.part)) + '.' + extension, part: item.part };
+  }
   const archive = await XlsxZip.open(await registry.bytes(state, 'source.bin'), config, signal);
   if (archive.physicalName(item.part) !== item.part || archive.size(item.part) !== item.bytes) {
     fail('RESOURCE_REPRODUCTION_MISMATCH', 'Media part does not match the frozen package inventory.');

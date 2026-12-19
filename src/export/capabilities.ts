@@ -1,4 +1,4 @@
-import { mediaOriginalRoute } from '../office/ooxml-media.js';
+import { mediaOriginalRoute } from '../image/media-containers.js';
 import { basename, extname } from 'node:path';
 import {
   conversionTargetsFor,

@@ -2,6 +2,7 @@ import { displayRoute } from '../resource-uri.js';
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { posix } from 'node:path';
+import type { EpubMediaCatalog } from './ebook-media.js';
 import type { EbookPacking } from './ebook-packing.js';
 import { EbookArchive } from './ebook-archive.js';
 import { ebookEncodingFailure } from './ebook-text-encoding.js';
@@ -36,6 +37,7 @@ export interface EbookSection extends EbookSectionIssues { sourceHtml?: string; 
 export type EbookTable = TableIR & { nestedTables?: { self_ref: string; row: number; column: number }[]; parentTable?: { self_ref: string; row: number; column: number } };
 export type EbookTableCell = TableCell & { contentParts?: ({ text: string } | { table: string })[] };
 export interface EbookDocument {
+  media?: EpubMediaCatalog['items'];
   navigation?: EbookNavigationEntry[]; metadata: Record<string, unknown>; sections: EbookSection[];
   linkTargets?: Record<string, { href?: string; attribute?: string; value?: string; sourceOffset?: number; reason?: string }>;
   texts: EbookBlock[]; tables: EbookTable[]; pictures: Record<string, unknown>[];
@@ -371,7 +373,7 @@ function formulaMarkers(node: Element): EbookReadingPiece[] {
     .map(part => ebookMarker(`[formula: ${part}]`));
 }
 
-function visualMarker(kind: 'image' | 'inline image' | 'media', index: number, alt: string): EbookReadingPiece {
+function visualMarker(kind: 'image' | 'inline image' | 'media', index: number, alt: string, media?: string): EbookReadingPiece {
   const chars: string[] = [];
   for (const character of normalized(alt)) {
     if (chars.length === 160) { chars[159] = '…'; break; }
@@ -379,7 +381,7 @@ function visualMarker(kind: 'image' | 'inline image' | 'media', index: number, a
   }
   const label = chars.join('');
   if (kind === 'media') {
-    return ebookMarker(`[media ${index}${label ? ` ${JSON.stringify(label)}` : ''}]`, [index]);
+    return ebookMarker(`[${media ?? 'media ' + index}${label ? ` ${JSON.stringify(label)}` : ''}]`, [index]);
   }
   return ebookMarker(`[figure ${displayRoute('figures/' + index + '/image.png', 'read_image')}${label ? `; alt=${JSON.stringify(label)}` : ''}]`, [index]);
 }
@@ -410,6 +412,7 @@ export function sectionIssue(section: EbookSectionIssues, code: string, omittedE
 const EMPTY_NAV_DEPTH: ReadonlyMap<string, number> = new Map();
 
 class Builder {
+  media?: EpubMediaCatalog;
   readonly document: EbookDocument = { metadata: {}, sections: [], texts: [], tables: [], pictures: [] };
   readonly warnings = new Set<string>(); readonly lines: string[] = [];
   readonly blocks: EbookParseResult['index']['blocks'] = [];
@@ -554,7 +557,13 @@ class Builder {
           'value' in child && child.nodeName === '#text' && Boolean(child.value.trim())));
         inlineImage = runningText.get(parent)!;
       }
+      const isMedia = kind === 'audio' || kind === 'video';
+      const mediaRoute = isMedia && this.media?.bind(section.href, sources, kind);
+      const external = sources.length && sources.every(path => /^(?:https?:)?\/\//iu.test(path.trim()));
+      const media = !isMedia || !this.media ? undefined : mediaRoute ? kind + ' ' + mediaRoute + ' · export only'
+        : kind + (external ? ' · external' : ' · original unavailable');
       const picture = {
+        ...(mediaRoute && { mediaRoute }),
         source: sources[0] ?? '', ...(sources.length > 1 ? { sources } : {}), alt, kind,
         ...(inlineImage ? { inlineImage: true } : {}),
         ...(kind === 'svg' ? { inlineSvg: serializeOuter(node) } : {}),
@@ -563,7 +572,7 @@ class Builder {
       const index = this.document.pictures.length;
       this.document.pictures.push(picture);
       pictureNodes.set(node, picture);
-      imageMarkers.set(node, { index, piece: visualMarker(kind === 'audio' || kind === 'video' ? 'media' : inlineImage ? 'inline image' : 'image', index + 1, alt) });
+      imageMarkers.set(node, { index, piece: visualMarker(isMedia ? 'media' : inlineImage ? 'inline image' : 'image', index + 1, alt, media) });
     }
     if (visualNodes.length) {
       this.warnings.add('EBOOK_VISUAL_CONTENT_OMITTED: Images and media use markers linked to source occurrences.');
@@ -1050,7 +1059,9 @@ class Builder {
   }
 }
 
-function parseEpub(archive: EbookArchive, builder: Builder) {
+type LoadPackage = (archive: EbookArchive, metadata: Record<string, unknown>) => Promise<EpubMediaCatalog>;
+
+async function parseEpub(archive: EbookArchive, builder: Builder, loadPackage?: LoadPackage) {
   const entryMap = archive.byName;
   const read = (name: string) => {
     const entry = entryMap.get(name); if (!entry) fail(`Missing EPUB resource: ${name}.`);
@@ -1115,6 +1126,7 @@ function parseEpub(archive: EbookArchive, builder: Builder) {
       return { href, algorithm: method[0]!.attrs.Algorithm! };
     });
   }
+  builder.media = await loadPackage?.(archive, bookMetadata);
   const refs = children(spine, 'itemref');
   const stylesheetPaths = new Set([...items.values()].filter(item => item.attrs['media-type'] === 'text/css').map(item => archivePath(opfPath, item.attrs.href!)));
   const stylesheetCache = new Map<string, string>();
@@ -1199,7 +1211,7 @@ function parseEpub(archive: EbookArchive, builder: Builder) {
   if (rootfiles.length > 1) builder.warnings.add('EBOOK_MULTIPLE_RENDITIONS: Only the selected package rendition is read.');
 }
 
-export async function parseEbook(source: string, format: string, config: DocumentConfig, resourceDir: string, packing?: EbookPacking): Promise<EbookParseResult & { bytes: Buffer; archive?: EbookArchive }> {
+export async function parseEbook(source: string, format: string, config: DocumentConfig, resourceDir: string, packing?: EbookPacking, loadPackage?: LoadPackage): Promise<EbookParseResult & { bytes: Buffer; archive?: EbookArchive }> {
   if (!isEbook(format)) throw new DocumentError('DOCUMENT_UNSUPPORTED_FORMAT', `Unsupported electronic book format: ${format}.`);
   const info = await stat(source);
   if (!info.isFile() || info.size <= 0) fail('Electronic book input is not a nonempty regular file.');
@@ -1208,8 +1220,9 @@ export async function parseEbook(source: string, format: string, config: Documen
   if (bytes.length !== info.size || bytes.length > config.maxInputBytes) fail('Electronic book input changed during reading.');
   const builder = new Builder(limits(config), packing);
   const archive = format === 'epub' ? new EbookArchive(bytes, config) : undefined;
-  if (archive) parseEpub(archive, builder);
+  if (archive) await parseEpub(archive, builder, loadPackage);
   else await parseMobi(bytes, format, builder, resourceDir, kindleFontLookup(bytes, builder.lim.entries, builder.lim.text));
+  if (builder.media?.items.length) builder.document.media = builder.media.items;
   const result = builder.finish();
   result.document.metadata.sourceSha256 = createHash('sha256').update(bytes).digest('hex');
   return { ...result, bytes, archive };

@@ -1,5 +1,5 @@
-import { mediaOriginalRoute } from '../../office/ooxml-media.js';
-import { originalOfficeMedia } from './office-media.js';
+import { mediaOriginalRoute } from '../../image/media-containers.js';
+import { originalPackageMedia } from './media.js';
 import type { DocumentResources } from '../../document-resources.js';
 import type { BoundResource, ExportFile, ResourceAlert } from '../../resource-types.js';
 import { isWord } from '../../document-formats.js';
@@ -11,7 +11,7 @@ import { defaultMainFileName } from '../capabilities.js';
 import type { PreparedExport, RawExportFormat } from '../types.js';
 
 export async function produceRawExport(
-  owner: Pick<DocumentResources, 'config' | 'registry' | 'sourceDto' | 'word' | 'ensureSlide'>,
+  owner: Pick<DocumentResources, 'config' | 'registry' | 'sourceDto' | 'word' | 'ensureSlide' | 'ensureUnit'>,
   bound: BoundResource,
   format: RawExportFormat,
   requestedRoute: string | undefined,
@@ -65,7 +65,7 @@ export async function produceRawExport(
   }
 
   const media = requestedRoute && mediaOriginalRoute.test(requestedRoute)
-    ? await originalOfficeMedia(owner, bound, requestedRoute) : undefined;
+    ? await originalPackageMedia(owner, bound, requestedRoute) : undefined;
   const payload = isWord(state.format) && requestedRoute?.endsWith('/payload.bin')
     ? await owner.word.exportObjectPayload(bound, requestedRoute) : undefined;
   const original = media ?? payload;
@@ -80,7 +80,7 @@ export async function produceRawExport(
   checkedExportBytes(data.length, owner.config.maxArtifactBytes);
   const embeddedFilename = state.source.embedding?.filename;
   const fileName = original?.fileName ?? defaultMainFileName('original', source.path, state.format, requestedRoute, embeddedFilename);
-  const representation = payload ? 'word-object-payload' : media ? 'office-media-original' : 'original-source-bytes';
+  const representation = payload ? 'word-object-payload' : media ? 'embedded-media-original' : 'original-source-bytes';
   const evidenceFiles: ExportFile[] = [];
   if (includeEvidence) {
     evidenceFiles.push({

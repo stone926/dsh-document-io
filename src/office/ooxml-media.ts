@@ -31,11 +31,3 @@ export function wordPackageMedia(pkg: Pick<WordPackage, 'relationships' | 'partM
   }
   return officeMedia(all(), part => pkg.partMap.get(part));
 }
-
-const extensions = Object.keys(mediaContentTypes).map(ext => ext.slice(1)).join('|');
-export const mediaOriginalRoute = new RegExp('^(?:slides/([1-9]\\d*)/)?media/([1-9]\\d*)\\.(' + extensions + ')$');
-export const mediaIndexRoute = /^media\/index\.txt$/u;
-
-export function mediaPath(item: MediaPart, ordinal: number, page?: number) {
-  return (page ? 'slides/' + page + '/' : '') + 'media/' + ordinal + '.' + item.extension;
-}

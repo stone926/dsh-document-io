@@ -1,4 +1,5 @@
 export interface MediaPart {
+  sha256?: string;
   part: string;
   bytes: number;
   extension: string;
@@ -73,4 +74,12 @@ export function matchesMediaContainer(bytes: Uint8Array, extension: string): boo
   }
   if (extension === 'webm') return data.length >= 8 && data.readUInt32BE(0) === 0x1a45dfa3 && data.subarray(4, Math.min(data.length, 4096)).includes(Buffer.from('webm')) ? true : undefined;
   return;
+}
+
+const extensions = Object.keys(mediaContentTypes).map(ext => ext.slice(1)).join('|');
+export const mediaOriginalRoute = new RegExp('^(?:slides/([1-9]\\d*)/)?media/([1-9]\\d*)\\.(' + extensions + ')$');
+export const mediaIndexRoute = /^media\/index\.txt$/u;
+
+export function mediaPath(item: MediaPart, ordinal: number, page?: number) {
+  return (page ? 'slides/' + page + '/' : '') + 'media/' + ordinal + '.' + item.extension;
 }

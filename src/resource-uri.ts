@@ -1,5 +1,5 @@
 import { suggestCall } from './diagnostic-text.js';
-import { mediaIndexRoute, mediaOriginalRoute } from './office/ooxml-media.js';
+import { mediaIndexRoute, mediaOriginalRoute } from './image/media-containers.js';
 import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError } from './errors.js';
 import { parseWorksheetRoute } from './xlsx/workbook-routes.js';

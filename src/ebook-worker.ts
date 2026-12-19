@@ -8,6 +8,7 @@ import { parseEbook, sectionIssue } from './ebook/ebook-parser.js';
 import { DocumentError } from './errors.js';
 import type { DocumentConfig } from './service-types.js';
 import { extractEbookImages, normalizeEbookImage, type EbookImageManifest } from './ebook/ebook-images.js';
+import { epubMediaCatalog } from './ebook/ebook-media.js';
 import { extractEbookPackage } from './ebook/ebook-package.js';
 import { collectEbookCssReferences } from './ebook/ebook-css-resources.js';
 import { extractKindleFontResources } from './ebook/ebook-kindle-resources.js';
@@ -100,11 +101,13 @@ export interface EbookRequest {
 
 async function parse({ source, outputDir, format, config, fingerprint, resourceDir, deferSourceImages }: EbookRequest) {
   const packing = new EbookPacking(config);
-  const parsed = await parseEbook(source, format, config, resourceDir, packing);
-  const { bytes: sourceBytes, archive } = parsed;
   await mkdir(outputDir, { recursive: true, mode: 0o700 });
   const packageAssets: EbookImageManifest = { assets: [], files: [], issues: [], bytes: 0 };
-  if (archive) await extractEbookPackage(archive, outputDir, packageAssets, config, parsed.document.metadata);
+  const parsed = await parseEbook(source, format, config, resourceDir, packing, async (archive, metadata) => {
+    await extractEbookPackage(archive, outputDir, packageAssets, config, metadata);
+    return epubMediaCatalog(archive, packageAssets);
+  });
+  const { bytes: sourceBytes, archive } = parsed;
   const packageStyles = new Map<string, string>(), cssByFile = new Map<string, string>();
   for (const resource of packageAssets.resources ?? []) if (resource.mimeType === 'text/css') {
     let css = cssByFile.get(resource.path);
@@ -143,6 +146,7 @@ async function parse({ source, outputDir, format, config, fingerprint, resourceD
   for (const [index, picture] of parsed.document.pictures.entries()) {
     const section = picture.blockId ? parsed.document.sections[Number(picture.section) - 1] : undefined;
     if (['audio', 'video'].includes(String(picture.kind))) {
+      if (picture.mediaRoute) continue;
       mediaCount++;
       if (section) sectionIssue(section, 'EBOOK_MEDIA_STATIC_PLACEHOLDER');
     } else if (availableKeys.has(index)) {
@@ -160,7 +164,11 @@ async function parse({ source, outputDir, format, config, fingerprint, resourceD
     parsed.warnings.push(`EBOOK_IMAGE_UNAVAILABLE: Image resources are unavailable for ${unavailable} occurrences; source evidence records the affected objects.`);
   }
   if (unavailableStylesheet) parsed.warnings.push(`EBOOK_STYLESHEET_IMAGE_UNAVAILABLE: ${unavailableStylesheet} stylesheet image reference(s) are unavailable; see ebook image evidence.`);
-  if (mediaCount) parsed.warnings.push(`EBOOK_MEDIA_STATIC_PLACEHOLDER: ${mediaCount} audio/video occurrence(s) retain static placeholders; offline HTML uses verified package media when available.`);
+  if (mediaCount) parsed.warnings.push(`EBOOK_MEDIA_STATIC_PLACEHOLDER: ${mediaCount} audio/video occurrence(s) have no verified local original.`);
+  if (mediaCount || parsed.document.media?.length) parsed.coverage.media = {
+    availableOriginals: parsed.document.media?.length ?? 0, unavailableOccurrences: mediaCount,
+    referencedOccurrences: parsed.document.pictures.filter(p => p.mediaRoute).length,
+  };
   parsed.coverage.imageAssets = { occurrences: images.assets.length, available: availableKeys.size, issues: images.issues.length };
   const imageIssues = images.issues.filter(issue => !/^(?:font|media):/.test(issue.key)
     && parsed.document.pictures[Number(issue.key)]?.usage !== 'stylesheet');

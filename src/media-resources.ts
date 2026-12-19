@@ -1,9 +1,9 @@
-import type { MediaPart } from '../image/media-containers.js';
+import type { MediaPart } from './image/media-containers.js';
 import { posix } from 'node:path';
-import { mediaPath } from './ooxml-media.js';
-import type { PptxStructure } from '../pptx/pptx-types.js';
-import { EXPORT_ORIGINAL, ref, safeLines, linesByteLength, fail } from '../resource-projection-utils.js';
-import type { ResourceReference, TextResource } from '../resource-types.js';
+import { mediaPath } from './image/media-containers.js';
+import type { PptxStructure } from './pptx/pptx-types.js';
+import { EXPORT_ORIGINAL, ref, safeLines, linesByteLength, fail } from './resource-projection-utils.js';
+import type { ResourceReference, TextResource } from './resource-types.js';
 
 type MediaFile = { item: MediaPart; path: string; slides?: number[] };
 type Limits = { lineWidth: number; maxViewBytes: number };
@@ -26,12 +26,18 @@ function catalog(files: MediaFile[], uri: Uri, limits: Limits): TextResource {
   }
   const { lines } = safeLines(rows, limits.lineWidth, [], { located: references });
   if (linesByteLength(lines) > limits.maxViewBytes) fail('TOO_LARGE', 'Media inventory exceeds the reading budget.');
-  return { ...common, alerts: [], lines, references, itemCount: files.length, representation: 'office-media-inventory', selection: 'Embedded media' };
+  return { ...common, alerts: [], lines, references, itemCount: files.length, representation: 'embedded-media-inventory', selection: 'Embedded media' };
 }
 
 function handle(file: MediaFile, limits: Limits): TextResource {
   const lines = safeLines([summary(file) + ' · ' + EXPORT_ORIGINAL], limits.lineWidth).lines;
-  return { ...common, alerts: [], lines, references: [], representation: 'office-media-original', selection: file.path, raw: file.item };
+  return { ...common, alerts: [], lines, references: [], representation: 'embedded-media-original', selection: file.path, raw: file.item };
+}
+
+export function packageMediaResources(items: MediaPart[], uri: Uri, limits: Limits): Resource[] {
+  if (!items.length) return [];
+  const files = items.map((item, i) => ({ item, path: mediaPath(item, i + 1) }));
+  return [['media/index.txt', catalog(files, uri, limits)], ...files.map((file): Resource => [file.path, handle(file, limits)])];
 }
 
 export function wordMediaResource(items: MediaPart[], route: string, uri: Uri, limits: Limits) {

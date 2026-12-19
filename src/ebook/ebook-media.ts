@@ -1,4 +1,6 @@
-import { matchesMediaContainer } from '../image/media-containers.js';
+import type { EbookArchive } from './ebook-archive.js';
+import type { EbookImageManifest } from './ebook-images.js';
+import { matchesMediaContainer, mediaPath as mediaRoute, type MediaPart } from '../image/media-containers.js';
 import { posix } from 'node:path';
 import { DEFAULT_CONFIG, positiveConfigValue } from '../config.js';
 import { DocumentError } from '../errors.js';
@@ -85,3 +87,40 @@ export function decodeEpubPackageText(bytes: Uint8Array): string {
   try { return new TextDecoder(bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8', { fatal: true }).decode(bytes); }
   catch { return corrupt('Invalid EPUB package text encoding.'); }
 }
+
+// Bind a single ordered source per occurrence. Aliases of one physical member
+// retain the same ordinal, while identical files in two parts stay distinct.
+export function epubMediaCatalog(archive: EbookArchive, manifest: EbookImageManifest) {
+  const allowed = new Map<string, MediaPart>();
+  for (const resource of manifest.resources ?? []) {
+    const type = declaredEbookMediaType(resource.mimeType);
+    const entry = type && archive.byName.get(resource.href);
+    if (!entry || !type || !resource.sourceSha256 || !resource.sourceBytes || entry.size !== resource.sourceBytes) continue;
+    allowed.set(resource.href, { part: entry.name, bytes: entry.size, sha256: resource.sourceSha256,
+      extension: type.extension, kind: type.mimeType.startsWith('audio/') ? 'audio' : 'video' });
+  }
+  const items: MediaPart[] = [];
+  const routes = new Map<string, string>();
+  return {
+    items,
+    bind(base: string, sources: readonly string[], kind: MediaPart['kind']) {
+      for (const reference of sources) {
+        let path: string;
+        try { path = mediaPath(base, reference); }
+        catch (error) {
+          if (error instanceof DocumentError && error.code === 'DOCUMENT_CORRUPT') continue;
+          throw error;
+        }
+        const item = allowed.get(path);
+        if (item?.kind !== kind) continue;
+        let route = routes.get(item.part);
+        if (!route) {
+          route = mediaRoute(item, items.push(item));
+          routes.set(item.part, route);
+        }
+        return route;
+      }
+    },
+  };
+}
+export type EpubMediaCatalog = ReturnType<typeof epubMediaCatalog>;
