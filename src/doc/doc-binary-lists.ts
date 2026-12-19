@@ -1,4 +1,4 @@
-import { formatNumber } from '../word/word-context.js';
+import { formatNumber } from '../office/office-numbering.js';
 import { decodeSymbol, isPuaCode } from '../font/symbol-maps.js';
 import type { WordObject } from '../word/word-types.js';
 import { binaryProperties } from './doc-binary-properties.js';

@@ -1,5 +1,5 @@
 import type { CfbStream } from '../cfb/cfb-file.js';
-import type { PptRecord, PptChildren } from './legacy-ppt.js';
+import { pptTagRecords, type PptRecord, type PptChildren } from './legacy-ppt.js';
 import type { SlideTiming } from './pptx-timing.js';
 
 const actions = ['anim', 'animClr', 'animEffect', 'animMotion', 'animRot', 'animScale', 'set', 'cmd'];
@@ -65,16 +65,8 @@ export function binaryTiming(stream: CfbStream, page: PptRecord, children: PptCh
       } else if (r.kind === 0xf144 || r.kind === 0xf145) visit(r, depth + 1, node.ordinal);
     }
   };
-  for (const item of children(page)) {
-    if (item.kind !== 0x1388) continue;
-    for (const tag of children(item)) {
-      if (tag.kind !== 0x138a) continue;
-      const props = [...children(tag)], name = props.find(r => r.kind === 0xfba && r.end - r.body === 16);
-      if (!name || stream.read(name.body, 16).toString('utf16le') !== '___PPT10') continue;
-      for (const blob of props) if (blob.kind === 0x138b) {
-        for (const entry of children(blob)) if (entry.kind === 0xf144) visit(entry, 1);
-      }
-    }
+  for (const entry of pptTagRecords(stream, page, children, '___PPT10')) {
+    if (entry.kind === 0xf144) visit(entry, 1);
   }
   return output.effects ? output : undefined;
 }

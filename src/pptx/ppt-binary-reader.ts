@@ -6,6 +6,7 @@ import type { OriginalPptOlePlacement } from './legacy-ppt-ole.js';
 import { pptSourceRange } from './legacy-ppt-text.js';
 import type { BinaryDirectory } from './ppt-binary-directory.js';
 import { binaryConnections, binaryShapes, binaryTables } from './ppt-binary-shapes.js';
+import { shapeNumbering } from './ppt-binary-numbering.js';
 import { binaryParagraphs } from './ppt-binary-text.js';
 import { mediaMarker } from './pptx-media.js';
 import { binaryTiming } from './ppt-binary-timing.js';
@@ -105,12 +106,13 @@ export class BinarySlideReader {
       const id = entry.shape?.id;
       const shape = id && byId.get(id);
       const box = shape && shape.box || null;
-      const rows = binaryParagraphs(entry, this.fonts, master);
-      const items = rows.map(({ range, raw, unresolved, ...row }) => {
+      const numbers = shape ? shapeNumbering(directory, shape.record, entry.runs) : undefined;
+      const rows = binaryParagraphs(entry, this.fonts, master, numbers);
+      const items = rows.map(({ range, raw, unresolved, numbering, ...row }) => {
         const item = addText({ ...row, sourceObject: shape ? shape.source : part + '/text-' + range.offset,
           content_layer: id && hidden.has(id) ? 'hidden' : 'body',
           ...(id && hidden.has(id) && { hiddenReason: 'shape-hidden' as const }),
-          prov: [{ ...pptxProvenance(number, box), storage: entry.storage, range, raw, style: entry.style }],
+          prov: [{ ...pptxProvenance(number, box), storage: entry.storage, range, raw, style: entry.style, numbering }],
           ...(unresolved && { visualDetail: true as const }) });
         if (unresolved) this.warnings.add('PPT_SYMBOL_UNRESOLVED: slide ' + number + ' contains unverified source symbols.');
         return item;

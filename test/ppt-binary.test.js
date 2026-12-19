@@ -11,6 +11,9 @@ import { blueEmf } from './office-image-fixtures.js';
 import { wmfEquationReading, wmfMathType } from '../dist/office/office-wmf-reading.js';
 import { parseBinaryPresentation } from '../dist/pptx/ppt-binary-parser.js';
 import { originalPptOleMathText } from '../dist/pptx/pptx-ppt-source-ole.js';
+import { pptNumbering } from '../dist/pptx/ppt-binary-numbering.js';
+import { binaryParagraphs } from '../dist/pptx/ppt-binary-text.js';
+import { readPptTextRuns } from '../dist/pptx/legacy-ppt-text-style.js';
 import { positionMath } from '../dist/pptx/pptx-positioned-math.js';
 import { binaryConnections, binaryTables } from '../dist/pptx/ppt-binary-shapes.js';
 
@@ -213,4 +216,52 @@ test('native equation overlays resolve short slots and multiple paragraphs only 
     assert.equal(positionMath([fresh, ...entries.slice(0, 2), conflict]).length, 4);
     assert.ok(fresh.paragraphs.every(p => !p.readingText));
   }
+});
+
+function scheme(code, start = 1) {
+  const bytes = Buffer.alloc(18);
+  bytes.writeUInt32LE(0x03000000);
+  bytes.writeUInt16LE(1, 4);
+  bytes.writeUInt16LE(code, 6);
+  bytes.writeInt16LE(start, 8);
+  return bytes;
+}
+
+test('PPT numbers use consecutive run groups, including empty groups and wrap around after 16', () => {
+  const count = 17, data = Buffer.alloc(10 + count * 10);
+  data.writeUInt32LE(count + 1);
+  for (let i = 0; i < count; i++) {
+    const pos = 10 + i * 10;
+    data.writeUInt32LE(i === count - 1 ? 2 : 1, pos);
+    data.writeUInt32LE(0x400, pos + 4);
+    data.writeUInt16LE((i % 16) << 10, pos + 8);
+  }
+  const runs = readPptTextRuns(data, count, 0, () => true);
+  const payload = Buffer.concat([Buffer.alloc(12), ...Array.from({ length: 15 }, () => scheme(5, 3)), scheme(8)]);
+  const counter = pptNumbering(payload, 2000, runs);
+  assert.equal(counter(runs[0], 0, true), undefined);
+  assert.deepEqual(counter(runs[1], 0, true), { label: 'iii)', record: { code: 5, start: 3, offset: 2012, value: 3 } });
+  assert.equal(counter(runs[2], 0, true).label, 'iv)');
+  assert.equal(counter(runs[16], 1, true).label, '(a)');
+  assert.equal(counter(runs[16], 1, true).label, '(b)');
+  assert.equal(counter(runs[3], 0, true).label, 'v)');
+  assert.equal(counter(runs[16], 1, true).label, '(a)');
+  assert.equal(counter(runs[4], 0, false), undefined);
+  assert.equal(counter(runs[5], 0, true).label, 'iii)');
+  const malformed = [{ pp9rt: 0 }, { pp9rt: 2 }];
+  assert.equal(pptNumbering(payload, 0, malformed)(malformed[1], 0, true), undefined);
+  assert.equal(pptNumbering(payload.subarray(0, -1), 0, runs), undefined);
+  for (let len = 0; len < 18; len++) assert.equal(pptNumbering(scheme(3).subarray(0, len), 0, runs), undefined);
+});
+
+test('PPT bullet font and explicit numbering override generic list labels without interpreting ordinary letters', () => {
+  const runs = [{ start: 0, end: 3, fonts: {} }];
+  const body = { text: 'a\rb', storage: 'TextCharsAtom', record: { offset: 100 }, textType: 1, runs };
+  const levels = new Map([[1, new Map([[0, { bullet: true, character: 118, bulletFont: 2 }]])]]);
+  const fonts = new Map([[2, { name: 'Wingdings', charset: 2 }]]);
+  assert.deepEqual(binaryParagraphs(body, fonts, levels).map(r => r.marker), ['❖', '❖']);
+  const counter = pptNumbering(scheme(18), 10, runs);
+  assert.deepEqual(binaryParagraphs(body, fonts, levels, counter).map(r => r.marker), ['①', '②']);
+  assert.equal(binaryParagraphs(body, new Map(), levels)[0].marker, 'v');
+  assert.equal(binaryParagraphs(body, fonts, levels, pptNumbering(scheme(1000), 10, runs))[1].marker, '❖');
 });

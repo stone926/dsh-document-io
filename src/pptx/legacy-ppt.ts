@@ -72,6 +72,23 @@ export interface PptSlideMapping {
 
 export type PptRecordRange = Pick<PptRecord, 'body' | 'end'>;
 export type PptChildren = (parent: PptRecordRange) => Iterable<PptRecord>;
+
+// ProgTags hold version-specific pairs of a UTF-16 identifier and binary data.
+export function* pptTagRecords(stream: CfbStream, parent: PptRecord, children: PptChildren, name: '___PPT9' | '___PPT10') {
+  for (const tags of children(parent)) {
+    if (tags.kind !== 0x1388 || tags.flags !== 15) continue;
+    for (const tag of children(tags)) {
+      if (tag.kind !== 0x138a || tag.flags !== 15) continue;
+      let named = false;
+      for (const item of children(tag)) {
+        if (item.kind === 0xfba) named = item.end - item.body === name.length * 2
+          && stream.read(item.body, name.length * 2).toString('utf16le') === name;
+        else if (named && item.kind === 0x138b) yield* children(item);
+      }
+    }
+  }
+}
+
 export type PptPersistLookup = (id: number) => PptRecord | undefined;
 
 export interface PptLiveSlideReader {

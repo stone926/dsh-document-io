@@ -1,6 +1,8 @@
-import { isPuaCode, symbolMarker } from '../font/symbol-maps.js';
+import { GDI_CHARSET_SYMBOL } from '../font/font-charset.js';
+import { canonicalSymbolFont, decodeSymbol, isPuaCode, symbolMarker } from '../font/symbol-maps.js';
 import { decodeOriginalPptSymbol, originalPptSymbolFont, originalPptTextBytes,
   type PptFontEvidence, type PptTextBodyEvidence } from './legacy-ppt-text.js';
+import type { PptNumberRecord, shapeNumbering } from './ppt-binary-numbering.js';
 import type { MasterLevels } from './ppt-binary-directory.js';
 import type { PptxText } from './pptx-types.js';
 
@@ -8,9 +10,19 @@ export interface ParagraphReading extends Pick<PptxText, 'label' | 'text' | 'dep
   range: ReturnType<typeof originalPptTextBytes>;
   raw?: string;
   unresolved?: number;
+  numbering?: PptNumberRecord;
 }
 
-export function binaryParagraphs(body: PptTextBodyEvidence, fonts: ReadonlyMap<number, PptFontEvidence>, master?: MasterLevels) {
+function bulletMark(code: number | undefined, font: PptFontEvidence | undefined) {
+  if (!code || code <= 32 || code >= 0xd800 && code <= 0xdfff) return '•';
+  if (font && (code <= 0xff || isPuaCode(code)) && (font.charset === GDI_CHARSET_SYMBOL || canonicalSymbolFont(font.name))) {
+    return !font.embeddedFaces && decodeSymbol(font.name, code.toString(16))[0]?.trim() || '•';
+  }
+  return isPuaCode(code) ? '•' : String.fromCharCode(code);
+}
+
+export function binaryParagraphs(body: PptTextBodyEvidence, fonts: ReadonlyMap<number, PptFontEvidence>,
+  master?: MasterLevels, numbering?: ReturnType<typeof shapeNumbering>) {
   const rows: ParagraphReading[] = [];
   const levels = master?.get(body.textType);
   const paragraphs = body.paragraphs ?? [], runs = body.runs ?? [];
@@ -25,8 +37,10 @@ export function binaryParagraphs(body: PptTextBodyEvidence, fonts: ReadonlyMap<n
     const title = body.textType === 0 || body.textType === 6;
     const bullet = !title && (style?.bullet ?? base?.bullet ?? root?.bullet);
     const code = style?.character ?? base?.character ?? root?.character;
-    const marker = code && !isPuaCode(code) && code > 32 && !(code >= 0xd800 && code <= 0xdfff)
-      ? String.fromCharCode(code) : '•';
+    while (cf < runs.length && runs[cf]!.end <= start) cf++;
+    const number = numbering?.(runs[cf], level, !!bullet);
+    const fontIndex = style?.bulletFont ?? base?.bulletFont ?? root?.bulletFont;
+    const marker = number?.label ?? (bullet ? bulletMark(code, fontIndex === undefined ? undefined : fonts.get(fontIndex)) : undefined);
     let text = '', unresolved = 0;
     for (let at = start; at < end;) {
       while (cf < runs.length && runs[cf]!.end <= at) cf++;
@@ -50,7 +64,7 @@ export function binaryParagraphs(body: PptTextBodyEvidence, fonts: ReadonlyMap<n
       at = stop;
     }
     rows.push({ text, label: title ? 'title' : bullet ? 'list_item' : 'paragraph',
-      ...(bullet && { marker, depth: level + 1 }), ...(unresolved && { unresolved }),
+      ...(bullet && { marker, depth: level + 1 }), ...(number && { numbering: number.record }), ...(unresolved && { unresolved }),
       ...(original !== text && { raw: original }), range: originalPptTextBytes(body, start, end) });
   }
   return rows;
