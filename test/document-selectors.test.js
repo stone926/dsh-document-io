@@ -14,7 +14,7 @@ import { docx, R, W, relationships } from './word-docx-fixture.js';
 import { zipSync, strToU8, unzipSync } from 'fflate';
 import sharp from 'sharp';
 import { assertDocioRead, exportSchema, readBaseSchema } from '../dist/contracts.js';
-import { validateOpenDocument } from '../dist/office/office-normalizer.js';
+import { validateOpenDocument } from '../dist/office/office-package-validation.js';
 import { hostHarness, makeXlsx, makePptx } from './host-document-fixture.js';
 
 const encoder = new TextEncoder();

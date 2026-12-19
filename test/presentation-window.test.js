@@ -33,9 +33,8 @@ test('tool notes omit final stops and preserve literal punctuation in reading da
   const body = ['A sentence.', '(Note: source text.)', '1.20', 'report.v2.pdf', '...'];
   const viewed = renderText(planWindow(candidate(body), options));
   for (const [index, line] of body.entries()) assert.ok(viewed.includes((index + 1) + ': ' + line + '\n'));
-  for (const code of ['WORD_ORIGINAL_BINARY_SOURCE', 'WORD_BINARY_FALLBACK']) {
-    assert.match(noteText({ code }), /Superscripts and subscripts may be flattened\./u);
-  }
+  assert.equal(noteText({ code: 'DOC_FORMATTING_PARTIAL' }), 'Some text formatting is unverified');
+  assert.equal(noteText({ code: 'DOC_NOTE_UNMAPPED' }), 'Note text unavailable');
   const font = fonts => noteText({ code: 'OFFICE_MISSING_FONTS', params: { fonts } });
   assert.equal(font('Sans'), 'Fonts not installed and substituted: Sans');
   assert.equal(font('Acme Inc.'), 'Fonts not installed and substituted: Acme Inc.');
@@ -494,7 +493,7 @@ test('repeated cross-unit notes aggregate within the visible window while preser
   assert.equal(planned.notes.find(note => note.code === 'TABLE_IMAGE_CELLS').count, 7);
   const rendered = renderText(planned);
   assert.match(rendered, /\(Note: slides 2,4-7: an embedded Office object could not be read as structured content\)/u);
-  assert.match(rendered, /\(Note: slides 2-25: original PPT equations unmatched after conversion\)/u);
+  assert.match(rendered, /\(Note: slides 2-25: slide binding unverified for embedded objects\)/u);
   assert.match(rendered, /\(Note: slides 3,8: 7 table cells contain visual content\)/u);
   assert.deepEqual(rendered.match(/read_image\(pages="[^"]+"\) \(first batch\)/gu), ['read_image(pages="2-21") (first batch)']);
 

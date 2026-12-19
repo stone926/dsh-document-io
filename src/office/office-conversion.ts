@@ -18,15 +18,12 @@ import { aborted, DocumentError, sizeBudgetError } from '../errors.js';
 import { assertOfficeFileSource } from './host-office-files.js';
 import { officeError } from './office-errors.js';
 import { officeFingerprint as fingerprint } from './office-host.js';
-import { validateNormalizedOffice, validateOpenDocument } from './office-normalizer.js';
+import { validateOoxmlOutput, validateOpenDocument } from './office-package-validation.js';
 import type { OfficeConversionResult } from './office-export.js';
 import type { Source, SourceSnapshot } from '../service-types.js';
 import { recalculateWorkbookFile } from '../xlsx/workbook-recalculator.js';
 
 const PDF_HEADER = Buffer.from('%PDF-');
-const CFB_MAGIC = Buffer.from('d0cf11e0a1b11ae1', 'hex');
-const BINARY_FORMATS = new Set(['doc', 'xls', 'ppt']);
-
 function digest(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
@@ -64,7 +61,7 @@ async function validateConvertedOutput(
     await validateOpenDocument(bytes, targetFormat, limits);
     return;
   }
-  await validateNormalizedOffice(bytes, targetFormat, limits);
+  await validateOoxmlOutput(bytes, targetFormat, limits);
 }
 
 export async function convertOfficeDocument(
@@ -210,17 +207,6 @@ export async function convertOfficeDocument(
           source,
           expectedGeneration: health.generation,
           signal: sharedSignal,
-          validateInput: BINARY_FORMATS.has(format)
-            ? bytes => {
-                if (bytes.length < 512 || !CFB_MAGIC.equals(bytes.subarray(0, 8))) {
-                  throw new DocumentError('DOCUMENT_INVALID_FORMAT', 'Legacy Office input must be a real binary CFB container.', {
-                    stage: 'convert',
-                    backend: 'dsh-office-kit',
-                    reason: 'invalid-document',
-                  });
-                }
-              }
-            : undefined,
         });
         await validateConvertedOutput(runResult.bytes, targetFormat, service, sharedSignal);
         await service.officeFiles.assertGeneration('convert', health.generation, sharedSignal);

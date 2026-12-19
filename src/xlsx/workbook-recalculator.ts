@@ -8,7 +8,7 @@ import type { Selection, WorkbookIR } from '../grid-types.js';
 import { readArtifact } from '../cache.js';
 import { aborted, DocumentError } from '../errors.js';
 import { assertOfficeFileSource } from '../office/host-office-files.js';
-import { validateNormalizedOffice, validateOpenDocument } from '../office/office-normalizer.js';
+import { validateOoxmlOutput, validateOpenDocument } from '../office/office-package-validation.js';
 import { officeError } from '../office/office-errors.js';
 import { officeFingerprint as fingerprint } from '../office/office-host.js';
 import { normalizeSelection } from '../selection.js';
@@ -102,7 +102,7 @@ export async function recalculateWorkbookFile(
       signal: activeSignal,
     });
     if (targetFormat === 'xlsx') {
-      await validateNormalizedOffice(output, 'xlsx', {
+      await validateOoxmlOutput(output, 'xlsx', {
         maxArchiveEntries: service.config.maxArchiveEntries,
         maxUncompressedBytes: service.config.maxUncompressedBytes,
         signal: activeSignal,

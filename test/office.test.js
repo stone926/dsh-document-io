@@ -10,7 +10,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { createHash } from 'node:crypto';
 import { HostOfficeFiles } from '../dist/office/host-office-files.js';
 import { OfficeHost } from '../dist/office/office-host.js';
-import { OfficeNormalizer, validateNormalizedOffice } from '../dist/office/office-normalizer.js';
+import { validateOoxmlOutput } from '../dist/office/office-package-validation.js';
 import { zipMemberChunks } from '../dist/zip-inflate.js';
 
 const pdf = Buffer.from('%PDF-1.7\nsynthetic');
@@ -212,64 +212,69 @@ test('Host PDF conversion follows the mounted lifetime and rejects a replaced pr
   await assert.rejects(convert(), { code: 'DOCUMENT_BACKEND_UNAVAILABLE' });
 });
 
-async function normalizationFixture(t, data, options = {}) {
+async function conversionFixture(t, data, options = {}) {
   const root = await temporary(t), directory = join(root, 'input');
   await mkdir(directory);
   const file = join(directory, 'source.xls');
   await writeFile(file, data);
   const snapshot = { file, directory, version: 'v1', hash: createHash('sha256').update(data).digest('hex') };
-  const provider = { generation: 'normalization-host', outputDirectory: join(root, 'output'), convertTo: () => assert.fail('Host conversion was unexpected') };
+  const provider = { generation: 'export-host', outputDirectory: join(root, 'output'), convertTo: () => assert.fail('Host conversion was unexpected') };
   const host = new OfficeHost(() => provider);
   const files = new HostOfficeFiles(host, options);
-  const normalizer = new OfficeNormalizer({ files, ...options });
-  const health = await files.health('normalize');
-  const normalize = signal => normalizer.normalize(snapshot, 'xls', { source: source(data), expectedGeneration: health.generation, signal });
+  const health = await files.health('convert');
+  const convert = async signal => {
+    const { bytes } = await files.run({ operation: 'convert', extension: 'xls', format: 'xlsx', snapshot, source: source(data),
+      expectedGeneration: health.generation, signal });
+    await validateOoxmlOutput(bytes, 'xlsx', { ...options, signal });
+    await options.validateOutput?.(bytes);
+    return bytes;
+  };
   async function save(request, bytes) {
     await mkdir(provider.outputDirectory, { recursive: true });
     const path = join(provider.outputDirectory, request.output.name);
     await writeFile(path, bytes);
     return { path, bytes: Buffer.byteLength(bytes), missingFonts: [] };
   }
-  return { directory, file, provider, normalize, save };
+  return { directory, file, provider, convert, save };
 }
 
-test('normalization refuses renamed modern/HTML/RTF files without starting engine or publishing artifacts', async t => {
+test('binary export refuses renamed modern/HTML/RTF files without starting engine or publishing artifacts', async t => {
   for (const data of ['<html>renamed spreadsheet</html>', '{\\rtf1 renamed word}', 'PK modern renamed']) {
-    const h = await normalizationFixture(t, Buffer.from(data));
+    const h = await conversionFixture(t, Buffer.from(data));
     h.provider.convertTo = async (request, signal) => {
       await request.source.read(signal ?? new AbortController().signal, 1024);
       assert.fail('Host must reject the input before converting it');
     };
-    await assert.rejects(h.normalize(), { code: 'DOCUMENT_INVALID_FORMAT' });
+    await assert.rejects(h.convert(), { code: 'DOCUMENT_INVALID_FORMAT' });
     assert.deepEqual(await readdir(h.directory), ['source.xls']);
   }
 });
 
-test('normalization invalid output and cancellation do not publish success manifests', async t => {
+test('invalid export output and cancellation leave the source intact', async t => {
   const data = Buffer.alloc(512);
   Buffer.from('d0cf11e0a1b11ae1', 'hex').copy(data);
-  const h = await normalizationFixture(t, data);
+  const h = await conversionFixture(t, data);
   h.provider.convertTo = async request => {
     assert.equal(request.output.owner, 'scope-a');
-    assert.match(request.output.name, /^normalize-[\da-f-]{36}\.xlsx$/);
+    assert.match(request.output.name, /^convert-[\da-f-]{36}\.xlsx$/);
     assert.deepEqual((await request.source.read(new AbortController().signal, 1024)).bytes, data);
     return h.save(request, 'PK not a real OOXML container');
   };
-  await assert.rejects(h.normalize(), { code: 'DOCUMENT_INVALID_OUTPUT' });
+  await assert.rejects(h.convert(), { code: 'DOCUMENT_INVALID_OUTPUT' });
   assert.deepEqual(await readdir(h.directory), ['source.xls']);
   assert.deepEqual(await readFile(h.file), data);
-  await assert.rejects(validateNormalizedOffice(Buffer.from('PK'), 'xlsx'), { code: 'DOCUMENT_INVALID_OUTPUT' });
+  await assert.rejects(validateOoxmlOutput(Buffer.from('PK'), 'xlsx'), { code: 'DOCUMENT_INVALID_OUTPUT' });
   const cancel = new AbortController();
   h.provider.convertTo = async request => {
     await h.save(request, 'partial output');
     cancel.abort();
     throw cancel.signal.reason;
   };
-  await assert.rejects(h.normalize(cancel.signal), { code: 'FS_ABORTED' });
+  await assert.rejects(h.convert(cancel.signal), { code: 'FS_ABORTED' });
   assert.deepEqual(await readdir(h.directory), ['source.xls']);
 });
 
-test('large compressed normalization validation yields to cancellation and never publishes a manifest', async t => {
+test('large compressed export validation yields to cancellation and preserves its input', async t => {
   const cfb = Buffer.alloc(512);
   Buffer.from('d0cf11e0a1b11ae1', 'hex').copy(cfb);
   const zip = compressedZip([
@@ -280,7 +285,7 @@ test('large compressed normalization validation yields to cancellation and never
   const cancel = new AbortController();
   let timer, heartbeatMs, outputInspection = false;
   t.after(() => clearTimeout(timer));
-  const h = await normalizationFixture(t, cfb, { maxOutputBytes: 1024 * 1024, maxUncompressedBytes: 80 * 1024 * 1024,
+  const h = await conversionFixture(t, cfb, { maxOutputBytes: 1024 * 1024, maxUncompressedBytes: 80 * 1024 * 1024,
     validateOutput: async () => { outputInspection = true; } });
   h.provider.convertTo = async request => {
     await request.source.read(new AbortController().signal, 1024);
@@ -289,27 +294,27 @@ test('large compressed normalization validation yields to cancellation and never
     timer = setTimeout(() => { heartbeatMs = performance.now() - began; cancel.abort(); }, 5);
     return saved;
   };
-  await assert.rejects(h.normalize(cancel.signal), { code: 'FS_ABORTED' });
+  await assert.rejects(h.convert(cancel.signal), { code: 'FS_ABORTED' });
   assert.equal(outputInspection, false, 'Cancellation must interrupt archive validation, not wait until after it completed');
   assert.ok(heartbeatMs < 200, `Host event loop was blocked for ${heartbeatMs}ms`);
   assert.deepEqual(await readdir(h.directory), ['source.xls']);
   assert.deepEqual(await readFile(h.file), cfb);
 });
 
-test('async normalization validator checks complete compressed output, CRC corruption, and archive bounds', async () => {
+test('async OOXML output validator checks complete compressed output, CRC corruption, and archive bounds', async () => {
   const members = [
     ['[Content_Types].xml', Buffer.from('<Types><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>')],
     ['_rels/.rels', Buffer.from('<Relationships/>')],
   ];
   const book = ['xl/workbook.xml', Buffer.from('<workbook/>')];
   const zip = compressedZip([...members, book]);
-  const verified = await validateNormalizedOffice(zip, 'xlsx');
+  const verified = await validateOoxmlOutput(zip, 'xlsx');
   assert.equal(verified.entries, 3); assert.ok(verified.uncompressedBytes > 10);
-  await assert.rejects(validateNormalizedOffice(zip, 'xlsx', { maxUncompressedBytes: 10 }), { code: 'DOCUMENT_INVALID_OUTPUT' });
+  await assert.rejects(validateOoxmlOutput(zip, 'xlsx', { maxUncompressedBytes: 10 }), { code: 'DOCUMENT_INVALID_OUTPUT' });
   const corrupted = Buffer.from(zip); corrupted[35] ^= 1;
-  await assert.rejects(validateNormalizedOffice(corrupted, 'xlsx'), { code: 'DOCUMENT_INVALID_OUTPUT' });
-  await assert.rejects(validateNormalizedOffice(compressedZip([...members, [...book, { tail: Buffer.from([0]) }]]), 'xlsx'),
+  await assert.rejects(validateOoxmlOutput(corrupted, 'xlsx'), { code: 'DOCUMENT_INVALID_OUTPUT' });
+  await assert.rejects(validateOoxmlOutput(compressedZip([...members, [...book, { tail: Buffer.from([0]) }]]), 'xlsx'),
     { code: 'DOCUMENT_INVALID_OUTPUT' });
-  await assert.rejects(validateNormalizedOffice(compressedZip([...members, [...book, { size: 1 }]]), 'xlsx'),
-    { code: 'DOCUMENT_INVALID_OUTPUT', message: 'Normalized OOXML expanded beyond its declared member size.' });
+  await assert.rejects(validateOoxmlOutput(compressedZip([...members, [...book, { size: 1 }]]), 'xlsx'),
+    { code: 'DOCUMENT_INVALID_OUTPUT', message: 'Converted archive expanded beyond its declared member size.' });
 });

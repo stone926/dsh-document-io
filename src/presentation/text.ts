@@ -132,8 +132,7 @@ export function shouldOmitHeader(
   if (!isRootReading(value) || value.part || value.facts.recalculated || value.facts.converted || value.source.mount.includes('/embedded/')) return false;
   if (value.explore?.length || value.related.length || value.omitted.related) return false;
   if (value.omitted.notes || (includeDiagnostics && value.omitted.diagnostics && value.omitted.diagnosticsRoute)) return false;
-  if (value.notes.some(note => note.code === 'WORD_EXTERNAL_STORIES' || note.code === 'WORD_BINARY_FALLBACK'
-    || note.code === 'WORD_ORIGINAL_BINARY_SOURCE' || note.code === 'WORD_IMAGE_ONLY_TEXT'
+  if (value.notes.some(note => note.code === 'WORD_EXTERNAL_STORIES' || note.code === 'WORD_IMAGE_ONLY_TEXT'
     || note.code === 'DRAWING_CONTENT_UNSUPPORTED' || note.code === 'DOC_BINARY_OTHER_STORIES'
     || note.code === 'DOC_INLINE_OBJECT_UNMAPPED' || note.code === 'EBOOK_IMAGE_UNAVAILABLE')) {
     return false;

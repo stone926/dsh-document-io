@@ -102,7 +102,7 @@ test('legacy metadata inspects the three pinned binary formats and keeps origina
     const before = await readFile(file);
     const result = await legacyOfficeOperation('inspect', file, format, undefined, config, true);
     assert.equal(result.format, format);
-    assert.equal(result.locationKind, 'normalized-structural');
+    assert.equal(result.locationKind, 'binary-structural');
     if (format === 'ppt') {
       assert.equal(result.slideCount, 2);
       assert.equal(result.pageMapping, 'source-order-verified');

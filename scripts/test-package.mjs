@@ -163,7 +163,9 @@ void provider;
   await copyFile(join(root, 'test/pdf-native-fixture.js'), join(consumer, 'pdf-native-fixture.js'));
   await copyFile(join(root, 'test/cfb-fixture.js'), join(consumer, 'cfb-fixture.js'));
   await copyFile(join(root, 'test/office-image-fixtures.js'), join(consumer, 'office-image-fixtures.js'));
-  await copyFile(join(root, 'test/fixtures/office/simple.doc'), join(consumer, 'legacy-word.doc'));
+  for (const name of ['simple.doc', 'SimpleWithFormula.xls', 'basic_test_ppt_file.ppt']) {
+    await copyFile(join(root, 'test/fixtures/office', name), join(consumer, name));
+  }
   await copyFile(join(root, 'test/package-host-smoke.mjs'), join(consumer, 'host-smoke.mjs'));
   const hostResult = JSON.parse(node(['host-smoke.mjs'], consumer, { ...process.env, PATH: dirname(process.execPath) }).trim().split(/\r?\n/).at(-1));
   await writeFile(join(consumer, 'workspace', 'installed.xlsx'), fixtureWorkbook([{ name: 'Budget', rows: [

@@ -1,24 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import { basename, isAbsolute } from 'node:path';
+import { hasCfbSignature } from '../cfb/cfb-source.js';
+import { isBinaryOfficeFormat } from './office-export.js';
 import { DEFAULT_CONFIG } from '../config.js';
 import type { OfficeConversionExportFormat, OfficeFormat, RecalculationExportFormat, WorkbookFormat } from '../document-formats.js';
 import { DocumentError, aborted, sizeBudgetError } from '../errors.js';
 import { officeError } from './office-errors.js';
 import { readOwnedOfficeFile } from './office-file-read.js';
 import type { OfficeHost } from './office-host.js';
-import type { NormalizedOfficeFormat, OfficeSnapshot } from './office-types.js';
+import type { OfficeSnapshot } from './office-types.js';
 import type { Source } from '../service-types.js';
 
 const backend = 'dsh-office-kit';
-const capabilities = { normalize: 'convertTo', convert: 'convertTo', recalculate: 'recalculate' } as const;
+const capabilities = { convert: 'convertTo', recalculate: 'recalculate' } as const;
 type Operation = keyof typeof capabilities;
 type FileRequest = (
-  { operation: 'normalize'; extension: 'doc' | 'xls' | 'ppt'; format: NormalizedOfficeFormat } |
   { operation: 'convert'; extension: OfficeFormat; format: OfficeConversionExportFormat } |
   { operation: 'recalculate'; extension: WorkbookFormat; format: RecalculationExportFormat }
 ) & {
   snapshot: OfficeSnapshot; source: Source; expectedGeneration: string; signal?: AbortSignal;
-  validateInput?: (bytes: Uint8Array) => void;
 };
 
 export async function assertOfficeFileSource(source: Source, version: string | undefined, stage: Operation | 'rasterize', signal?: AbortSignal) {
@@ -61,7 +61,7 @@ export class HostOfficeFiles {
   }
 
   async run(request: FileRequest) {
-    const { operation, extension, format, snapshot, source, expectedGeneration, signal, validateInput } = request;
+    const { operation, extension, format, snapshot, source, expectedGeneration, signal } = request;
     try {
       const binding = await this.host.bind(capabilities[operation], signal);
       if (binding.generation !== expectedGeneration) throw changedProvider(operation);
@@ -74,7 +74,10 @@ export class HostOfficeFiles {
       await assertOfficeFileSource(source, snapshot.version, operation, signal);
       let sourceRead = false;
       const input = await this.host.snapshotSource(snapshot, this.maxInputBytes, signal, bytes => {
-        validateInput?.(bytes);
+        if (operation === 'convert' && isBinaryOfficeFormat(extension) && (bytes.length < 512 || !hasCfbSignature(bytes))) {
+          throw new DocumentError('DOCUMENT_INVALID_FORMAT', 'Binary Office export requires the source CFB container.',
+            { stage: operation, backend, reason: 'invalid-document' });
+        }
         sourceRead = true;
       });
       const output = { owner: this.host.outputOwner(source), name: `${operation}-${randomUUID()}.${format}` };

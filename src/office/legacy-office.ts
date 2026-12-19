@@ -28,7 +28,7 @@ function inspectLegacy(file: CfbFile, config: DocumentConfig, pageLimit: boolean
   const format = identifyCfbDocument(file, true);
   const warnings = [...file.warnings];
   const result: WorkerResult = {
-    format, pageCount: null, slideCount: null, hiddenSlides: [], locationKind: 'normalized-structural', warnings,
+    format, pageCount: null, slideCount: null, hiddenSlides: [], locationKind: 'binary-structural', warnings,
     legacyInspection: 'bounded-container-metadata', pageMapping: format === 'ppt' ? 'unavailable' : null,
   };
   if (format === 'doc') {

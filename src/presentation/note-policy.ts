@@ -161,7 +161,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
   SEARCH_WORKBOOK_PROJECTION: reader('document', () =>
     'Search covers displayed records and previews. Full cells in worksheet JSON'),
   PPTX_OLE_SLIDE_UNVERIFIED: reader('unit', () => onImage(
-    'original PPT equations unmatched after conversion')),
+    'slide binding unverified for embedded objects')),
   PPT_SOURCE_SYMBOL_CONFLICT: reader('unit', () => onImage(
     'original and converted PowerPoint font bindings disagree')),
   PPT_BULLET_SYMBOL_UNMAPPED: reader('unit', note =>
@@ -237,11 +237,6 @@ const POLICY: Readonly<Record<string, Policy>> = {
   }),
   PICTURES_DISCARDED: diagnostics,
 
-  WORD_BINARY_FALLBACK: reader('document', () =>
-    'Original DOC text and selected fields. Superscripts and subscripts may be flattened. Layout and unbound objects unresolved. '
-    + 'See index.txt'),
-  WORD_ORIGINAL_BINARY_SOURCE: reader('document', () =>
-    'Original DOC main story with selected fields and previews. Superscripts and subscripts may be flattened. Revision visibility unverified'),
   WORD_IMAGE_ONLY_TEXT: reader('document', () =>
     'No usable source text'),
   WORD_EXTERNAL_STORIES: reader('document', note => {
@@ -347,10 +342,10 @@ const DIAGNOSTIC_CODES = [
   'CFB_METADATA_RECOVERED', 'CFB_TAIL_PADDED', 'CONDITIONAL_TABLE_STYLE_UNRESOLVED', 'DOCX_INLINE_AUDIT',
   'DOC_BOOKMARK_CANDIDATES_DEGRADED', 'DOC_BOOKMARK_CANDIDATES_TRUNCATED', 'DOC_BOOKMARK_ENDPOINT_TIE',
   'DOC_BOOKMARK_PREPARATION_UNAVAILABLE', 'DOC_EQ_NESTED_COMPOSITION_UNPROVED', 'DOC_EQ_NESTED_PREFIX_STYLE_UNSUPPORTED',
-  'DOC_BINARY_READING_LIMITATIONS', 'DOC_BINARY_TEXT_UNAVAILABLE', 'DOC_CFB_RECOVERY',
+  'DOC_BINARY_TEXT_UNAVAILABLE', 'DOC_CFB_RECOVERY',
   'DOC_COMPRESSED_ENCODING_UNVERIFIED', 'DOC_FIELD_BINDING_UNAVAILABLE', 'DOC_FIELD_CONTROL_INVALID',
   'DOC_FIELD_PICTURE_UNAVAILABLE', 'DOC_FIELD_SOURCE_EVIDENCE', 'DOC_FIELD_STORY_BOUNDARY',
-  'DOC_NORMALIZATION_UNAVAILABLE', 'DOC_STORAGE_MATH_EVIDENCE', 'DOC_STORAGE_MATH_PARTIAL', 'DOC_UTF16_INVALID',
+  'DOC_STORAGE_MATH_EVIDENCE', 'DOC_STORAGE_MATH_PARTIAL', 'DOC_UTF16_INVALID',
   'DRAWING_COMPOSITION_UNRESOLVED', 'DRAWING_LAYOUT_NOT_RECONSTRUCTED', 'EMBEDDED_OBJECTS_UNINTERPRETED',
   'EXTRACTION_COVERAGE', 'FONT_COVERAGE_UNVERIFIED', 'GRID_CELL_PREVIEWS', 'GRID_COVERAGE', 'GRID_MERGED_FOLLOWERS',
   'GRID_CELL_BUDGET', 'GRID_DRAWING_PREVIEWS', 'IMAGE_BUDGET_EXCEEDED', 'LEGACY_IMPORT_UNVERIFIED', 'MATH_EXCLUDED_SOURCE',

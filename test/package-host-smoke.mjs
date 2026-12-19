@@ -17,6 +17,12 @@ import { compoundFile, END, ROOT, rootWith } from './cfb-fixture.js';
 import { blueEmf, redWmf } from './office-image-fixtures.js';
 import { apply, Config } from 'dsh-document-io';
 
+const nativeOffice = [
+  ['simple.doc', /This is a simple file created with Word 97-SR2/],
+  ['SimpleWithFormula.xls', /replacemereplaceme/],
+  ['basic_test_ppt_file.ppt', /This is a test title/],
+];
+
 const sharpFailure = process.argv[2];
 const workspace = join(process.cwd(), sharpFailure ? `workspace-${sharpFailure}` : 'workspace');
 const rangeFixture = process.env.DSH_DOCUMENT_PACKAGED_RANGE_FIXTURE;
@@ -78,7 +84,7 @@ async function runHostChecks() {
     const cases = [
       ['word-images.docx', /Installed Word ⊆/],
       ['word-math.docx', /\\frac\{x\}\{y\}/],
-      ['legacy-word.doc', /This is a simple file created with Word 97-SR2/],
+      ...nativeOffice,
       ['installed.epub', /Packaged worker reads the complete tail/],
       ['installed.pptx', /Installed native slide/],
       ['installed.pdf', /Installed PDFium text/],
@@ -91,7 +97,8 @@ async function runHostChecks() {
       const body = read.value.lines.map(line => line.text).join('\n');
       assert.match(body, expected, name);
       if (name === 'installed.pptx') {
-        assert.match(body, /slides\/1\/figures\/1\/image\.png\]/);
+        assert.match(body, /\[figure slides\/1\/figures\/1\]/);
+        assert.doesNotMatch(body, /\/image\.png/);
         const provenance = await call('read', { file_path: `${read.value.root}/meta/slides/1/figures/1/record.json` });
         assert.equal(provenance.isError, false, JSON.stringify(provenance));
         assert.match(provenance.value.lines.map(line => line.text).join('\n'), /embedded-asset/);
@@ -191,10 +198,13 @@ async function runHostChecks() {
   const oleReading = await call('read', { file_path: 'word-ole.docx' });
   assert.equal(oleReading.isError, false, JSON.stringify(oleReading));
   assert.match(oleReading.value.lines.map(line => line.text).join('\n'), /\\frac\{x\}\{2\}/);
-  await copyFile(join(process.cwd(), 'legacy-word.doc'), join(workspace, 'legacy-word.doc'));
-  const originalDoc = await call('read', { file_path: 'legacy-word.doc' });
-  assert.equal(originalDoc.isError, false, JSON.stringify(originalDoc));
-  assert.match(originalDoc.value.lines.map(line => line.text).join('\n'), /This is a simple file created with Word 97-SR2/);
+  for (const [name, expected] of nativeOffice) {
+    await copyFile(join(process.cwd(), name), join(workspace, name));
+    const native = await call('read', { file_path: name });
+    assert.equal(native.isError, false, JSON.stringify(native));
+    assert.match(native.value.lines.map(line => line.text).join('\n'), expected, name);
+    assert.deepEqual(await readFile(join(workspace, name)), await readFile(join(process.cwd(), name)));
+  }
 
   const bitmap = Buffer.alloc(58);
   bitmap.write('BM'); bitmap.writeUInt32LE(58, 2); bitmap.writeUInt32LE(54, 10);

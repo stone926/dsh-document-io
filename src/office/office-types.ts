@@ -1,6 +1,5 @@
-import type { Source, SourceSnapshot, ContainerPreparation, DocFieldVisibilityPreparation } from '../service-types.js';
+import type { SourceSnapshot, ContainerPreparation, DocFieldVisibilityPreparation } from '../service-types.js';
 
-export type NormalizedOfficeFormat = 'docx' | 'xlsx' | 'pptx';
 export type OfficeSnapshot = Pick<SourceSnapshot, 'directory' | 'file' | 'hash' | 'version'>;
 export interface OfficeInspection {
   pageCount?: number | null;
@@ -14,15 +13,3 @@ export interface OfficeInspection {
 export type ValidateOfficeInput = (bytes: Uint8Array, format: string, signal?: AbortSignal, sourceSlides?: boolean) => Promise<OfficeInspection | undefined>;
 export interface OfficeReadResult { bytes: Uint8Array; version: string }
 export type OfficeSourceRead = (signal: AbortSignal, maxBytes: number) => Promise<OfficeReadResult>;
-export interface NormalizationManifest {
-  sourceIdentity: string | null; sourceVersion: Source['version'];
-  sourceSha256: string; sourceFormat: string; normalizedFormat: string; normalizedSha256: string;
-  normalizerFingerprint: string; engineBackend?: string; engineGeneration: string;
-  explicitRecalculation: boolean; missingFonts: string[]; warnings: string[];
-  containerPreparation?: ContainerPreparation;
-  docFieldVisibilityPreparation?: DocFieldVisibilityPreparation;
-}
-export interface NormalizedOffice {
-  file: string; directory: string; format: NormalizedOfficeFormat; hash: string;
-  manifest: NormalizationManifest; fingerprint: string; warnings: string[];
-}
