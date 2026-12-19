@@ -214,6 +214,12 @@ export class CfbAllocation {
     if (this.fat.some((value, sid) => value !== CFB_FREE && !this.owners[sid])) {
       this.recover('CFB FAT contains unreachable allocated sectors');
     }
-    if (this.mode === 'padding' && !this.partialClaimed) this.fail('CFB incomplete sector is not proven trailing stream padding.');
+    // A short final sector may also be explicitly FREE, outside every
+    // metadata and data chain. Never use that exception for allocated bytes.
+    const last = this.sectorCount - 1;
+    const freeTail = this.remainder && !this.owners[last] && this.fat[last] === CFB_FREE;
+    if (this.mode === 'padding' && !this.partialClaimed && !freeTail) {
+      this.fail('CFB incomplete sector is not proven unused.');
+    }
   }
 }

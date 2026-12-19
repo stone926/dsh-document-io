@@ -4,7 +4,7 @@ import type { CfbStream } from '../cfb/cfb-file.js';
 import { cfbBudget } from '../cfb/cfb-source.js';
 import { corruptLegacy, encryptedLegacy, rejectLegacy } from '../office/legacy-office-errors.js';
 
-const MAX_RECORDS = 1_000_000;
+export const MAX_RECORDS = 1_000_000;
 const BOF = 0x0809;
 const CODEPAGE = 0x0042;
 const BOUNDSHEET = 0x0085;
@@ -51,7 +51,7 @@ function decodeBiffShortString(version: number, codepage: number | undefined, pa
   const dataStart = startOffset + 1;
   if (dataStart + charCount > payload.length) return undefined;
   try {
-    const cleaned = sheetName(payload.subarray(dataStart, dataStart + charCount), codepage)
+    const cleaned = decodeBiffBytes(payload.subarray(dataStart, dataStart + charCount), codepage)
       .replace(/[\u0000-\u001f\u007f]+/gu, ' ')
       .trim();
     return cleaned || undefined;
@@ -104,7 +104,7 @@ function unavailable(): never {
     'DOCUMENT_PAGE_MAPPING_UNAVAILABLE');
 }
 
-function sheetName(bytes: Buffer, codepage?: number): string {
+export function decodeBiffBytes(bytes: Buffer, codepage?: number): string {
   if (bytes.every(byte => byte < 128)) return bytes.toString('ascii');
   if (codepage === 65001) {
     try { return UTF8.decode(bytes); } catch { return unavailable(); }
@@ -123,7 +123,7 @@ interface WorksheetMetadata {
   type: 'worksheet' | 'other';
 }
 
-interface SheetRef {
+export interface SheetRef {
   offset: number;
   order: number;
   kind: number;
@@ -131,7 +131,7 @@ interface SheetRef {
   state: WorksheetMetadata['state'];
 }
 
-function resolveSheetRefs(
+export function resolveSheetRefs(
   size: number, version: number, subtype: number, codepage: number | undefined, refs: readonly Buffer[],
 ): SheetRef[] {
   if (!(version === 0x0500 || version === 0x0600) || subtype !== 5 || !refs.length) unavailable();
@@ -156,7 +156,7 @@ function resolveSheetRefs(
       }
     } else {
       if (bytes.length !== 7 + length) unavailable();
-      name = sheetName(bytes.subarray(7), codepage);
+      name = decodeBiffBytes(bytes.subarray(7), codepage);
     }
     const key = name.toUpperCase();
     if (names.has(key)) unavailable();
@@ -194,7 +194,7 @@ function decodeBoundSheetName(version: number, codepage: number | undefined, byt
   }
   if (bytes.length !== 7 + length) return undefined;
   try {
-    return sheetName(bytes.subarray(7), codepage);
+    return decodeBiffBytes(bytes.subarray(7), codepage);
   } catch {
     return undefined;
   }

@@ -47,7 +47,7 @@ export class XlsxReader implements WorkerClient {
     const implementation = await (this.identity ??= implementationDigest().catch(error => { this.identity = undefined; throw error; }));
     const fingerprint = createHash('sha256').update(implementation)
       .update(JSON.stringify({ limits, recoveryMode })).digest('hex');
-    if (op === 'health') return { workbookFingerprint: fingerprint, format: 'xlsx' };
+    if (op === 'health') return { workbookFingerprint: fingerprint, format: data.format ?? 'xlsx' };
     if (op !== 'parse' && op !== 'inspect' && op !== 'prepare_range' && op !== 'prepare_slide_pdf' && op !== 'workbook_inventory') {
       throw new TypeError('Unknown native workbook operation.');
     }

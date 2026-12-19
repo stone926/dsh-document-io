@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DocumentService } from '../dist/document-service.js';
 
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 function source(bytes, extra = {}) {
   return { path: 'synthetic', identity: 'source', scope: 'session', world: 'fs', version: 'v1', size: bytes.length,
     stat: async () => ({ kind: 'file', version: 'v1', size: bytes.length }), open: async function* () { yield bytes; }, ...extra };
@@ -22,7 +21,7 @@ function worker() {
         await writeFile(join(data.outputDir, 'book.json'), JSON.stringify({ valueOrigin: data.valueOrigin, selection: data.selection, sheets: [] }));
         await writeFile(join(data.outputDir, 'view.txt'), content);
         await writeFile(join(data.outputDir, 'index.json'), JSON.stringify({ totalLines: 1, blocks: [{ blockId: 'cell:A1', startLine: 1, endLine: 1, locations: [{ sheet: data.selection?.sheet ?? 'Data', address: 'A1', coordinateSpace: 'worksheet-cell' }] }] }));
-        return { format: 'xlsx', selection: data.selection ?? {}, pageCount: null, locationKind: 'worksheet-cell', coverage: {}, warnings: [], totalLines: 1,
+        return { format: data.format, selection: data.selection ?? {}, pageCount: null, locationKind: 'worksheet-cell', coverage: {}, warnings: [], totalLines: 1,
           parserFingerprint: 'workbook-1', serializerVersion: 'workbook-1', artifacts: { document: 'book.json', view: 'view.txt', index: 'index.json' } };
       }
       this.renders++;
@@ -55,54 +54,36 @@ test('XLSX selection and security scope identify stable views without loading an
   assert.equal(backend.parses, 3);
 });
 
-test('legacy normalization is cached independently of selection and labels normalized formula caches', async t => {
-  let conversions = 0;
-  const normalizer = { async normalize(snapshot) {
-    conversions++;
-    await pause(30);
-    const file = join(snapshot.directory, 'normalized.xlsx');
-    await writeFile(file, `synthetic-normalization-${conversions}`);
-    return { file, format: 'xlsx', fingerprint: 'kit-1', manifest: { warnings: ['lossy conversion'], engineBackend: 'native' } };
-  } };
-  const { value } = await service(t, {}, { normalizer, provider: { generation: 'host-1', convertTo: () => assert.fail('Injected normalizer handles the conversion') } });
-  const input = source(Buffer.from('synthetic-legacy'));
-  const a = await value.derive('parse', { source: input, format: 'xls', selection: { sheet: 'Data', range: 'A1' } });
-  await value.derive('parse', { source: input, format: 'xls', selection: { sheet: 'Data', range: 'B1' } });
-  const again = await value.derive('parse', { source: input, format: 'xls', selection: { sheet: 'Data', range: 'A1' } });
-  assert.equal(conversions, 1);
-  assert.equal(a.metadata.derivedId, again.metadata.derivedId);
-  assert.equal(a.metadata.normalization.explicitRecalculation, false);
-  assert.equal(a.metadata.normalization.sourceFormat, 'xls');
-  assert.equal(JSON.parse(a.artifacts['document.json']).valueOrigin, 'normalized-file');
-  assert.deepEqual(await readdir(join(value.root, 'jobs')), []);
-});
-
-test('a replacement Office service gets its own in-flight legacy reading', async t => {
-  const provider = { generation: 'first', convertTo() {} };
-  const normalizer = { async normalize(snapshot, format, { expectedGeneration }) {
-    const file = join(snapshot.directory, 'normalized.xlsx');
-    await writeFile(file, expectedGeneration);
-    return { file, format: 'xlsx', fingerprint: expectedGeneration, manifest: { warnings: [] } };
-  } };
+test('native XLS keeps the original bytes, separates selected grids and coalesces matching concurrent reads', async t => {
+  const provider = { generation: 'first', convertTo: () => assert.fail('Unexpected format conversion') };
   const entered = Promise.withResolvers(), resume = Promise.withResolvers();
   const parser = worker(), request = parser.request.bind(parser);
   parser.request = async (op, data, options) => {
-    if (op === 'parse' && await readFile(data.source, 'utf8') === 'first') {
+    if (op === 'parse') {
+      assert.equal(data.format, 'xls');
+      assert.equal(await readFile(data.source, 'utf8'), 'synthetic-legacy');
       entered.resolve();
       await resume.promise;
     }
     return request(op, data, options);
   };
-  const { value } = await service(t, {}, { normalizer, provider, workbookWorker: parser });
-  const args = { source: source(Buffer.from('synthetic-legacy')), format: 'xls', selection: { sheet: 'Data', range: 'A1' } };
-  const first = assert.rejects(value.derive('parse', args), { code: 'DOCUMENT_BACKEND_CHANGED' });
+  const { value } = await service(t, {}, { provider, workbookWorker: parser });
+  const input = source(Buffer.from('synthetic-legacy'));
+  const read = range => value.derive('parse', { source: input, format: 'xls', selection: { sheet: 'Data', range } });
+  const first = read('A1');
   await entered.promise;
   provider.generation = 'second';
-  const second = value.derive('parse', args);
+  const concurrent = read('A1');
   resume.resolve();
-  await first;
-  assert.equal((await second).metadata.normalization.normalizedFormat, 'xlsx');
+  const [a, b] = await Promise.all([first, concurrent]);
+  assert.equal(a.metadata.derivedId, b.metadata.derivedId);
+  assert.equal(parser.parses, 1);
+  assert.equal(a.metadata.normalization, undefined);
+  assert.equal(JSON.parse(a.artifacts['document.json']).valueOrigin, 'source-file');
+  assert.notEqual((await read('B1')).metadata.derivedId, a.metadata.derivedId);
+  assert.equal((await read('A1')).metadata.derivedId, a.metadata.derivedId);
   assert.equal(parser.parses, 2);
+  assert.deepEqual(await readdir(join(value.root, 'jobs')), []);
 });
 
 test('Office PDF uses a verified format-detection snapshot, provider identity, and original source freshness', async t => {

@@ -19,6 +19,10 @@ const BUILTIN_FORMATS = new Map<number, string>([
   [45, 'mm:ss'], [46, '[h]:mm:ss'], [47, 'mmss.0'], [48, '##0.0E+0'], [49, '@'],
 ]);
 
+export function workbookNumberFormat(formats: ReadonlyMap<number, string>, id: number): string {
+  return formats.get(id) ?? BUILTIN_FORMATS.get(id) ?? unknownExcelFormat(id);
+}
+
 const THEME_INDEX_SLOTS = [
   'lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink',
 ] as const;
@@ -27,7 +31,7 @@ const THEME_NAMESPACES = new Set([
   'http://schemas.openxmlformats.org/drawingml/2006/main', 'http://purl.oclc.org/ooxml/drawingml/main',
 ]);
 
-const INDEXED_COLORS: readonly string[] = [
+export const INDEXED_COLORS: readonly string[] = [
   '000000', 'FFFFFF', 'FF0000', '00FF00', '0000FF', 'FFFF00', 'FF00FF', '00FFFF',
   '000000', 'FFFFFF', 'FF0000', '00FF00', '0000FF', 'FFFF00', 'FF00FF', '00FFFF',
   '800000', '008000', '000080', '808000', '800080', '008080', 'C0C0C0', '808080',
@@ -168,7 +172,7 @@ export async function readWorkbookStyles(
   const numberFormats = cellStyles.map(style => {
     const baseFormat = style.parent === undefined ? undefined : parentFormats[style.parent];
     const id = (style.applyFormat ? style.format ?? baseFormat : baseFormat ?? style.format) ?? 0;
-    return formats.get(id) ?? BUILTIN_FORMATS.get(id) ?? unknownExcelFormat(id);
+    return workbookNumberFormat(formats, id);
   });
   const fontNames = cellStyles.map(style => {
     const baseFont = style.parent === undefined ? undefined : parentFonts[style.parent];

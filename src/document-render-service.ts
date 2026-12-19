@@ -6,7 +6,7 @@ import { assertOfficeFileSource } from './office/host-office-files.js';
 import { cachedArtifact, readArtifact } from './cache.js';
 import { DocumentError, aborted, assertWorkerProtocol as protocol } from './errors.js';
 import { validateResult } from './validate-result.js';
-import { prepareWorksheetRaster, renderCheckedWorksheet, type WorksheetRasterInput } from './xlsx/worksheet-range-input.js';
+import { prepareWorksheetRaster, type WorksheetRasterInput } from './xlsx/worksheet-range-input.js';
 import { sourceSlideMap, slideMappingError } from './office/office-slide-map.js';
 import { paintOfficeSlide, paintOfficeSlides } from './office/office-slide-renderer.js';
 import { normalizeSelection } from './selection.js';
@@ -542,14 +542,14 @@ export async function renderWorksheetAreas(service: DocumentService, args: Servi
         if (hit) return hit;
         let input: WorksheetRasterInput = { rasterSource: snapshot, metadata: {}, warnings: [] };
         if (selection?.sheet) {
-          input = await prepareWorksheetRaster(service, args.source, snapshot, args.format, { ...selection, sheet: selection.sheet }, sharedSignal);
+          input = await prepareWorksheetRaster(service, snapshot, args.format, { ...selection, sheet: selection.sheet }, sharedSignal);
         } else if (args.format === 'xls') {
           const prepared = await service.prepareLegacySnapshot(snapshot, args.format, sharedSignal);
           input.rasterSource = prepared;
           input.warnings = service.preparationWarnings(prepared.containerPreparation);
           if (prepared.containerPreparation) input.metadata = { containerPreparation: prepared.containerPreparation };
         }
-        const rendered = await renderCheckedWorksheet(input, sharedSignal, source => service.rangeRenderer.renderAreas(source, {
+        const rendered = await service.rangeRenderer.renderAreas(input.rasterSource, {
           ...(selection?.sheet !== undefined ? { sheet: selection.sheet } : {}),
           ...(selection?.range !== undefined ? { range: selection.range } : {}),
           expectedGeneration: health.generation,
@@ -559,7 +559,7 @@ export async function renderWorksheetAreas(service: DocumentService, args: Servi
           dpi: jobConfig.renderDpi,
           maxImages: jobConfig.maxReadImages,
           maxTotalBytes: jobConfig.maxReadImageBytes,
-        }));
+        });
         const artifacts: Record<string, Buffer> = {};
         const imageEntries = rendered.images.map((item, index) => {
           const name = `area-${index + 1}.png`;
@@ -645,10 +645,10 @@ export async function renderRange(service: DocumentService, args: ServiceArgs): 
         const hit = await service.cache.get(key, ['page.png']);
         aborted(sharedSignal);
         if (hit) return hit;
-        const prepared = await prepareWorksheetRaster(service, args.source, snapshot, args.format, { ...selection, sheet }, sharedSignal);
-        const rendered = await renderCheckedWorksheet(prepared, sharedSignal, source => service.rangeRenderer.render(source, {
+        const prepared = await prepareWorksheetRaster(service, snapshot, args.format, { ...selection, sheet }, sharedSignal);
+        const rendered = await service.rangeRenderer.render(prepared.rasterSource, {
           ...selection, expectedGeneration: health.generation, format: args.format, signal: sharedSignal, imageLimits: args.imageLimits, dpi: args.dpi,
-        }));
+        });
         const { image, ...metadata } = rendered;
         const value = { metadata: { ...metadata, ...prepared.metadata, sourceSha256: snapshot.hash, sourceVersion: snapshot.version, sourceFormat: args.format, derivedId: key,
           generation: health.generation, selection, warnings: [...new Set([...metadata.warnings, ...prepared.warnings])] }, artifacts: { 'page.png': image } };

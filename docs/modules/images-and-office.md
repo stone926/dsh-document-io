@@ -16,7 +16,7 @@
 - 虚拟图像叶统一使用 `image.png` 路由；模型查看受 `renderDpi`（`read_image` 的 `dpi` 可按次指定 24–600）、单图上限（`maxImageBytes`、`maxImagePixels`）及宿主附件服务 `imageLimits`（消息图数、消息总字节、单图限制）共同约束，任一项超限即原子拒绝。
 - 原生多图结果以总览头块与逐图 `[位置/尺寸/相对路径标签, 图像块]` 交替输出。模型程序的 `read_image` 绑定接收一个 `Image`；多图批次在同一轮选区解析、渲染、来源核验和预算检查后，由 [image-overview.ts](../../src/host/image-overview.ts) 送入附件编码工作线程。[overview.ts](../../src/image/overview.ts) 按渲染顺序从左到右逐行排列，标注页、幻灯片或工作表与选区，保持比例，按单图尺寸、像素和字节限制交付总览。`panels` 保存原图地址与标签。单图和 PNG 导出使用各自的原始图像路径。
 - [pptx-region.ts](../../src/pptx/pptx-region.ts) 为可唯一定位的 PPTX 原生表格登记 `slides/N/tables/K/image.png`。`read_image` 使用表格短地址获取幻灯片局部。核验条件包括源部件、形状编号、可见性、轴对齐变换、视口内边框、直绘页序与页数、实际画布比例。按渲染像素向外取整，登记父图尺寸、SHA-256 和裁剪矩形。图像保留同一位置的重叠图层，渲染后的行可能超出声明的框，表格文字来自源单元格。
-- [worksheet-range-input.ts](../../src/xlsx/worksheet-range-input.ts) 比对 XLS 与归一化工作簿中的表名、序号与可见状态。默认使用归一化工作簿或揭示隐藏内容和筛选结果的副本。渲染器报告已核验的表名在归一化文件中缺失、且选区无需可见性调整时，以相同表名、范围、服务代次和预算重试已核验的 XLS 源容器，记录 `fallback=verified-xls`。`worksheetRenderPreparation` 分别记录源文件、检查输入和实际渲染输入的摘要。
+- [worksheet-range-input.ts](../../src/xlsx/worksheet-range-input.ts) 按工作簿来源格式和选区校验名称、序号、可见性与原件摘要。XLS 使用 [biff-visibility.ts](../../src/xlsx/biff-visibility.ts) 在原格式副本上修改选中表和相关行列的可见性位，保留 BIFF 记录偏移和缓存值。XLSX 使用 [worksheet-reveal.ts](../../src/xlsx/worksheet-reveal.ts) 按工作表关系处理隐藏行列和筛选。两者均记录渲染输入和实际渲染副本的摘要。
 - 无需裁剪的受支持内嵌源图（PNG/JPEG/WebP/GIF）优先直传原始字节与实际 MIME；需要裁剪、应用 EXIF 方向或格式转换时按需加载 Sharp 生成 PNG；显式 PNG 导出直接写出渲染 PNG，不依赖模型视觉能力。
 
 ## PDF 页图与图元渲染
@@ -32,7 +32,7 @@
 | 能力 | 插件适配器 | 用途与核验 |
 | --- | --- | --- |
 | `convert` | `office/office-pdf-adapter.ts` | Office 转布局/打印 PDF（DOC 共用 `doc/doc-field-visibility-preparation.ts` 副本），按 `generation` 缓存 |
-| `convertTo` | `office/office-normalizer.ts`、`office/office-conversion.ts` | 旧式 DOC/XLS/PPT 归一化为 OOXML 及 `export` 整文档格式转换（`pdf`/`docx`/`odt`/`xlsx`/`ods`/`pptx`/`odp`），经 `validateNormalizedOffice` / `validateOpenDocument` / `%PDF-` 校验输出完整性 |
+| `convertTo` | `office/office-normalizer.ts`、`office/office-conversion.ts` | 旧式 DOC/PPT 归一化为 OOXML 及 `export` 整文档格式转换（`pdf`/`docx`/`odt`/`xlsx`/`ods`/`pptx`/`odp`），经 `validateNormalizedOffice` / `validateOpenDocument` / `%PDF-` 校验输出完整性 |
 | `recalculate` | `xlsx/workbook-recalculator.ts`、`office/office-conversion.ts` | `recalculated/` 路由与 `export(recalculate=true)` 对 XLS/XLSX 副本重算为 `xlsx`/`ods`（可串联转 `pdf`），按内容与代次缓存，保留原公式与缓存对照 |
 | `renderImages` | `office/office-slide-renderer.ts`、`office/office-range-renderer.ts` | 单页或批量源幻灯片直接绘制（含隐藏页恢复与页数核验，受引擎协议上限 `10_000` 图 / `16_777_216` 像素与边长约束，不可用或超单图预算时回退布局 PDF）与工作表区域图（支持精确 `sheet`+`range`、仅 `sheet` 已用区域、省略选择器全可见表及自动分片，指定 `sheet` 时揭示隐藏工作表/行列与筛选器） |
 

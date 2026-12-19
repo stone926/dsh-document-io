@@ -1,13 +1,21 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { CfbFile, hasCfbSignature } from '../cfb/cfb-file.js';
+import { CfbFile, hasCfbSignature, openCfb } from '../cfb/cfb-file.js';
 import { cfbError, CfbSource } from '../cfb/cfb-source.js';
 import type { CfbDocumentFormat } from '../cfb/cfb-directory.js';
 import { writeDigestFile, type DigestFile } from '../digest-file.js';
 import { DocumentError, sizeBudgetError } from '../errors.js';
 import type { DocumentConfig } from '../service-types.js';
 import type { WorkerResult } from '../worker-types.js';
+
+// Only the stricter padding proof admits an unaligned stream. Byte ranges
+// still refer to the immutable original, including the last partial sector.
+export function openOfficeCompound(bytes: Buffer, config: DocumentConfig) {
+  return openCfb(bytes, { mode: bytes.length % 512 ? 'padding' : 'streams',
+    maxInputBytes: config.maxInputBytes, maxEntries: config.maxArchiveEntries,
+    maxStreamBytes: config.maxInputBytes, maxTotalStreamBytes: config.maxInputBytes });
+}
 
 function withSource<T>(file: string, maximum: number, fn: (source: CfbSource) => T): T {
   const source = new CfbSource(file, 'padding', maximum, false);

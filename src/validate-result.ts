@@ -3,7 +3,7 @@ import type { DocumentConfig } from './service-types.js';
 import type { WorkerResult } from './worker-types.js';
 import type { LineBlock } from './grid-types.js';
 import { DocumentError } from './errors.js';
-import { isEbook } from './document-formats.js';
+import { isEbook, isWorkbook } from './document-formats.js';
 import { unpackEbook, EBOOK_SOURCES } from './ebook/ebook-packing.js';
 import type { EbookDocument } from './ebook/ebook-parser.js';
 import { keepDecodedStructure } from './decoded-structure.js';
@@ -89,7 +89,7 @@ export function validateResult(op: string, metadata: WorkerResult, artifacts: Re
     requireProtocol(metadata.format === format && typeof metadata.parserFingerprint === 'string');
     requireProtocol(typeof metadata.locationKind === 'string' && isProtocolObject(metadata.coverage));
     if (format === 'pdf' && requestedPage !== undefined) requireProtocol(metadata.page === requestedPage && metadata.processing === 'complete');
-    requireProtocol(['docx', 'xlsx'].includes(format) || isEbook(format) ? metadata.pageCount === null : Number.isSafeInteger(metadata.pageCount) && typeof metadata.pageCount === 'number' && metadata.pageCount > 0);
+    requireProtocol(format === 'docx' || isWorkbook(format) || isEbook(format) ? metadata.pageCount === null : Number.isSafeInteger(metadata.pageCount) && typeof metadata.pageCount === 'number' && metadata.pageCount > 0);
     const document = parseProtocolJson(artifacts['document.json']);
     requireProtocol(isProtocolObject(document));
     const slides = format === 'pptx' ? requestedSlides ?? (requestedPage === undefined ? undefined : [requestedPage]) : undefined;
@@ -105,7 +105,7 @@ export function validateResult(op: string, metadata: WorkerResult, artifacts: Re
     const pictures = format === 'pptx' ? document.pictures : undefined;
     requireProtocol(pictures === undefined || Array.isArray(pictures));
     if (isEbook(format)) validateEbookDocument(document, metadata, artifacts, config, format);
-    if (format === 'xlsx') {
+    if (isWorkbook(format)) {
       requireProtocol(Array.isArray(document.sheets) && isProtocolObject(metadata.selection) && metadata.locationKind === 'worksheet-cell');
       return { document };
     }

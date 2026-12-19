@@ -9,7 +9,8 @@ import type { SpreadsheetTextRun, XlsxXmlTag } from './xlsx-xml.js';
 export type SharedStringEntry = string | { value: string; runs: readonly SpreadsheetTextRun[] };
 type ValueKind = 'blank' | 'string' | 'boolean' | 'date' | 'error' | 'number';
 interface ParsedValue { kind: ValueKind; value?: string | boolean; runs?: readonly SpreadsheetTextRun[] }
-interface CellCache extends CellValue { numericEncoding?: 'decimal-lexeme' }
+type NumericEncoding = 'decimal-lexeme' | 'ieee754' | 'rk';
+interface CellCache extends CellValue { numericEncoding?: NumericEncoding }
 
 export interface XlsxCell extends WorkbookCell {
   sheet: string;
@@ -23,7 +24,8 @@ export interface XlsxCell extends WorkbookCell {
   formulaCoverage?: string;
   metadataReferences?: Record<string, string>;
   metadataCoverage?: string;
-  numericEncoding?: 'decimal-lexeme';
+  numericEncoding?: NumericEncoding;
+  binary?: { stream: string; offset: number; type: number; xf: number; formulaTokens?: string };
   dateWarning?: string;
   mergeAnchor?: string;
   mergeWarning?: string;
@@ -125,14 +127,39 @@ function formulaKind(type: string): string {
 export function worksheetCellReader(strings: readonly SharedStringEntry[], formats: readonly (string | undefined)[],
   system: ExcelDateSystem, sheet: string, origin: string, fontNames: readonly (string | undefined)[] = [],
   fillColors: readonly (string | undefined)[] = []) {
-  const dateFormats = new Map<string, ReturnType<typeof excelDateFormat>>();
+  const decode = savedCellReader(strings, formats, system, sheet, origin, fontNames, fillColors);
   return (address: string, hidden: boolean, record: XlsxCellRecord): XlsxCell => {
     const { tag, cache, formula } = record;
     const type = attr(tag, 't') ?? 'n';
     const raw = type === 'inlineStr' ? record.inline ?? ''
       : type === 'str' && cache?.text !== undefined ? decodeSpreadsheetText(cache.text) : cache?.text;
-    const { kind, value, runs } = parseValue(type, raw, record.inlineRuns, strings, Boolean(formula));
     const style = xmlInteger(attr(tag, 's') ?? '0');
+    return decode(address, hidden, { type, raw, style, cache: !!cache, formula, inlineRuns: record.inlineRuns,
+      cm: attr(tag, 'cm'), vm: attr(tag, 'vm') });
+  };
+}
+
+interface SavedRecord {
+  type: string;
+  raw?: string;
+  style: number;
+  cache: boolean;
+  formula?: XlsxCellRecord['formula'];
+  inlineRuns?: readonly SpreadsheetTextRun[];
+  cm?: string;
+  vm?: string;
+  encoding?: NumericEncoding;
+}
+
+// Both workbook encodings preserve the original value, the formula's saved
+// result and any reading-only date or symbol interpretation separately.
+export function savedCellReader(strings: readonly SharedStringEntry[], formats: readonly (string | undefined)[],
+  system: ExcelDateSystem, sheet: string, origin: string, fontNames: readonly (string | undefined)[] = [],
+  fillColors: readonly (string | undefined)[] = []) {
+  const dateFormats = new Map<string, ReturnType<typeof excelDateFormat>>();
+  return (address: string, hidden: boolean, record: SavedRecord): XlsxCell => {
+    const { type, raw, style, formula, cache, cm, vm, encoding = 'decimal-lexeme' } = record;
+    const { kind, value, runs } = parseValue(type, raw, record.inlineRuns, strings, Boolean(formula));
     if (!(style === 0 || style > 0 && style < formats.length)) xlsxCorrupt('Cell style index is invalid.');
     const numberFormat = formats[style] ?? 'General';
     const cellFont = fontNames[style];
@@ -143,14 +170,13 @@ export function worksheetCellReader(strings: readonly SharedStringEntry[], forma
       if (decoded.mappings.length) cell.symbolMappings = decoded.mappings;
       if (decoded.unresolved.length) cell.unresolvedSymbols = decoded.unresolved;
     }
-    const cm = attr(tag, 'cm'), vm = attr(tag, 'vm');
     if (cm !== undefined || vm !== undefined) {
       cell.metadataReferences = { ...(cm !== undefined && { cm }), ...(vm !== undefined && { vm }) };
       cell.metadataCoverage = 'saved-reference; dynamic-array-metadata-not-expanded';
     }
     if (kind === 'number' && typeof value === 'string') {
       cell.rawNumericText = value;
-      cell.numericEncoding = 'decimal-lexeme';
+      cell.numericEncoding = encoding;
       if (!dateFormats.has(numberFormat)) dateFormats.set(numberFormat, excelDateFormat(numberFormat));
       const format = dateFormats.get(numberFormat)?.(Number(value));
       if (format) {
@@ -188,7 +214,7 @@ export function worksheetCellReader(strings: readonly SharedStringEntry[], forma
     if (cell.normalizedValue !== undefined) cell.cached.normalizedValue = cell.normalizedValue;
     if (cell.rawNumericText !== undefined) {
       cell.cached.rawNumericText = cell.rawNumericText;
-      cell.cached.numericEncoding = 'decimal-lexeme';
+      cell.cached.numericEncoding = encoding;
     }
     return cell;
   };

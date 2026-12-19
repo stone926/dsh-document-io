@@ -72,21 +72,21 @@ function sheetRange(value: string | undefined): Rectangle {
   catch { return xlsxCorrupt('Worksheet metadata range is invalid.'); }
 }
 
-function rangeName(area: Rectangle): string {
+export function rangeName(area: Rectangle): string {
   const first = `${columnName(area.firstCol)}${area.firstRow}`;
   const last = `${columnName(area.lastCol)}${area.lastRow}`;
   return first === last ? first : `${first}:${last}`;
 }
 
-function contains(area: Rectangle, row: number, col: number): boolean {
+export function contains(area: Rectangle, row: number, col: number): boolean {
   return area.firstRow <= row && row <= area.lastRow && area.firstCol <= col && col <= area.lastCol;
 }
 
-function intersects(a: Rectangle, b: Rectangle): boolean {
+export function intersects(a: Rectangle, b: Rectangle): boolean {
   return a.firstRow <= b.lastRow && a.lastRow >= b.firstRow && a.firstCol <= b.lastCol && a.lastCol >= b.firstCol;
 }
 
-function includePoint(area: Rectangle | undefined, row: number, col: number): Rectangle {
+export function includePoint(area: Rectangle | undefined, row: number, col: number): Rectangle {
   if (!area) return { firstRow: row, firstCol: col, lastRow: row, lastCol: col };
   area.firstRow = Math.min(area.firstRow, row);
   area.firstCol = Math.min(area.firstCol, col);
@@ -95,7 +95,7 @@ function includePoint(area: Rectangle | undefined, row: number, col: number): Re
   return area;
 }
 
-function sweep<T>(spans: Span<T>[], label: string) {
+export function sweep<T>(spans: Span<T>[], label: string) {
   if (!spans.length) return () => undefined;
   spans.sort((a, b) => a.area.firstRow - b.area.firstRow);
   let active: Span<T>[] = [], next = 0, currentRow = 0, checks = 0;

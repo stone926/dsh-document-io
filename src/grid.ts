@@ -946,7 +946,7 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
   if (trimmed.length) {
     const details = trimmed.slice(0, 8).map(item => `${quoteCell(item.name)}: ${item.count} record(s)`
       + ` ${item.storedRange ?? 'unknown'} -> ${item.contentRange ?? 'unknown'}`);
-    warnings.push(`Normalization stored style-only blank cell records outside the content extent; they are excluded from the grid extent: ${details.join('; ')}.`);
+    warnings.push(`The workbook contains style-only blank cell records outside the content extent; they are excluded from the grid extent: ${details.join('; ')}.`);
   }
   const contentMode = options.content ?? 'visible';
   const selectionDetails: string[] = [];

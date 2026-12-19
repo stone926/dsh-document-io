@@ -6,6 +6,8 @@ import { readFile, open, stat, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { EMBEDDED_OFFICE_DIRECTORY, EMBEDDED_OFFICE_MANIFEST } from './office/embedded-office-artifacts.js';
 import { WORKBOOK_IMAGES_DIRECTORY, WORKBOOK_IMAGES_MANIFEST } from './xlsx/xlsx-rich-images.js';
+import { prepareBiffRange } from './xlsx/biff-visibility.js';
+import { inspectBiffInventory, readBiffWorkbook } from './xlsx/biff-workbook.js';
 import { readXlsxWorkbook, inspectXlsx, inspectXlsxInventory, prepareXlsxRange } from './xlsx/xlsx-package.js';
 import { inspectOfficeImageInput } from './office/office-image-inspection.js';
 import type { WorkbookIR, WorksheetIR, Selection } from './grid-types.js';
@@ -74,8 +76,9 @@ async function run(task: Task): Promise<WorkerResult> {
   if (task.op === 'prepare_range' || task.op === 'prepare_slide_pdf') {
     const slides = task.op === 'prepare_slide_pdf';
     const { metadata, prepared } = slides ? await inspectOfficeImageInput(bytes, 'pptx', task.config, false, true)
+      : task.format === 'xls' ? prepareBiffRange(bytes, task.config, task.selection)
       : await prepareXlsxRange(bytes, task.config, task.selection);
-    const name = slides ? 'visible.pptx' : 'visible.xlsx';
+    const name = slides ? 'visible.pptx' : task.format === 'xls' ? 'visible.xls' : 'visible.xlsx';
     const sourceSha256 = createHash('sha256').update(bytes).digest('hex');
     if (!prepared) return { ...metadata, sourceSha256 };
     await mkdir(task.outputDir, { mode: 0o700 });
@@ -87,9 +90,12 @@ async function run(task: Task): Promise<WorkerResult> {
     return inspectXlsx(bytes, task.config, undefined, task.selection?.sheet);
   }
   if (task.op === 'workbook_inventory') {
-    return { format: 'xlsx', ...await inspectXlsxInventory(bytes, task.config, task.worksheetProbe), parserFingerprint: task.fingerprint };
+    const inventory = task.format === 'xls' ? inspectBiffInventory : inspectXlsxInventory;
+    return { format: task.format ?? 'xlsx', ...await inventory(bytes, task.config, task.worksheetProbe), parserFingerprint: task.fingerprint };
   }
-  const { book, warnings, maxCellJsonBytes, embeddedDocuments, embeddedFiles, mediaImages, mediaImageFiles } = await readXlsxWorkbook(bytes, task.config, task.selection, task.valueOrigin, undefined, task.allWorksheets);
+  const { book, warnings, maxCellJsonBytes, embeddedDocuments, embeddedFiles, mediaImages, mediaImageFiles } = task.format === 'xls'
+    ? await readBiffWorkbook(bytes, task.config, task.selection, task.allWorksheets)
+    : await readXlsxWorkbook(bytes, task.config, task.selection, task.valueOrigin, undefined, task.allWorksheets);
   await mkdir(task.outputDir, { recursive: true, mode: 0o700 });
   await writeWorkbook(join(task.outputDir, 'workbook.json'), book, task.config.maxArtifactBytes, maxCellJsonBytes);
   let embeddedManifest: string | undefined;
@@ -118,7 +124,7 @@ async function run(task: Task): Promise<WorkerResult> {
     );
     imagesManifest = WORKBOOK_IMAGES_MANIFEST;
   }
-  return { format: 'xlsx', pageCount: null, locationKind: 'worksheet-cell', selection: book.selection ?? {},
+  return { format: task.format ?? 'xlsx', pageCount: null, locationKind: 'worksheet-cell', selection: book.selection ?? {},
     coverage: book.coverage ?? {}, warnings, parserFingerprint: task.fingerprint,
     artifacts: {
       document: 'workbook.json',

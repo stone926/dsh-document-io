@@ -573,13 +573,11 @@ export class DocumentService {
     try {
       const sourceChanged = () => new DocumentError('DOCUMENT_SOURCE_CHANGED', 'Source changed during workbook inventory; read it again.', { retryable: true });
       if (snapshot.hash !== expectedHash) throw sourceChanged();
-      const normalization = format === 'xls' ? await this.officeFiles.health('normalize', signal) : undefined;
-      const normalized = normalization ? await this.normalize(snapshot, source, format, signal, normalization) : undefined;
       const result = await this.workbookWorker.request('workbook_inventory', {
-        source: normalized?.file ?? snapshot.file, format: 'xlsx', parserFingerprint, config: this.config, worksheetProbe,
+        source: snapshot.file, format, parserFingerprint, config: this.config, worksheetProbe,
       }, { signal, timeoutMs: this.config.totalTimeoutMs });
       const { sheetNames } = result;
-      protocol(result.format === 'xlsx' && Array.isArray(sheetNames) && sheetNames.length > 0
+      protocol(result.format === format && Array.isArray(sheetNames) && sheetNames.length > 0
         && sheetNames.every(name => typeof name === 'string' && name.length > 0)
         && new Set(sheetNames.map(name => name.toUpperCase())).size === sheetNames.length);
       if (parserFingerprint && result.parserFingerprint !== parserFingerprint) {
@@ -588,7 +586,6 @@ export class DocumentService {
       aborted(signal);
       const current = await source.stat(signal);
       if (!current || current.version !== snapshot.version) throw sourceChanged();
-      if (normalization) await this.officeFiles.assertGeneration('normalize', normalization.generation, signal);
       const { selections } = result;
       if (worksheetProbe) {
         protocol(Array.isArray(selections) && selections.length === worksheetProbe.references.length
@@ -635,7 +632,7 @@ export class DocumentService {
             maxDocumentPages: jobConfig.maxDocumentPages, maxArtifactBytes: jobConfig.maxArtifactBytes,
             maxImageBytes: jobConfig.maxImageBytes, maxImagePixels: jobConfig.maxImagePixels } : {}) }
         : { renderDpi: jobConfig.renderDpi, maxImageBytes: jobConfig.maxImageBytes, maxImagePixels: jobConfig.maxImagePixels };
-      const normalization = op === 'parse' && LEGACY[format] ? await this.officeFiles.health('normalize', signal) : undefined;
+      const normalization = op === 'parse' && format === 'ppt' ? await this.officeFiles.health('normalize', signal) : undefined;
       const identity = { security: this.securityIdentity(source), source: snapshot.hash, op, format, page: page ?? null, options: semanticOptions,
         ...(args.crop ? { crop: args.crop } : {}),
         ...(normalization && { officeGeneration: normalization.generation }),
@@ -650,7 +647,7 @@ export class DocumentService {
           const health: WorkerResult = isEbook(effectiveFormat) && (!options?.forPublication || !boundParser) ? await ebookHealth(jobConfig)
             : boundParser ? { parseFingerprint: boundParser, workbookFingerprint: boundParser }
             : await worker.request('health', { config: jobConfig, format: effectiveFormat, recoveryMode, ...(op === 'render_page' ? { backend: 'rasterize' } : {}) }, { signal: sharedSignal, timeoutMs: this.config.totalTimeoutMs });
-          const backendFingerprint = op === 'parse' ? effectiveFormat === 'xlsx' ? health.workbookFingerprint : health.parseFingerprint : health.renderFingerprint;
+          const backendFingerprint = op === 'parse' ? isWorkbook(effectiveFormat) ? health.workbookFingerprint : health.parseFingerprint : health.renderFingerprint;
           if (typeof backendFingerprint !== 'string' || !backendFingerprint) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker did not report a backend fingerprint.');
           const key = fingerprint({ ...identity, backendFingerprint, ...(normalized ? { normalizedSha256: normalized.hash, normalizerFingerprint: normalized.manifest.normalizerFingerprint } : {}) });
           const hit = !options?.forPublication && await this.cache.get(key, op === 'parse' ? undefined : ['page.png']);
@@ -665,7 +662,7 @@ export class DocumentService {
             ? await this.ebookJobs.run(() => readEbook(snapshot.file, snapshot.outputDir!, effectiveFormat, jobConfig, sharedSignal, args.parserFingerprint, this.ebookThread, options?.forPublication), sharedSignal)
             : await worker.request(op, {
             source: normalized?.file ?? snapshot.file, outputDir: snapshot.outputDir, format: effectiveFormat,
-            ...(selection ? { selection, allWorksheets } : {}), ...(effectiveFormat === 'xlsx' ? { valueOrigin: normalized ? 'normalized-file' : 'source-file' } : {}),
+            ...(selection ? { selection, allWorksheets } : {}), ...(isWorkbook(effectiveFormat) ? { valueOrigin: normalized ? 'normalized-file' : 'source-file' } : {}),
             ...(format === 'ppt' && normalized && { originalPpt: { file: snapshot.file, sha256: snapshot.hash } }),
             ...(effectiveFormat === 'pptx' && source.embedding && { embeddedDepth: source.embedding.depth }),
             ...(page === undefined ? {} : { page }), ...(slidePages && { slidePages }), config: jobConfig, recoveryMode,
@@ -683,7 +680,7 @@ export class DocumentService {
           const artifacts: Record<string, Buffer> = {};
           if (op === 'parse') {
             artifacts['document.json'] = await readArtifact(snapshot.outputDir, result.artifacts?.document, this.config.maxArtifactBytes);
-            if (effectiveFormat !== 'xlsx') {
+            if (!isWorkbook(effectiveFormat)) {
               artifacts['view.txt'] = await readArtifact(snapshot.outputDir, result.artifacts?.view, this.config.maxArtifactBytes);
               artifacts['line-index.json'] = await readArtifact(snapshot.outputDir, result.artifacts?.index, this.config.maxArtifactBytes);
             }
@@ -702,11 +699,11 @@ export class DocumentService {
           const { document, pictures: pictureCount } = validateResult(op, result, artifacts, jobConfig, effectiveFormat, page, slidePages);
           if (document !== undefined) keepDecodedStructure(artifacts['document.json']!, document);
           let pictureWarnings: string[] = [];
-          if ((effectiveFormat === 'pptx' || effectiveFormat === 'xlsx') && op === 'parse') {
+          if ((effectiveFormat === 'pptx' || isWorkbook(effectiveFormat)) && op === 'parse') {
             let remaining = jobConfig.maxArtifactBytes - Object.values(artifacts).reduce((sum, bytes) => sum + bytes.length, 0);
             if (remaining < 0) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Document text and source artifacts exceed their total byte budget.');
             if (result.artifacts?.embeddedDocuments !== undefined) {
-              const unitCap = effectiveFormat === 'xlsx'
+              const unitCap = isWorkbook(effectiveFormat)
                 ? Math.max(1, ((document as import('./grid-types.js').WorkbookIR | undefined)?.sheets?.length ?? 1))
                 : result.pageCount!;
               const embedded = await loadEmbeddedOfficeArtifacts(snapshot.outputDir!, result.artifacts.embeddedDocuments, remaining,
@@ -714,7 +711,7 @@ export class DocumentService {
               Object.assign(artifacts, embedded);
               remaining -= Object.values(embedded).reduce((sum, bytes) => sum + bytes.length, 0);
             }
-            if (effectiveFormat === 'xlsx' && result.artifacts?.workbookImages !== undefined) {
+            if (isWorkbook(effectiveFormat) && result.artifacts?.workbookImages !== undefined) {
               const wbImages = await loadWorkbookImageArtifacts(snapshot.outputDir!, result.artifacts.workbookImages, remaining, jobConfig, sharedSignal);
               Object.assign(artifacts, wbImages);
               remaining -= Object.values(wbImages).reduce((sum, bytes) => sum + bytes.length, 0);
@@ -742,7 +739,6 @@ export class DocumentService {
       aborted(signal);
       const current = await source.stat(signal);
       if (!current || current.version !== snapshot.version) throw new DocumentError('DOCUMENT_SOURCE_CHANGED', 'Source changed during document processing; read it again.', { retryable: true });
-      if (normalization) await this.officeFiles.assertGeneration('normalize', normalization.generation, signal);
       return op === 'render_page' ? renderedImage(value, true) : value;
     } finally {
       if (!owned) await rm(snapshot.directory, { recursive: true, force: true });

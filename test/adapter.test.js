@@ -445,7 +445,10 @@ test('Host workbook read, navigation and text exports use source content', async
   const legacy = 'legacy-disguised.xlsx';
   await writeFile(join(h.directory, legacy), await readFile(new URL('./fixtures/office/SimpleWithFormula.xls', import.meta.url)));
   const old = await h.call('read', { file_path: legacy });
-  assert.equal(old.error.info.code, 'DOCUMENT_BACKEND_UNAVAILABLE');
+  assert.equal(old.isError, false, JSON.stringify(old.error));
+  assert.equal(old.value.source.format, 'xls');
+  assert.match(old.content[0].text, /CONCATENATE\(A1,A2\)/);
+  assert.doesNotMatch(old.content[0].text, /converted|via XLSX/i);
   assert.deepEqual(workerCalls, []);
 });
 
