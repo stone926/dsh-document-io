@@ -33,13 +33,17 @@ export class BiffReader {
 
   // A worksheet can contain chart substreams. Consume them to their own EOF
   // without attributing the chart's cells to the parent grid.
-  *records(start: number, end = this.stream.size): Generator<BiffRecord> {
+  *records(start: number, end = this.stream.size, nested?: (child: BiffRecord) => void): Generator<BiffRecord> {
     let depth = 0;
     for (let offset = start; offset < end;) {
       const { type, next } = this.header(offset, end);
       if (!depth && type !== BOF) corruptLegacy('Missing BIFF substream BOF.');
       if (type === BOF && ++depth > this.budget.maxDepth) xlsxTooLarge('Nested BIFF substreams exceed the depth budget.');
-      if (depth === 1) yield { type, offset, data: this.stream.read(offset + 4, next - offset - 4) };
+      if (depth === 1 || depth === 2 && nested) {
+        const record = { type, offset, data: this.stream.read(offset + 4, next - offset - 4) };
+        if (depth === 1) yield record;
+        else nested!(record);
+      }
       if (type === EOF && --depth === 0) return;
       offset = next;
     }

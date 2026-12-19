@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { docPicfPngFixture } from './doc-fields-fixture.js';
 import { compoundFileWithStream } from './cfb-fixture.js';
 import { hostHarness } from './host-document-fixture.js';
 import { DEFAULT_CONFIG } from '../dist/config.js';
@@ -21,14 +22,14 @@ const record = (type, ...fields) => {
   const bytes = Buffer.concat(fields);
   return Buffer.concat([words(type, bytes.length), bytes]);
 };
-function binary(sheet, { version = 0x600, globals = [], hidden = 0 } = {}) {
+function binary(sheet, { version = 0x600, globals = [], hidden = 0, chart = false } = {}) {
   const bof = sub => record(0x809, words(version, sub, 0, 0));
   const label = version === 0x600 ? Buffer.concat([raw(4, 0), Buffer.from('Data')])
     : Buffer.concat([raw(4), Buffer.from('b9a4d7f7', 'hex')]);
-  const dir = record(0x85, uint(0), raw(hidden, 0), label);
+  const dir = record(0x85, uint(0), raw(hidden, chart ? 2 : 0), label);
   const header = Buffer.concat([bof(5), ...globals, dir, record(10)]);
   header.writeUInt32LE(header.length, header.length - dir.length);
-  return compoundFileWithStream(version === 0x600 ? 'Workbook' : 'Book', Buffer.concat([header, bof(16), ...sheet, record(10)]));
+  return compoundFileWithStream(version === 0x600 ? 'Workbook' : 'Book', Buffer.concat([header, bof(chart ? 0x20 : 0x10), ...sheet, record(10)]));
 }
 const formula = (row, cached, tokens, flags = 0) =>
   record(6, words(row, 1, 0), cached, words(flags), uint(0), words(tokens.length), tokens);
@@ -162,4 +163,102 @@ test('a BIFF date uses the workbook date system while preserving its raw number 
   assert.match(cell.normalizedValue, /^1904-01-02/);
   assert.equal(cell.numericEncoding, 'ieee754');
   assert.equal(cell.binary.xf, 0);
+});
+
+const art = (type, flags, ...bytes) => {
+  const data = Buffer.concat(bytes);
+  return Buffer.concat([words(flags, type), uint(data.length), data]);
+};
+const client = (id, col, extra = raw(), box = false) => art(0xf004, 15,
+  art(0xf00a, 0x4b2, uint(1024 + id), uint(0xa00)), extra,
+  art(0xf010, 0, words(0, col, 0, 0, 0, col + 1, 0, 1, 0)), art(0xf011, 0), box ? art(0xf00d, 0) : raw());
+const obj = (kind, id) => record(0x5d, words(0x15, 18, kind, id), Buffer.alloc(18));
+const drawing = (...shapes) => art(0xf002, 15, art(0xf003, 15, ...shapes));
+
+test('BIFF8 drawing segments join by exact ClientData and ClientTextbox boundaries, including notes on absent cells', async () => {
+  const note = client(1, 1, raw(), true), label = client(2, 3, raw(), true);
+  const stream = drawing(note, label);
+  const text = (a, b) => [record(0x1b6, Buffer.alloc(10), words(a.length + b.length, 16), Buffer.alloc(4)),
+    record(0x3c, raw(0), Buffer.from(a)), record(0x3c, raw(1), Buffer.from(b, 'utf16le')),
+    record(0x3c, Buffer.alloc(16))];
+  const records = [
+    record(0xec, stream.subarray(0, 16 + note.length - 8)), obj(25, 1),
+    record(0xec, note.subarray(-8)), ...text('Z\n', '备注'),
+    record(0xec, label.subarray(0, -8)), obj(2, 2), record(0xec, label.subarray(-8)), ...text('A', '文字'),
+    record(0x1c, words(0, 0, 0, 1, 1), raw(1), Buffer.from('张', 'utf16le')),
+  ];
+  const { book } = await readBiffWorkbook(binary(records), DEFAULT_CONFIG);
+  const [sheet] = book.sheets;
+  assert.equal(sheet.cells[0].address, 'A1');
+  assert.deepEqual(sheet.cells[0].comments, [{ kind: 'note', author: '张', text: 'Z\n备注' }]);
+  assert.deepEqual(sheet.objects[0].drawing.textShapes.map(s => [s.range, ...s.paragraphs]), [['D1', 'A文字']]);
+  const broken = await readBiffWorkbook(binary(records.filter((_, i) => i !== 1)), DEFAULT_CONFIG);
+  assert.equal(broken.book.sheets[0].cells.length, 0);
+  assert.equal(broken.book.sheets[0].objects[0].coverage, 'partial-drawing');
+});
+
+test('two independent BIFF images keep their original bytes and ordinal through selection and CONTINUE splits', async () => {
+  const png = n => docPicfPngFixture({ width: n + 1 }).payload;
+  const blip = n => art(0xf01e, 0x6e00, Buffer.alloc(16), raw(255), png(n));
+  const store = art(0xf000, 15, art(0xf001, 0x2f, blip(1), blip(2)));
+  const pic = id => client(id, id * 2, art(0xf00b, 0x13, words(0x4104), uint(id)));
+  const stream = drawing(pic(1), pic(2));
+  const bytes = binary([record(0xec, stream.subarray(0, 17)), record(0x3c, stream.subarray(17, 16 + pic(1).length)),
+    obj(8, 1), record(0xec, pic(2)), obj(8, 2)],
+  { globals: [record(0xeb, store.subarray(0, 40)), record(0x3c, store.subarray(40))] });
+  for (const [range, expected] of [['E1', [2]], ['C1', [1]], ['A1:E1', [1, 2]]]) {
+    const { mediaImages, mediaImageFiles } = await readBiffWorkbook(bytes, DEFAULT_CONFIG, { sheet: 'Data', range });
+    assert.deepEqual(mediaImages.map(media => media.figureId), expected);
+    for (const media of mediaImages) assert.deepEqual(mediaImageFiles.get(media.file), png(media.figureId));
+  }
+});
+
+function chartRecords(tokens, cache) {
+  const rows = [record(0x1003, words(1, 1, 2, 2, 1, 0)), record(0x1033),
+    record(0x1051, raw(0, 1), words(0, 0, 0)), record(0x100d, words(0), raw(1, 0, 65)),
+    record(0x1051, raw(1, 2), words(0, 0, tokens.length), tokens), record(0x1045, words(0)), record(0x1034),
+    record(0x1014, Buffer.alloc(20)), record(0x1033), record(0x1018, words(0)), record(0x1034)];
+  if (cache) rows.push(record(0x1065, words(1)),
+    ...cache.map((n, i) => record(0x203, words(i, 0, 0), dbl(n))), record(0x1065, words(2)),
+    ...['Jan', 'Feb'].map((s, i) => record(0x204, words(i, 0, 0, s.length), raw(0), Buffer.from(s))),
+    record(0x1065, words(3)));
+  return rows;
+}
+
+test('a BIFF chart sheet projects its own saved cache with no manufactured worksheet cells', async () => {
+  const { book } = await readBiffWorkbook(binary(chartRecords(raw(), [11, 12]), { chart: true }), DEFAULT_CONFIG);
+  const [sheet] = book.sheets;
+  assert.equal(sheet.type, 'chartsheet');
+  assert.equal(sheet.cells, undefined);
+  const [chart] = sheet.objects[0].drawing.charts;
+  assert.deepEqual(chart.chartTypes, ['line']);
+  assert.deepEqual(chart.columns, ['', 'A']);
+  assert.deepEqual(chart.rows, [['Jan', '11'], ['Feb', '12']]);
+  assert.equal(chart.analysis.series[0].source, 'cache');
+});
+
+test('BIFF embedded charts use only source caches or referenced cells without mixing chart values into the sheet', async () => {
+  const range = Buffer.concat([raw(0x25), words(0, 1, 0, 0)]);
+  const input = cache => binary([record(0x203, words(0, 0, 0), dbl(21)), record(0x203, words(1, 0, 0), dbl(12)),
+    record(0xec, drawing(client(1, 5))), obj(5, 1), record(0x809, words(0x600, 0x20, 0, 0)),
+    ...chartRecords(range, cache), record(10)]);
+  for (const cache of [[11, 12], undefined]) {
+    const { book } = await readBiffWorkbook(input(cache), DEFAULT_CONFIG, { sheet: 'Data', range: 'F1' });
+    const [sheet] = book.sheets;
+    assert.equal(sheet.cells.length, 0);
+    const [chart] = sheet.objects[0].drawing.charts;
+    assert.deepEqual(chart.formulas, ['$A$1:$A$2']);
+    assert.equal(chart.analysis.series[0].source, cache ? 'cache' : 'cells');
+    assert.equal(chart.rows[0][1], cache ? '11' : '21');
+    assert.deepEqual(chart.analysis.series[0].dimensions.at(-1).differences,
+      cache ? [{ index: 0, cache: '11', cell: '21' }] : undefined);
+  }
+});
+
+test('a BIFF5 note may split one double-byte character across NOTE records', async () => {
+  const bytes = binary([record(0x1c, words(0, 1, 4), raw(0xb1)),
+    record(0x1c, words(0xffff, 0, 3), raw(0xed, 0xb8, 0xf1))],
+  { version: 0x500, globals: [record(0x42, words(936))] });
+  const { book } = await readBiffWorkbook(bytes, DEFAULT_CONFIG);
+  assert.deepEqual(book.sheets[0].cells[0].comments, [{ kind: 'note', text: '表格' }]);
 });

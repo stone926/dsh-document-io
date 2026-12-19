@@ -1,9 +1,10 @@
-import { columnName, parseRange, worksheetMergeLayout } from '../grid.js';
-import type { Rectangle, Selection, WorksheetIR, WorksheetObject } from '../grid-types.js';
+import { columnName, parseAddress, parseRange, worksheetMergeLayout } from '../grid.js';
+import type { Rectangle, Selection, WorksheetIR } from '../grid-types.js';
 import { corruptLegacy } from '../office/legacy-office-errors.js';
 import type { BinarySheet, BinaryWorkbook } from './biff-workbook.js';
-import { conditionalRule, conditionalScope, filterButton, hyperlink, validation } from './biff-annotations.js';
+import { conditionalRule, conditionalScope, hyperlink, validation } from './biff-annotations.js';
 import { type BinaryCell, type SharedRange, materializeBinaryCell, readCellValue } from './biff-cells.js';
+import { BiffDrawings } from './biff-drawings.js';
 import { biffRectangle, continued, requireBytes } from './biff-records.js';
 import { biffString, continuedString } from './biff-strings.js';
 import { savedCellReader } from './xlsx-cell.js';
@@ -14,19 +15,20 @@ const address = (row: number, col: number) => columnName(col) + row;
 interface Merged { area: Rectangle; record: { range: string; anchor: string; anchorOutsideSelection: boolean } }
 
 export function readBiffSheet(book: BinaryWorkbook, sheet: BinarySheet, selection: Selection,
-  measure?: (area: Rectangle) => void): Partial<WorksheetIR> {
+  measure?: (area: Rectangle) => void, cellsOnly = false): Partial<WorksheetIR> {
   const { reader, budget, formula } = book;
   const selected = selection.range && parseRange(selection.range);
   const relevant = (area: Rectangle) => !selected || intersects(selected, area);
   const hidden = new Set<number>(), hiddenColumns: { first: number; last: number }[] = [];
-  let defaultRowsHidden = false, filters = 0, filtered = false, drawingCount = 0, buttons = 0;
+  let defaultRowsHidden = false, filters = 0, filtered = false;
   const links: { area: Rectangle; record: NonNullable<ReturnType<typeof hyperlink>> }[] = [];
   const dataValidations = [], conditionalFormattings = [];
   let active: ReturnType<typeof conditionalScope> | undefined, priority = 0;
   const columns = new Uint8Array(257);
   const cells: BinaryCell[] = [], merged: Merged[] = [], groups = new Map<string, SharedRange>();
   let pending: BinaryCell | undefined, content: Rectangle | undefined, stored: Rectangle | undefined;
-  const iter = reader.records(sheet.offset, sheet.end);
+  const drawings = new BiffDrawings(budget, book.figures[sheet.order - 1]!, selected || undefined);
+  const iter = reader.records(sheet.offset, sheet.end, measure || cellsOnly ? undefined : child => drawings.chartRecord(child));
   let item = iter.next();
   while (!item.done) {
     const record = item.value, { data, type } = record;
@@ -69,6 +71,15 @@ export function readBiffSheet(book: BinaryWorkbook, sheet: BinarySheet, selectio
       }
       pending.value.cache = true;
       pending = undefined;
+      item = next;
+      continue;
+    } else if (!cellsOnly && type === 0x1c) {
+      if (formula.version === 0x600) drawings.note(data, measure);
+      else drawings.legacyNote(data, formula.codepage, measure);
+    } else if (!measure && !cellsOnly && (type === 0xec || type === 0x1b6)) {
+      const { chunks, next } = continued(record, iter);
+      if (type === 0xec) drawings.drawing(chunks);
+      else drawings.text(data, chunks.slice(1));
       item = next;
       continue;
     } else if (type === 0xe5) {
@@ -116,8 +127,7 @@ export function readBiffSheet(book: BinaryWorkbook, sheet: BinarySheet, selectio
       } else if (type === 0x9d || type === 0x9e) {
         if (type === 0x9d && data.length >= 2) filters = data.readUInt16LE(0);
         filtered ||= type === 0x9e;
-      } else if (type === 0xec) drawingCount++;
-      else if (type === 0x5d && filterButton(data)) buttons++;
+      } else if (type === 0x5d && !cellsOnly) drawings.object(data);
       else if (type === 0x1b8) {
         const area = biffRectangle(data, 0);
         if (relevant(area)) {
@@ -139,6 +149,11 @@ export function readBiffSheet(book: BinaryWorkbook, sheet: BinarySheet, selectio
     item = iter.next();
   }
   if (measure) return {};
+  const { objects, comments } = drawings.finish(sheet.name, sheet.offset, filters, book.pictures, book.charts);
+  for (const key of comments.keys()) {
+    const { row, col } = parseAddress(key);
+    content = includePoint(content, row, col);
+  }
   const decode = savedCellReader(book.strings, book.formats, book.dateSystem, sheet.name, 'source-file', book.fontNames, book.fills);
   const mergeAt = sweep(merged.slice(), 'Merge'), linkAt = sweep(links.slice(), 'Hyperlink');
   cells.sort((a, b) => a.row - b.row || a.col - b.col);
@@ -150,6 +165,11 @@ export function readBiffSheet(book: BinaryWorkbook, sheet: BinarySheet, selectio
     lastAddress = entry.address;
     const cell = materializeBinaryCell(entry, book, decode, groups, hidden.has(entry.row));
     cell.hiddenColumn = columns[entry.col] === 1;
+    const notes = comments.get(entry.address);
+    if (notes) {
+      cell.comments = notes;
+      comments.delete(entry.address);
+    }
     const merge = mergeAt(entry.row, entry.col), link = linkAt(entry.row, entry.col);
     if (link) cell.hyperlink = link;
     if (merge) {
@@ -161,8 +181,21 @@ export function readBiffSheet(book: BinaryWorkbook, sheet: BinarySheet, selectio
     budget.addCellJson(Buffer.byteLength(JSON.stringify(cell)));
     values.push(cell);
   }
-  const onlyFilterButtons = filters > 0 && filters === buttons && buttons === drawingCount;
-  const objects: WorksheetObject[] = drawingCount && !onlyFilterButtons ? [{ type: 'drawing', coverage: 'BIFF-drawing-records', relationship: null }] : [];
+  if (comments.size) {
+    for (const [key, notes] of comments) {
+      budget.add('selectedCells');
+      const { row, col } = parseAddress(key);
+      const cell = { sheet: sheet.name, address: key, kind: 'missing', hiddenRow: hidden.has(row),
+        hiddenColumn: columns[col] === 1, comments: notes };
+      budget.addCellJson(Buffer.byteLength(JSON.stringify(cell)));
+      values.push(cell);
+    }
+    const addresses = new Map(values.map(v => [v.address, parseAddress(v.address)]));
+    values.sort((a, b) => {
+      const x = addresses.get(a.address)!, y = addresses.get(b.address)!;
+      return x.row - y.row || x.col - y.col;
+    });
+  }
   return { cells: values, merges: merged.map(item => item.record), hiddenRows: [...hidden], hiddenColumns, objects,
     ...(defaultRowsHidden && { defaultRowsHidden }),
     ...(filters && { autoFilter: { range: book.filters.get(sheet.order) ?? null, savedCriteriaPresent: filtered, applied: 'not-reexecuted' } }),

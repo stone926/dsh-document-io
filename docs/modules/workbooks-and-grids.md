@@ -27,7 +27,9 @@
 
 [formula-legend.ts](../../src/formula-legend.ts) 区分保存缓存、转换副本与 Office 重算结果。网格记录实际含公式的行区间，图例随命中区间披露，后续读取保留值来源。图例位于工具提示层，单元格与续读使用工作表正文行号。搜索结果中，连续命中行与同一字段的连续单行或单列单元格一一对应时，位置说明使用 A1 范围。其他命中保留各自的位置和字段。
 
-- [legacy-xls.ts](../../src/xlsx/legacy-xls.ts) 和原生读取共用 BIFF 表名、偏移及可见性校验。独立图表页依据目录和子流类型登记，未取得系列内容时标为 `unparsed`。
+- [legacy-xls.ts](../../src/xlsx/legacy-xls.ts) 和原生读取共用 BIFF 表名、偏移及可见性校验。[biff-drawings.ts](../../src/xlsx/biff-drawings.ts) 按 OfficeArt 记录边界绑定 `Obj`、`TxO` 与对象编号，图形使用工作表双单元格锚点。BIFF8 批注通过 `Note` 绑定作者、文本和坐标。BIFF5 批注的连续记录按字节连接后解码。
+- [biff-chart-records.ts](../../src/xlsx/biff-chart-records.ts) 和 [biff-charts.ts](../../src/xlsx/biff-charts.ts) 读取独立图表页和工作表中的图表子流。`SIIndex` 缓存按系列编号与点序号定位，`BRAI` 公式引用用于本地单元格取值和差异记录。缺少缓存的维度取自受限引用窗口，读取结果保留选区的单元格边界。[chart-series.ts](../../src/office/chart-series.ts) 共享分类对齐、数字与日期格式、缺失点、缓存差异和图表行生成。
+- [xlsx-rich-images.ts](../../src/xlsx/xlsx-rich-images.ts) 在范围裁剪前按工作表源引用顺序给图片目标编号。选区、整表与重复引用共用 `sheets/N/figures/K`。实际载荷按选中的目标读取并校验容器和摘要。
 - [xlsx-drawings.ts](../../src/xlsx/xlsx-drawings.ts) 分别记录绘图锚点 `range` 和可选的 `previewRange`。两格锚点按实际矩形生成图片地址。单格锚点依据 DrawingML 尺寸和偏移量，按 96 DPI、64×20 像素的名义单元格及一格边距计算估算预览区。显示时标为 `Estimated drawing area`，选区相交检查与位置记录使用原始锚点。绝对锚点保留以 EMU 表达的起点和尺寸。提取图表和 SmartArt 前先核对选区，绘图序号来自源容器。关联 XML 按工作簿累计计量节点数和字节数。图片已有 `figureRoute` 时直接显示原图路径。区域图建议按交付行、范围、单元格预算、渲染能力和已交付图片筛选。
 - 工作簿索引区分未展开表、无单元格记录的绘图表、未解析的独立图表页与空表。单幅图片可直接引用源图。小图表直接展示系列数据。逐点对应当前可见单元格的系列、超长表格和复杂系列在标题行给出 `sheets/<N>/charts/<K>`。闭合选区的图表地址包含 `ranges/<A1>:<B2>/`，序号对应该选区中的绘图顺序。[workbook-resource-detail.ts](../../src/xlsx/workbook-resource-detail.ts) 从冻结的单表证据读取系列。[office-chart-grid.ts](../../src/office/office-chart-grid.ts) 将列名与数据行投影为 `TableIR`，使用表格阅读与导出的同一套单元格处理函数。
 

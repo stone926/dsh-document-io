@@ -77,7 +77,7 @@ function anchorRange(anchor: Anchor): string | undefined {
 // A one-cell anchor supplies an origin and a physical size. Use nominal
 // 64 x 20 px cells at 96 DPI plus a cell of margin only for the preview hint.
 // Selection and source coordinates continue to use the actual anchor.
-function drawingAnchor(anchor: Anchor): WorksheetDrawingAnchor {
+export function drawingAnchor(anchor: Anchor): WorksheetDrawingAnchor {
   const result: WorksheetDrawingAnchor = { anchor: anchor.kind, range: anchorRange(anchor),
     sourceAnchor: { from: anchor.from, to: anchor.to,
       ...(anchor.position && { position: anchor.position }), ...(anchor.extent && { extent: anchor.extent }) } };
@@ -110,6 +110,7 @@ interface GraphicChart {
 }
 
 export interface WorksheetDrawingOptions {
+  figures?: import('./xlsx-rich-images.js').WorksheetFigures;
   chart?: OoxmlChartOptions;
   diagram?: OoxmlDiagramOptions;
 }
@@ -300,8 +301,8 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
         if (picture.selected) {
           artifactBytes += Buffer.byteLength(JSON.stringify(picture.record)) + 1;
           if (artifactBytes > budget.remaining('artifactBytes')) xlsxTooLarge('Worksheet drawing metadata exceeds its artifact budget.');
-          pictures.push(picture);
         }
+        pictures.push(picture);
         picture = undefined;
       } else if (shape && depth === shape.depth) {
         if (shape.hasText) interpreted = true;
@@ -340,12 +341,14 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
     if (item.embedId && drawingRels) {
       const rel = drawingRels.get(item.embedId);
       if (rel?.part && relationshipKind(rel) === 'image') {
+        drawingOptions?.figures?.number(rel.part);
+        if (!item.selected) continue;
         item.record.target = rel.part;
         artifactBytes += Buffer.byteLength(JSON.stringify(rel.part)) + 12;
         if (artifactBytes > budget.remaining('artifactBytes')) xlsxTooLarge('Worksheet drawing metadata exceeds its artifact budget.');
       }
     }
-    pictureRecords.push(item.record);
+    if (item.selected) pictureRecords.push(item.record);
   }
   const chartRecords: WorksheetDrawingChart[] = [];
   let chartInterpreted = false;

@@ -154,8 +154,19 @@ export function chartDetailLines(data: { analysis?: ChartAnalysis; axes?: ChartA
   for (const axis of data.axes ?? []) if (axis.id) byId.set(axis.id, byId.has(axis.id) ? null : axis);
   const lines: string[] = [];
   const flags = [analysis.blanks && 'blanks=' + analysis.blanks, ...(analysis.features ?? [])].filter(Boolean);
-  if (flags.length) lines.push('[' + flags.join(' · ') + ']');
   const multiple = new Set(analysis.series.map(item => item.kind)).size > 1;
+  // A shared axis is chart context. Leave multi-axis bindings and broken
+  // cross references on their individual series, where the distinction matters.
+  const valueAxes = (data.axes ?? []).filter(a => a.role === 'value');
+  const axis = valueAxes.length === 1 && !multiple ? valueAxes[0] : undefined;
+  const common = axis?.id && byId.get(axis.id) && analysis.series.length > 1 &&
+    analysis.series.every(item => item.axes.includes(axis.id!) && (!axis.cross ||
+      (axis.cross !== axis.id && byId.get(axis.cross) && item.axes.includes(axis.cross)))) ? axis : undefined;
+  if (common) {
+    const name = axisName({ ...common, id: undefined });
+    if (name) flags.push('value axis ' + name);
+  }
+  if (flags.length) lines.push('[' + flags.join(' · ') + ']');
   for (const [i, item] of analysis.series.entries()) {
     const parts: string[] = [];
     const ids = new Set(item.axes);
@@ -165,7 +176,7 @@ export function chartDetailLines(data: { analysis?: ChartAnalysis; axes?: ChartA
       if (!axis || (axis.cross && (!byId.get(axis.cross) || !ids.has(axis.cross) || axis.cross === axis.id))) {
         parts.push('axis #' + id + ' unresolved');
       } else if (axis.role === 'value' || axis.role === 'date' || axis.reversed || axis.logBase) {
-        parts.push(axisName(axis));
+        if (axis !== common) parts.push(axisName(axis));
         if (axis.role === 'value' && (axis.position === 'l' || axis.position === 'r') && /^0(?:\.0+)?%$/u.test(axis.format ?? '')) {
           percentY = true;
         }

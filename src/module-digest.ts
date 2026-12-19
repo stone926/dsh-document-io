@@ -13,7 +13,7 @@ const images = [
 ];
 const officeContainers = [
   'cfb/cfb-*', 'office/{legacy-*,ooxml-*,embedded-office-artifacts,embedded-document-payload}',
-  'pptx/legacy-*', 'xlsx/legacy-*', 'office/binary-art', 'mermaid-projection', 'zip-inflate', 'xml-feed', 'opc-paths',
+  'pptx/legacy-*', 'xlsx/legacy-*', 'office/{binary-art,chart-*,shape-graph,object-coverage}', 'mermaid-projection', 'zip-inflate', 'xml-feed', 'opc-paths',
 ];
 const wordAndOffice = [
   ...officeContainers, ...images, 'recovery-policy', 'word-worker', 'office-worker', 'word/word-*', 'doc/doc-*',
@@ -34,7 +34,7 @@ const modules = {
     'cell-records', 'config', 'digest-file',
   ],
   xlsx: [
-    ...officeContainers, 'recovery-policy', 'xlsx-worker', 'xlsx/{xlsx-*,biff-*}', 'pptx/pptx-ole-native', 'font/{font-pua-policy,symbol-maps}',
+    ...officeContainers, ...images, 'office/office-image-crop', 'recovery-policy', 'xlsx-worker', 'xlsx/{xlsx-*,biff-*}', 'pptx/pptx-ole-native', 'font/{font-pua-policy,symbol-maps}',
   ],
   ebook: [
     ...images, 'document-formats', 'value-interner', 'recovery-policy',

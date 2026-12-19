@@ -3,6 +3,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { strToU8, unzipSync, zipSync } from 'fflate';
+import { docPicfPngFixture } from './doc-fields-fixture.js';
 import { DEFAULT_CONFIG } from '../dist/config.js';
 import { DocumentService } from '../dist/document-service.js';
 import { columnName, exportWorkbookPortable, projectWorkbook, workbookAudit } from '../dist/grid.js';
@@ -604,4 +605,25 @@ test('worksheet connections resolve explicit sites in one drawing scope and supp
   const all = projectWorkbook(book, { content: 'all' }).text;
   assert.match(all, /#1 -> #2/u);
   assert.match(all, /Title2/u);
+});
+
+test('drawing targets retain the same worksheet-level figure number on cropped XLSX reads', async () => {
+  const pic = (id, col) => `<xdr:oneCellAnchor>
+    <xdr:from><xdr:col>${col}</xdr:col><xdr:row>0</xdr:row></xdr:from>
+    <xdr:ext cx="40000" cy="50000"/>
+    <xdr:pic><xdr:blipFill><a:blip xmlns:r="${office}" r:embed="p${id}"/></xdr:blipFill></xdr:pic>
+    </xdr:oneCellAnchor>`;
+  const files = drawingFixture(pic(1, 0) + pic(2, 2) + pic(1, 3));
+  const png = id => docPicfPngFixture({ width: id + 1 }).payload;
+  files['xl/metadata/_rels/drawing.data.rels'] = Buffer.from(`<Relationships xmlns="${packageRels}">
+    <Relationship Id="p1" Type="${office}/image" Target="../images/a.png"/>
+    <Relationship Id="p2" Type="${office}/image" Target="../images/b.png"/></Relationships>`);
+  files['xl/images/a.png'] = png(1);
+  files['xl/images/b.png'] = png(2);
+  const bytes = Buffer.from(zipSync(files));
+  for (const [range, expected] of [['C1', [2]], ['A1', [1]], ['D1', [1]], ['A1:D1', [1, 2]]]) {
+    const { mediaImages, mediaImageFiles } = await readXlsxWorkbook(bytes, DEFAULT_CONFIG, { sheet: 'Data', range });
+    assert.deepEqual(mediaImages.map(entry => entry.figureId), expected);
+    for (const entry of mediaImages) assert.deepEqual(mediaImageFiles.get(entry.file), png(entry.figureId));
+  }
 });

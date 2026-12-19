@@ -10,7 +10,7 @@ import { workbookFailures, type WorkbookBudget } from './xlsx-budget.js';
 import { readRelationships, type XlsxRelationship } from './xlsx-opc.js';
 import type { XlsxZip } from './xlsx-zip.js';
 import type { XmlNode } from '../word/word-xml.js';
-import type { ImageMediaType } from '../image/image-delivery.js';
+import { imageExtension, type ImageMediaType } from '../image/image-delivery.js';
 
 export const WORKBOOK_IMAGES_MANIFEST = 'workbook-images.json';
 export const WORKBOOK_IMAGES_DIRECTORY = 'workbook-images';
@@ -176,10 +176,24 @@ export async function readWorkbookRichImages(
   return result;
 }
 
+// Route numbers belong to the source worksheet. Reserve each target once
+// while scanning all cell/shape references, before clipping a selection.
+// Only selected targets are opened and validated by the media collector.
+export class WorksheetFigures {
+  private readonly order = new Map<string, number>();
+
+  number(target: string) {
+    const id = this.order.get(target) ?? this.order.size + 1;
+    this.order.set(target, id);
+    return id;
+  }
+}
+
 export function collectWorkbookMediaImages(
-  archive: XlsxZip,
+  archive: Pick<XlsxZip, 'size' | 'physicalName' | 'readSync'>,
   sheets: readonly WorksheetIR[],
   config: DocumentConfig,
+  figures: readonly WorksheetFigures[],
 ): { images: WorkbookMediaImageEntry[]; files: Map<string, Buffer> } {
   const images: WorkbookMediaImageEntry[] = [];
   const files = new Map<string, Buffer>();
@@ -192,7 +206,6 @@ export function collectWorkbookMediaImages(
     if (!sheet.expanded) continue;
     const sheetNumber = sheetIdx + 1;
     const routeByTarget = new Map<string, string>();
-    let nextFigureId = 1;
 
     const register = (target: string | undefined, alt?: string): string | undefined => {
       if (!target) return undefined;
@@ -201,7 +214,7 @@ export function collectWorkbookMediaImages(
       const physical = archive.physicalName(target);
       if (!physical) return undefined;
       const mediaType = mediaTypeForPart(physical);
-      if (!mediaType) return undefined;
+      if (!mediaType && extname(physical)) return undefined;
       const size = archive.size(physical);
       if (size === undefined || size <= 0 || size > maxSingle || totalBytes + size > maxTotal) return undefined;
       let raw: Buffer;
@@ -213,14 +226,14 @@ export function collectWorkbookMediaImages(
       const inspected = inspectOriginalImage(raw, config, mediaType);
       if (!inspected) return undefined;
       const sha256 = createHash('sha256').update(raw).digest('hex');
-      const ext = extname(physical).toLowerCase() || '.png';
+      const ext = extname(physical).toLowerCase() || '.' + imageExtension(inspected.mediaType);
       const file = `${WORKBOOK_IMAGES_DIRECTORY}/${sha256}${ext}`;
       if (!files.has(file)) {
         if (totalBytes + raw.length > maxTotal) return undefined;
         totalBytes += raw.length;
         files.set(file, raw);
       }
-      const figureId = nextFigureId++;
+      const figureId = figures[sheetIdx]!.number(target);
       const route = `sheets/${sheetNumber}/figures/${figureId}/image.png`;
       routeByTarget.set(target, route);
       images.push({
@@ -233,7 +246,7 @@ export function collectWorkbookMediaImages(
         bytes: raw.length,
         width: inspected.width,
         height: inspected.height,
-        mimeType: mediaType,
+        mimeType: inspected.mediaType,
         ...(alt ? { alt } : {}),
       });
       return route;

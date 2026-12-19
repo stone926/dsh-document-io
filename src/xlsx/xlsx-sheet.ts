@@ -11,7 +11,7 @@ import type {
   WorksheetIR,
   WorksheetObject,
 } from '../grid-types.js';
-import type { RichCellImageRef } from './xlsx-rich-images.js';
+import type { RichCellImageRef, WorksheetFigures } from './xlsx-rich-images.js';
 import { columnName, parseAddress, parseRange, worksheetMergeLayout } from '../grid.js';
 import { xlsxCorrupt, xlsxTooLarge } from './xlsx-budget.js';
 import type { WorkbookBudget } from './xlsx-budget.js';
@@ -42,6 +42,7 @@ export interface WorksheetInput {
   relationships: ReadonlyMap<string, XlsxRelationship>;
   comments?: Map<string, WorkbookComment[]>;
   richImages?: ReadonlyMap<number, RichCellImageRef>;
+  figures?: WorksheetFigures;
   maxWorksheetRules?: number;
   budget: WorkbookBudget;
   signal?: AbortSignal;
@@ -233,12 +234,13 @@ export async function parseWorksheet(input: WorksheetInput): Promise<Partial<Wor
 
   const storeCell = (pending: OpenCell) => {
     storeFormulaRange(pending);
-    if (!pending.selected) return;
     const { row, col, address, record } = pending;
-    const cell = readCell(address, hiddenRow, record);
     const vmAttr = attr(record.tag, 'vm');
     const vm = vmAttr !== undefined && /^[1-9]\d*$/.test(vmAttr) ? Number(vmAttr) : undefined;
     const richImage = vm !== undefined ? input.richImages?.get(vm) : undefined;
+    if (richImage) input.figures?.number(richImage.target);
+    if (!pending.selected) return;
+    const cell = readCell(address, hiddenRow, record);
     if (richImage) {
       cell.richImage = { ...richImage };
     }

@@ -21,7 +21,7 @@ import { resolveAreas } from './xlsx-areas.js';
 import type { WorksheetProbe } from '../view/worksheet-reference.js';
 import { parseWorksheet } from './xlsx-sheet.js';
 import { readWorksheetDrawingText, verifyLegacyCommentDrawings } from './xlsx-drawings.js';
-import { collectWorkbookMediaImages, readWorkbookRichImages, type WorkbookMediaImageEntry } from './xlsx-rich-images.js';
+import { collectWorkbookMediaImages, readWorkbookRichImages, WorksheetFigures, type WorkbookMediaImageEntry } from './xlsx-rich-images.js';
 import { createWorkbookFormulaResolver } from '../office/ooxml-charts.js';
 import { readFilterControls } from './xlsx-filter-controls.js';
 import { readWorksheetPivotTables, readWorksheetTables } from './xlsx-structured-metadata.js';
@@ -353,6 +353,7 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
   const persons = await readCommentAuthors(archive, relatedPart(archive, relations, COMMENT_PERSON_REL), budget, signal);
   const richImages = await readWorkbookRichImages(archive, relations, budget, signal);
   const records: SheetRecord[] = [];
+  const figures = sheets.map(() => new WorksheetFigures());
   const expandedMeta: {
     record: SheetRecord;
     part: string;
@@ -405,7 +406,7 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
     }
     const parsed = await parseWorksheet({ xml: archive.read(part, budget.remaining('xmlBytes')),
       name: sheet.name, selection: chosen, sharedStrings, numberFormats, fontNames, fillColors, dateSystem, origin: valueOrigin,
-      relationships, comments, richImages, budget, signal });
+      relationships, comments, richImages, figures: figures[sheetOffset], budget, signal });
     const record: SheetRecord = { ...sheet, expanded, coverage: 'stored-cell-records', ...parsed };
     if (record.objects?.length) {
       const tables = await readWorksheetTables(archive, relationships, record.objects, budget);
@@ -426,6 +427,7 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
     const scope = allWorksheets ? [record] : lookupSheets;
     const resolveFormula = scope.length ? createWorkbookFormulaResolver(scope, record.name) : undefined;
     await readWorksheetDrawingText(archive, relationships, record.objects, range, budget, signal, {
+      figures: figures[sheetIndex - 1],
       chart: {
         maxChartCells: maxRangeCells,
         date1904: String(dateSystem) === '1904',
@@ -440,7 +442,7 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
       archive, part, sheetIndex, relationships, record.objects, config, budget, embeddedDocuments, embeddedFiles, signal,
     );
   }
-  const { images: mediaImages, files: mediaImageFiles } = collectWorkbookMediaImages(archive, records, config);
+  const { images: mediaImages, files: mediaImageFiles } = collectWorkbookMediaImages(archive, records, config, figures);
   const source = valueOrigin === 'source-file';
   const book = {
     format: 'xlsx', selection: chosen, dateSystem, calculationSettings, definedNames,

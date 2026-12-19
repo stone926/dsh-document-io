@@ -167,8 +167,8 @@ export class BinaryPictures {
   }
 }
 
-export function drawingProperties(stream: ArtStream, shape: ArtRecord) {
-  const records = [...artChildren(stream, shape, 1024)];
+export function drawingProperties(stream: ArtStream, shape: ArtRecord,
+  records = [...artChildren(stream, shape, 1024)]) {
   const fsp = records.filter(field => field.kind === 0xf00a);
   if (fsp.length !== 1 || fsp[0]!.end - fsp[0]!.body !== 8) return;
   const fields = stream.read(fsp[0]!.body, 8), flags = fields.readUInt32LE(4);

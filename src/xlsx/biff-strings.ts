@@ -1,3 +1,4 @@
+import { requireBytes } from './biff-records.js';
 import { corruptLegacy } from '../office/legacy-office-errors.js';
 import { decodeBiffBytes } from './legacy-xls.js';
 import { WorkbookBudget, xlsxTooLarge } from './xlsx-budget.js';
@@ -36,13 +37,18 @@ class Segments {
   }
 
   unicode(fonts: readonly (string | undefined)[]): SharedStringEntry {
-    let count = this.number(2);
+    const count = this.number(2);
     const flags = this.number(1);
     if (flags & ~13) corruptLegacy('Invalid BIFF Unicode string flags.');
     const runs = flags & 8 ? this.number(2) : 0;
     const extra = flags & 4 ? this.number(4) : 0;
     if (count > 32767 || count > this.budget.maxTextChars) xlsxTooLarge('BIFF string exceeds the cell text budget.');
-    let value = '', wide = flags & 1;
+    const value = this.characters(count, flags & 1);
+    return this.formatted(value, runs, extra, fonts);
+  }
+
+  characters(count: number, wide: number) {
+    let value = '';
     while (count > 0) {
       if (!this.left) {
         this.advance();
@@ -59,6 +65,10 @@ class Segments {
     }
     if (/[\ud800-\udfff]/u.test(value)) corruptLegacy('Unpaired UTF-16 unit in BIFF text.');
     this.budget.add('sharedStringBytes', Buffer.byteLength(value));
+    return value;
+  }
+
+  private formatted(value: string, runs: number, extra: number, fonts: readonly (string | undefined)[]): SharedStringEntry {
     if (!runs) { this.skip(extra); return value; }
     const parts: { text: string; font?: string }[] = [];
     let at = 0, font: string | undefined;
@@ -86,6 +96,15 @@ export function sharedTable(chunks: Buffer[], fonts: readonly (string | undefine
     strings.push(cursor.unicode(fonts));
   }
   return strings;
+}
+
+// In a TxO, the text starts on the first CONTINUE record after the
+// header. The formatting runs have their own continuation records.
+export function textObjectString(data: Buffer, chunks: Buffer[], budget: WorkbookBudget) {
+  requireBytes(data, 14);
+  const count = data.readUInt16LE(10);
+  if (count > 32767 || count > budget.maxTextChars) xlsxTooLarge('BIFF drawing text exceeds its text budget.');
+  return new Segments([Buffer.alloc(0), ...chunks], budget).characters(count, 0);
 }
 
 export function continuedString(chunks: Buffer[], budget: WorkbookBudget): string {

@@ -6,6 +6,9 @@ import { normalizeSelection } from '../selection.js';
 import type { DocumentConfig } from '../service-types.js';
 import type { WorksheetProbe } from '../view/worksheet-reference.js';
 import { corruptLegacy } from '../office/legacy-office-errors.js';
+import { chartSheet, finishCharts } from './biff-charts.js';
+import { pictureStore, type ChartSubstream } from './biff-drawings.js';
+import { collectWorkbookMediaImages, WorksheetFigures } from './xlsx-rich-images.js';
 import { biffFormula, type FormulaContext } from './biff-formula.js';
 import { BiffReader, BOF, continued, requireBytes } from './biff-records.js';
 import { biffString, sharedTable } from './biff-strings.js';
@@ -51,7 +54,7 @@ export function biffGlobals(bytes: Buffer, config: DocumentConfig, inventory: bo
     const stream = main ?? alt;
     if (!stream) corruptLegacy('BIFF workbook stream is missing.');
     const reader = new BiffReader(stream, budget);
-    const directory: number[] = [];
+    const directory: number[] = [], drawingGroup: Buffer[] = [];
     const refs: Buffer[] = [], formats = new Map<number, string>(), styles: Buffer[] = [];
     const fonts: (string | undefined)[] = [], colors = INDEXED_COLORS.slice();
     let strings: SharedStringEntry[] = [], seenSst = false;
@@ -78,6 +81,12 @@ export function biffGlobals(bytes: Buffer, config: DocumentConfig, inventory: bo
         directory.push(offset);
       } else if (type === 0x0a) firstSheet = offset + 4 + data.length;
       else if (!inventory) {
+        if (type === 0xeb) {
+          const { chunks, next } = continued(item.value, iter);
+          for (const chunk of chunks) drawingGroup.push(chunk);
+          item = next;
+          continue;
+        }
         if (type === 0xfc) {
           if (seenSst) corruptLegacy('Duplicate BIFF shared-string table.');
           seenSst = true;
@@ -157,7 +166,8 @@ export function biffGlobals(bytes: Buffer, config: DocumentConfig, inventory: bo
       return [{ name, expression, ...(scope && { localSheetId: String(scope - 1) }), hidden: Boolean(data[0]! & 1) }];
     });
     return { reader, file, sheets, stream: main ? 'Workbook' : 'Book', dateSystem, formula, strings,
-      definedNames, calculationSettings, filters, budget,
+      definedNames, calculationSettings, filters, budget, charts: [] as ChartSubstream[],
+      pictures: pictureStore(drawingGroup, config.maxUncompressedBytes), figures: sheets.map(() => new WorksheetFigures()),
       formats: styles.map(xf => workbookNumberFormat(formats, xf.readUInt16LE(2))),
       fontNames: styles.map(xf => fonts[xf.readUInt16LE(0)]),
       fills: styles.map(xf => version === 0x600 && xf.length >= 20 && (xf.readUInt16LE(16) >> 10) === 1
@@ -194,18 +204,20 @@ export async function readBiffWorkbook(bytes: Buffer, config: DocumentConfig, se
       if (chosen.sheet === undefined ? !allWorksheets && state !== 'visible' : name !== chosen.sheet) return unselectedWorksheet(identity);
       if (type === 'chartsheet') {
         if (chosen.range) throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Chart sheets have no cell ranges.');
-        return { ...identity, expanded: true, sourceChartSheet: true as const, coverage: 'chartsheet-unresolved' };
+        return { ...identity, expanded: true, ...chartSheet(binary, sheet) };
       }
       return { ...identity, expanded: true, ...readBiffSheet(binary, sheet, chosen) };
     });
+    finishCharts(binary, sheets, config.maxRangeCells);
     const book: WorkbookIR = { sheets, selection: chosen, dateSystem: binary.dateSystem, definedNames: binary.definedNames,
       calculationSettings: binary.calculationSettings, valueOrigin: 'source-file',
       formulaPolicy: 'saved expressions and results; no evaluation or recalculation',
       coverage: { source: binary.stream, ...(binary.file.tailPaddingBytes && { unusedTailBytes: binary.file.tailPaddingBytes }),
         biffVersion: binary.formula.version, codepage: binary.formula.codepage,
         cells: 'selected-stored-records', cacheFreshness: 'unverified', missingCells: 'implicit-blank-unless-annotated' } };
+    const { images: mediaImages, files: mediaImageFiles } = collectWorkbookMediaImages(binary.pictures, sheets, config, binary.figures);
     const warnings = [...binary.file.warnings, ...workbookWarnings(book)];
     return { book, warnings, maxCellJsonBytes: binary.budget.maxCellJsonBytes,
-      embeddedDocuments: [], embeddedFiles: new Map(), mediaImages: [], mediaImageFiles: new Map() };
+      embeddedDocuments: [], embeddedFiles: new Map(), mediaImages, mediaImageFiles };
   } finally { binary.file.close(); }
 }
