@@ -30,7 +30,7 @@ export class CfbAllocation {
   private partialClaimed = false;
   readonly warnings: string[] = [];
 
-  constructor(readonly source: CfbSource, readonly mode: CfbMode, readonly proof: CfbProofLimits = {}) {
+  constructor(readonly source: CfbSource, readonly mode: CfbMode, readonly proof: CfbProofLimits = {}, allowUnusedTail = false) {
     if (mode === 'append-proof' && (source.size < CFB_HEADER_BYTES || source.size % CFB_HEADER_BYTES)) {
       throw new CfbProofError('DOC_BOOKMARK_CFB_UNSUPPORTED', 'Preparation requires a complete sector-aligned CFB container.');
     }
@@ -51,7 +51,7 @@ export class CfbAllocation {
     this.sectorSize = 1 << shift;
     this.sectorCount = Math.ceil(source.size / this.sectorSize) - 1;
     this.remainder = source.size % this.sectorSize;
-    if (mode === 'streams' && (this.remainder || source.size < this.sectorSize)) this.alignmentError();
+    if (mode === 'streams' && (this.remainder && !allowUnusedTail || source.size < this.sectorSize)) this.alignmentError();
     this.cutoff = this.header.readUInt32LE(56);
     if (mode !== 'directory') this.checkHeader();
     if (this.sectorCount < 1) this.fail('CFB allocation table is empty.');
@@ -218,7 +218,7 @@ export class CfbAllocation {
     // metadata and data chain. Never use that exception for allocated bytes.
     const last = this.sectorCount - 1;
     const freeTail = this.remainder && !this.owners[last] && this.fat[last] === CFB_FREE;
-    if (this.mode === 'padding' && !this.partialClaimed && !freeTail) {
+    if ((this.mode === 'padding' || this.mode === 'streams' && this.remainder) && !this.partialClaimed && !freeTail) {
       this.fail('CFB incomplete sector is not proven unused.');
     }
   }

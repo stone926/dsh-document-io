@@ -14,6 +14,7 @@ import { drawingTextReading } from '../dist/pptx/pptx-text.js';
 import { projectSymbols } from '../dist/pptx/pptx-compat-symbols.js';
 import { pptxFailures } from '../dist/pptx/pptx-package.js';
 import { matchOriginalPptText } from '../dist/pptx/pptx-ppt-source-text.js';
+import { parseBinaryPresentation } from '../dist/pptx/ppt-binary-parser.js';
 import { parsePresentation } from '../dist/pptx/pptx-parser.js';
 import { A, A14, M, P, R } from '../dist/pptx/pptx-xml.js';
 import { readXmlTree, XmlBudget } from '../dist/word/word-xml.js';
@@ -565,4 +566,35 @@ test('binary PPT OLE filename follows the matched payload and counts a copy on a
       assert.equal(changedItem.uniqueOriginalFilename, undefined);
     }
   }
+});
+test('native PPT reads only the latest persist tree and maps symbols directly at their source offsets', async t => {
+  const { root, source } = await temp(t, pptTextEvidenceFixture(), 'symbol.ppt');
+  const dir = join(root, 'read');
+  const result = await parseBinaryPresentation(source, dir, DEFAULTS, 'binary', { pages: [1] });
+  assert.equal(result.format, 'ppt');
+  assert.equal(result.pageCount, 1);
+  assert.deepEqual(result.selectedSlides, [1]);
+  const view = await readFile(join(dir, result.artifacts.view), 'utf8');
+  assert.match(view, /x 😀∈\[U\+E0CE\]1 y/u);
+  assert.doesNotMatch(view, /[★\uf0ab\uf056]/u);
+  const raw = JSON.parse(await readFile(join(dir, result.artifacts.document), 'utf8'));
+  assert.equal(raw.pages[1].sourcePart, 'PowerPoint Document#slide-302');
+  assert.equal(raw.texts[0].prov[0].raw, sourceSymbolText);
+  assert.equal(raw.texts[1].text, 'A\u008eÿ');
+  await assert.rejects(parseBinaryPresentation(source, dir, DEFAULTS, 'binary', { pages: [2] }), { code: 'DOCUMENT_PAGE_OUT_OF_RANGE' });
+});
+
+test('native PPT decodes compressed source equations without a normalized counterpart', async t => {
+  const { root, source } = await temp(t, pptOriginalEquation('00010000'), 'equation.ppt');
+  const dir = join(root, 'read');
+  const result = await parseBinaryPresentation(source, dir, DEFAULTS, 'binary');
+  const view = await readFile(join(dir, result.artifacts.view), 'utf8');
+  assert.ok(view.includes(originalEquationAnchor));
+  assert.equal(view.split('$\\not{|}$').length - 1, 1);
+  const audit = JSON.parse(await readFile(join(dir, result.artifacts.compatibilityAudit), 'utf8'));
+  const [entry] = audit.binary.objects;
+  assert.equal(entry.shapeId, 1027);
+  assert.equal(entry.persistId, 3);
+  assert.equal(entry.evidence.decoder.provenance.equationContentAccounted, true);
+  assert.deepEqual(result.warnings, []);
 });

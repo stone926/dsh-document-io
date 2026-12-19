@@ -27,11 +27,11 @@
 | --- | --- |
 | `health` | 计算代码、符号表、依赖与有效配置的 `parseFingerprint` |
 | `inspect` / `prepare_legacy` / `prepare_slide_pdf` | 校验 CFB/BIFF/PPT 活动链、证明尾部零填充补齐、准备隐藏页转换副本 |
-| `parse` | 解析 PPTX 全文或指定页，输出 `document.json`、`view.txt`、`line-index.json`、图片与嵌入文档清单 |
+| `parse` | 原生解析 PPT、PPTX 全文或指定页，输出 `document.json`、`view.txt`、`line-index.json`、图片与嵌入文档清单 |
 | `render_static_image` | 通过 `windows-gdiplus`（Windows）或 `metafile-svg` 渲染 Word WMF/EMF 预览 |
 | `word_legacy` / `word_binary` / `word_prepare_doc` / `prepare_doc_field_visibility` | 原始 DOC 的 ObjectPool/字段盘点、静态主 story 兜底图、字段书签副本与 `sprmCFFldVanish` 副本 |
 
-## PPTX 解析与原 PPT 交叉核验
+## PowerPoint 原生解析
 
 - [pptx-furniture.ts](../../src/pptx/pptx-furniture.ts) 统一映射页眉、页脚、日期与幻灯片编号。正文投影使用 `[header]`、`[footer]`、`[date]` 和 `[slide-number]` 标记，索引块保留 `sourceFurniture`。搜索依据块起点和角色跳过生成的标记，保留原文字及命中偏移。
 
@@ -41,7 +41,9 @@
 - 选中 VML 兼容图片时，Word 解析器核对同一兼容块内唯一的 InkML 关系。[ink.ts](../../src/office/ink.ts) 读取通道、画布声明和轨迹数，源图对象证据保留变换及两个部件的地址。正文以图片实例为单位标记轨迹数。
 - 幻灯片读取管线组合：`pptx/pptx-compat.ts`（AlternateContent 与 OMML/OLE 分派）、`pptx/pptx-text-styles.ts` + `font/font-theme.ts`（主题与继承字体）、`pptx/pptx-text.ts`（文本与形状 `a:hlinkClick` 外部 URL、`ppaction://hlinksldjump` 跨页跳转与动作链接内联）、`pptx/pptx-reading-order.ts`（横带/分栏几何排序）、`pptx/pptx-paragraph-order.ts`（备用透明图分段核对）、`pptx/pptx-positioned-math.ts`（文本框内定位公式回填）、`pptx/pptx-tables.ts` / `pptx/pptx-shape-grid.ts` / `pptx/pptx-table-overlays.ts`（原生表、表格单元格内嵌图片注册与内联路由、形状网格与叠加公式表）、`pptx/pptx-charts.ts`（基于共享 `office/ooxml-charts.ts` 与 `office/ooxml-chart-fallback.ts`，支持 `chart`/`chartEx`、复合图、轴单位/格式码及无缓存图表在 `maxUncompressedBytes` 预算内回退读取嵌入工作簿）与 `office/ooxml-diagrams.ts` / `mermaid-projection.ts`（识别 SmartArt 布局语义、`sibTrans`、`diagrams/drawing*.xml` 文本回退、节点内嵌图片与 Mermaid），并在 `pptx/pptx-slide-reader.ts` 中识别内嵌/外链音视频（`a:videoFile`/`a:audioFile`/`p14:media`）输出音视频原件标记；`pptx/pptx-layout.ts` 提取显式绑定 `stCxn` 与 `endCxn` 的 `p:cxnSp` 连接器关系（按 `headEnd`/`tailEnd` 标记方向）。显式连接和推断连接分开展示。无文字端点和较大图采用摘要，`slides/<N>/relations.txt` 列出节点、连接与未决端点。`pptx/pptx-serializer.ts` 将同页连续重复的 `[drawing]` 占位行折叠为 `[<K> drawings]`，并在 `line-index.json` 中保留全部合并块 ID（`mergedBlockIds`）与源位置坐标。`visualDetail` 定位在本次文本里未充分表达的视觉信息。窗口按覆盖行、可用渲染能力和可见页图选择看图提示。
 - 嵌入内容提取：`pptx/pptx-ole-documents.ts` 经共享 `office/embedded-document-payload.ts` 按 `maxEmbeddedDepth` 与宿主容量预算提取嵌套 Office/PDF 文档（含 `Ole10Native`、`Package` 与 CFB `CONTENTS` 流解包，采集 `core.xml`/`/Info /Title` 文档标题与 XLS/XLSX 工作表名清单，并对旧式 BIFF 独立图表经 `xlsx/legacy-xls.ts` 的 `inspectStandaloneBiffChart` 提取图表标题与系列标签），`pptx/pptx-ole-native.ts` 与 `pptx/pptx-ole-name-inventory.ts` 核验 Ole10Native 原文件名，`pptx/pptx-embedded-word.ts` 内联单表 Word OLE 对象，`pptx/pptx-ole-math.ts` 与 `pptx/pptx-xml-fragments.ts` 处理嵌入公式与 XML 片段。正文投影（`resource-projection.ts`）按同页 `sourceObject` 严格配对将同一 OLE 对象的嵌入子文档 URI、工作表名/标题与对应预览图 `slides/<N>/figures/<k>/image.png` 归并输出为单条 `[embedded ...]` 标记，并在 `embedded/index.txt` 与 `meta/report.json` 的 `embedded` 节 保留对应 `previewRoute`。
-- 归一化自旧 `.ppt` 的演示稿同时与 `pptx/legacy-ppt-text.ts` / `pptx/legacy-ppt-ole.ts` 提取的原 PPT 活动文本、字体与 OLE 存储做坐标和摘要交叉核验，以恢复原始符号与公式读法；`pptx/legacy-ppt-text.ts` 支持 8/16 字节 `OfficeArtClientAnchor` 与 `SpgrContainer` 编组内 `OfficeArtFSPGR`/`OfficeArtChildAnchor` 线性仿射坐标映射，`pptx/pptx-ppt-source-text.ts` 与 `pptx/pptx-ppt-source-ole.ts` 递归匹配编组叶形状并按单位换算舍入上界核验精确文本与位置对应。
+- [ppt-binary-directory.ts](../../src/pptx/ppt-binary-directory.ts) 按 [MS-PPT](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ppt/) 的 Current User、活动编辑链、持久对象目录与 SlideListWithText 定位源页。页面和演讲者备注的编号双向核对。文字按段落、字符区间、母版级别、字体槽和基线投影。记录保留字符偏移与流内范围。
+- [ppt-binary-shapes.ts](../../src/pptx/ppt-binary-shapes.ts) 读取 [MS-ODRAW](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/) 的组坐标、子形状、连接规则、表格标志和图片属性。表格由同组矩形完整铺排的行列边界生成。图片按 BStore 序号定位到记录或 Pictures 流，按声明长度解压，使用共享图片裁剪、预览和发布流程。[时序](../../src/pptx/ppt-binary-timing.ts) 按页面扩展记录中的层级输出动作。
+- [ppt-binary-reader.ts](../../src/pptx/ppt-binary-reader.ts) 从形状绑定的 OLE 存储读取子文档与公式。[office-wmf-reading.ts](../../src/office/office-wmf-reading.ts) 可从只有文字绘制记录的 MathType 预览读取字符，字号和纵向位置标示上下标，原始预览保留独立图号。正文在对应行标注预览来源。单段内位置唯一、互不交叠的公式按等量空位插入投影，源文字和位置映射分别保留。原生解析测试见 [ppt-binary.test.js](../../test/ppt-binary.test.js) 与 [legacy-office.test.js](../../test/legacy-office.test.js)。
 
 整篇演示稿的图片折叠在阅读投影阶段使用已发布的图片摘要、源摘要、裁剪参数、位置和无障碍文字。至少五页的文稿中，同一普通矩形图片出现于至少四页且覆盖半数幻灯片时，首次出现保留图片行，后续相邻重复项合为一行，注明首次出现页、两处图号和本页阅读入口。图片和祖先编组的可见性、外观效果及交互属性参与折叠资格判定。单页仍按源顺序分配 `slides/N/figures/K/image.png`。合并行的源映射保留各图片对象与位置，带资产的导出按该映射恢复每个出现位置。[折叠投影](../../src/pptx/pptx-repeated-figures.ts)
 

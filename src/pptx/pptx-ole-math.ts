@@ -30,13 +30,14 @@ export class PptxOleMath {
   private attempts = 0;
   private bytes = 0;
 
-  constructor(private readonly pkg: PptxPackage, private readonly config: DocumentConfig, private readonly normalized = false) {}
+  constructor(private readonly pkg: PptxPackage | undefined, private readonly config: DocumentConfig, private readonly normalized = false) {}
 
   async read({ program, relationshipId }: OleMathSource, relationships: ReadonlyMap<string, XlsxRelationship>): Promise<OleMathResult | undefined> {
     const equation = isEquationProgram(program);
     if (program && !equation) return;
 
     const { pkg } = this;
+    if (!pkg) return;
     const relation = relationships.get(relationshipId);
     const kind = relation && pptxRelationshipKind(relation);
     const internal = kind === 'oleObject' || equation && kind === 'package';
@@ -94,7 +95,7 @@ export class PptxOleMath {
     const unavailable = (reason: string): OleMathResult => ({ equation, status: 'unavailable', evidence: { ...source, reason } });
     const omml = async (bytes: Buffer, container?: PptxFragmentContainer): Promise<OleMathResult | undefined> => {
       const fragment = await readPptxXmlFragment(bytes, this.config);
-      this.pkg.check();
+      this.pkg?.check();
       if (fragment?.kind !== 'omml') return;
       if (container) fragment.container = container;
       return { equation, status: 'xml-fragment', formulaFragment: { fragment, relatedPart },

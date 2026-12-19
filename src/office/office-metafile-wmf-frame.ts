@@ -62,6 +62,8 @@ export function standardWmfFrame(data: Buffer, fail: (message: string) => never)
       }
       return;
     }
+    // META_SETMAPPERFLAGS sets font selection policy, not window geometry.
+    if (type === 0x0231 && size === 5) return;
     if (WINDOW_INDEPENDENT_RECORDS.has(type)) return;
 
     if (!type) {

@@ -18,7 +18,7 @@ import type { OriginalPptSource, WorkerResult } from '../worker-types.js';
 
 export type PptxSelection = { start?: number; end?: number } | { pages: readonly number[] };
 
-function selectedSlides(count: number, selection?: PptxSelection): number[] {
+export function selectedSlides(count: number, selection?: PptxSelection): number[] {
   if (selection && 'pages' in selection) {
     const pages = selection.pages;
     if (Array.isArray(pages) && pages.length && pages.length <= count && pages.every((page, index) =>

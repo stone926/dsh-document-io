@@ -60,6 +60,7 @@ export interface PptxText {
   sourceObject?: string;
   generated?: boolean;
   visualDetail?: true;
+  previewText?: true;
   marker?: string;
   depth?: number;
   furniture?: Record<string, unknown>;
@@ -97,7 +98,7 @@ export interface PptxPicture {
   title?: string;
   plainPlacement?: true;
   sourceImage?: Record<string, unknown>;
-  equationPreview?: 'complete' | 'partial';
+  equationPreview?: 'complete' | 'partial' | 'text';
   hiddenReason?: PptxHiddenReason;
   shapeName?: string;
 }

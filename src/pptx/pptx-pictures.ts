@@ -141,7 +141,7 @@ export class PptxPictures {
   private readonly maxPictures: number;
   private readonly limits;
 
-  constructor(private readonly archive: XlsxZip, config: DocumentConfig, private readonly signal?: AbortSignal) {
+  constructor(private readonly archive: Pick<XlsxZip, 'size' | 'readSync' | 'physicalName'>, config: DocumentConfig, private readonly signal?: AbortSignal) {
     this.renderer = new WindowsMetafileRenderer(signal, METAFILE_CACHE_BYTES);
     const maxImageDimension = 65535;
     this.limits = { maxImageBytes: config.maxImageBytes, maxImagePixels: config.maxImagePixels, maxImageDimension };
@@ -249,6 +249,13 @@ export class PptxPictures {
     const reason = relation?.external || link && !embed ? 'embedded-image-external' : !part ? UNAVAILABLE
       : crop === null ? 'embedded-image-crop-invalid' : fillRect === null ? 'embedded-image-fill-invalid' : undefined;
     this.entries.push({ pictureIndex, source, reason });
+  }
+
+  addBinary(owner: string, picture: PptxPicture, part?: string, crop?: OfficeImageCrop): void {
+    const pictureIndex = this.entries.length;
+    if (pictureIndex >= this.maxPictures) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Presentation picture inventory exceeds its object budget.', { stage: 'parse' });
+    this.entries.push({ pictureIndex, source: { owner, object: picture.sourceObject, page: picture.prov[0]?.page_no, part, crop },
+      ...(part ? {} : { reason: UNAVAILABLE }) });
   }
 
   addRelationship(relationship: string, relations: Relations, owner: string, picture: PptxPicture): void {

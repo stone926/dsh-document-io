@@ -3,12 +3,21 @@ import type { PptxBox, PptxShapeNode, PptxText } from './pptx-types.js';
 
 export interface PositionedReading {
   node?: PptxShapeNode;
+  binaryBox?: PptxBox;
   text?: PptxText;
   formula?: PptxText;
 }
 
-function contains(outer: PptxBox, inner: PptxBox): boolean {
-  return outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] >= inner[3];
+function box(item: PositionedReading) {
+  return item.binaryBox ?? (item.node?.gridTrusted ? item.node.box : undefined);
+}
+
+function contains(target: PositionedReading, inner: PptxBox): boolean {
+  const outer = box(target)!;
+  // Text anchors cover the paragraph rather than the exact font descender.
+  // A binary formula can extend just below it while sharing the same line.
+  const descent = target.binaryBox ? Math.max(0, inner[3] - inner[1]) / 12 : 0;
+  return outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] + descent >= inner[3];
 }
 
 function literalGaps(shape: PptxShapeNode, reading: PptxText): RegExpMatchArray[] {
@@ -24,13 +33,13 @@ function literalGaps(shape: PptxShapeNode, reading: PptxText): RegExpMatchArray[
 }
 
 export function positionMath<T extends PositionedReading>(blocks: readonly T[]): T[] {
-  const formulas = blocks.filter(block => block.formula && block.node?.gridTrusted && block.node.box);
+  const formulas = blocks.filter(block => block.formula && box(block));
   if (!formulas.length || blocks.length > 1024) return [...blocks];
-  const targets = blocks.filter(block => block.text && block.node?.gridTrusted && block.node.box);
+  const targets = blocks.filter(block => block.text && box(block));
   const byTarget = new Map<T, T[]>();
   for (const formula of formulas) {
-    const box = formula.node!.box!;
-    const matches = targets.filter(block => block !== formula && contains(block.node!.box!, box));
+    const bounds = box(formula)!;
+    const matches = targets.filter(block => block !== formula && contains(block, bounds));
     if (matches.length !== 1) continue;
     const target = matches[0]!;
     const overlays = byTarget.get(target) ?? [];
@@ -41,10 +50,10 @@ export function positionMath<T extends PositionedReading>(blocks: readonly T[]):
   for (const [target, overlays] of byTarget) {
     const prose = target.text!, source = prose.sourceObject;
     if (!source) continue;
-    const gaps = literalGaps(target.node!, prose);
-    overlays.sort((a, b) => a.node!.box![0] - b.node!.box![0]);
+    const gaps = target.binaryBox ? Array.from(prose.text.matchAll(/(?<=\S) {3,}(?=\S)/gu)) : literalGaps(target.node!, prose);
+    overlays.sort((a, b) => box(a)![0] - box(b)![0]);
     if (gaps.length !== overlays.length || overlays.some((entry, index) => index > 0
-        && entry.node!.box![0] < overlays[index - 1]!.node!.box![2])) {
+        && box(entry)![0] < box(overlays[index - 1]!)![2])) {
       const sourceShape = source.replace(/\/paragraph-\d+$/u, '');
       for (const entry of overlays) entry.formula!.positionedOverText = sourceShape;
       continue;
@@ -54,6 +63,7 @@ export function positionMath<T extends PositionedReading>(blocks: readonly T[]):
       const entry = overlays[index]!;
       projected += prose.text.slice(end, gap.index!) + ' ' + entry.formula!.text + ' ';
       end = gap.index! + gap[0].length;
+      if (entry.formula!.previewText) prose.previewText = true;
       consumed.add(entry);
     }
     prose.readingText = projected + prose.text.slice(end);

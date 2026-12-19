@@ -70,7 +70,7 @@ function lineIndex(lines: number[], value: number): number | undefined {
   return before <= after ? low - 1 : low;
 }
 
-function tiled(candidates: Candidate[], boxes: PptxBox[]): ShapeGrid | null {
+export function tiled(candidates: Pick<Candidate, 'text' | 'shapeId'>[], boxes: PptxBox[]): ShapeGrid | null {
   const columnEdges = gridLines(boxes.flatMap(box => [box[0], box[2]]));
   const rowEdges = gridLines(boxes.flatMap(box => [box[1], box[3]]));
   const rows = rowEdges.length - 1, columns = columnEdges.length - 1;

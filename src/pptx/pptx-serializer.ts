@@ -25,6 +25,7 @@ export interface PptxViewBlock {
   contentLayer: PptxItem['content_layer'];
   generated?: true;
   visualDetail?: true;
+  previewText?: true;
   sourceFurniture?: Record<string, unknown>;
 }
 
@@ -60,6 +61,7 @@ function itemEntry(item: PptxItem): ViewEntry | undefined {
     const prefix = item.equationPreview === 'partial' ? 'EquationPreview' : 'Figure';
     return { text: `[${prefix} ${item.self_ref}]`, block };
   }
+  if (item.previewText) block.previewText = true;
   if (item.visualDetail || item.partlyOccluded || item.positionedOverText) block.visualDetail = true;
   if (item.generated) return { text: escapeMultiline(item.text), block: { ...block, generated: true } };
   if (item.prose && item.content_layer === 'body' && item.label === 'paragraph'

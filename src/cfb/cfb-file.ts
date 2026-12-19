@@ -15,6 +15,7 @@ interface CfbOptions {
   maxStreamBytes?: number;
   maxTotalStreamBytes?: number;
   writable?: boolean;
+  allowUnusedTail?: boolean;
   proof?: CfbProofLimits;
 }
 
@@ -81,13 +82,13 @@ export class CfbFile {
 
   constructor(private readonly source: CfbSource, options: CfbOptions) {
     const mode = options.mode ?? 'streams';
-    const allocation = this.allocation = new CfbAllocation(source, mode, options.proof);
+    const allocation = this.allocation = new CfbAllocation(source, mode, options.proof, options.allowUnusedTail && !options.writable);
     this.tree = new CfbTree(allocation, options.maxEntries ?? (mode === 'append-proof' ? 20000 : 50000));
     this.entries = Array.from(this.tree.entries.values());
     this.warnings = allocation.warnings;
     this.rootClsid = this.tree.rootClsid;
     if (mode !== 'directory') this.buildStreams(allocation, options);
-    this.tailPaddingBytes = mode === 'padding' && allocation.remainder ? allocation.sectorSize - allocation.remainder : 0;
+    this.tailPaddingBytes = (mode === 'padding' || mode === 'streams') && allocation.remainder ? allocation.sectorSize - allocation.remainder : 0;
   }
 
   private buildStreams(allocation: CfbAllocation, options: CfbOptions): void {

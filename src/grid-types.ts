@@ -312,6 +312,7 @@ export interface LineBlock {
   fieldStart?: number;
   generated?: boolean;
   visualDetail?: true;
+  previewText?: true;
   tablePictures?: TablePictureFact[];
   label?: string; knownLoss?: boolean; _sourceIndex?: number; contentLayer?: unknown; sourceFurniture?: unknown; mapping?: string; start?: number; end?: number;
 }

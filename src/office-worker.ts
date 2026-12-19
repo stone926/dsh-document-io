@@ -13,7 +13,7 @@ import type { WorkerRequestData } from './worker-types.js';
 interface Request extends WorkerFrame {
   format: string; config: DocumentConfig; source: string; outputDir?: string; page?: number; pageLimit?: boolean;
   parserFingerprint?: string; selection?: Selection; slidePages?: readonly number[];
-  imagePlan?: WorkerRequestData['imagePlan']; failure?: WorkerRequestData['failure']; originalPpt?: WorkerRequestData['originalPpt'];
+  imagePlan?: WorkerRequestData['imagePlan']; failure?: WorkerRequestData['failure'];
   originalDocSha256?: WorkerRequestData['originalDocSha256']; embeddedDepth?: number;
 }
 
@@ -52,7 +52,7 @@ await serveWorker('Office', (task: Request, root) => withSharpOperation(async ()
     await writeFile(join(output, image), png, { flag: 'wx', mode: 0o600 });
     return { artifacts: { image }, width: plan.width, height: plan.height };
   }
-  if (format !== 'pptx' || op !== 'parse' || !output) throw new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Unsupported native Office worker operation.', { stage: 'ipc' });
+  if ((format !== 'pptx' && format !== 'ppt') || op !== 'parse' || !output) throw new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Unsupported native Office worker operation.', { stage: 'ipc' });
   if (page !== undefined && slidePages !== undefined) throw new DocumentError('DOCUMENT_INVALID_ARGUMENT', 'Select a slide or a set of slides.', { stage: 'ipc' });
   const embeddedDepth = task.embeddedDepth ?? 0;
   const maxEmbeddedDepth = config.maxEmbeddedDepth ?? MAX_EMBEDDED_OFFICE_DEPTH;
@@ -61,18 +61,13 @@ await serveWorker('Office', (task: Request, root) => withSharpOperation(async ()
   }
   const fingerprint = await officeParseFingerprint(config);
   if (task.parserFingerprint && fingerprint !== task.parserFingerprint) throw new DocumentError('DOCUMENT_BACKEND_CHANGED', 'Presentation parser changed before reading.', { retryable: true });
-  let originalPpt: WorkerRequestData['originalPpt'];
-  if (task.originalPpt !== undefined) {
-    if (!task.originalPpt || typeof task.originalPpt.file !== 'string' || typeof task.originalPpt.sha256 !== 'string'
-      || !/^[a-f0-9]{64}$/.test(task.originalPpt.sha256)) {
-      throw new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Invalid original presentation snapshot.', { stage: 'ipc' });
-    }
-    const file = await ownedPath(root, task.originalPpt.file, false);
-    if (file === source) throw new DocumentError('DOCUMENT_PROTOCOL_ERROR', 'Presentation snapshots must be distinct.', { stage: 'ipc' });
-    originalPpt = { file, sha256: task.originalPpt.sha256 };
+  const selection = slidePages ? { pages: slidePages } : page === undefined ? undefined : { start: page, end: page };
+  if (format === 'ppt') {
+    const { parseBinaryPresentation } = await import('./pptx/ppt-binary-parser.js');
+    return packOfficeResult(await parseBinaryPresentation(source, output, config, fingerprint, selection, embeddedDepth), source);
   }
   const { parsePresentation } = await import('./pptx/pptx-parser.js');
   const result = await parsePresentation(source, output, config, fingerprint,
-    slidePages ? { pages: slidePages } : page === undefined ? undefined : { start: page, end: page }, undefined, originalPpt, embeddedDepth);
+    selection, undefined, undefined, embeddedDepth);
   return packOfficeResult(result, source);
 }));

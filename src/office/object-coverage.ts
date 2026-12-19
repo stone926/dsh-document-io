@@ -59,7 +59,7 @@ function referenceIds(element: XmlNode, ids: Set<string>) {
   for (const child of element.children) referenceIds(child, ids);
 }
 
-function visibility(shape: PptxShapeNode, size: PptxPage['size']): ShapeEvidence['viewport'] {
+export function visibility(shape: Pick<PptxShapeNode, 'box'>, size: PptxPage['size']): ShapeEvidence['viewport'] {
   if (!shape.box || !size || !(size.width > 0 && size.height > 0) || !shape.box.every(Number.isFinite)) return 'unknown';
   const [l, t, r, b] = shape.box;
   if (l >= r || t >= b) return 'unknown';

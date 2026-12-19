@@ -64,7 +64,14 @@ function fontKey(kind: 'wmf' | 'emf' | 'emf+', faceName: string, charset: number
   return `${kind}\0${faceName.toLowerCase()}\0${charset}\0${weight}\0${italic ? 1 : 0}`;
 }
 
-function inspectWmf(data: Buffer): MetafileFontSummary {
+export interface WmfTextRecord {
+  pos: number;
+  fontOffset: number;
+  font: MetafileFontUsage;
+  bytes: Buffer;
+}
+
+export function inspectWmf(data: Buffer, onText?: (record: WmfTextRecord) => void): MetafileFontSummary {
   let start = 0;
   if (data.length >= 22 && data.readUInt32LE(0) === 0x9ac6cdd7) start = 22;
   if (data.length < start + 18) {
@@ -73,13 +80,14 @@ function inspectWmf(data: Buffer): MetafileFontSummary {
   const words = data.readUInt32LE(start + 6);
   const end = Math.min(data.length, start + words * 2);
   const registry = new Map<string, MetafileFontUsage>();
-  const slots: ({ kind: 'font'; usage: MetafileFontUsage } | { kind: 'other' } | null)[] = [];
-  const stack: (MetafileFontUsage | undefined)[] = [];
-  let activeFont: MetafileFontUsage | undefined;
+  type FontSlot = { kind: 'font'; usage: MetafileFontUsage; offset: number };
+  const slots: (FontSlot | { kind: 'other' } | null)[] = [];
+  const stack: (FontSlot | undefined)[] = [];
+  let selected: FontSlot | undefined;
   let hasText = false;
   let hasGlyphIndexText = false;
 
-  const allocSlot = (item: { kind: 'font'; usage: MetafileFontUsage } | { kind: 'other' }) => {
+  const allocSlot = (item: FontSlot | { kind: 'other' }) => {
     const free = slots.indexOf(null);
     if (free >= 0) slots[free] = item;
     else slots.push(item);
@@ -123,7 +131,7 @@ function inspectWmf(data: Buffer): MetafileFontSummary {
         registry.set(key, usage);
       }
       usage.fontRecordOffsets.push(pos);
-      allocSlot({ kind: 'font', usage });
+      allocSlot({ kind: 'font', usage, offset: pos });
     } else if (WMF_OBJECT_CREATORS.has(type)) {
       allocSlot({ kind: 'other' });
     } else if (type === 0x01f0 && pos + 8 <= pos + byteLen) {
@@ -132,13 +140,14 @@ function inspectWmf(data: Buffer): MetafileFontSummary {
     } else if (type === 0x012d && pos + 8 <= pos + byteLen) {
       const idx = data.readUInt16LE(pos + 6);
       const slot = idx < slots.length ? slots[idx] : undefined;
-      if (slot?.kind === 'font') activeFont = slot.usage;
+      if (slot?.kind === 'font') selected = slot;
+      else if (!slot) selected = undefined;
     } else if (type === 0x001e && size === 3) {
-      stack.push(activeFont);
+      stack.push(selected);
     } else if (type === 0x0127 && size === 4) {
       const index = restoredWmfStateIndex(data.readInt16LE(pos + 6), stack.length);
       if (index >= 0) {
-        activeFont = stack[index];
+        selected = stack[index];
         stack.length = index;
       }
     } else if (opcode === 0x32 && pos + 14 <= pos + byteLen) {
@@ -150,12 +159,14 @@ function inspectWmf(data: Buffer): MetafileFontSummary {
         hasText = true;
         const glyphIdx = Boolean(options & ETO_GLYPH_INDEX);
         if (glyphIdx) hasGlyphIndexText = true;
-        if (activeFont) {
+        if (selected) {
+          const activeFont = selected.usage;
           activeFont.usedByText = true;
           activeFont.textRecordCount++;
           if (glyphIdx) activeFont.usedWithGlyphIndex = true;
           else {
             const raw = data.subarray(strOff, strOff + count);
+            onText?.({ pos, fontOffset: selected.offset, font: activeFont, bytes: raw });
             if (activeFont.canonicalSymbol || activeFont.charset === GDI_CHARSET_SYMBOL) collectSymbolBytes(activeFont, raw);
             else collectUnicodePoints(activeFont, decodeGdiText(raw, activeFont.charset, activeFont.faceName));
           }
@@ -165,7 +176,8 @@ function inspectWmf(data: Buffer): MetafileFontSummary {
       const count = data.readUInt16LE(pos + 6);
       if (count > 0 && pos + 8 + count <= pos + byteLen) {
         hasText = true;
-        if (activeFont) {
+        if (selected) {
+          const activeFont = selected.usage;
           activeFont.usedByText = true;
           activeFont.textRecordCount++;
           const raw = data.subarray(pos + 8, pos + 8 + count);

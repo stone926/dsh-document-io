@@ -1,0 +1,196 @@
+import type { DocumentConfig } from '../service-types.js';
+import { wmfEquationReading } from '../office/office-wmf-reading.js';
+import { graphSummary } from '../office/shape-graph.js';
+import { binaryCrop } from '../office/binary-art.js';
+import type { OriginalPptOlePlacement } from './legacy-ppt-ole.js';
+import { pptSourceRange } from './legacy-ppt-text.js';
+import type { BinaryDirectory } from './ppt-binary-directory.js';
+import { binaryConnections, binaryShapes, binaryTables } from './ppt-binary-shapes.js';
+import { binaryParagraphs } from './ppt-binary-text.js';
+import { binaryTiming } from './ppt-binary-timing.js';
+import { originalPptOleMathText } from './pptx-ppt-source-ole.js';
+import { PptxOleMath } from './pptx-ole-math.js';
+import type { PptxOleDocuments } from './pptx-ole-documents.js';
+import type { PptxPictures } from './pptx-pictures.js';
+import { positionMath, type PositionedReading } from './pptx-positioned-math.js';
+import { readingOrder } from './pptx-reading-order.js';
+import { pptxProvenance, type PptxBox, type PptxItem, type PptxPage,
+  type PptxPicture, type PptxStructure, type PptxText } from './pptx-types.js';
+
+interface Block extends PositionedReading { box: PptxBox | null; items: PptxItem[] }
+
+export class BinarySlideReader {
+  readonly warnings = new Set<string>();
+  readonly audit: Record<string, unknown>[] = [];
+  private texts = 0;
+  private pictures = 0;
+  private tables = 0;
+  private readonly equations: PptxOleMath;
+  private readonly ole = new Map<number, Map<number, OriginalPptOlePlacement>>();
+  private readonly fonts;
+  hasNotes = false;
+
+  constructor(readonly directory: BinaryDirectory, readonly assets: PptxPictures, readonly embedded: PptxOleDocuments,
+    private readonly config: DocumentConfig) {
+    this.equations = new PptxOleMath(undefined, config);
+    this.fonts = new Map(directory.text.fonts.map(font => [font.index, font]));
+    for (const entry of directory.ole.placements) {
+      let group = this.ole.get(entry.slide.order);
+      if (!group) this.ole.set(entry.slide.order, group = new Map());
+      group.set(entry.shapeId, entry);
+    }
+  }
+
+  private async object(entry: OriginalPptOlePlacement, page: number, previewPart?: string) {
+    const { data, program, sourceId, ...source } = entry;
+    const audit: Record<string, unknown> = { program, sourceId, ...source };
+    this.audit.push(audit);
+    if (!data) return;
+    const relatedPart = 'PowerPoint Document#storage-' + (entry.storage?.offset ?? entry.persistId);
+    const math = await this.equations.readPayload({ program, data, relatedPart, evidence: { sourceId } });
+    if (math?.equation) {
+      const { text, verifiedEquation } = originalPptOleMathText(math);
+      audit.status = math.status;
+      audit.evidence = math.evidence;
+      if (!text && previewPart) {
+        const bytes = this.directory.figures.equationWmf(previewPart);
+        const reading = bytes && wmfEquationReading(bytes);
+        if (reading) {
+          audit.preview = { ...reading, part: previewPart };
+          if (reading.text) return { text: reading.text, equation: true, preview: true };
+          const decoder = math.evidence.decoder as { provenance?: { mathematicalContent?: string } } | undefined;
+          if (reading.blank && decoder?.provenance?.mathematicalContent === 'empty-source') {
+            audit.status = 'empty';
+            return { text: '', equation: true, empty: true };
+          }
+        }
+      }
+      if (!text || !verifiedEquation) this.warnings.add((text ? 'MATH_OBJECT_PARTIAL' : 'MATH_OBJECT_NOT_DECODED')
+        + ': slide ' + page + ' ' + sourceId + ' contains unresolved source equation data.');
+      if (text) return { text: '$' + text + '$', partial: !verifiedEquation, equation: true };
+      return;
+    }
+    const child = await this.embedded.readOriginal({
+      data, program, sourceId, relatedPart, relationshipId: 'object-' + entry.id,
+    }, page, sourceId, this.warnings);
+    if (child?.document) return { text: '[embedded ' + child.document.format.toUpperCase() + ' document]', embedded: true };
+    if (child?.unsupportedChart) return { text: '[chart · '
+      + [child.chartTitle, ...child.seriesLabels ?? [], 'data unavailable'].filter(Boolean).join(' · ') + ']', partial: true };
+  }
+
+  async read(number: number) {
+    const { directory } = this;
+    const { identity, body, record, speaker, master, notesUnverified } = directory.page(number);
+    const part = 'PowerPoint Document#slide-' + identity.slideId;
+    const page: PptxPage = { page_no: number, sourceSlide: number, sourcePart: part, size: directory.size,
+      ...(identity.hidden && { hidden: true }) };
+    const { shapes, rules } = binaryShapes(directory, record, page);
+    const structure: PptxStructure = { pages: { [number]: page }, texts: [], tables: [], pictures: [] };
+    const blocks: Block[] = [], titles: PptxItem[] = [], labels = new Map<number, string>();
+    const itemsByShape = new Map<number, PptxText[]>();
+    const addText = (value: Omit<PptxText, 'self_ref'>) => {
+      const text: PptxText = { ...value, self_ref: '#/texts/' + this.texts++ };
+      structure.texts.push(text);
+      return text;
+    };
+    const hidden = new Set(shapes.filter(s => s.hidden).map(s => s.id));
+    const byId = new Map(shapes.map(s => [s.id, s]));
+    for (const entry of body?.bodies ?? []) {
+      const id = entry.shape?.id;
+      const shape = id && byId.get(id);
+      const box = shape && shape.box || null;
+      const rows = binaryParagraphs(entry, this.fonts, master);
+      const items = rows.map(({ range, raw, unresolved, ...row }) => {
+        const item = addText({ ...row, sourceObject: shape ? shape.source : part + '/text-' + range.offset,
+          content_layer: id && hidden.has(id) ? 'hidden' : 'body',
+          ...(id && hidden.has(id) && { hiddenReason: 'shape-hidden' as const }),
+          prov: [{ ...pptxProvenance(number, box), storage: entry.storage, range, raw, style: entry.style }],
+          ...(unresolved && { visualDetail: true as const }) });
+        if (unresolved) this.warnings.add('PPT_SYMBOL_UNRESOLVED: slide ' + number + ' contains unverified source symbols.');
+        return item;
+      });
+      if (id) {
+        labels.set(id, rows.map(row => row.text).join('\n'));
+        itemsByShape.set(id, items);
+      } else if (items[0]?.label === 'title') titles.push(...items);
+      else if (items.length) blocks.push({ box, items });
+    }
+    const tableShapes = new Set<number>();
+    for (const { table, cells, box } of binaryTables(shapes, labels, number)) {
+      table.self_ref = '#/tables/' + this.tables++;
+      table.sourceOrdinal = structure.tables.length + 1;
+      structure.tables.push(table);
+      blocks.push({ box, items: [table] });
+      for (const cell of cells) tableShapes.add(cell.id);
+    }
+    const objects = this.ole.get(number);
+    let uncovered = 0;
+    for (const shape of shapes) {
+      const { id, box, props, source, picture } = shape;
+      if (tableShapes.has(id) || shape.flags & 1) continue;
+      const items: PptxItem[] = [...itemsByShape.get(id) ?? []];
+      const placement = objects?.get(id);
+      const crop = binaryCrop(props);
+      const sourceImage = picture && crop !== null ? directory.figures.part(picture) : undefined;
+      const object = placement && await this.object(placement, number, !crop ? sourceImage : undefined);
+      const layer = shape.hidden ? 'hidden' : 'body';
+      const prov = [{ ...pptxProvenance(number, box), record: pptSourceRange(shape.record) }];
+      let previewPicture: string | undefined;
+      if (picture && (!object?.equation || object.partial || object.preview)) {
+        const preview: PptxPicture = { self_ref: '#/pictures/' + this.pictures++, label: 'picture', content_layer: layer,
+          sourceObject: source, prov, sourceOrdinal: structure.pictures.length + 1, description: props.strings.get(0x381),
+          shapeName: props.strings.get(0x380), ...(object?.equation && { equationPreview: object.preview ? 'text' as const : 'partial' as const }) };
+        structure.pictures.push(preview);
+        this.assets.addBinary(part, preview, sourceImage, crop ?? undefined);
+        if (object?.preview) previewPicture = preview.self_ref;
+        else items.push(preview);
+      }
+      if (object && placement && !object.empty) items.push(addText({ text: object.text, label: object.equation ? 'paragraph' : 'object_marker',
+        generated: !object.equation, content_layer: layer, sourceObject: placement.sourceId,
+        prov: previewPicture ? [{ ...prov[0]!, previewPicture, method: 'saved-wmf-text' }] : prov,
+        ...(previewPicture && { previewText: true as const }),
+        ...(object.partial && { visualDetail: true as const }) }));
+      else if (placement && !picture) items.push(addText({ text: '[embedded object · unreadable]', label: 'object_marker',
+        generated: true, content_layer: layer, sourceObject: source, prov, visualDetail: true }));
+      if (items[0]?.label === 'title' && !shape.hidden) titles.push(...items);
+      else if (items.length) {
+        const block: Block = { box, items };
+        const item = items[0]!;
+        if (items.length === 1 && box && !shape.hidden && !props.values.get(4) && !(shape.flags & 0xc0)
+            && item.label === 'paragraph' && !item.text.includes('\n')) {
+          block.binaryBox = box;
+          if (object?.equation && !object.partial) block.formula = item;
+          else if (!object && /[^ ] {3,}[^ ]/u.test(item.text)) block.text = item;
+        }
+        blocks.push(block);
+      }
+      else if (!object?.empty && !shape.hidden && box && !(shape.flags & 0x400) && !(shape.flags & 0x100)) uncovered++;
+    }
+    const items: PptxItem[] = [...titles];
+    const positioned = positionMath(blocks);
+    for (const i of readingOrder(positioned.map(block => block.box))) items.push(...positioned[i]!.items);
+    const marker = (text: string, suffix: string, visual?: true) => items.push(addText({
+      text, label: 'object_marker', generated: true, content_layer: 'body',
+      sourceObject: part + '/' + suffix, prov: [pptxProvenance(number)], visualDetail: visual }));
+    const graph = binaryConnections(shapes, rules, labels);
+    if (graph) {
+      page.shapeGraph = graph;
+      marker(`[diagram · ${graphSummary(graph)} · slides/${number}/relations.txt]`, 'connections');
+    }
+    if (uncovered >= 2) marker(`[${uncovered} drawings]`, 'drawings', true);
+    const timing = binaryTiming(directory.stream, record, directory.children, new Set(byId.keys()), this.config.maxNestingDepth);
+    if (timing) {
+      page.timing = timing;
+      marker(`[animation · ${timing.effects} actions · slides/${number}/timing.txt]`, 'timing');
+    }
+    if (notesUnverified) marker('[speaker notes · source mapping unverified]', 'notes');
+    for (const entry of speaker?.bodies ?? []) {
+      const rows = binaryParagraphs(entry, this.fonts);
+      if (!rows.length) continue;
+      items.push(addText({ text: rows.map(r => r.text).join('\n'), label: 'paragraph', content_layer: 'notes',
+        sourceObject: part + '/notes-' + entry.record.offset, prov: [{ page_no: number, record: entry.record, storage: entry.storage }] }));
+      this.hasNotes = true;
+    }
+    return { page, structure, items };
+  }
+}

@@ -123,7 +123,7 @@ export function standaloneSlidePictureCount(raw: ExtractedStructure, page?: numb
   }
   return (raw.pictures ?? []).filter(item => (page === undefined || item.prov?.some(prov => prov.page_no === page))
     && !tablePictures.has(item.self_ref ?? '')
-    && item.equationPreview !== 'complete').length;
+    && (!item.equationPreview || item.equationPreview === 'partial')).length;
 }
 
 export function sourceSlideRecord(raw: ExtractedStructure, objects: SlideObjects, page: number) {

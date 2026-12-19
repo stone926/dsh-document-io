@@ -13,7 +13,7 @@ const images = [
 ];
 const officeContainers = [
   'cfb/cfb-*', 'office/{legacy-*,ooxml-*,embedded-office-artifacts,embedded-document-payload}',
-  'pptx/legacy-*', 'xlsx/legacy-*', 'mermaid-projection', 'zip-inflate', 'xml-feed', 'opc-paths',
+  'pptx/legacy-*', 'xlsx/legacy-*', 'office/binary-art', 'mermaid-projection', 'zip-inflate', 'xml-feed', 'opc-paths',
 ];
 const wordAndOffice = [
   ...officeContainers, ...images, 'recovery-policy', 'word-worker', 'office-worker', 'word/word-*', 'doc/doc-*',
@@ -25,16 +25,16 @@ const pdfium = [
 ];
 const modules = {
   word: [
-    ...wordAndOffice, 'xlsx-worker', 'xlsx/xlsx-*', 'value-interner',
+    ...wordAndOffice, 'xlsx-worker', 'xlsx/{xlsx-*,biff-*}', 'value-interner',
     'office/office-{media-resources,chart-grid}', 'pptx/pptx-{ole-native,package,xml}',
   ],
   office: [
-    ...wordAndOffice, 'office/office-parse-identity', 'pptx/pptx-*', 'xlsx/xlsx-{zip*,xml*,budget,opc*}',
+    ...wordAndOffice, 'office/office-parse-identity', 'pptx/{pptx-*,ppt-binary-*}', 'office/office-wmf-reading', 'xlsx/xlsx-{zip*,xml*,budget,opc*}',
     'image/picture-resources', 'table-semantics', 'table-records', 'grid', 'merge-sweep', 'line-escape',
     'cell-records', 'config', 'digest-file',
   ],
   xlsx: [
-    ...officeContainers, 'recovery-policy', 'xlsx-worker', 'xlsx/xlsx-*', 'pptx/pptx-ole-native', 'font/{font-pua-policy,symbol-maps}',
+    ...officeContainers, 'recovery-policy', 'xlsx-worker', 'xlsx/{xlsx-*,biff-*}', 'pptx/pptx-ole-native', 'font/{font-pua-policy,symbol-maps}',
   ],
   ebook: [
     ...images, 'document-formats', 'value-interner', 'recovery-policy',

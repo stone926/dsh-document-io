@@ -137,7 +137,7 @@ export function buildProvenancePayload(
   metadata?: ParseMetadata,
 ): Record<string, unknown> | undefined {
   const embedding = state.source.embedding;
-  const converted = Boolean(metadata?.normalizedFormat || metadata?.normalization || state.format === 'doc' || state.format === 'ppt');
+  const converted = Boolean(metadata?.normalizedFormat || metadata?.normalization || state.format === 'doc');
   if (!embedding && !converted) return undefined;
   return {
     format: state.format,
@@ -199,7 +199,7 @@ export function buildWorkbookIndex(
       + (hiddenCount ? ' · ' + hiddenCount + ' hidden' : '') + ' · ' + rootLines + (prefix ? ' recalculated' : ' root') + ' lines'
       + (deferredCount ? ' · ' + coveredCount + '/' + sheets.length + ' covered' : ''),
   );
-  if (hasProvenance) lines[0] += format === 'ppt' ? ' · converted' : ' · embedded';
+  if (hasProvenance) lines[0] += ' · embedded';
   lines.push('[Units]');
   for (let i = 0; i < sheets.length; i++) {
     const sheet = sheets[i]!;
@@ -309,7 +309,7 @@ export function buildPresentationIndex(
   lines.push(
     `[Summary] ${format.toUpperCase()} presentation | ${totalSlides} slide${totalSlides === 1 ? '' : 's'}${hiddenSlides.length ? ` (${hiddenSlides.length} hidden)` : ''} | ${view.lines.length} reading lines${embedded.length ? ` | ${embedded.length} embedded document${embedded.length === 1 ? '' : 's'}` : ''}`,
   );
-  if (hasProvenance) lines[0] += format === 'ppt' ? ' · converted' : ' · embedded';
+  if (hasProvenance) lines[0] += ' · embedded';
   lines.push('[Units]');
   const blocksBySlide = new Map<number, LineBlock[]>();
   for (const block of view.blocks ?? []) {

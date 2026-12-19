@@ -55,7 +55,7 @@ export class PptxOleDocuments {
   private outputBytes = 0;
   private chartBytes = 0;
 
-  constructor(private readonly pkg: PptxPackage, config: DocumentConfig, private readonly outputDir: string,
+  constructor(private readonly pkg: PptxPackage | undefined, config: DocumentConfig, private readonly outputDir: string,
     private readonly reserve: (bytes: number) => boolean, private readonly depth: number, private readonly signal?: AbortSignal,
     private readonly normalizedPpt = false) {
     this.limits = { ...config, maxInputBytes: Math.min(config.maxInputBytes, config.maxArtifactBytes) };
@@ -66,11 +66,13 @@ export class PptxOleDocuments {
     if (binding.formulaFragment) return binding.formulaFragment;
     if (binding.equation) return;
     const { relationshipId, sourceId } = binding;
-    const relatedPart = embeddedOleTarget(this.pkg, relationships.get(relationshipId));
+    const pkg = this.pkg;
+    if (!pkg) return;
+    const relatedPart = embeddedOleTarget(pkg, relationships.get(relationshipId));
     if (!relatedPart) return;
-    return this.probe(relatedPart, this.pkg.archive.size(relatedPart), {
+    return this.probe(relatedPart, pkg.archive.size(relatedPart), {
       page, sourceId, sourceObject, relationshipId, relatedPart, ...(hostTitle ? { hostTitle } : {}),
-    }, warnings, () => this.pkg.archive.readSync(relatedPart, this.limits.maxInputBytes), nameHint);
+    }, warnings, () => pkg.archive.readSync(relatedPart, this.limits.maxInputBytes), nameHint);
   }
 
   readOriginal({ data, sourceId, relationshipId, relatedPart }: OriginalOleDocument, page: number, sourceObject: string,
@@ -123,7 +125,7 @@ export class PptxOleDocuments {
       unavailable(error.code);
       return;
     }
-    this.pkg.check();
+    this.pkg?.check();
     if (isStandaloneBiffChart(payload)) {
       this.parts.set(key, payload);
       return {
@@ -241,7 +243,7 @@ export class PptxOleDocuments {
       let occurrences: readonly EmbeddedOfficeNameOccurrence[] | undefined;
       try {
         occurrences = originalNames ? await originalNames()
-          : await readPptxOleNameInventory(this.pkg, this.limits, names, data => this.readNamedPayload(data), this.signal);
+          : this.pkg && await readPptxOleNameInventory(this.pkg, this.limits, names, data => this.readNamedPayload(data), this.signal);
       } catch (error) {
         if (!sourceFailure(error) && (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_TIMEOUT')) throw error;
       }

@@ -632,24 +632,20 @@ export class DocumentService {
             maxDocumentPages: jobConfig.maxDocumentPages, maxArtifactBytes: jobConfig.maxArtifactBytes,
             maxImageBytes: jobConfig.maxImageBytes, maxImagePixels: jobConfig.maxImagePixels } : {}) }
         : { renderDpi: jobConfig.renderDpi, maxImageBytes: jobConfig.maxImageBytes, maxImagePixels: jobConfig.maxImagePixels };
-      const normalization = op === 'parse' && format === 'ppt' ? await this.officeFiles.health('normalize', signal) : undefined;
       const identity = { security: this.securityIdentity(source), source: snapshot.hash, op, format, page: page ?? null, options: semanticOptions,
         ...(args.crop ? { crop: args.crop } : {}),
-        ...(normalization && { officeGeneration: normalization.generation }),
         ...(args.expectedPageCount !== undefined && { expectedPageCount: args.expectedPageCount }),
         ...(args.derivation ? { derivation: args.derivation } : {}) };
       const pending = this.flights.run(fingerprint({ ...identity, forPublication: options?.forPublication === true }), async sharedSignal => {
         owned = true;
         try {
-          const normalized = normalization ? await this.normalize(snapshot, source, format, sharedSignal, normalization) : null;
-          const effectiveFormat = normalized?.format ?? format;
           const boundParser = op === 'parse' ? args.parserFingerprint : undefined;
-          const health: WorkerResult = isEbook(effectiveFormat) && (!options?.forPublication || !boundParser) ? await ebookHealth(jobConfig)
+          const health: WorkerResult = isEbook(format) && (!options?.forPublication || !boundParser) ? await ebookHealth(jobConfig)
             : boundParser ? { parseFingerprint: boundParser, workbookFingerprint: boundParser }
-            : await worker.request('health', { config: jobConfig, format: effectiveFormat, recoveryMode, ...(op === 'render_page' ? { backend: 'rasterize' } : {}) }, { signal: sharedSignal, timeoutMs: this.config.totalTimeoutMs });
-          const backendFingerprint = op === 'parse' ? isWorkbook(effectiveFormat) ? health.workbookFingerprint : health.parseFingerprint : health.renderFingerprint;
+            : await worker.request('health', { config: jobConfig, format, recoveryMode, ...(op === 'render_page' ? { backend: 'rasterize' } : {}) }, { signal: sharedSignal, timeoutMs: this.config.totalTimeoutMs });
+          const backendFingerprint = op === 'parse' ? isWorkbook(format) ? health.workbookFingerprint : health.parseFingerprint : health.renderFingerprint;
           if (typeof backendFingerprint !== 'string' || !backendFingerprint) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Worker did not report a backend fingerprint.');
-          const key = fingerprint({ ...identity, backendFingerprint, ...(normalized ? { normalizedSha256: normalized.hash, normalizerFingerprint: normalized.manifest.normalizerFingerprint } : {}) });
+          const key = fingerprint({ ...identity, backendFingerprint });
           const hit = !options?.forPublication && await this.cache.get(key, op === 'parse' ? undefined : ['page.png']);
           aborted(sharedSignal);
           if (hit) return hit;
@@ -658,13 +654,12 @@ export class DocumentService {
             aborted(sharedSignal);
           }
           const timeoutMs = this.config.totalTimeoutMs;
-          const result = isEbook(effectiveFormat)
-            ? await this.ebookJobs.run(() => readEbook(snapshot.file, snapshot.outputDir!, effectiveFormat, jobConfig, sharedSignal, args.parserFingerprint, this.ebookThread, options?.forPublication), sharedSignal)
+          const result = isEbook(format)
+            ? await this.ebookJobs.run(() => readEbook(snapshot.file, snapshot.outputDir!, format, jobConfig, sharedSignal, args.parserFingerprint, this.ebookThread, options?.forPublication), sharedSignal)
             : await worker.request(op, {
-            source: normalized?.file ?? snapshot.file, outputDir: snapshot.outputDir, format: effectiveFormat,
-            ...(selection ? { selection, allWorksheets } : {}), ...(isWorkbook(effectiveFormat) ? { valueOrigin: normalized ? 'normalized-file' : 'source-file' } : {}),
-            ...(format === 'ppt' && normalized && { originalPpt: { file: snapshot.file, sha256: snapshot.hash } }),
-            ...(effectiveFormat === 'pptx' && source.embedding && { embeddedDepth: source.embedding.depth }),
+            source: snapshot.file, outputDir: snapshot.outputDir, format,
+            ...(selection ? { selection, allWorksheets } : {}), ...(isWorkbook(format) ? { valueOrigin: 'source-file' } : {}),
+            ...(isPresentation(format) && source.embedding && { embeddedDepth: source.embedding.depth }),
             ...(page === undefined ? {} : { page }), ...(slidePages && { slidePages }), config: jobConfig, recoveryMode,
             ...(op === 'parse' && args.parserFingerprint ? { parserFingerprint: args.parserFingerprint } : {}),
             ...(op === 'render_page' ? { renderFingerprint: backendFingerprint, crop: args.crop, expectedPageCount: args.expectedPageCount } : {}),
@@ -680,12 +675,12 @@ export class DocumentService {
           const artifacts: Record<string, Buffer> = {};
           if (op === 'parse') {
             artifacts['document.json'] = await readArtifact(snapshot.outputDir, result.artifacts?.document, this.config.maxArtifactBytes);
-            if (!isWorkbook(effectiveFormat)) {
+            if (!isWorkbook(format)) {
               artifacts['view.txt'] = await readArtifact(snapshot.outputDir, result.artifacts?.view, this.config.maxArtifactBytes);
               artifacts['line-index.json'] = await readArtifact(snapshot.outputDir, result.artifacts?.index, this.config.maxArtifactBytes);
             }
             if (result.artifacts?.compatibilityAudit) artifacts['compatibility-audit.json'] = await readArtifact(snapshot.outputDir, result.artifacts.compatibilityAudit, this.config.maxArtifactBytes);
-            if (isEbook(effectiveFormat)) {
+            if (isEbook(format)) {
               protocol(result.sourceSha256 === snapshot.hash);
               artifacts[EBOOK_SOURCES] = await readArtifact(snapshot.outputDir, result.artifacts?.sources, jobConfig.maxArtifactBytes);
               const manifest = await readArtifact(snapshot.outputDir, result.artifacts?.images, jobConfig.maxArtifactBytes);
@@ -693,30 +688,30 @@ export class DocumentService {
               let sourceBytes: Buffer | undefined;
               const snapshotBytes = async () => sourceBytes ??= await readFile(snapshot.file, { signal: sharedSignal });
               Object.assign(artifacts, await loadEbookAssets(manifest, name => readArtifact(snapshot.outputDir!, name, ebookAssetByteLimit(name, jobConfig)), jobConfig,
-                { size, format: effectiveFormat, snapshotBytes: options?.forPublication ? snapshotBytes : undefined }));
+                { size, format, snapshotBytes: options?.forPublication ? snapshotBytes : undefined }));
             }
           } else artifacts['page.png'] = await readArtifact(snapshot.outputDir, result.artifacts?.image, this.config.maxImageBytes);
-          const { document, pictures: pictureCount } = validateResult(op, result, artifacts, jobConfig, effectiveFormat, page, slidePages);
+          const { document, pictures: pictureCount } = validateResult(op, result, artifacts, jobConfig, format, page, slidePages);
           if (document !== undefined) keepDecodedStructure(artifacts['document.json']!, document);
           let pictureWarnings: string[] = [];
-          if ((effectiveFormat === 'pptx' || isWorkbook(effectiveFormat)) && op === 'parse') {
+          if ((isPresentation(format) || isWorkbook(format)) && op === 'parse') {
             let remaining = jobConfig.maxArtifactBytes - Object.values(artifacts).reduce((sum, bytes) => sum + bytes.length, 0);
             if (remaining < 0) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Document text and source artifacts exceed their total byte budget.');
             if (result.artifacts?.embeddedDocuments !== undefined) {
-              const unitCap = isWorkbook(effectiveFormat)
+              const unitCap = isWorkbook(format)
                 ? Math.max(1, ((document as import('./grid-types.js').WorkbookIR | undefined)?.sheets?.length ?? 1))
                 : result.pageCount!;
               const embedded = await loadEmbeddedOfficeArtifacts(snapshot.outputDir!, result.artifacts.embeddedDocuments, remaining,
-                unitCap, effectiveFormat === 'pptx' ? result.selectedSlides : undefined, sharedSignal, jobConfig.maxInputBytes);
+                unitCap, isPresentation(format) ? result.selectedSlides : undefined, sharedSignal, jobConfig.maxInputBytes);
               Object.assign(artifacts, embedded);
               remaining -= Object.values(embedded).reduce((sum, bytes) => sum + bytes.length, 0);
             }
-            if (isWorkbook(effectiveFormat) && result.artifacts?.workbookImages !== undefined) {
+            if (isWorkbook(format) && result.artifacts?.workbookImages !== undefined) {
               const wbImages = await loadWorkbookImageArtifacts(snapshot.outputDir!, result.artifacts.workbookImages, remaining, jobConfig, sharedSignal);
               Object.assign(artifacts, wbImages);
               remaining -= Object.values(wbImages).reduce((sum, bytes) => sum + bytes.length, 0);
             }
-            if (effectiveFormat === 'pptx' && (pictureCount || result.artifacts?.pictures !== undefined)) {
+            if (isPresentation(format) && (pictureCount || result.artifacts?.pictures !== undefined)) {
               const pictures = await loadPictureArtifacts(snapshot.outputDir, result.artifacts?.pictures, pictureCount ?? 0, remaining, jobConfig, sharedSignal);
               Object.assign(artifacts, pictures.files);
               pictureWarnings = pictures.warnings;
@@ -724,8 +719,8 @@ export class DocumentService {
           }
           aborted(sharedSignal);
           const metadata: ParseMetadata = { ...result, derivedId: key, sourceFormat: format, sourceVersion: snapshot.version,
-            ...(selection ? { selection } : {}), ...(normalized ? { normalization: normalized.manifest } : {}) };
-          if (pictureWarnings.length || normalized?.manifest.containerPreparation) metadata.warnings = [...(metadata.warnings ?? []), ...pictureWarnings, ...this.preparationWarnings(normalized?.manifest.containerPreparation)];
+            ...(selection ? { selection } : {}) };
+          if (pictureWarnings.length) metadata.warnings = [...(metadata.warnings ?? []), ...pictureWarnings];
           delete metadata.artifacts;
           if (!options?.forPublication) await this.cache.put(key, metadata, artifacts);
           return { metadata, artifacts };

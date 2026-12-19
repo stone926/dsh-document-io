@@ -3,7 +3,7 @@ import type { DocumentConfig } from './service-types.js';
 import type { WorkerResult } from './worker-types.js';
 import type { LineBlock } from './grid-types.js';
 import { DocumentError } from './errors.js';
-import { isEbook, isWorkbook } from './document-formats.js';
+import { isEbook, isWorkbook, isPresentation } from './document-formats.js';
 import { unpackEbook, EBOOK_SOURCES } from './ebook/ebook-packing.js';
 import type { EbookDocument } from './ebook/ebook-parser.js';
 import { keepDecodedStructure } from './decoded-structure.js';
@@ -92,7 +92,7 @@ export function validateResult(op: string, metadata: WorkerResult, artifacts: Re
     requireProtocol(format === 'docx' || isWorkbook(format) || isEbook(format) ? metadata.pageCount === null : Number.isSafeInteger(metadata.pageCount) && typeof metadata.pageCount === 'number' && metadata.pageCount > 0);
     const document = parseProtocolJson(artifacts['document.json']);
     requireProtocol(isProtocolObject(document));
-    const slides = format === 'pptx' ? requestedSlides ?? (requestedPage === undefined ? undefined : [requestedPage]) : undefined;
+    const slides = isPresentation(format) ? requestedSlides ?? (requestedPage === undefined ? undefined : [requestedPage]) : undefined;
     const selected = slides && new Set(slides);
     if (slides) {
       requireProtocol(slides.length > 0 && (slides.length === 1 ? metadata.page === slides[0] && metadata.pageKind === 'slide' : metadata.page === null));
@@ -102,7 +102,7 @@ export function validateResult(op: string, metadata: WorkerResult, artifacts: Re
       if (requestedSlides) requireProtocol(Array.isArray(metadata.selectedSlides) && metadata.selectedSlides.length === slides.length
         && metadata.selectedSlides.every((slide, index) => slide === slides[index]));
     }
-    const pictures = format === 'pptx' ? document.pictures : undefined;
+    const pictures = isPresentation(format) ? document.pictures : undefined;
     requireProtocol(pictures === undefined || Array.isArray(pictures));
     if (isEbook(format)) validateEbookDocument(document, metadata, artifacts, config, format);
     if (isWorkbook(format)) {

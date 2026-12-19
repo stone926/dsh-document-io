@@ -548,6 +548,7 @@ function rebuildProjectedLines(params: {
       ...(sourceBlock?.contentLayer ? { contentLayer: sourceBlock.contentLayer } : {}),
       ...(sourceBlock?.sourceFurniture ? { sourceFurniture: sourceBlock.sourceFurniture } : {}),
       ...(sourceBlock?.knownLoss ? { knownLoss: true } : {}),
+      ...(sourceBlock?.previewText && { previewText: true }),
       ...(sourceBlock?.visualDetail && { visualDetail: true }),
       ...(replacementBlock?.tableWindow && { tableWindow: replacementBlock.tableWindow }),
       startLine: start, endLine: lines.length, label: sourceBlock?.label ?? 'document block', mapping: replacementBlock?.tableFormat ? `source-table-${replacementBlock.tableFormat}`
@@ -759,7 +760,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       const key = '#/pictures/' + pictureIndex, fallbackId = pictureIndex + 1;
       const id = slideObjects?.ordinal(key, fallbackId) ?? fallbackId;
       const picture = raw.pictures?.[pictureIndex], prepared = preparedByIndex.get(pictureIndex);
-      if (picture?.equationPreview === 'complete') savedEquations.add(pictureIndex);
+      if (picture?.equationPreview) savedEquations.add(pictureIndex);
       const mimeType = prepared?.mimeType ?? 'image/png';
       const directory = (base ? base + '/' : '') + 'figures/' + id;
       const imageRoute = prepared?.evidenceKind === 'embedded-asset' ? `${directory}/${IMAGE_RESOURCE_LEAF}` : undefined;
@@ -867,7 +868,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     // A complete equation replaces its poster in the text, but the poster
     // remains addressable by the slide's original picture ordinal.
     if (presentation) for (const [i, picture] of (raw.pictures ?? []).entries()) {
-      if (picture.equationPreview !== 'complete' || savedEquations.has(i)) continue;
+      if (!picture.equationPreview || picture.equationPreview === 'partial' || savedEquations.has(i)) continue;
       const slide = picture.prov?.[0]?.page_no;
       if (slide) publishFigure(i, 'slides/' + slide, slide);
     }
@@ -903,13 +904,24 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
   } else if (isPresentation(state.format)) {
     const spans = foldUnitSpans(blocks.map(block => ({ unit: block.locations?.[0]?.page, startLine: block.startLine, endLine: block.endLine })));
     const visual = new Map<number, ReturnType<typeof lineRange>[]>();
+    const previews = new Map<number, ReturnType<typeof lineRange>[]>();
     const alreadyLocated = new Set(alerts.filter(item => item.code === 'PPTX_DIAGRAM_LAYOUT').map(item => item.unit?.index));
     for (const block of blocks) {
       const page = block.locations?.[0]?.page;
-      if (!block.visualDetail || !page || alreadyLocated.has(page)) continue;
+      if (!page) continue;
+      if (block.previewText) {
+        const ranges = previews.get(page) ?? [];
+        ranges.push(lineRange(block.startLine, block.endLine));
+        previews.set(page, ranges);
+      }
+      if (!block.visualDetail || alreadyLocated.has(page)) continue;
       const spans = visual.get(page) ?? [];
       spans.push(lineRange(block.startLine, block.endLine));
       visual.set(page, spans);
+    }
+    for (const [index, ranges] of previews) {
+      alerts.push(alert('PPT_PREVIEW_TEXT', 'Text from saved equation previews, including any scripts based on placement.', 'info',
+        { unit: { kind: 'slide', index }, lines: mergeRanges(ranges) }));
     }
     for (const [index, ranges] of visual) {
       alerts.push(alert('PPTX_VISUAL_DETAIL', 'Slide layout or visual content is only partly represented in the text.', 'info',

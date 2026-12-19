@@ -9,10 +9,10 @@ import { DocumentError, sizeBudgetError } from '../errors.js';
 import type { DocumentConfig } from '../service-types.js';
 import type { WorkerResult } from '../worker-types.js';
 
-// Only the stricter padding proof admits an unaligned stream. Byte ranges
-// still refer to the immutable original, including the last partial sector.
+// Read-only offsets always refer to the unmodified source. Allocation checks
+// must prove the partial sector is free or wholly covers its live bytes.
 export function openOfficeCompound(bytes: Buffer, config: DocumentConfig) {
-  return openCfb(bytes, { mode: bytes.length % 512 ? 'padding' : 'streams',
+  return openCfb(bytes, { allowUnusedTail: true,
     maxInputBytes: config.maxInputBytes, maxEntries: config.maxArchiveEntries,
     maxStreamBytes: config.maxInputBytes, maxTotalStreamBytes: config.maxInputBytes });
 }

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { inflateSync } from 'node:zlib';
+import { constants, inflateSync } from 'node:zlib';
 import { hasCfbSignature, openCfb, type CfbStream } from '../cfb/cfb-file.js';
 import { DocumentError, isSourceFailure } from '../errors.js';
 import { fixedPptAtom, pptDrawingShapeEntries, pptSingletonRecord, pptSlideDrawing, pptSmallShapeAnchor, pptSourceRange } from './legacy-ppt-text.js';
@@ -38,6 +38,7 @@ export interface OriginalPptOlePlacement extends ObjectRecord {
   bounds?: PptBounds;
   anchor?: PptSourceByteRange;
   storage?: PptSourceByteRange;
+  compression?: 'sync-flush';
   data?: Buffer;
   issue?: string;
 }
@@ -152,9 +153,27 @@ export class PptOleEvidenceReader implements PptLiveSlideReader {
       let data: Buffer;
       if (compressed) {
         const input = this.stream.read(atom.body + 4, packedBytes - 4);
-        const inflated = inflateSync(input, { maxOutputLength: size, info: true }) as unknown as {
+        // Some Office writers end a bounded storage with a sync flush,
+        // without the zlib trailer. Require the flush block, declared size
+        // and a complete CFB allocation graph before using that representation.
+        const sync = input.length >= 6 && input.readUInt32BE(input.length - 4) === 0x0000ffff;
+        const inflated = inflateSync(input, { maxOutputLength: size, info: true,
+          ...(sync && { finishFlush: constants.Z_SYNC_FLUSH }) }) as unknown as {
           buffer: Buffer; engine: { bytesWritten: number };
         };
+        if (sync) {
+          if (inflated.buffer.length !== size || !hasCfbSignature(inflated.buffer)) {
+            placement.issue = 'invalid-ole-storage';
+            return;
+          }
+          try { openCfb(inflated.buffer, { maxInputBytes: size }).close(); }
+          catch (error) {
+            if (!(error instanceof DocumentError)) throw error;
+            placement.issue = 'invalid-ole-storage';
+            return;
+          }
+          placement.compression = 'sync-flush';
+        }
         if (inflated.engine.bytesWritten !== input.length) {
           placement.issue = 'invalid-ole-storage';
           return;

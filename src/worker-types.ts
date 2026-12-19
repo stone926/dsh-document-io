@@ -21,7 +21,6 @@ export interface WorkerRequestData {
   maxImages?: number;
   maxTotalBytes?: number;
   slidePages?: readonly number[];
-  originalPpt?: OriginalPptSource;
   originalDocSha256?: string;
   embeddedDepth?: number;
   pageLimit?: boolean;

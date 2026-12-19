@@ -60,7 +60,9 @@ export interface PptTextBodyEvidence {
   record: RecordRange;
   style?: RecordRange;
   runs?: PptTextRunEvidence[];
+  paragraphs?: import('./legacy-ppt-text-style.js').PptParagraph[];
   outlineIndex?: number;
+  slideNumber?: true;
   shape?: ShapeEvidence;
 }
 export interface PptSlideTextEvidence extends SlideIdentity {
@@ -179,6 +181,8 @@ export interface PptGroupTransform {
 
 export interface PptDrawingShapeEntry {
   shape: PptRecord;
+  groupOffset?: number;
+  parentGroupOffset?: number;
   transform?: PptGroupTransform | null;
 }
 
@@ -268,7 +272,7 @@ function groupTransform(
 
 export function* pptDrawingShapeEntries(
   stream: CfbStream, drawing: PptRecord, children: PptChildren, truncated: () => void,
-  depth = 0, transform?: PptGroupTransform | null,
+  depth = 0, transform?: PptGroupTransform | null, parentGroupOffset?: number,
 ): Generator<PptDrawingShapeEntry> {
   if (depth > 256) {
     truncated();
@@ -276,10 +280,10 @@ export function* pptDrawingShapeEntries(
   }
   for (const atom of children(drawing)) {
     if (atom.flags !== 0xf) continue;
-    if (atom.kind === ART_SHAPE) yield { shape: atom, transform };
+    if (atom.kind === ART_SHAPE) yield { shape: atom, transform, groupOffset: drawing.body - 8, parentGroupOffset };
     if (atom.kind === ART_GROUP) {
       const next = groupTransform(stream, atom, children, transform);
-      yield* pptDrawingShapeEntries(stream, atom, children, truncated, depth + 1, next);
+      yield* pptDrawingShapeEntries(stream, atom, children, truncated, depth + 1, next, drawing.body - 8);
     }
   }
 }
@@ -302,7 +306,7 @@ export function pptSlideDrawing(slide: PptRecord, children: PptChildren): PptRec
   if (container?.flags === 0xf) return container;
 }
 
-interface TextAtoms { header: PptRecord; chars?: PptRecord; style?: PptRecord; invalid?: boolean }
+interface TextAtoms { slideNumber?: true; header: PptRecord; chars?: PptRecord; style?: PptRecord; invalid?: boolean }
 
 function* textBodies(records: Iterable<PptRecord>): Generator<TextAtoms> {
   let body: TextAtoms | undefined;
@@ -319,7 +323,10 @@ function* textBodies(records: Iterable<PptRecord>): Generator<TextAtoms> {
       } else if (atom.kind === RT_TEXT_STYLE) {
         if (body.style || endedPrefix) body.invalid = true;
         body.style = atom;
-      } else endedPrefix = true;
+      } else {
+        if (atom.kind === 0xfd8 && fixedPptAtom(atom, 4)) body.slideNumber = true;
+        endedPrefix = true;
+      }
     }
   }
   if (body) yield body;
@@ -441,14 +448,15 @@ export class PptTextEvidenceReader implements PptLiveSlideReader {
       return;
     }
     const result: PptTextBodyEvidence = {
-      text, textType: this.stream.read(header.body, 4).readUInt32LE(), record: pptSourceRange(chars),
+      text, ...(atoms.slideNumber && { slideNumber: true }), textType: this.stream.read(header.body, 4).readUInt32LE(), record: pptSourceRange(chars),
       storage: unicode ? 'TextCharsAtom' : 'TextBytesAtom', ...(outlineIndex !== undefined && { outlineIndex }),
     };
     if (style) {
       result.style = pptSourceRange(style);
       const data = !style.flags ? this.payload(style) : undefined;
-      const runs = data && readPptTextRuns(data, text.length, style.body, () => ++this.runs <= MAX_RUNS);
-      if (runs) result.runs = runs;
+      const paragraphs: NonNullable<PptTextBodyEvidence['paragraphs']> = [];
+      const runs = data && readPptTextRuns(data, text.length, style.body, () => ++this.runs <= MAX_RUNS, paragraphs);
+      if (runs) { result.runs = runs; result.paragraphs = paragraphs; }
       else this.issues.add(this.runs > MAX_RUNS ? 'text-run-budget' : 'unverified-style-runs');
     }
     return result;
