@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       run_real_backends:
-        description: Run native OfficeKit on Windows and macOS and worksheet range tests on Linux
+        description: Run native OfficeKit integration tests on Windows, Linux and macOS
         type: boolean
         default: false
 
@@ -125,7 +125,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest, macos-latest]
         node: ['22', '24', '26']
     steps:
       - uses: actions/checkout@v6
@@ -153,28 +153,3 @@ jobs:
           name: native-office-test-results-${{ matrix.os }}-node-${{ matrix.node }}
           path: native-office.xml
           if-no-files-found: error
-
-  linux-office:
-    if: github.event_name == 'workflow_dispatch' && inputs.run_real_backends
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - run: npm ci --ignore-scripts
-      - run: npm run build:dev
-      - name: Require shared Host worksheet range integration on Linux
-        env:
-          DSH_DOCUMENT_RANGE_REAL: '1'
-        run: |
-          node --test --test-reporter=spec --test-reporter=junit --test-reporter-destination=stdout --test-reporter-destination=linux-office.xml test/office-range.test.js
-          node scripts/check-junit.mjs linux-office.xml 9
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: linux-office-test-results
-          path: linux-office.xml
