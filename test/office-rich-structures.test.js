@@ -380,3 +380,25 @@ test('timing preserves concurrent child nodes, triggers and references without i
   assert.match(lines, /duration=500ms shape #12 "Caption"/);
   assert.match(lines, /duration=1ms shape #13 unresolved/);
 });
+
+test('source inventory counts unclaimed and unavailable relationships separately from slide shape occurrences', async () => {
+  const { slideInventory, presentationCoverage } = await import('../dist/office/object-coverage.js');
+  const element = await parseXml(`<x xmlns:r="${R}"><y r:embed="rel" r:link="external"/><z r:id="unknown"/></x>`);
+  const shapes = [[-20,0,20,40],[0,0,100,100],[103,0,110,8],null].map((box, i) =>
+    ({ element, isGroup: false, shapeId: i === 1 ? 0 : 7, box, hidden: i === 3 || undefined, children: [] }));
+  const rels = [
+    { id:'rel', type:R+'/image', part:'media/a.png' },
+    { id:'external', type:R+'/image', external:true, target:'private remote URL' },
+    { id:'bad', type:R+'/chart', part:'charts/bad.xml' },
+    { id:'unused', type:R+'/audio', part:'media/t.wav' },
+  ];
+  const inventory = slideInventory(shapes, { width:100,height:100 }, rels, part => part.startsWith('media/'));
+  assert.deepEqual(inventory.shapes.map(item => item.order), [1,2,3,4]);
+  assert.doesNotMatch(JSON.stringify(inventory), /private remote URL/);
+  const summary = presentationCoverage([{ inventory }], 4);
+  assert.deepEqual(summary.containers, { total:4, checked:1, unexpanded:3 });
+  assert.equal(summary.instances, 4);
+  assert.equal(summary.hidden, 1);
+  assert.deepEqual(summary.viewport, { inside:1, outside:1, partial:1, unknown:1 });
+  assert.deepEqual(summary.relationships, { referenced:1, external:1, 'missing-part':1, unclaimed:1, 'missing-relationship':1 });
+});

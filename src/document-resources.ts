@@ -1,3 +1,4 @@
+import { presentationCoverage } from './office/object-coverage.js';
 import { buildIssuesLedger } from './resource-issues.js';
 import { resourceReport } from './resource-report.js';
 import { DEFAULT_HOST_MAX_READ_IMAGES } from './config.js';
@@ -48,7 +49,7 @@ import {
   buildWorkbookIndex,
 } from './resource-index.js';
 import { materializeReadingText, projectReading, projectSlideReading } from './resource-projection.js';
-import { readingSummary, windowCandidate } from './resource-window.js';
+import { readingContext, readingSummary, windowCandidate } from './resource-window.js';
 import { portableResource, type PortableImageAsset } from './portable-export.js';
 import { prepareDocumentExport } from './export/index.js';
 import { displayEmbeddedOfficeLinks, prepareEmbeddedOfficeReferences, type EmbeddedOfficeReference } from './office/embedded-office-resources.js';
@@ -266,7 +267,10 @@ export class DocumentResources {
           warnings: [...new Set([...(projection.metadata.warnings ?? []),
             ...(workbook ? projection.view.alerts.map(item => item.message) : [])])],
         };
-        const sections = { diagnostics, coverage: projection.metadata.coverage ?? projection.view.coverage, provenance,
+        const pageRecords = presentation ? Object.values((projectedRaw as import('./pptx/pptx-types.js').PptxStructure).pages ?? {}) : [];
+        const sections = { diagnostics,
+          ...(presentation && { nonText: presentationCoverage(pageRecords, projection.view.units?.total ?? pageRecords.length) }),
+          coverage: projection.metadata.coverage ?? projection.view.coverage, provenance,
           compatibility: projection.compatibilityAudit, embedded: projection.embeddedRecords };
         if (workbook) projection.view.reportSections = sections;
         const compactMap = ebook || presentation ? undefined
@@ -413,6 +417,7 @@ export class DocumentResources {
         lines: resource.lines,
         ...(session && { references: [...resource.references] }),
         headingStarts: headingStarts(resource),
+        contextAt: (offset: number) => readingContext(resource, offset),
         ...(resource.outlineLandmarks ? { outlineLandmarks: resource.outlineLandmarks } : {}),
         ...(hasSearchContext ? {
           searchContext: {

@@ -61,3 +61,17 @@ test('a native chartsheet resolves through its own drawing and uses no worksheet
   const data = await h.call('read', { file_path: base + 'sheets/1/charts/1' });
   assert.match(data.content[0].text, /\| Q2 \| 8 \|/);
 });
+
+test('chart continuation distinguishes a replayed column heading from new data', async t => {
+  const h = await hostHarness(t);
+  await writeFile(join(h.directory, 'jump.xlsx'), chartFiles().xlsx);
+  await h.call('read', { file_path: 'jump.xlsx' });
+  const file_path = 'docio://jump.xlsx/versions/1/sheets/1/charts/1';
+  const jump = await h.call('read', { file_path, lines:'4-5', limit:1 });
+  assert.equal(jump.isError, false, JSON.stringify(jump.error));
+  assert.match(jump.content[0].text, /Context L1: .*Units/);
+  assert.deepEqual(jump.value.lines.map(l => l.number), [4]);
+  const next = await h.call('read', jump.value.window.next);
+  assert.equal(next.isError, false, JSON.stringify(next.error));
+  assert.deepEqual(next.value.lines.map(l => l.number), [5]);
+});

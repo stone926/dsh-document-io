@@ -1,3 +1,4 @@
+import { slideInventory } from '../office/object-coverage.js';
 import { slideTiming } from './pptx-timing.js';
 import { diagramPointText } from '../office/ooxml-diagrams.js';
 import { graphSummary } from '../office/shape-graph.js';
@@ -885,6 +886,7 @@ export class PptxSlideReader {
     const items: PptxItem[] = [];
     if (tree) {
       const shapes = shapeTree(tree, [layout?.root, master?.root]);
+      record.inventory = slideInventory(shapes, record.size, relationships.values(), target => this.pkg.archive.has(target));
       const recovered = original?.ole?.length ? await this.originalOleBlocks(slide, root, shapes, original, originalPairing) : [];
       this.appendOrdered(slide, positionMath([...(await this.blocks(slide, shapes, true)), ...recovered]), items, true);
       inspectSlideLayout(record, shapes, structure.tables, structure.texts);

@@ -131,8 +131,9 @@ test('worksheet drawing text uses package relationships, anchor ranges and saved
   assert.equal(object.coverage, 'partial-shape-text');
   assert.equal(object.drawing.part, drawingPart);
   assert.deepEqual(object.drawing.textShapes, [
-    { anchor: 'two-cell', range: 'B2:D7', name: 'Plan', hidden: true, paragraphs: ['工作\nplan', '', longText] },
-    { anchor: 'absolute', range: undefined, paragraphs: ['Absolute note'] },
+    { anchor: 'two-cell', range: 'B2:D7', sourceOrder: 3,
+      sourceAnchor: { from: { col: 2, colOff: 0, row: 2, rowOff: 0 }, to: { col: 5, colOff: 0, row: 8, rowOff: 0 } }, name: 'Plan', hidden: true, paragraphs: ['工作\nplan', '', longText] },
+    { anchor: 'absolute', range: undefined, sourceOrder: 4, sourceAnchor: { from: {}, to: {} }, paragraphs: ['Absolute note'] },
   ]);
   const { lines: visibleLines } = projectWorkbook(book, { maxLineChars: 170 });
   assert.doesNotMatch(visibleLines.join('\n'), /工作\\nplan/);
@@ -194,7 +195,7 @@ test('worksheet drawing evidence preserves visual notices and accepts anchored r
   assert.ok(root.lines.some(line => line.text === '[Drawing text 1 F6] "Map"'));
   const audit = await service.readResource({ ...args, resourceUri: resourceUri(root.source.mount, 'meta/sheets/1/ranges/F6:F6/ir.json') });
   assert.deepEqual(JSON.parse(audit.lines.map(line => line.text).join('\n')).sheets[0].objects[0].drawing.textShapes,
-    [{ anchor: 'one-cell', range: 'F6', paragraphs: ['Map'] }]);
+    [{ anchor: 'one-cell', range: 'F6', sourceOrder: 1, sourceAnchor: { from: { col: 6, row: 6 }, to: {} }, paragraphs: ['Map'] }]);
 });
 
 test('worksheet comments follow cell records and recover from frozen workbook and range URIs', async t => {

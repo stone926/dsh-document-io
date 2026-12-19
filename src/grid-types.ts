@@ -24,6 +24,8 @@ export type WorkbookComment = { text: string; author?: string } & (
 );
 export interface WorkbookMerge { range: string; anchor?: string }
 export interface WorksheetDrawingAnchor {
+  sourceOrder?: number;
+  sourceAnchor?: { from: Record<string, number>; to: Record<string, number>; extent?: { width: number; height: number } };
   anchor: 'absolute' | 'one-cell' | 'two-cell';
   range?: string;
   previewRange?: string;
@@ -219,6 +221,11 @@ export interface WorksheetObject {
   name?: string;
   drawing?: {
     part: string;
+    inventory?: {
+      kinds: Record<string, number>; outsideSelection: number; hidden: number;
+      ranges: (string | null)[];
+      relationships: import('./office/object-coverage.js').RelationEvidence;
+    };
     textShapes: WorksheetDrawingText[];
     pictures?: WorksheetDrawingPicture[];
     charts?: WorksheetDrawingChart[];
@@ -320,6 +327,7 @@ export interface WorksheetReading {
   index: number; name: string; startLine: number; endLine: number; range?: string;
   header?: { startLine: number; endLine: number };
   rows: WorksheetRowRun[]; merges: WorksheetMergeContext[]; hasFormulas: boolean;
+  chartContexts?: TableContinuationContext[];
   formulaLines?: { start: number; end: number }[];
 }
 export interface TableReadingLine { line: number; row: number; columns: number[]; pictures?: TablePictureFact[] }

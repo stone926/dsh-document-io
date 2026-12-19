@@ -96,7 +96,7 @@ export function selectMerges(merges: readonly string[] | undefined): string[] {
   return selected;
 }
 
-function renderMerges(merges: readonly string[] | undefined): string | undefined {
+export function renderMerges(merges: readonly string[] | undefined): string | undefined {
   const records = selectMerges(merges).map(mergeRecord);
   return records.length ? `(Merged from above: ${records.join(' ')})` : undefined;
 }

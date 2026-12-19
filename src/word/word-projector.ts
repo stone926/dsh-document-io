@@ -1,3 +1,4 @@
+import { wordObjectCoverage } from '../office/object-coverage.js';
 import { displayRoute } from '../resource-uri.js';
 import { reviewObject, wordHiddenKind, wordHiddenSummary } from './word-projection-core.js';
 import { wordSourceOwner, wordEvidencePath, wordObjectPath, wordStoryPath } from '../word/word-routes.js';
@@ -351,14 +352,14 @@ function coverage(ctx: Context) {
   const counts: Record<string, number> = {};
   for (const object of responsibilities) {
     const rep = reading(object, ctx);
-    const key = excluded(object) ? 'excluded' : rep?.sourceCoverage === 'partial' ? 'unresolved' : rep ? 'represented' : String(object.attributes.disposition ?? 'unresolved');
+    const key = excluded(object) ? 'excluded' : object.attributes.canvas ? 'partial' : rep?.sourceCoverage === 'partial' ? 'unresolved' : rep ? 'represented' : String(object.attributes.disposition ?? 'unresolved');
     counts[key] = (counts[key] ?? 0) + 1;
   }
   const impacts = emptyReadingImpact();
   for (const object of responsibilities) impacts[readingImpact(object, ctx)]++;
   const knownLossCount = knownLossEvidence(ctx).size;
   return {
-    ...ctx.graph.coverage, sourceObjectCount: ctx.graph.objects.length, storyCount: ctx.graph.stories.length,
+    ...ctx.graph.coverage, nonText: wordObjectCoverage(ctx.graph), sourceObjectCount: ctx.graph.objects.length, storyCount: ctx.graph.stories.length,
     sourceDispositions: ctx.graph.coverage?.sourceDispositions ?? ctx.graph.coverage?.dispositions, responsibilityCount: responsibilities.length, dispositions: counts, projectionDispositions: counts,
     accountingBasis: 'projected-source-responsibility', knownLossCount, knownLossCountBasis: 'distinct affected source objects plus unowned explicit loss issues',
     reportedKnownLossIssueCount: ctx.graph.issues.filter(issue => issue.knownLoss === true).length,

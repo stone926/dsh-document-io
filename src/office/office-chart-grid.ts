@@ -37,7 +37,9 @@ export function chartGrid(raw: unknown, source: string, options: GridOptions): T
   const table = chartTableData(raw, source);
   if (!table) return;
   const grid = projectTable(table, options);
+  const lastHeader = grid.tableRows.filter(row => row.row === 1).at(-1)?.line ?? 1;
+  const tableContexts = [{ startLine: 1, endLine: grid.lines.length, header: { startLine: 1, endLine: lastHeader } }];
   return { type: 'text', representation: 'table-cell-records', selection: source, lines: grid.lines, blocks: grid.index.blocks,
-    tableFormat: grid.format, raw: table, references: [], alerts: grid.warnings.map(gridCoverageAlert),
+    tableFormat: grid.format, tableContexts, raw: table, references: [], alerts: grid.warnings.map(gridCoverageAlert),
     processedUnits: 1, totalUnits: 1, sealed: true };
 }

@@ -92,6 +92,7 @@ export function worksheetObjectNeedsDiagnostic(object: WorksheetObject) {
 function worksheetObjectsInRange(objects: WorksheetObject[] | undefined, range: Rectangle) {
   return objects?.map(object => {
     if (!object.drawing) return object;
+    const { inventory } = object.drawing;
     const pictures = object.drawing.pictures?.filter(picture => worksheetDrawingInRange(picture, range));
     const charts = object.drawing.charts?.filter(chart => worksheetDrawingInRange(chart, range));
     const diagrams = object.drawing.diagrams?.filter(diagram => worksheetDrawingInRange(diagram, range));
@@ -99,6 +100,8 @@ function worksheetObjectsInRange(objects: WorksheetObject[] | undefined, range: 
       ...object,
       drawing: {
         part: object.drawing.part,
+        ...(inventory && { inventory: { ...inventory, outsideSelection: inventory.ranges.reduce(
+          (count, anchor) => count + Number(!worksheetDrawingInRange({ range: anchor ?? undefined }, range)), 0) } }),
         textShapes: (object.drawing.textShapes ?? []).filter(shape => worksheetDrawingInRange(shape, range)),
         ...(pictures?.length ? { pictures } : {}),
         ...(charts?.length ? { charts } : {}),
@@ -601,6 +604,7 @@ function worksheetRecords(
     reading.endLine = trackAppend(header.length <= maxLine ? header : compactHeader, `sheet:${index}:chart:${chartIndex + 1}:header`,
       [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     if (!hasData) continue;
+    const chartStart = reading.endLine;
     if (details.length > 8) continue;
     for (const [n, detail] of details.entries()) {
       reading.endLine = trackAppend(detail.length <= maxLine ? detail : detail.slice(0, maxLine - 1) + '…',
@@ -608,6 +612,7 @@ function worksheetRecords(
         [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     }
     if (defer) continue;
+    const columnLine = reading.endLine + 1;
     const cols = chart.columns!;
     const headRow = `| ${cols.map(pipeCell).join(' | ')} |`;
     const sepRow = `| ${cols.map(() => '---').join(' | ')} |`;
@@ -623,6 +628,8 @@ function worksheetRecords(
         `sheet:${index}:chart:${chartIndex + 1}:row:${rowIndex + 1}`,
         [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     }
+    (reading.chartContexts ??= []).push({ startLine: chartStart, endLine: reading.endLine,
+      header: { startLine: chartStart + 1, endLine: columnLine } });
   }
   for (const [diagIndex, diagram] of diagrams.entries()) {
     const anchor = diagram.range ? ` ${diagram.range}` : diagram.anchor === 'absolute' ? ' (absolute anchor)' : '';

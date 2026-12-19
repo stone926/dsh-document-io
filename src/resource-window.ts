@@ -93,8 +93,16 @@ export function tableContextNumbers(resource: TextResource, offset: number, tota
   return includeHeader && first + 1 < offset ? [first, first + 1] : [first];
 }
 
-function readingContext(resource: TextResource, offset: number): ReadingContext | undefined {
+export function readingContext(resource: TextResource, offset: number): ReadingContext | undefined {
   const sheet = resource.workbookSheets?.find(item => item.startLine < offset && item.endLine >= offset);
+  const chart = sheet?.chartContexts?.find(ctx => ctx.startLine < offset && ctx.endLine >= offset);
+  if (chart?.header && chart.header.endLine < offset) {
+    const lines: ReadingLine[] = [];
+    for (let n = chart.startLine; n <= chart.header.endLine; n++) {
+      lines.push({ number: n, text: resource.lines[n - 1]! });
+    }
+    return { lines };
+  }
   if (!sheet) {
     if (resource.lineWindow) {
       const lines = resource.lineWindow.context ?? [];

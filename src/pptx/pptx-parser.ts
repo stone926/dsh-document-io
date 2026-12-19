@@ -118,7 +118,7 @@ export async function parsePresentation(source: string, outputDir: string, confi
       page: selection && pages.length === 1 ? pages[0] : null, pageKind: selection && pages.length === 1 ? 'slide' : null, locationKind: 'slide',
       processing: 'complete', totalLines: output.totalLines,
       coverage: { body: 'parser-success', furniture: reader.layers.has('furniture') ? 'extracted' : 'not-extracted',
-        notes: reader.layers.has('notes') ? 'extracted' : 'not-extracted', visualObjects: 'placeholders', quality: 'unknown' },
+        notes: reader.layers.has('notes') ? 'extracted' : 'not-extracted', visualObjects: 'selected shape trees, saved images and related object evidence', quality: 'unknown' },
       warnings: [...reader.warnings].sort(), parserFingerprint: fingerprint,
     };
   } finally {

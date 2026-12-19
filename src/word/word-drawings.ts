@@ -238,12 +238,13 @@ export class WordDrawings implements DrawingReader {
       residuals.push({ kind, tag: clarkName(node), locator: builder.locator(node) });
     }
     if (!residuals.length) return false;
+    const canvas = wordCanvas(elements);
     const object = builder.drawing(element, story, builder.fieldParent(story, parent), ctx, 'DRAWING_CONTENT_UNSUPPORTED',
-      'Independent drawing shapes, connectors, chart/diagram content or unresolved compatibility content have no reading representation; supported pictures and textbox text are retained separately.');
+      canvas ? 'Canvas shape and connector records retained. Label placement and visual layout require verification.'
+        : 'Independent visual content is only partially represented. Available images and textbox text are retained separately.');
     const decoration = carried.length === 0 && residuals.length === 1 && residuals[0]!.kind === 'vector-shape'
       && !elements.some(node => node.local === 'OLEObject') ? drawingDecoration(element, elements) : undefined;
     this.opaquePlacement(builder, object, element, parent);
-    const canvas = wordCanvas(elements);
     const preview = canvas && canvasPreview(element);
     Object.assign(object.attributes, {
       ...(canvas && { canvas }), ...(preview && { canvasPreview: builder.locator(preview) }), drawingResiduals: residuals, drawingLocator: builder.locator(element), ...(decoration && { drawingDecoration: decoration }),

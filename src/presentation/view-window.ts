@@ -12,10 +12,10 @@ import { WORD_LAYOUT_FIELD } from './header.js';
 import { needsWordLayoutNote } from '../word/word-image-routes.js';
 import { selectRelated, relatedInWindow, renderRelated, selectExplore, undisclosedExplore } from './related.js';
 import { fitReadingExcerpt } from './excerpt.js';
-import { escapeReadingLine, numberedLineBytes } from './text.js';
+import { escapeReadingLine, numberedLineBytes, numberedLine, renderMerges } from './text.js';
 import { unitAddress } from './view-address.js';
 import { renderView } from './view.js';
-import type { DocumentDisclosureFlags } from './window.js';
+import { takeContext, type DocumentDisclosureFlags } from './window.js';
 
 type Evidence = Pick<WindowCandidate, 'source' | 'route' | 'root' | 'alerts' | 'facts' | 'part' | 'units' | 'diagnosticsRoute'>
   & Partial<Pick<WindowCandidate, 'references' | 'explore'>>;
@@ -26,12 +26,16 @@ interface Draft {
   total: number;
   lines: ViewLine[];
   evidence?: Evidence;
+  context?: WindowCandidate['context'];
 }
 
 function groupOf(leaf: TextLeaf, lines: ViewLine[]): Draft {
   const result: Draft = { path: leaf.path, index: leaf.index, total: leaf.totalLines, lines };
   if (leaf.kind === 'document') {
     const { source, route, root, alerts, facts, part, units, diagnosticsRoute, references, explore } = leaf.reading;
+    const first = lines[0];
+    if (first?.role === 'body' && first.number > 1) result.context = 'lines' in leaf.reading && 'offset' in leaf.reading
+      ? leaf.reading.context : leaf.reading.contextAt?.(first.number);
     result.evidence = { source, route, root, alerts, facts, part, units, diagnosticsRoute, references, explore };
   }
   return result;
@@ -171,14 +175,28 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
   const { source, path } = resources;
 
   // Each empty resource also consumes a slot so that a run of empty pages can make progress.
-  function assemble(take: number): ViewResult {
+  function assemble(take: number, withContext = true): ViewResult {
     const groups: ViewGroup[] = [];
     const shown = new Set<string>();
     const hints: ViewHints = new Map();
     let next = pending;
     for (const draft of drafts) {
       const size = Math.max(1, draft.lines.length);
-      if (take) groups.push(present(draft, draft.lines.slice(0, take), plan, shown, hints, options.disclosure));
+      if (take) {
+        const group = present(draft, draft.lines.slice(0, take), plan, shown, hints, options.disclosure);
+        const first = group.lines[0];
+        if (withContext && first && draft.context && draft.evidence) {
+          const adjacent = options.disclosure?.coveredContext?.(draft.evidence.route, first.number, draft.context.lines);
+          const context = takeContext(draft.context, first.number, adjacent);
+          for (const row of context?.lines ?? []) {
+            if (row.number === 1 && (group.part?.kind === 'slide' || group.part?.kind === 'page')) continue;
+            group.hints.push('(Context L' + numberedLine(row) + ')');
+          }
+          const merges = renderMerges(context?.merges);
+          if (merges) group.hints.push(merges);
+        }
+        groups.push(group);
+      }
       if (take < size) {
         next = { leaf: draft.index, line: draft.lines[take]?.number ?? 1 };
         break;
@@ -218,7 +236,8 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
     else { low = n; best = value; }
   }
   if (best) return best;
-  const minimum = assemble(1);
+  const minimum = assemble(1, false);
+  if (width(minimum) <= caps.readMaxBytes) return minimum;
   const first = minimum.lines[0];
   if (first) {
     const excerpt = fitReadingExcerpt(first, caps.readMaxBytes - width(minimum) + numberedLineBytes(first));

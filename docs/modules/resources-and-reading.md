@@ -102,6 +102,8 @@
 | `meta/report.json`、`meta/source-map.json`、`meta/ir.json` | 报告、逐行映射和结构数据。页、幻灯片、工作表及范围的单元路径位于 `meta/` 与文件名之间 |
 | `meta/…/record.json`、`meta/…/table.html`、`meta/objects/…/source.xml`、`meta/objects/…/payload.bin` | 对象记录、表格 HTML、Word 源片段与嵌入字节 |
 
+[object-coverage.ts](../../src/office/object-coverage.ts) 汇总选中幻灯片形状树、Word 故事及工作簿已展开单元。幻灯片实例以容器顺序区分，保留父组、变换后的范围、视口相交状态和关系 ID。关系表区分内部引用、外部目标、无引用、缺关系和缺部件。Word 包的部件处置与兼容分支统计来自已有清单。工作簿的总表数取自绑定目录，绘图的源顺序、锚点、隐藏数及选区外实例数保留在工作表 IR 中。
+
 [header.ts](../../src/presentation/header.ts) 和 [view-address.ts](../../src/presentation/view-address.ts) 共用 `Base` 定位行。版本根相对路径由 [resource-uri.ts](../../src/resource-uri.ts) 按工具核对实际叶。多资源的 `Source` 切换正文坐标，命中与续读保持各自叶的行号。普通完整结果以宿主包络结束，有后续窗口时保留完整 `Next` 对象。工作簿查询把扫描范围与遗漏合在同一条提示里。单页的已覆盖备注、已交付的图像动作及同一条导航按窗口和会话过滤。
 
 `index.txt` 依次列出 `[Summary]`、`[Units]` 与 `[Sub-resources]`。PDF 与演示稿的索引、大纲在单元内优先取标题，缺少标题时取首条可读正文，正文候选中完整文字的优先级高于孤立字符。纯图页的大纲在可用 `read_image` 时提供 `read_image(pages="...")`，否则显示 `[visual-only page]`。`issues.txt` 的 `[Actionable Gaps]` 按影响和问题代码分组，列出位置、查看参数与代表性说明，`[Summary]` 汇总计数，`[Machine Evidence]` 指向报告及源映射。`Explore` 最多显示四项，包含已列出的账本时省略重复诊断入口。Word 使用段落源文字生成标题，对象标记折叠为数量。电子书按目录目标标注章节内行号，未由目录覆盖的章节附在后面。

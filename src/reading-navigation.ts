@@ -18,6 +18,7 @@ export interface SearchContext {
 }
 
 export interface FrozenReading extends FrozenReadingSummary {
+  contextAt?: (offset: number) => WindowCandidate['context'];
   recoveryMode?: RecoveryMode;
   references?: WindowCandidate['references'];
   lines: readonly string[];

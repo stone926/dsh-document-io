@@ -1,3 +1,4 @@
+import { presentationCoverage } from './office/object-coverage.js';
 import { resourceReport } from './resource-report.js';
 import { presentationMediaResources } from './office/office-media-resources.js';
 import { applyPresentationContentViews } from './pptx/pptx-content-views.js';
@@ -1030,6 +1031,7 @@ export function projectSlideReading(owner: Pick<DocumentResources, 'config' | 'r
     lines: [],
     jsonText: true,
     raw: resourceReport(state, view, {
+      nonText: presentationCoverage(selectedRaw.sourcePage ? [selectedRaw.sourcePage as import('./pptx/pptx-types.js').PptxPage] : [], 1),
       diagnostics: { slide: page, warnings: metadata.warnings ?? [] }, coverage: metadata.coverage,
       embedded: projection.embeddedRecords, compatibility: projection.compatibilityAudit,
     }),

@@ -1,3 +1,5 @@
+import { relationshipPart } from '../opc-paths.js';
+import { countKind, relationshipEvidence } from '../office/object-coverage.js';
 import { endpoint } from '../office/shape-graph.js';
 import { DocumentError } from '../errors.js';
 import { columnName, worksheetDrawingInRange } from '../grid.js';
@@ -71,7 +73,8 @@ function anchorRange(anchor: Anchor): string | undefined {
 // 64 x 20 px cells at 96 DPI plus a cell of margin only for the preview hint.
 // Selection and source coordinates continue to use the actual anchor.
 function drawingAnchor(anchor: Anchor): WorksheetDrawingAnchor {
-  const result: WorksheetDrawingAnchor = { anchor: anchor.kind, range: anchorRange(anchor) };
+  const result: WorksheetDrawingAnchor = { anchor: anchor.kind, range: anchorRange(anchor),
+    sourceAnchor: { from: anchor.from, to: anchor.to, ...(anchor.extent && { extent: anchor.extent }) } };
   const { from, extent } = anchor;
   if (anchor.kind !== 'one-cell' || !extent || !result.range || !from.row || !from.col) return result;
   const x = from.colOff ?? 0, y = from.rowOff ?? 0;
@@ -110,6 +113,9 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
   const stack: XlsxXmlTag[] = [], textShapes: WorksheetDrawingText[] = [], pictures: Picture[] = [], charts: GraphicChart[] = [];
   const diagrams: GraphicChart[] = [];
   const groups: { depth: number; hidden: boolean; id?: number }[] = [];
+  const used = new Set<string>(), kinds: Record<string, number> = {};
+  const ranges: (string | null)[] = [];
+  let outsideSelection = 0, hidden = 0;
   let namespace = '', anchor: Anchor | undefined, shape: Shape | undefined, picture: Picture | undefined, graphicChart: GraphicChart | undefined;
   let interpreted = false, pictureAnchors = false, partial = false, hasChildren = false;
   let artifactBytes = 0;
@@ -131,6 +137,9 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
     open(tag) {
       const parent = stack.at(-1);
       const depth = stack.push(tag);
+      for (const field of Object.values(tag.attributes)) {
+        if (field.uri.endsWith('/relationships') && field.value) used.add(field.value);
+      }
       if (depth === 1) {
         if (tag.local !== 'wsDr' || !SHEET_DRAWING.has(tag.uri)) xlsxCorrupt('Worksheet drawing part has an invalid root element.');
         namespace = tag.uri;
@@ -161,21 +170,26 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
         }
         const shapePosition = anchorChild || group?.depth === depth - 1;
         if (!shapePosition) return;
+        if (tag.uri === namespace && ['sp', 'pic', 'grpSp', 'cxnSp', 'graphicFrame', 'contentPart'].includes(tag.local)) {
+          ranges.push(anchorRange(anchor) ?? null);
+          countKind(kinds, tag.local);
+          if (!worksheetDrawingInRange(drawingAnchor(anchor), range)) outsideSelection++;
+        }
         if (isSheetDrawing(tag, 'sp') || isSheetDrawing(tag, 'cxnSp')) {
           budget.add('objects');
-          const record: WorksheetDrawingText = { anchor: anchor.kind, range: anchorRange(anchor), paragraphs: [] };
+          const record: WorksheetDrawingText = { ...drawingAnchor(anchor), sourceOrder: ranges.length, paragraphs: [] };
           if (group?.hidden) record.hidden = true;
           if (group?.id) record.group = group.id;
           if (tag.local === 'cxnSp') record.connector = { sourceObject: part, group: group?.id };
           shape = { depth, record, selected: worksheetDrawingInRange(record, range), hasText: false, textBox: false, nodes: 1, bytes: 0 };
         } else if (isSheetDrawing(tag, 'pic')) {
           budget.add('objects');
-          const record: WorksheetDrawingPicture = drawingAnchor(anchor);
+          const record: WorksheetDrawingPicture = { ...drawingAnchor(anchor), sourceOrder: ranges.length };
           if (group?.hidden) record.hidden = true;
           picture = { depth, record, selected: worksheetDrawingInRange(record, range) };
         } else if (isSheetDrawing(tag, 'graphicFrame')) {
           budget.add('objects');
-          const record: WorksheetDrawingChart = drawingAnchor(anchor);
+          const record: WorksheetDrawingChart = { ...drawingAnchor(anchor), sourceOrder: ranges.length };
           if (group?.hidden) record.hidden = true;
           graphicChart = { depth, record, selected: worksheetDrawingInRange(record, range) };
         } else if (isSheetDrawing(tag, 'grpSp')) {
@@ -258,6 +272,8 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
     },
     close() {
       const depth = stack.length;
+      if (depth === graphicChart?.depth && graphicChart.record.hidden || depth === picture?.depth && picture.record.hidden
+        || depth === shape?.depth && shape.record.hidden || depth === groups.at(-1)?.depth && groups.at(-1)?.hidden) hidden++;
       if (graphicChart && depth === graphicChart.depth) {
         if (graphicChart.chartId) {
           charts.push(graphicChart);
@@ -301,7 +317,7 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
       stack.pop();
     },
   }, signal);
-  const needsRels = pictures.some(item => item.embedId) || charts.some(item => item.chartId) || diagrams.some(item => item.diagramId);
+  const needsRels = used.size > 0 || archive.has(relationshipPart(part));
   const drawingRels = needsRels
     ? await readRelationships(archive, part, budget, signal).catch(error => {
       if (error instanceof DocumentError && error.code === 'DOCUMENT_CORRUPT') return undefined;
@@ -447,6 +463,9 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
       diagramRecords.push(diagRecord);
     }
   }
+  const inventory = { kinds, ranges, hidden, outsideSelection,
+    relationships: relationshipEvidence(drawingRels?.values() ?? [], used, path => archive.has(path)) };
+  artifactBytes += Buffer.byteLength(JSON.stringify(inventory));
   const empty = !hasChildren && !partial && !interpreted && !chartInterpreted && !diagramInterpreted && !pictureAnchors;
   return {
     empty,
@@ -456,7 +475,7 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
     partial,
     artifactBytes,
     drawing: {
-      part,
+      part, inventory,
       textShapes,
       ...(pictureRecords.length ? { pictures: pictureRecords } : {}),
       ...(chartRecords.length ? { charts: chartRecords } : {}),
@@ -478,12 +497,8 @@ export async function readWorksheetDrawingText(archive: XlsxZip, relationships: 
       const { empty, interpreted, chartInterpreted, pictureAnchors, partial, artifactBytes, drawing } = await readDrawing(
         archive, part, range, budget, signal, drawingOptions,
       );
-      if (empty) {
-        object.coverage = 'empty';
-        continue;
-      }
-      if (!interpreted && !chartInterpreted && !pictureAnchors && !drawing.pictures?.length && !drawing.charts?.length && !drawing.diagrams?.length) continue;
-      if (chartInterpreted || drawing.charts?.length) {
+      if (empty) object.coverage = 'empty';
+      else if (chartInterpreted || drawing.charts?.length) {
         object.coverage = partial ? 'partial-drawing' : interpreted || pictureAnchors ? 'drawing-content' : 'chart-data';
       } else if (pictureAnchors) {
         object.coverage = partial ? 'partial-drawing' : interpreted ? 'shape-text-and-picture-anchors' : 'picture-anchors';

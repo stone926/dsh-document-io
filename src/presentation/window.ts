@@ -22,6 +22,7 @@ export interface DocumentDisclosureFlags extends ImageGuidance {
   formulaLegend?: boolean;
   allowOffice?: boolean;
   skipWideSheetHeader?: boolean;
+  coveredContext?: (route: string, offset: number, lines: readonly ReadingLine[]) => boolean;
   visibleImageRoutes?: ReadonlySet<string>;
   seenNotice?: SeenNotice;
 }
@@ -54,10 +55,10 @@ function snapToUnit(candidate: WindowCandidate, count: number): number {
   return boundary || count;
 }
 
-function takeContext(
+export function takeContext(
   context: ReadingContext | undefined,
   offset: number,
-  skipWideSheetHeader = false,
+  adjacent = false,
 ): ReadingContext | undefined {
   if (!context) {
     return undefined;
@@ -75,12 +76,7 @@ function takeContext(
       bytes += size;
     }
   }
-  if (skipWideSheetHeader && lines.length > 1 && /^\[Sheet \d+\/\d+ /.test(lines[0]!.text)) {
-    const headerBytes = lines.slice(1).reduce((sum, line) => sum + numberedLineBytes(line), 0);
-    if (headerBytes > WIDE_SHEET_HEADER_BYTES) {
-      lines.splice(1);
-    }
-  }
+  if (adjacent && lines.length > 1) lines.splice(1);
   const merges = selectMerges(context.merges);
   return lines.length || merges.length ? { lines, ...(merges.length ? { merges } : {}) } : undefined;
 }
@@ -106,7 +102,8 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
   const pool = readingNotes(candidate, options.disclosure?.seenNotice);
 
   const facts = { ...candidate.facts };
-  const context = takeContext(candidate.context, offset, options.disclosure?.skipWideSheetHeader === true);
+  const adjacent = candidate.context && options.disclosure?.coveredContext?.(route, offset, candidate.context.lines);
+  const context = takeContext(candidate.context, offset, adjacent);
   const defaultCount = lines.length ? Math.max(1, fitPrefix(prefix, targetBytes)) : 0;
   const proposed = explicitLimit === undefined ? snapToUnit(candidate, defaultCount)
     : Math.min(lines.length, explicitLimit);

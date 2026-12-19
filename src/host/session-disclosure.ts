@@ -48,6 +48,7 @@ export interface SeenImageRecord {
 }
 
 interface SessionFacts {
+  lastBody?: { mount: string; version?: number; route: string; line: number };
   headers: Set<string>;
   explores: Set<string>;
   notes: Set<string>;
@@ -247,6 +248,7 @@ function recordReading(facts: SessionFacts, text: string, mount: string, version
   options: { route?: string; body: boolean; bounds?: LineSpan; receipt?: PendingDelivery['receipt'] }) {
   const prefix = factKey(mount, version, '');
   let route = options.route;
+  facts.lastBody = undefined;
   for (const line of text.split('\n')) {
     if (!options.route && line.startsWith('(Source ')) {
       route = deliveredRoute(line);
@@ -265,6 +267,7 @@ function recordReading(facts: SessionFacts, text: string, mount: string, version
     const bounds = options.bounds;
     if (!Number.isSafeInteger(number) || bounds && (number < bounds.start || number > bounds.end)) continue;
     addLineSpan(facts, mount, version, route, { start: number, end: number });
+    facts.lastBody = { mount, version, route, line: number };
   }
 }
 
@@ -439,6 +442,9 @@ export class SessionDisclosureTracker {
     const skipWideSheetHeader = Boolean(
       options.sheetHeaderLines && facts && this.hasSeenLinesInFacts(facts, mount, version, route, options.sheetHeaderLines),
     );
+    const prior = facts?.lastBody;
+    const adjacent = prior?.mount === mount && prior.version === version && prior;
+    const visibleSpans = adjacent && facts?.seenLineRanges.get(mount + '\0' + (version ?? 0) + '\0' + adjacent.route)?.map(span => ({ ...span }));
     const notices = facts?.notices.size && !options.forceHeader ? new Set(facts.notices.keys()) : undefined;
     const { visibleImageUnits, visibleImageRoutes } = this.visibleImagesInFacts(facts, mount, version, options.targetDpi);
     return {
@@ -447,6 +453,12 @@ export class SessionDisclosureTracker {
       notes,
       formulaLegend,
       skipWideSheetHeader,
+      ...(adjacent && visibleSpans && {
+        coveredContext(leaf, offset, lines) {
+          return leaf === adjacent.route && offset === adjacent.line + 1
+            && lines.every(line => visibleSpans.some(span => line.number >= span.start && line.number <= span.end));
+        },
+      }),
       ...(notices ? {
         seenNotice(leaf: string, text: string) {
           const notice = noticeKey(leaf, text);
