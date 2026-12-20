@@ -6,6 +6,7 @@ import { decodePDFRawStream, PDFArray, PDFDict, PDFHexString, PDFName, PDFNull, 
 import { DocumentError, memoryFailure } from '../errors.js';
 import { PDF_CMAP_MAX_BYTES } from './pdf-native-cmap.js';
 import type { PdfCMapDeclaration } from './pdf-native-cmap.js';
+import { trueTypeMarks } from './pdf-native-truetype-marks.js';
 import { trueTypeRepair, type TrueTypeRepair } from './pdf-native-truetype.js';
 import { parseCmap, sfntTableBuffers } from '../font/font-sfnt.js';
 import { auditPdfToUnicodeCMap, hasPdfToUnicodeMappings, type PdfToUnicodeInvalidReason } from './pdf-native-tounicode.js';
@@ -147,6 +148,7 @@ export interface PdfDeclarationFont {
   unverifiedEncoding?: PdfFontTrustReason;
   unresolvedFallback?: () => boolean;
   trueType?: TrueTypeRepair;
+  mark?: ReturnType<typeof trueTypeMarks>;
 }
 
 const ASCII_PUNCT_GLYPHS = new Set([
@@ -271,6 +273,8 @@ export class PdfDeclarationFonts {
       toUnicodeId: toUnicode instanceof PDFRef ? toUnicode.toString() : toUnicode === undefined ? undefined : `${id}/ToUnicode`,
       type1: subtype === 'Type1' && baseFont && !readObject(font, 'Encoding') ? this.type1Encoding(font, baseFont) : undefined,
       cidFont: subtype === 'Type0' && baseFont ? readPdfCidFont(font, id, encoding, (stream, limit) => this.readFontBytes(stream, limit)) : undefined,
+      mark: !trustIssue && subtype === 'TrueType' && isSymbolic(flags) && descriptor instanceof PDFDict
+        ? trueTypeMarks(font, descriptor, stream => this.readFontBytes(stream)) : undefined,
       trueType: mapped && !trustIssue && subtype === 'TrueType' && !simpleEncoding && descriptor instanceof PDFDict && toUnicodeCMap
         ? trueTypeRepair(font, descriptor, toUnicodeCMap, stream => this.readFontBytes(stream)) : undefined,
       simpleEncoding, cff, ...(isSimple && declaration?.baseNames && !isSymbolic(flags) && { forwardEncoding: declaration }),

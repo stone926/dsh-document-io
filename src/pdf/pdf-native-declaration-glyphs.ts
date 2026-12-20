@@ -203,6 +203,17 @@ export function bindFontGlyphs(objects: PdfiumDeclarationObjects, show: PdfDecla
         pua.bind(object, font, character, privateUseText, source);
       }
       const detail = group.length === 1 && glyphFinding(font, code, character, byte, cffGlyph);
+      const markDigest = font.mark && group.length === 1 && code.byteLength === 1
+        && (code.status === 'unmapped' && detail && detail.reason === 'unresolved-font-code'
+          || code.status === 'mapped' && !detail && code.text === character.text && /^[!-~]$/u.test(code.text))
+        && objects.usesEmbeddedFont(object) && objects.embeddedFontSha256(object);
+      const mark = markDigest && font.mark?.(byte, markDigest, character, code.status === 'mapped' ? code.text : undefined);
+      if (mark) {
+        if (run) { budget.add(records, run); run = undefined; }
+        const at = glyphSource(objects.source.pageId, show, object.path, font.id, stringIndex, code);
+        budget.add(records, { kind: 'TrueTypeMark', start, end, text: mark.text, source: { ...at, ...mark.source } });
+        continue;
+      }
       const ordinary = code.status === 'mapped' && group.length === 1 && code.text === character.text
         && !detail && !hasPua(code.text);
       if (code.status === 'mapped' && ordinary && run?.kind === 'ToUnicode' && run.end === start && run.source.byteRange[1] === code.byteOffset) {

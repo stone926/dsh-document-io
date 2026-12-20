@@ -196,7 +196,9 @@ test('a line-end hyphen sentinel stays verifiable on both sides of the font repa
     if (mode === 'strict') {
       assert.deepEqual(page.wrapHyphenOffsets, [3]);
       assert.equal(page.diagnostics.glyphReadings[3].backendText, '\ufffe');
-      assert.match(artifacts['reading.txt'].toString(), /2D/u);
+      assert.equal(page.diagnostics.glyphReadings[3].source.sourceCode, '2D');
+      assert.match(artifacts['reading.txt'].toString(), /\[4 unknown symbols\]/u);
+      assert.doesNotMatch(artifacts['reading.txt'].toString(), /2D/u);
     } else {
       const repaired = page.declarations.find(d => d.source.wrapHyphen);
       assert.equal(repaired.source.sourceCode, '2D');

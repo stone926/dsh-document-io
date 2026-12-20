@@ -22,7 +22,7 @@ export class PptxSymbolAudit {
     this.count(kind, context, mapped ? visible : visible.filter(entry => entry.sourceKind !== 'drawingml-bullet'),
       mapped ? 'SYMBOL_PUA_DECODED' : 'SYMBOL_PUA_UNMAPPED', mapped ? 'info' : 'warning',
       mapped ? 'Declared-font symbols decoded with source mapping evidence.'
-        : 'Symbols have no supported font mapping; visible codepoint markers retain their source positions.');
+        : 'Unreadable symbols are marked in the text.');
     if (!mapped) this.count('bullet-unmapped', context, visible.filter(entry => entry.sourceKind === 'drawingml-bullet'),
       'PPT_BULLET_SYMBOL_UNMAPPED', 'warning', 'Unresolved source bullet symbols use a structural list marker.');
     this.count('original-conflicts', context, records.filter(entry => entry.originalPptConflict !== undefined),

@@ -1,6 +1,7 @@
 import { DocumentError } from '../errors.js';
 import { PDFIUM_WRAP_HYPHEN, pdfDeclarationLines, pdfSourceLines, type PdfOffsetRange } from './pdf-native-source.js';
 import { alignedUnderDot, sameMarkScope, type MarkEvidence } from './pdf-native-emphasis.js';
+import { markText, type TrueTypeMark } from './pdf-native-truetype-marks.js';
 import { winAnsiCharacter } from './pdf-native-truetype.js';
 import { type1MathGlyphText } from './pdf-native-type1-encoding.js';
 import { cffGlyphAdmission, cffGlyphText, type PdfCffGlyphEvidence } from './pdf-native-embedded-font.js';
@@ -51,6 +52,13 @@ function validateSource(kind: unknown, source: unknown, text: string) {
         && identifier(source.fontProgramId) && type1MathGlyphText(source.glyphName) === text);
     } else if (kind === 'CffEncoding') {
       requireEvidence(source.codeCount === 1 && source.sourceCode.length === 2 && validCffGlyphEvidence(source, text));
+    } else if (kind === 'TrueTypeMark') {
+      requireEvidence(source.codeCount === 1 && source.sourceCode.length === 2
+        && identifier(source.fontProgramId) && /^[1-9]\d* \d+ R$/u.test(source.fontProgramId)
+        && identifier(source.embeddedFontSha256) && /^[0-9a-f]{64}$/u.test(source.embeddedFontSha256)
+        && natural(source.glyphId) && source.glyphId > 0 && source.glyphId < 65535
+        && (source.declared === undefined || typeof source.declared === 'string')
+        && markText(source as unknown as TrueTypeMark) === text);
     } else if (kind === 'EmphasisMark') {
       const box = (b: unknown) => Array.isArray(b) && b.length === 4 && b.every(Number.isFinite);
       const nominal = winAnsiCharacter(Number.parseInt(source.sourceCode, 16));
@@ -163,6 +171,10 @@ export function validatePdfDeclarations(text: string, nativeText: unknown, decla
         && mark.anchor < a && boundary(native, mark.anchor)
         && alignedUnderDot(String.fromCodePoint(native.codePointAt(mark.anchor)!), mark)
         && native.slice(a, b).trim() === nominal && /^[ ]?[a-z0-9]+(?: |\r?\n|\r)?$/iu.test(native.slice(a, b)));
+    }
+    if (declaration.kind === 'TrueTypeMark') {
+      const proof = declaration.source as TrueTypeMark;
+      requireEvidence([...native.slice(a, b)].length === 1 && (proof.declared === undefined || proof.declared === native.slice(a, b)));
     }
     if (declaration.kind === 'TrueTypeEncoding') {
       const { source, recovery } = declaration;

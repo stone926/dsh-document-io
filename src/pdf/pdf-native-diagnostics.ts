@@ -76,7 +76,7 @@ export function pdfPageDiagnostics(text: string, page: number, pua: PdfPuaAudit,
     message: 'The native text layer is empty. Inspect the page image for visual content' });
   const losses: [number, string, string][] = [
     [counts.replacementCharacters, 'PDF_REPLACEMENT_CHARACTERS', 'Replacement characters are present in the page reading. Verify the page image'],
-    [counts.unresolvedPrivateUseCharacters, 'SYMBOL_PUA_UNMAPPED', 'Private-use characters without admitted font mappings appear as code-point markers. Verify the page image'],
+    [counts.unresolvedPrivateUseCharacters, 'SYMBOL_PUA_UNMAPPED', 'Some symbols are unreadable. Verify the page image'],
     [counts.controlCharacters, 'PDF_CONTROL_CHARACTERS', 'Control characters in the page reading appear as \\uXXXX escapes. Inspect the page image and available source declarations'],
     [counts.noncharacters, 'PDF_NONCHARACTERS', 'Unicode noncharacters in the page reading appear as \\uXXXX escapes. Verify the page image'],
     [counts.unicodeMappingErrors, 'PDF_UNICODE_MAPPING_ERRORS', 'The native text backend encountered invalid or missing Unicode mappings. Verify the page image'],

@@ -86,6 +86,18 @@ function cmapRanges(data: Buffer, format: number, maxRanges: number): CmapRange[
   return ranges;
 }
 
+// With an explicitly symbolic PDF font, a lone (1, 0) table maps bytes
+// directly to glyphs. Keep this lookup out of Unicode font resolution.
+export function macByteCmap(table: Buffer): CmapSubtable | undefined {
+  if (table.length < 12 || table.readUInt32BE(0) !== 1 || table.readUInt32BE(4) !== 0x10000) return;
+  const start = table.readUInt32BE(8);
+  if (start < 12 || start + 6 > table.length) return;
+  const format = table.readUInt16BE(start), length = table.readUInt16BE(start + 2);
+  if ((format !== 0 && format !== 6) || length < 6 || start + length > table.length) return;
+  const data = table.subarray(start, start + length), ranges = cmapRanges(data, format, 1);
+  if (ranges?.length === 1 && ranges[0]!.end < 256) return { symbol: true, priority: 0, format, data, ranges };
+}
+
 export function parseCmapSubtables(table: Buffer, strict: boolean): CmapSubtable[] | undefined {
   if (table.length < 4 || table.readUInt16BE(0) !== 0) return;
   const count = table.readUInt16BE(2);

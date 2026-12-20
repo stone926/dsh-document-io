@@ -30,7 +30,7 @@ function* textUnits(body: BinaryBody, parsed: DocTextPieces, range: StoryRange, 
     const begin = piece.offset + (start - piece.cpStart) * piece.width;
     if (piece.compressed && document.subarray(begin, begin + end - start).some(byte => byte >= 128 && decodeDocCompressedByte(byte) === undefined)) {
       body.issue('DOC_COMPRESSED_ENCODING_UNVERIFIED',
-        'Unassigned compressed text bytes in 0x80-0x9F retain visible byte markers; no character mapping is defined by MS-DOC FcCompressed.',
+        'Unreadable characters are marked in the text.',
         undefined, { pieceIndex: piece.index, offset: piece.offset });
     }
     for (let cp = start, offset = begin; cp < end; cp++, offset += piece.width) {

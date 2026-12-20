@@ -21,21 +21,29 @@ export function winAnsiCharacter(byte: number): string | undefined {
   return glyphNameToUnicode(name);
 }
 
-function inspectProgram(bytes: Uint8Array) {
+export function trueTypeTables(bytes: Uint8Array) {
   const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const count = sfntGlyphCount(data);
-  if (!count || data.readUInt32BE(0) !== 0x00010000) return;
+  if (!count || ![0x00010000, 0x74727565].includes(data.readUInt32BE(0))) return;
   const tables = sfntTableBuffers(data, 0);
   const cmap = tables.get(0x636d6170), head = tables.get(0x68656164);
   const hhea = tables.get(0x68686561), widths = tables.get(0x686d7478);
   const loca = tables.get(0x6c6f6361), glyf = tables.get(0x676c7966);
   if (!cmap || cmap.length < 4 || !head || head.length < 54 || !hhea || hhea.length < 36 || !widths || !loca || !glyf) return;
-  const maps = parseCmapSubtables(cmap, true);
-  if (!maps?.length || maps.some(map => map.symbol)) return;
   const format = head.readInt16BE(50), units = head.readUInt16BE(18), metrics = hhea.readUInt16BE(34);
   if ((format !== 0 && format !== 1) || units < 16 || units > 16384 || !metrics || metrics > count
     || widths.length < metrics * 4 + (count - metrics) * 2 || loca.length < (count + 1) * (format ? 4 : 2)) return;
   const pos = (id: number) => format ? loca.readUInt32BE(4 * id) : loca.readUInt16BE(2 * id) * 2;
+  const advance = (id: number) => widths.readUInt16BE(Math.min(metrics - 1, id) * 4);
+  return { tables, count, cmap, glyf, pos, units, advance };
+}
+
+function inspectProgram(bytes: Uint8Array) {
+  const program = trueTypeTables(bytes);
+  if (!program) return;
+  const { tables, count, cmap, glyf, pos, units, advance } = program;
+  const maps = parseCmapSubtables(cmap, true);
+  if (!maps?.length || maps.some(map => map.symbol)) return;
   const post = tables.get(0x706f7374);
   const names = parsePostGlyphNames(post, count);
   if (post && !names && (post.length < 32 || post.readUInt32BE(0) !== 0x00030000)) return;
@@ -72,8 +80,7 @@ function inspectProgram(bytes: Uint8Array) {
           || glyf.readInt16BE(start + 6) <= glyf.readInt16BE(start + 2)
           || glyf.readInt16BE(start + 8) <= glyf.readInt16BE(start + 4)) return;
       }
-      const advance = widths.readUInt16BE(Math.min(metrics - 1, id) * 4);
-      if (Math.abs(advance * 1000 / units - width) <= 1) return id;
+      if (Math.abs(advance(id) * 1000 / units - width) <= 1) return id;
     },
   };
 }
