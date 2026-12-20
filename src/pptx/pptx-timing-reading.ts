@@ -1,6 +1,6 @@
 import { actionGroups, simultaneousLines, type Group } from './pptx-timing-batches.js';
 import { sharedInk } from './pptx-timing-ink.js';
-import { detailMarker } from '../office/shape-labels.js';
+import { detailMarker, slideFieldRoute } from '../office/shape-labels.js';
 import { formulaCaption } from '../office/formula-reading.js';
 import { objectCaption } from '../office/object-caption.js';
 import type { SlideTiming, TimingNode, TimingSubject, Trigger } from './pptx-timing.js';
@@ -81,7 +81,7 @@ export function timingMarker(timing: SlideTiming, page: number, width = Infinity
   const ink = targets.size === strokes.size && sharedInk(timing, strokes);
   const details = [summary.length <= 48 && summary, ink || targets.size > 1 && targets.size + ' targets']
     .filter((value): value is string => !!value);
-  return detailMarker('animation', `slides/${page}/timing.txt`, details, width);
+  return detailMarker('animation', slideFieldRoute(page, 'timing'), details, width);
 }
 
 function timingTree(timing: SlideTiming) {
@@ -234,6 +234,8 @@ function action(n: TimingNode) {
 
 interface ClickStep { prefix: string; description: string; target: string; text: string; preset?: string }
 
+export const diagramHeader = (route: string) => '[Diagram · ' + route + ']';
+
 function* timingEntries(timing: SlideTiming, width: number): Generator<string | ClickStep> {
   const slide = timing.transition;
   if (slide) {
@@ -245,7 +247,7 @@ function* timingEntries(timing: SlideTiming, width: number): Generator<string | 
   const { roots, names } = timingTree(timing);
   const media = repeatedMedia(timing);
   yield* media.headers;
-  if (timing.diagramRoute) yield '[Diagram · ' + timing.diagramRoute + ']';
+  if (timing.diagramRoute) yield diagramHeader(timing.diagramRoute);
   const subject = subjectNames(timing, media.keys);
   const { together, simultaneous, sharedActions } = actionGroups({
     subject, action, modifiers: current => modifiers(current, subject, names), key: objectKey, network: timing.network,

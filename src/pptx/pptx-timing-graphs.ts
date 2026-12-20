@@ -1,4 +1,5 @@
 import { arrowRelation, type ShapeConnector, type ShapeEdge } from '../office/shape-graph.js';
+import { slideFieldRoute } from '../office/shape-labels.js';
 import { dashed, strokeDescription } from '../office/shape-connections.js';
 import { diagramKeys, hasSlideRelations, shapeName } from '../office/shape-reading.js';
 import type { SlideTiming, TimingSubject } from './pptx-timing.js';
@@ -21,7 +22,7 @@ export function bindDiagramTiming(timing: SlideTiming, page: PptxPage, subjects:
   const names = new Map<number, string | undefined>();
   const use = (id: number) => {
     const key = keys.get(id);
-    if (key) timing.diagramRoute = `slides/${page.page_no}/relations.txt`;
+    if (key) timing.diagramRoute = slideFieldRoute(page.page_no, 'relations');
     return key;
   };
   for (const n of graph.nodes) {

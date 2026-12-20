@@ -3,7 +3,7 @@ import { timingLines } from '../pptx/pptx-timing-reading.js';
 import { hasSlideRelations, relationLines } from './shape-reading.js';
 import { wordHyperlinkAddress } from '../word/word-hyperlink.js';
 import { commentHeader, storyAddress } from '../word/word-story-reading.js';
-import { counted, quoted } from './shape-labels.js';
+import { counted, quoted, slideFieldRoute } from './shape-labels.js';
 import { objectCaption, shortCaption } from './object-caption.js';
 import type { DocumentConfig } from '../service-types.js';
 import { fieldReading, type FieldEntry, type DocumentField } from '../document-fields.js';
@@ -121,12 +121,12 @@ export function wordFields(ctx: Context, field: DocumentField | 'form' | 'bookma
 export function presentationFields(raw: PptxStructure, config: DocumentConfig, slide?: number) {
   const result: [string, PublishedResource][] = [];
   for (const page of Object.values(raw.pages ?? {})) {
-    if (page.timing) result.push(['slides/' + page.page_no + '/timing.txt', {
+    if (page.timing) result.push([slideFieldRoute(page.page_no, 'timing'), {
       ...fieldReading('animation timing', timingLines(page.timing, config.readMaxLineLength), config), raw: page.timing,
     }]);
     if (!page.shapeGraph || !hasSlideRelations(page.shapeGraph)) continue;
     const graph = page.shapeGraph;
-    result.push([`slides/${page.page_no}/relations.txt`, {
+    result.push([slideFieldRoute(page.page_no, 'relations'), {
       ...fieldReading('shape connections', relationLines(graph, { width: config.readMaxLineLength, slide: page.page_no }), config), raw: graph,
     }]);
   }

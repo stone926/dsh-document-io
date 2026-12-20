@@ -15,7 +15,7 @@ export function preformattedHtml(body: string, title: string): string {
   return `<!doctype html>\n<html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head><body>\n<pre>${body}</pre>\n</body></html>\n`;
 }
 
-function escapeHtmlText(value: string): string {
+export function escapeHtmlText(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
 

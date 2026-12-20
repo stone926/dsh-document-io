@@ -5,6 +5,10 @@ export function shapeParagraphs(parts: readonly string[]) {
   return parts.join(short ? '' : ' ').replace(/\s+/gu, ' ').trim();
 }
 
+export function slideFieldRoute(page: number, field: import('../grid-types.js').SlideDetail['field']) {
+  return `slides/${page}/${field}.txt`;
+}
+
 // Preserve the destination and the most important trailing facts when
 // the host requests a narrow line. Each optional clause is indivisible.
 export function detailMarker(head: string, route: string, details: string[], width: number) {

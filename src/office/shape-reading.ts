@@ -4,7 +4,7 @@ import { shapePanels } from './shape-panels.js';
 import { captionedRows } from './shape-row-captions.js';
 import { boxPaths } from './shape-box-paths.js';
 import { shapeLegend } from './shape-legend.js';
-import { counted, detailMarker, packed, quoted } from './shape-labels.js';
+import { counted, detailMarker, packed, quoted, slideFieldRoute } from './shape-labels.js';
 import { renderConnectionsMermaid, type ExplicitGraphEdge } from '../mermaid-projection.js';
 import type { ShapeGraph, ShapeNode } from './shape-graph.js';
 import { connectedLines, dashed, edgeLabel, inferredHeading, partialLines, unboundLines } from './shape-connections.js';
@@ -255,19 +255,32 @@ export function graphSummary(graph: ShapeGraph) {
   return summary(graph, indexGraph(graph)).join(' · ');
 }
 
-interface ConnectionEntry { text: string; diagram?: 'connections'; diagramMembers?: number[]; complete?: boolean }
+interface ConnectionEntry {
+  text: string;
+  diagram?: 'connections';
+  diagramMembers?: number[];
+  complete?: boolean;
+  slideDetail?: import('../grid-types.js').SlideDetail;
+}
 
 export function slideConnections(graph: ShapeGraph, page: number, width: number): ConnectionEntry[] {
-  const index = indexGraph(graph), route = `slides/${page}/relations.txt`;
+  const index = indexGraph(graph), route = slideFieldRoute(page, 'relations');
+  const callout = callouts(graph, index);
+  const more = (head: string, facts: string[], inlineRows = 0): ConnectionEntry => {
+    const nearby = callout ? [] : nearbyText(index.connected, index.other);
+    const diagramMembers = [...index.connected, ...nearby]
+      .filter(n => n.text && !n.overlay && !n.hidden && index.nodes.get(n.id) === n).map(n => n.id);
+    return { text: detailMarker(head, route, facts, width), slideDetail: { field: 'relations', inlineRows }, diagramMembers };
+  };
   if (!hasSlideRelations(graph)) return [];
-  if (callouts(graph, index)) {
+  if (callout) {
     const lines: string[] = [];
     connectedLines(lines, graph.edges, endpointName(index, new Map()), width, index.colors, 'Callouts');
     const complete = !graph.unresolved.length;
     const facts = strokeCounts(graph);
-    if (!fitsInline(lines, width)) return [{ text: detailMarker('callouts', route, facts, width) }];
+    if (!fitsInline(lines, width)) return [more('callouts', facts)];
     return [{ text: lines.join('\n'), diagram: 'connections', diagramMembers: [...index.endpoints], complete },
-      ...(!complete ? [{ text: detailMarker(facts[0]!, route, facts.slice(1), width) }] : [])];
+      ...(!complete ? [more(facts[0]!, facts.slice(1), lines.length)] : [])];
   }
   const chart = mermaid(graph, index, width, page);
   if (chart && fitsInline(chart.lines, width)) {
@@ -277,25 +290,25 @@ export function slideConnections(graph: ShapeGraph, page: number, width: number)
     const issue = chart.grid ? ' unresolved' : n === 1 ? ' unresolved connector' : ' unresolved connectors';
     const details = [chart.grid?.title, n ? n + issue : undefined]
       .filter((part): part is string => !!part);
-    const detail = loose.length === 1 && loose[0]!.length <= width ? loose[0] : details.length
-      ? detailMarker(details[0]!, route, details.slice(1), width) : undefined;
+    const inferred = graph.edges[0]!.inferred;
+    const detail = loose.length === 1 && loose[0]!.length <= width ? { text: loose[0]! } : details.length
+      ? more(details[0]!, details.slice(1), chart.lines.length + (inferred ? 1 : 0)) : undefined;
     const complete = !chart.grid && !n && graph.edges.every(e => !e.inferred && !e.inferredLabel)
       && index.connected.every(n => n.text)
       && nearbyText(index.connected, index.other).every(n => chart.included.includes(n));
-    return [...(graph.edges[0]!.inferred ? [{ text: '[' + inferredHeading + ']' }] : []),
+    return [...(inferred ? [{ text: '[' + inferredHeading + ']' }] : []),
       { text: chart.lines.join('\n'), diagram: 'connections', complete,
         diagramMembers: [...chart.keys.keys(), ...chart.included.map(n => n.id)] },
-      ...(detail ? [{ text: detail }] : [])];
+      ...(detail ? [detail] : [])];
   }
   const [heading, ...facts] = summary(graph, index, true);
-  const note = { text: detailMarker(heading!, route, facts, width) };
   if (!chart && graph.edges.length * 2 >= index.connected.length) {
     const layout = positioned(graph, index, nearbyText(index.connected, index.other), width);
     if (layout && fitsInline(layout.lines, width)) {
       const traced = 'paths' in layout;
       return [{ text: layout.lines.join('\n'), diagram: 'connections', complete: traced && !graph.unresolved.length,
-        diagramMembers: [...layout.keys.keys(), ...layout.loose.map(n => n.id)] }, ...(traced ? [] : [note])];
+        diagramMembers: [...layout.keys.keys(), ...layout.loose.map(n => n.id)] }, ...(traced ? [] : [more(heading!, facts, layout.lines.length)])];
     }
   }
-  return [note];
+  return [more(heading!, facts)];
 }

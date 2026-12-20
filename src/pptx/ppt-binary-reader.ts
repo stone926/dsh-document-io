@@ -200,21 +200,21 @@ export class BinarySlideReader {
     const items: PptxItem[] = [...titles];
     const positioned = positionMath(blocks);
     for (const block of orderSlideBlocks(positioned)) items.push(...block.items);
-    const marker = (text: string, suffix: string, visual?: true, diagram?: PptxText['diagram'], diagramMembers?: number[]) => items.push(addText({
-      text, label: 'object_marker', generated: true, content_layer: 'body',
-      sourceObject: part + '/' + suffix, diagram, diagramMembers, prov: [pptxProvenance(number)], visualDetail: visual }));
+    const marker = (text: string, suffix: string, facts: Pick<PptxText, 'diagram' | 'diagramMembers' | 'slideDetail' | 'visualDetail'> = {}) =>
+      items.push(addText({ text, label: 'object_marker', generated: true, content_layer: 'body',
+        sourceObject: part + '/' + suffix, prov: [pptxProvenance(number)], ...facts }));
     const graph = binaryConnections(shapes, rules, labels);
     if (graph) page.shapeGraph = graph;
     placeOutlines(page, structure);
     if (graph) {
       nameGraphFigures(graph, structure);
-      for (const [index, { text, diagram, diagramMembers }] of slideConnections(graph, number, this.config.readMaxLineLength).entries()) {
-        marker(text, 'connections:' + index, undefined, diagram ?? 'connection-note', diagramMembers);
+      for (const [index, { text, diagram, diagramMembers, slideDetail }] of slideConnections(graph, number, this.config.readMaxLineLength).entries()) {
+        marker(text, 'connections:' + index, { diagram: diagram ?? 'connection-note', diagramMembers, slideDetail });
       }
     }
     const located = new Set(page.outlines?.filter(o => o.over || o.around).map(o => o.id));
     const remaining = uncovered.filter(id => !located.has(id)).length;
-    if (remaining >= 2) marker(`[${remaining} drawings]`, 'drawings', true);
+    if (remaining >= 2) marker(`[${remaining} drawings]`, 'drawings', { visualDetail: true });
     const timing = binaryTiming(directory.stream, record, directory.children, new Set(byId.keys()), this.config.maxNestingDepth, media.effect);
     for (const [i, sound] of media.additional(record).entries()) {
       items.push(addText({ text: mediaMarker(sound), media: sound, label: 'object_marker', generated: true,
@@ -223,7 +223,7 @@ export class BinarySlideReader {
     if (timing) {
       page.timing = timing;
       timingSubjects(timing, page, structure, undefined, this.config.readMaxLineLength);
-      marker(timingMarker(timing, number, this.config.readMaxLineLength), 'timing');
+      marker(timingMarker(timing, number, this.config.readMaxLineLength), 'timing', { slideDetail: { field: 'timing' } });
     }
     if (notesUnverified) marker('[speaker notes · source mapping unverified]', 'notes');
     for (const entry of speaker?.bodies ?? []) {

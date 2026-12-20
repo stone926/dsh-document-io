@@ -3,6 +3,8 @@ import type { ResourceState, TextResource, ResourceReference, ExtractedStructure
 import type { WorkbookIR, TableIR } from './grid-types.js';
 import { parseResourceUri } from './resource-registry.js';
 import { alignedColumnRow } from './pptx/pptx-aligned-columns.js';
+import { isPresentation } from './document-formats.js';
+import { slideDetails } from './pptx/pptx-portable-details.js';
 import { tableOutlines } from './office/outline-reading.js';
 import { tableFormulaCases } from './office/formula-cases.js';
 import { portableChart, tableChartMatrix } from './office/chart-reading.js';
@@ -10,7 +12,7 @@ import { exportWorkbookPortable } from './grid.js';
 import { readEbookRaw } from './ebook/ebook-evidence.js';
 import { escapeHtml } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
-import { tableHtml, canRenderTableAsMarkdown, escapePortableMarkdown, isMarkdownFenceClose, matchMarkdownFenceOpen, tableMarkdown } from './portable-text.js';
+import { tableHtml, canRenderTableAsMarkdown, escapeHtmlText, escapePortableMarkdown, isMarkdownFenceClose, matchMarkdownFenceOpen, tableMarkdown } from './portable-text.js';
 import { scriptHtml } from './office/office-scripts.js';
 import { INK_SUFFIX } from './office/ink.js';
 import { CAPTION_SUFFIX } from './office/object-caption.js';
@@ -77,13 +79,13 @@ function imageMarkerPattern(image: PortableImageAsset): RegExp {
   return new RegExp(`(?<!\\\\)(?:${patterns.join('|')})`, 'u');
 }
 
-interface PortableTable {
+interface PortableReplacement {
   endLine: number;
   markup: string;
 }
 
 
-function alignedTableBlocks(resource: TextResource, tables: Map<number, PortableTable>, markdown: boolean) {
+function alignedTableBlocks(resource: TextResource, replacements: Map<number, PortableReplacement>, markdown: boolean) {
   const blocks = resource.blocks ?? [];
   for (let i = 0; i < blocks.length; i++) {
     const head = blocks[i]!;
@@ -99,7 +101,7 @@ function alignedTableBlocks(resource: TextResource, tables: Map<number, Portable
     }
     if (rows.length < 2) continue;
     if (markdown) {
-      tables.set(head.startLine, { endLine: end, markup: rows.map(row => escapePortableMarkdown(alignedColumnRow(row))).join('\n') });
+      replacements.set(head.startLine, { endLine: end, markup: rows.map(row => escapePortableMarkdown(alignedColumnRow(row))).join('\n') });
       continue;
     }
     const grid = tableHtml({ num_rows: rows.length, num_cols: rows[0]!.cells.length,
@@ -110,29 +112,29 @@ function alignedTableBlocks(resource: TextResource, tables: Map<number, Portable
     // Literal tag-like source text was escaped before the slide serializer
     // inserted the bare baseline tags. Attributes always stay escaped.
     const markup = scriptHtml(grid);
-    tables.set(head.startLine, { endLine: end, markup });
+    replacements.set(head.startLine, { endLine: end, markup });
   }
 }
 
 type PortableEntry =
-  | { kind: 'table'; markup: string }
+  | { kind: 'markup'; markup: string }
   | { kind: 'fence'; info: string; openLine: string; closeLine: string; lines: string[] }
   | { kind: 'line'; text: string; images: PortableImageAsset[] };
 
 function collapsePortableEntries(
   lines: readonly string[],
   byLine: ReadonlyMap<number, PortableImageAsset[]>,
-  tables: ReadonlyMap<number, PortableTable>,
+  replacements: ReadonlyMap<number, PortableReplacement>,
   repeated: ReadonlySet<number>,
 ): PortableEntry[] {
   const entries: PortableEntry[] = [];
   let scannedThrough = -1;
   for (let index = 0; index < lines.length; index++) {
     const lineNo = index + 1;
-    const table = tables.get(lineNo);
-    if (table) {
-      if (table.markup) entries.push({ kind: 'table', markup: table.markup });
-      index = table.endLine - 1;
+    const replacement = replacements.get(lineNo);
+    if (replacement) {
+      if (replacement.markup) entries.push({ kind: 'markup', markup: replacement.markup });
+      index = replacement.endLine - 1;
       continue;
     }
     const line = lines[index]!;
@@ -141,11 +143,11 @@ function collapsePortableEntries(
       const opened = matchMarkdownFenceOpen(line);
       if (opened) {
         let end = index + 1;
-        while (end < lines.length && !tables.has(end + 1) && !(byLine.get(end + 1)?.length) && !isMarkdownFenceClose(lines[end]!, opened)) {
+        while (end < lines.length && !replacements.has(end + 1) && !(byLine.get(end + 1)?.length) && !isMarkdownFenceClose(lines[end]!, opened)) {
           end++;
         }
         scannedThrough = end - 1;
-        if (end < lines.length && !tables.has(end + 1) && !byLine.has(end + 1) && isMarkdownFenceClose(lines[end]!, opened)) {
+        if (end < lines.length && !replacements.has(end + 1) && !byLine.has(end + 1) && isMarkdownFenceClose(lines[end]!, opened)) {
           entries.push({
             kind: 'fence',
             info: opened.info,
@@ -173,13 +175,16 @@ function collapsePortableEntries(
   return entries;
 }
 
+interface PortableLayout {
+  kind: 'text' | 'slides' | 'diagram';
+  images?: readonly PortableImageAsset[];
+  replacements?: ReadonlyMap<number, PortableReplacement>;
+  repeated?: ReadonlySet<number>;
+}
+
 function renderPortableLines(
-  lines: readonly string[],
-  format: string,
-  images: readonly PortableImageAsset[],
-  tables: ReadonlyMap<number, PortableTable>,
-  repeated: ReadonlySet<number>,
-  slides: boolean,
+  lines: readonly string[], format: 'html' | 'markdown',
+  { kind, images = [], replacements = new Map(), repeated = new Set() }: PortableLayout,
 ): string {
   const byLine = new Map<number, PortableImageAsset[]>();
   const placed = new Set<PortableImageAsset>();
@@ -191,18 +196,18 @@ function renderPortableLines(
       byLine.set(start, list);
     }
   }
-  const entries = collapsePortableEntries(lines, byLine, tables, repeated);
+  const entries = collapsePortableEntries(lines, byLine, replacements, repeated);
   if (format === 'html') {
     const parts: string[] = [];
     let pending: string[] = [];
     const flush = () => {
       if (!pending.length) return;
       const escaped = escapeHtml(pending.join('\n'));
-      parts.push(`<pre>${slides ? scriptHtml(escaped) : escaped}</pre>`);
+      parts.push(`<pre>${kind === 'text' ? escaped : scriptHtml(escaped)}</pre>`);
       pending = [];
     };
     for (const entry of entries) {
-      if (entry.kind === 'table') {
+      if (entry.kind === 'markup') {
         flush();
         parts.push(entry.markup);
         continue;
@@ -240,7 +245,7 @@ function renderPortableLines(
   }
   const outLines: string[] = [];
   for (const entry of entries) {
-    if (entry.kind === 'table') {
+    if (entry.kind === 'markup') {
       outLines.push('', entry.markup, '');
       continue;
     }
@@ -264,7 +269,7 @@ function renderPortableLines(
         }
       }
     }
-    outLines.push(escapePortableMarkdown(line));
+    outLines.push(escapePortableMarkdown(line) + (kind === 'diagram' ? '  ' : ''));
     for (const item of trailing) outLines.push('', item, '');
   }
   const trailingImages = images.filter(image => !placed.has(image)).map(image => `\n\n${imageMarkdown(image)}\n`).join('');
@@ -294,15 +299,24 @@ export async function portableResource(
       imageAssets: new Map(images.map(image => [image.route, image.name])),
     }, targetFormat);
   }
-  const tables = new Map<number, PortableTable>();
-  alignedTableBlocks(resource, tables, targetFormat === 'markdown');
+  const replacements = new Map<number, PortableReplacement>();
+  const slides = isPresentation(state.format);
+  if (slides) {
+    for (const { block, field, rows } of slideDetails(state, resource)) {
+      const markup = field === 'covered' ? '' : field === 'timing'
+        ? '<details><summary>Animation</summary><pre>' + escapeHtmlText(rows.join('\n')) + '</pre></details>'
+        : renderPortableLines(rows, targetFormat, { kind: 'diagram' }).trimEnd();
+      replacements.set(block.startLine, { endLine: block.endLine, markup });
+    }
+  }
+  alignedTableBlocks(resource, replacements, targetFormat === 'markdown');
   const included = new Set<string>(), self = new Map<number, string>();
   const tableBlocks = new Map((resource.blocks ?? []).filter(block => block.mapping?.startsWith('source-table-'))
     .map(block => [block.startLine, block]));
   for (const reference of resource.references ?? []) {
     if (reference.kind !== 'grid' || !reference.uri) continue;
     const block = tableBlocks.get(reference.lines?.[0]?.start ?? 0);
-    if (!block || tables.has(block.startLine)) continue;
+    if (!block || replacements.has(block.startLine)) continue;
     const route = parseResourceUri(reference.uri).route;
     const table = state.resources[route];
     if (!table || table.type === 'image') continue;
@@ -323,9 +337,11 @@ export async function portableResource(
     const markup = targetFormat === 'html'
       ? `<section>${context ? `<p>${escapeHtml(context)}</p>` : ''}${body}</section>`
       : `${context ? `${escapePortableMarkdown(context)}\n\n` : ''}${body}`;
-    tables.set(block.startLine, { endLine: block.endLine, markup });
+    replacements.set(block.startLine, { endLine: block.endLine, markup });
   }
-  for (const [line, id] of self) if (included.has(id)) tables.get(line)!.markup = '';
+  for (const [line, id] of self) if (included.has(id)) replacements.get(line)!.markup = '';
   const repeated = new Set((resource.blocks ?? []).filter(block => block.mapping === REPEATED_FIGURE_MAPPING).map(block => block.startLine));
-  return renderPortableLines(resource.lines, targetFormat, renderer.remaining(), tables, repeated, state.format === 'ppt' || state.format === 'pptx');
+  return renderPortableLines(resource.lines, targetFormat, {
+    kind: slides ? 'slides' : 'text', images: renderer.remaining(), replacements, repeated,
+  });
 }

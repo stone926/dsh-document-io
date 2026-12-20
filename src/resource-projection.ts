@@ -556,6 +556,8 @@ function rebuildProjectedLines(params: {
     else blocks.push({ _sourceIndex: sourceIndex, blockId: sourceBlock?.blockId ?? 'unmapped',
       ...(sourceBlock?.mergedBlockIds?.length ? { mergedBlockIds: sourceBlock.mergedBlockIds } : {}),
       ...(sourceBlock?.prose && { prose: sourceBlock.prose }),
+      ...(sourceBlock?.slideDiagram && { slideDiagram: sourceBlock.slideDiagram }),
+      ...(sourceBlock?.slideDetail && { slideDetail: sourceBlock.slideDetail }),
       ...(sourceBlock?.alignedColumns && { alignedColumns: sourceBlock.alignedColumns }),
       locations: sourceBlock?.locations ?? [],
       ...(sourceBlock?.generated ? { generated: true } : {}),

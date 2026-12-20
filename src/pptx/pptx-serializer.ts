@@ -26,6 +26,8 @@ export interface PptxViewBlock {
   blockId: string;
   mergedBlockIds?: string[];
   prose?: SlideProse;
+  slideDetail?: import('../grid-types.js').SlideDetail;
+  slideDiagram?: import('../grid-types.js').LineBlock['slideDiagram'];
   alignedColumns?: import('../grid-types.js').AlignedColumns;
   locations: LineLocation[];
   label: PptxItem['label'] | 'slide_marker' | 'slide_notice';
@@ -71,7 +73,9 @@ function itemEntry(item: PptxItem): ViewEntry | undefined {
   }
   if (item.previewText) block.previewText = true;
   if (item.visualDetail || item.partlyOccluded || item.positionedOverText) block.visualDetail = true;
-  if (item.media?.caption || item.diagram && item.diagram !== 'connection-note') return { text: escapeMultiline(item.text), block };
+  if (item.diagram && item.diagram !== 'connection-note') block.slideDiagram = 'inline';
+  if (item.media?.caption || block.slideDiagram) return { text: escapeMultiline(item.text), block };
+  if (item.generated && item.slideDetail) block.slideDetail = item.slideDetail;
   if (item.generated) return { text: escapeMultiline(item.text), block: { ...block, generated: true } };
   if (item.prose && item.content_layer === 'body' && item.label === 'paragraph'
     && !item.positionedOverText && !item.partlyOccluded) block.prose = item.prose;
@@ -129,14 +133,11 @@ function mergeDrawingEntries(entries: readonly ViewEntry[]): ViewEntry {
 
 // A diagram already carries the text of its connected shapes. Replace only
 // standalone, exactly reproduced paragraphs, preserving their provenance.
-function inlineDiagram(page: PptxPage, items: readonly PptxItem[], suppressed: ReadonlySet<string>) {
+function diagramParagraphs(page: PptxPage, members: readonly number[], items: readonly PptxItem[], suppressed: ReadonlySet<string>) {
+  const included = new Set<PptxText>();
   const graph = page.shapeGraph;
-  const merged: PptxText[] = [];
-  const ordered = { items, merged };
-  if (!graph) return ordered;
-  const diagram = items.find((item): item is PptxText => 'diagram' in item && item.diagram === 'connections');
-  if (!diagram?.diagramMembers) return ordered;
-  const endpoints = new Set(diagram.diagramMembers);
+  if (!graph || !members.length) return included;
+  const endpoints = new Set(members);
   const labels = new Map(graph.nodes.filter(n => endpoints.has(n.id) && n.text).map(n => [n.sourceObject, n.text!.trim()]));
   const prefix = page.sourcePart + '#shape-';
   const candidates = new Map<string, PptxText[]>();
@@ -153,12 +154,20 @@ function inlineDiagram(page: PptxPage, items: readonly PptxItem[], suppressed: R
     rows.push(item);
     candidates.set(key, rows);
   }
-  const included = new Set<PptxItem>();
   for (const [key, rows] of candidates) {
     const parts = rows.map(item => (item.readingText ?? item.text).trim());
     if (parts.some(s => !s || /\s{2}|[\r\n"`]|<(?=[a-zA-Z!/])|#\w+;|%%|&(?=#|\w+;)/u.test(s))) continue;
     if (shapeParagraphs(parts) === labels.get(key)) for (const row of rows) included.add(row);
   }
+  return included;
+}
+
+function inlineDiagram(page: PptxPage, items: readonly PptxItem[], suppressed: ReadonlySet<string>) {
+  const merged: PptxText[] = [];
+  const ordered = { items, merged };
+  const diagram = items.find((item): item is PptxText => 'diagram' in item && item.diagram === 'connections');
+  if (!diagram?.diagramMembers) return ordered;
+  const included = diagramParagraphs(page, diagram.diagramMembers, items, suppressed);
   const rest: PptxItem[] = [], group: PptxItem[] = [];
   let insert: number | undefined;
   for (const item of items) {
@@ -180,6 +189,8 @@ export function* slideView(record: PptxPage, items: readonly PptxItem[], suppres
   const pendingDrawings: ViewEntry[] = [];
   let announced = false;
   const visible = ordered.items.filter(item => !item.self_ref || !suppressed.has(item.self_ref));
+  const detail = visible.find((item): item is PptxText => 'slideDetail' in item && item.slideDetail?.field === 'relations');
+  const labels = detail?.diagramMembers?.length ? diagramParagraphs(record, detail.diagramMembers, visible, suppressed) : undefined;
   const furniture = new Map<string, PptxItem[]>();
   const furnitureKey = (item: PptxItem) => item.content_layer === 'furniture' && item.furniture?.role
     ? JSON.stringify([item.furniture.role, item.text]) : undefined;
@@ -223,6 +234,10 @@ export function* slideView(record: PptxPage, items: readonly PptxItem[], suppres
       entry.block.mergedBlockIds = ordered.merged.map(row => row.self_ref);
       entry.block.locations = ordered.merged.flatMap(row => itemEntry(row)!.block.locations);
     }
+    // Preserve label provenance before projection renumbers the selected
+    // slides. Only a delivered detail can take over a plain, intact label.
+    if (item.label === 'paragraph' && labels?.has(item) && !prefix && !joined && !literal && !layoutText
+      && !item.accentColors?.some(Boolean) && !item.formulaColumnRows) entry.block.slideDiagram = 'label';
     if (entry.block.contentLayer !== 'hidden') announced = true;
     if (entry.block.generated && entry.block.label === 'object_marker' && entry.text === drawingMarker) {
       pendingDrawings.push(entry);

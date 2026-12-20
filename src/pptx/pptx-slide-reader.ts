@@ -65,7 +65,7 @@ const OPTIONAL_COMMENT_NAMES = new Set(['cm', 'comment', 'reply']);
 const AUTHOR_NAMES = new Set(['cmAuthor', 'author']);
 type Grid = NonNullable<ReturnType<typeof detectShapeGrid>>;
 
-type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'diagram' | 'diagramMembers' | 'visualDetail' | 'xmlFragment' | 'formulaColumnRows' | 'media' | 'alignedColumns' | 'accentColors' | 'highlights'>>;
+type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'diagram' | 'diagramMembers' | 'slideDetail' | 'visualDetail' | 'xmlFragment' | 'formulaColumnRows' | 'media' | 'alignedColumns' | 'accentColors' | 'highlights'>>;
 
 interface Block extends PositionedReading {
   box: PptxBox | null;
@@ -981,7 +981,7 @@ export class PptxSlideReader {
       if (timing?.effects) {
         timingSubjects(timing, record, structure, slide.diagramSubjects, this.config.readMaxLineLength);
         const label = timingMarker(timing, page, this.config.readMaxLineLength);
-        items.push(this.text(slide, 'object_marker', label, null, 'slide:' + page + ':timing', 'body', { generated: true }));
+        items.push(this.text(slide, 'object_marker', label, null, 'slide:' + page + ':timing', 'body', { generated: true, slideDetail: { field: 'timing' } }));
       }
       let represented = false;
       if (graph) {
@@ -990,9 +990,9 @@ export class PptxSlideReader {
           const links = new Set(graph.edges.map(edge => edge.sourceObject));
           represented = !!record.diagramShapes?.every(shape => links.has(shape.sourceObject));
         }
-        for (const [index, { text, diagram, diagramMembers }] of entries.entries()) {
+        for (const [index, { text, diagram, diagramMembers, slideDetail }] of entries.entries()) {
           items.push(this.text(slide, 'object_marker', text, null,
-            `slide:${page}:connections:${index}`, 'body', { generated: true, diagramMembers, diagram: diagram ?? 'connection-note' }));
+            `slide:${page}:connections:${index}`, 'body', { generated: true, slideDetail, diagramMembers, diagram: diagram ?? 'connection-note' }));
         }
       }
       if (record.diagramShapes?.length && !represented) this.warnings.add(

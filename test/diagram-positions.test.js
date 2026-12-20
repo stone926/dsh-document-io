@@ -5,6 +5,8 @@ import { relationLines, hasSlideRelations, slideConnections } from '../dist/offi
 import { presentationFields } from '../dist/office/office-field-readings.js';
 import { slideView } from '../dist/pptx/pptx-serializer.js';
 import { pptxProvenance } from '../dist/pptx/pptx-types.js';
+import { portableResource } from '../dist/portable-export.js';
+import { fieldReading } from '../dist/document-fields.js';
 
 const box = (x, y) => [x - 6, y - 6, x + 6, y + 6].map(n => n * 12700);
 const node = (id, text, group, x, y, geometry = 'ellipse') => ({
@@ -80,6 +82,89 @@ function twoRows() {
   return shapeGraph([...bottom.reverse(), ...labels, ...top.reverse()],
     [...[2004, 2001, 2005, 2002].map(n => edge(1005, n)), ...spokes]);
 }
+
+function graphReading(graph, width, labels = []) {
+  const page = { page_no: 7, shapeGraph: graph, sourcePart: 'p' };
+  const items = slideConnections(graph, 7, width).map((entry, i) => ({
+    ...entry, diagram: entry.diagram ?? 'connection-note', generated: true,
+    prov: [pptxProvenance(7)], label: 'object_marker', content_layer: 'body', self_ref: 'text' + i,
+  }));
+  for (const [id, text] of labels) items.push({ self_ref: 'placed' + id, label: 'paragraph',
+    text, prov: [pptxProvenance(7)], content_layer: 'body', sourceObject: 'p#shape-' + id + '/paragraph' });
+  const lines = [], blocks = [];
+  for (const { block, text } of slideView(page, items, new Set(), width)) {
+    const startLine = lines.length + 1;
+    lines.push(...text.split('\n'));
+    blocks.push({ ...block, startLine, endLine: lines.length });
+  }
+  const config = { readMaxLineLength: width, maxArtifactBytes: 1e6 };
+  const resources = Object.fromEntries(presentationFields({ pages: { 7: page } }, config));
+  return { view: { lines, blocks }, resources };
+}
+
+test('portable slides include the off-page connections once after any inline layout', async () => {
+  for (const width of [26, 120]) {
+    const { view, resources } = graphReading(twoRows(), width);
+    const original = view.lines.join('\n');
+    assert.match(original, /slides\/7\/relations.txt/);
+    const rows = relationLines(twoRows(), { slide: 7, width });
+    for (const format of ['ppt', 'pptx']) {
+      const html = await portableResource({}, { format, resources }, view, 'html');
+      const md = await portableResource({}, { format, resources }, view, 'markdown');
+      assert.doesNotMatch(html + md, /relations\.txt|\[continued\]/);
+      const unwrapped = md.replaceAll('&quot;', '"').replaceAll('&gt;', '>').replaceAll('&lt;', '<')
+        .split('\n').slice(1).filter(Boolean).map(line => line.trimEnd());
+      assert.deepEqual(unwrapped, rows);
+      assert.equal((html.match(/group A/g) ?? []).length, 1);
+      assert.match(html, /r1c5/);
+    }
+    assert.equal(original, view.lines.join('\n'));
+  }
+});
+
+test('an inline Mermaid graph and its additional endpoint records share one portable reading', async () => {
+  const g = shapeGraph([node(1, 'Start', 5, 10, 10), node(2, 'Next', 5, 30, 10)],
+    [edge(1, 2, { tail: 'arrow' }), edge(null, 2, { tail: 'arrow' })]);
+  const { view, resources } = graphReading(g, 60);
+  assert.match(view.lines.join('\n'), /mermaid.+relations\.txt/s);
+  const md = await portableResource({}, { format: 'pptx', resources }, view, 'markdown');
+  assert.equal((md.match(/```mermaid/g) ?? []).length, 1);
+  assert.match(md, /\? -&gt; n2/);
+  assert.doesNotMatch(md, /relations\.txt/);
+});
+
+test('loose labels fold only into a delivered detail, with the same source shape and complete text', async () => {
+  const g = shapeGraph([node(1, 'A', 5, 10, 10), node(2, 'B', 5, 30, 10), node(3, '入口', 5, 40, 10),
+    node(4, '出口', 5, 50, 10)], [edge(1, 2, { tail: 'arrow' }), edge(null, 2, { tail: 'arrow' })]);
+  const { resources, view } = graphReading(g, 100, [[3, '入口'], [4, '出口 · more'], [5, '入口']]);
+  // Resource publication gives each paragraph a page-local identity.
+  for (const block of view.blocks) block.blockId = 'slide:7:' + block.blockId;
+  const md = await portableResource({}, { format: 'pptx', resources }, view, 'markdown');
+  assert.match(md, /Independent text · "入口" · "出口"/);
+  assert.match(md, /出口 · more/);
+  assert.equal(md.split('入口').length - 1, 2);
+  const plain = await portableResource({}, { format: 'pptx', resources: {} }, view, 'markdown');
+  assert.equal(plain.split('入口').length - 1, 2);
+  assert.match(plain, /relations\.txt/);
+});
+
+test('portable animation uses its own slide, joins wrapped actions and leaves authored addresses alone', async () => {
+  const rows = ['[Diagram · slides/7/relations.txt]', '    on click · 1 s · <a attr="hi"> long target text on this slide'];
+  const config = { readMaxLineLength: 24, maxArtifactBytes: 1e4 };
+  const resources = { 'slides/7/timing.txt': fieldReading('timing', rows, config),
+    'slides/8/timing.txt': fieldReading('timing', ['other slide'], config) };
+  const marker = '[animation · slides/8/timing.txt]';
+  const view = { lines: [marker, '[slides/7/timing.txt]', 'After'], blocks: [
+    { startLine: 1, endLine: 1, locations: [{ page: 8 }], label: 'paragraph' },
+    { startLine: 2, endLine: 2, locations: [{ page: 7 }], label: 'object_marker', generated: true, slideDetail: { field: 'timing' } },
+  ] };
+  for (const output of ['html', 'markdown']) {
+    const text = await portableResource({}, { format: 'ppt', resources }, view, output);
+    assert.ok(text.includes(marker));
+    assert.match(text, /<details><summary>Animation<\/summary><pre>    on click · 1 s · &lt;a .+long target text on this slide<\/pre><\/details>[\s\S]*After/);
+    assert.doesNotMatch(text, /slides\/7|other slide|\[continued\]|<a attr/);
+  }
+});
 
 test('two rows share group captions, endpoint keys and a precise inventory of parallel lines', () => {
   const g = twoRows();

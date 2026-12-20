@@ -62,6 +62,7 @@ export interface PptxText {
   /** The visible shape owning a payload with a separate source location. */
   placedShape?: string;
   generated?: boolean;
+  slideDetail?: import('../grid-types.js').SlideDetail;
   diagramMembers?: number[];
   diagram?: 'connections' | 'connection-note' | 'outline';
   visualDetail?: true;

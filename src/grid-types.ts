@@ -313,7 +313,13 @@ export interface TableWindow {
   headerLines: number;
 }
 
+// A generated slide marker continues in a published field of the same
+// slide. Count logical rows, independent of the configured line width.
+export type SlideDetail = { field: 'relations'; inlineRows: number } | { field: 'timing' };
+
 export interface LineBlock {
+  slideDetail?: SlideDetail;
+  slideDiagram?: 'inline' | 'label';
   alignedColumns?: AlignedColumns;
   spatialPrefix?: string;
   tableWindow?: TableWindow;
