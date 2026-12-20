@@ -15,6 +15,9 @@ export interface ShapeNode {
   group?: number;
   text?: string;
   range?: string;
+  title?: true;
+  fill?: string;
+  border?: string;
 }
 
 export interface ShapeConnector {
@@ -24,6 +27,7 @@ export interface ShapeConnector {
   head?: string;
   tail?: string;
   dash?: string;
+  stroke?: string;
   hidden?: true;
   label?: string;
   group?: number;

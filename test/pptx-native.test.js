@@ -436,11 +436,12 @@ test('PPTX projects deterministic stCxn/endCxn connector edges without guessing 
     + connector(43, 40, 41, '<a:tailEnd type="triangle"/>')
     + connector(44, 41, 42, '<a:headEnd type="triangle"/><a:tailEnd type="triangle"/>')
     + connector(45, 42, 40, '')
-    + connector(46, 0, 0, '<a:tailEnd type="triangle"/>');
+    + connector(46, 0, 0, '<a:tailEnd type="triangle"/>')
+    + connector(47, 41, 42, '<a:noFill/>');
   const { dir, source } = await workspace(t, slideFixture({ selectedContent }));
   const { document, view, metadata } = await parse(source, join(dir, 'connections'), DEFAULTS, { start: 2 });
   const lines = view.split('\n');
-  assert.ok(lines.includes('[connections]'));
+  assert.ok(!lines.includes('[connections]'));
   assert.ok(lines.includes('```mermaid'));
   assert.ok(lines.includes('  n1["Input Source"] --> n2["Parser Stage"]'));
   assert.ok(lines.includes('  n2 <--> n3["Output IR"]'));
@@ -453,6 +454,26 @@ test('PPTX projects deterministic stCxn/endCxn connector edges without guessing 
     ['Output IR', '--', 'Input Source'],
   ]);
   assert.ok(metadata.warnings.some(warning => warning.startsWith('PPTX_DIAGRAM_LAYOUT:')));
+});
+
+test('diagram borders and fills follow the effective colour map and ignore partial transparency', async () => {
+  const { diagramColors } = await import('../dist/pptx/pptx-diagram-colors.js');
+  const attr = (name, value) => [name, value];
+  const element = (ns, local, attrs, ...children) => ({ ns, local, attrs: attrs.flat(), children });
+  const clrMap = name => element(P, 'sldMaster', [], element(P, 'clrMap', [attr('tx2', name)]));
+  const override = mapping => element(P, 'sld', [], element(P, 'clrMapOvr', [], mapping));
+  const palette = new Map([['dk2', '330066'], ['accent2', 'FFCF01']]);
+  const color = (name, ...tints) => element(A, 'solidFill', [], element(A, 'schemeClr', [attr('val', name)], ...tints));
+  const drawing = fill => element(P, 'spPr', [], fill, element(A, 'ln', [], color('tx2'),
+    element(A, 'prstDash', [attr('val', 'sysDot')])));
+  const map = override(element(A, 'overrideClrMapping', [attr('tx2', 'accent2')]));
+  const master = clrMap('dk2');
+  const paint = diagramColors(palette, map, undefined, master);
+  assert.equal(paint(drawing(color('tx2'))).border, 'dotted yellow');
+  const inherited = diagramColors(palette, override(element(A, 'masterClrMapping', [])), map, master);
+  const shaded = color('tx2', element(A, 'lumMod', [attr('val', '20000')]), element(A, 'lumOff', [attr('val', '80000')]));
+  assert.equal(inherited(drawing(shaded)).fill, 'purple');
+  assert.equal(paint(drawing(color('tx2', element(A, 'alpha', [attr('val', '0')])))).fill, undefined);
 });
 
 test('PPTX table image cells register embedded blip pictures and expose their slide figure route', async t => {

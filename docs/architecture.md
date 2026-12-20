@@ -77,4 +77,4 @@ Word 和 Excel 图表由 [office-chart-grid.ts](../src/office/office-chart-grid.
 
 ## 普通形状关系
 
-[shape-graph.ts](../src/office/shape-graph.ts) 在单个绘图作用域内解析端点与方向。[shape-reading.ts](../src/office/shape-reading.ts) 将连接关系投影为 Mermaid 或邻接表，区分独立文字、单端连线与推断结果。[diagram-reading.ts](../src/office/diagram-reading.ts) 按 SmartArt 的布局和数据层级投影过程、循环、父子项和辐射关系。Word 画布、幻灯片和工作表共用这些投影。演示稿的[版面阅读](../src/pptx/pptx-spatial-reading.ts)按括号跨越的标签列或成组图片的标题组织相邻内容，保留原图路径。兼容图片可标注其对应的 3D 模型预览，音视频的名称由正文、时序与媒体目录共享。按页关系明细与批注等文本叶一起在 [office-field-readings.ts](../src/office/office-field-readings.ts) 发布。
+[shape-graph.ts](../src/office/shape-graph.ts) 在单个绘图作用域内解析端点与方向。[shape-reading.ts](../src/office/shape-reading.ts) 将连接关系投影为 Mermaid 或邻接表，区分独立文字、单端连线与推断结果。[分图](../src/office/shape-panels.ts)按独立连通分量和版面区分并排的网络，[图例](../src/office/shape-legend.ts)用本图中的节点代号指示不同的填色、边框和线色。[diagram-reading.ts](../src/office/diagram-reading.ts) 按 SmartArt 的布局和数据层级投影过程、循环、父子项和辐射关系。Word 画布、幻灯片和工作表共用这些投影。演示稿的[版面阅读](../src/pptx/pptx-spatial-reading.ts)按括号跨越的标签列或成组图片的标题组织相邻内容，保留原图路径。兼容图片可标注其对应的 3D 模型预览，音视频的名称由正文、时序与媒体目录共享。按页关系明细与批注等文本叶一起在 [office-field-readings.ts](../src/office/office-field-readings.ts) 发布。

@@ -60,6 +60,7 @@ export interface PptxText {
   prov: PptxProvenance[];
   sourceObject?: string;
   generated?: boolean;
+  diagramMembers?: number[];
   diagram?: 'connections' | 'connection-note' | 'outline';
   visualDetail?: true;
   previewText?: true;

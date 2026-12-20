@@ -192,14 +192,14 @@ export class BinarySlideReader {
     const items: PptxItem[] = [...titles];
     const positioned = positionMath(blocks);
     for (const block of orderSlideBlocks(positioned)) items.push(...block.items);
-    const marker = (text: string, suffix: string, visual?: true, diagram?: PptxText['diagram']) => items.push(addText({
+    const marker = (text: string, suffix: string, visual?: true, diagram?: PptxText['diagram'], diagramMembers?: number[]) => items.push(addText({
       text, label: 'object_marker', generated: true, content_layer: 'body',
-      sourceObject: part + '/' + suffix, diagram, prov: [pptxProvenance(number)], visualDetail: visual }));
+      sourceObject: part + '/' + suffix, diagram, diagramMembers, prov: [pptxProvenance(number)], visualDetail: visual }));
     const graph = binaryConnections(shapes, rules, labels);
     if (graph) {
       page.shapeGraph = graph;
-      for (const [index, { text, diagram }] of slideConnections(graph, number, this.config.readMaxLineLength).entries()) {
-        marker(text, 'connections:' + index, undefined, diagram ?? 'connection-note');
+      for (const [index, { text, diagram, diagramMembers }] of slideConnections(graph, number, this.config.readMaxLineLength).entries()) {
+        marker(text, 'connections:' + index, undefined, diagram ?? 'connection-note', diagramMembers);
       }
     }
     if (uncovered >= 2) marker(`[${uncovered} drawings]`, 'drawings', true);

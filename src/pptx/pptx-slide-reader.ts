@@ -7,6 +7,7 @@ import { timingMarker } from './pptx-timing-reading.js';
 import { diagramSubjects, timingSubjects, type DiagramSubjects } from './pptx-timing-subjects.js';
 import { slideTiming } from './pptx-timing.js';
 import { diagramReading } from '../office/diagram-reading.js';
+import { diagramColors } from './pptx-diagram-colors.js';
 import { slideConnections } from '../office/shape-reading.js';
 import { mediaPath, type MediaPart } from '../image/media-containers.js';
 import { officeMedia } from '../office/ooxml-media.js';
@@ -60,7 +61,7 @@ const OPTIONAL_COMMENT_NAMES = new Set(['cm', 'comment', 'reply']);
 const AUTHOR_NAMES = new Set(['cmAuthor', 'author']);
 type Grid = NonNullable<ReturnType<typeof detectShapeGrid>>;
 
-type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'diagram' | 'visualDetail' | 'xmlFragment' | 'formulaColumnRows' | 'media' | 'alignedColumns'>>;
+type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'diagram' | 'diagramMembers' | 'visualDetail' | 'xmlFragment' | 'formulaColumnRows' | 'media' | 'alignedColumns'>>;
 
 interface Block extends PositionedReading {
   box: PptxBox | null;
@@ -920,7 +921,9 @@ export class PptxSlideReader {
         element => this.compatibility.modelPreview(element));
       const recovered = original?.ole?.length ? await this.originalOleBlocks(slide, root, shapes, original, originalPairing) : [];
       this.appendOrdered(slide, positionMath([...(await this.blocks(slide, shapes, true)), ...recovered]), items, true);
-      inspectSlideLayout(record, shapes, structure.tables, structure.texts);
+      inspectSlideLayout(record, shapes, structure.tables, structure.texts, {
+        colors: diagramColors(theme?.colors, root, layout?.root, master?.root),
+      });
       if (timing) record.timing = timing;
       if (timing?.effects) {
         timingSubjects(timing, record, structure, slide.diagramSubjects);
@@ -929,9 +932,9 @@ export class PptxSlideReader {
       }
       const graph = record.shapeGraph;
       if (graph) {
-        for (const [index, { text, diagram }] of slideConnections(graph, page, this.config.readMaxLineLength).entries()) {
+        for (const [index, { text, diagram, diagramMembers }] of slideConnections(graph, page, this.config.readMaxLineLength).entries()) {
           items.push(this.text(slide, 'object_marker', text, null,
-            `slide:${page}:connections:${index}`, 'body', { generated: true, diagram: diagram ?? 'connection-note' }));
+            `slide:${page}:connections:${index}`, 'body', { generated: true, diagramMembers, diagram: diagram ?? 'connection-note' }));
         }
       }
       if (record.diagramShapes?.length) this.warnings.add(

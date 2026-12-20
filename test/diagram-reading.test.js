@@ -19,7 +19,7 @@ test('flowcharts use shape roles, preserve directed cycles and keep independent 
   const lines = relationLines(g);
   assert.deepEqual(lines, ['```mermaid', 'flowchart TD', '  n1(["Read"]) --> n2{"Already seen?"}',
     '  n2 --> n3["Read"]', '  n3 -.-> n1', '  n2 --- n2', '```', 'Independent text · "Yes" ×2 · "No"']);
-  assert.deepEqual(slideConnections(g, 2, 2000)[1].text, lines.slice(0, -1).join('\n'));
+  assert.deepEqual(slideConnections(g, 2, 2000)[0].text, lines.slice(0, -1).join('\n'));
   assert.equal(g.nodes[0].id, 300000081);
   assert.equal(g.edges[0].label, undefined);
   assert.doesNotMatch(lines.join('\n'), /private-|300000081|flowChart|#2|-->\|/);
@@ -51,6 +51,34 @@ test('graph text fallback separates inferred links from explicit bindings and ne
   const mixed = relationLines(g).join('\n');
   assert.match(mixed, /\[Connections\]\nn1 -> \["inferred label: Mark"\] n2\n\[inferred connections · verify visually\]\nn2 -- n1/);
   assert.doesNotMatch(mixed, /Independent text|mermaid/);
+});
+
+test('separate slide diagrams keep their caption, legend and isolated group member in reading order', () => {
+  const entry = (id, name, x, y, group, fill) => ({
+    ...node(id, name, 'ellipse', [x, y, x + 20, y + 20].map(v => v * 12700)), group, fill,
+  });
+  const members = [
+    entry(11, 'first', 0, 10, 111, 'red'), entry(22, 'second', 40, 10, 111, 'red'),
+    entry(33, 'third', 80, 10, 111, 'red'), entry(44, 'watch', 120, 10, 111, 'blue'),
+    entry(55, 'first', 0, 110, 222, 'blue'), entry(66, 'second', 40, 110, 222, 'blue'),
+    entry(77, 'third', 80, 110, 222, 'blue'),
+    node(9, 'Sort "end"', 'rect', [30, 38, 110, 54].map(v => v * 12700)),
+    node(10, 'Search', 'rect', [15, 145, 85, 161].map(v => v * 12700)),
+  ];
+  const edges = [link(55, 66), link(77, 66), link(11, 22), link(22, 33)];
+  const g = shapeGraph(members, edges);
+  const body = slideConnections(g, 5, 2000)[0];
+  const details = relationLines(g, { slide: 5 }).join('\n');
+  assert.match(body.text, /subgraph p1\["Sort #quot;end#quot;"\]\n    n1/);
+  assert.match(body.text, /\n    n4\(\("watch"\)\)\n  end\n  subgraph p2\["Search"\]\n    n5/);
+  assert.match(body.text, /Fills · red n1–n3 · blue n4–n7/);
+  assert.equal(details, body.text);
+  assert.ok(body.diagramMembers.includes(44) && body.diagramMembers.includes(9));
+  assert.doesNotMatch(details, /111|222|private-key/);
+  const repeated = shapeGraph([...members, { ...members[7], id: 18 }], edges);
+  assert.match(slideConnections(repeated, 5, 2000)[0].text, /p1\["Top"\]/);
+  const cross = shapeGraph(members, [...edges, link(22, 55)]);
+  assert.doesNotMatch(slideConnections(cross, 5, 2000)[0].text, /subgraph|watch/);
 });
 
 test('graph labels use literal entity escapes and never introduce a declaration, directive or extra line', () => {

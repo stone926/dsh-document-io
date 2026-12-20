@@ -73,16 +73,13 @@ export function readDrawingThemeColors(root?: XmlNode): ReadonlyMap<string, stri
   return result;
 }
 
-export function applyThemeColorTint(hex: string, tint: number | undefined): string {
-  if (!/^[0-9a-fA-F]{6}$/u.test(hex) || tint === undefined || !Number.isFinite(tint) || tint === 0) {
-    return `#${hex.toUpperCase()}`;
-  }
+export function rgbToHsl(hex: string) {
   const r = parseInt(hex.slice(0, 2), 16) / 255;
   const g = parseInt(hex.slice(2, 4), 16) / 255;
   const b = parseInt(hex.slice(4, 6), 16) / 255;
   const max = Math.max(r, g, b), min = Math.min(r, g, b);
   let h = 0, s = 0;
-  let l = (max + min) / 2;
+  const l = (max + min) / 2;
   if (max !== min) {
     const d = max - min;
     s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
@@ -90,7 +87,15 @@ export function applyThemeColorTint(hex: string, tint: number | undefined): stri
       : max === g ? ((b - r) / d + 2) / 6
       : ((r - g) / d + 4) / 6;
   }
-  l = tint < 0 ? l * (1 + tint) : l * (1 - tint) + tint;
+  return { h, s, l, span: (max - min) * 255 };
+}
+
+export function applyThemeColorTint(hex: string, tint: number | undefined): string {
+  if (!/^[0-9a-fA-F]{6}$/u.test(hex) || tint === undefined || !Number.isFinite(tint) || tint === 0) {
+    return `#${hex.toUpperCase()}`;
+  }
+  const { h, s, l: lightness } = rgbToHsl(hex);
+  let l = tint < 0 ? lightness * (1 + tint) : lightness * (1 - tint) + tint;
   l = Math.max(0, Math.min(1, l));
   const hue2rgb = (p: number, q: number, t: number) => {
     let x = t;

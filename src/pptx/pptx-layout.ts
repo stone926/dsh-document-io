@@ -1,3 +1,5 @@
+import type { diagramColors } from './pptx-diagram-colors.js';
+import { shapeParagraphs } from '../office/shape-labels.js';
 import { readConnector, shapeGraph, type ShapeConnector, type ShapeNode } from '../office/shape-graph.js';
 import { nonnegativeConfigValue } from '../config.js';
 import { currentRecoveryMode } from '../recovery-policy.js';
@@ -54,7 +56,7 @@ function shapeInfo(node: PptxShapeNode, part: string, order: number): ShapeInfo 
   const tailArrow = Boolean(tail && tail !== 'none');
   const preset = get(child(properties, A, 'prstGeom'), 'prst');
   const block = preset && Object.hasOwn(BLOCK_ARROW_SPEC, preset);
-  if (hasText && !block) return shape;
+  if (hasText && !block || isXml(element, P, 'cxnSp') && child(stroke, A, 'noFill')) return shape;
   const geometry = isXml(element, P, 'cxnSp') ? 'connector'
     : block ? preset
     : headArrow || tailArrow ? 'arrow-stroke'
@@ -109,7 +111,7 @@ function shapeTextMap(sourcePart: string, texts: readonly PptxText[]): Map<numbe
   }
   const labels = new Map<number, string>();
   for (const [id, parts] of grouped) {
-    const label = parts.join(' ').replace(/\s+/gu, ' ').trim();
+    const label = shapeParagraphs(parts);
     if (label) labels.set(id, label);
   }
   return labels;
@@ -120,7 +122,7 @@ export function inspectSlideLayout(
   trees: readonly PptxShapeNode[],
   sourceTables: readonly PptxTable[],
   sourceTexts: readonly PptxText[] = [],
-  config?: { connectorSnapToleranceEmu?: number; connectorLabelDistanceEmu?: number },
+  config?: { connectorSnapToleranceEmu?: number; connectorLabelDistanceEmu?: number; colors?: ReturnType<typeof diagramColors> },
 ): void {
   const snapTolerance = nonnegativeConfigValue(config?.connectorSnapToleranceEmu, 180000);
   const labelDistance = nonnegativeConfigValue(config?.connectorLabelDistanceEmu, 270000);
@@ -133,6 +135,7 @@ export function inspectSlideLayout(
     if (seen.has(node.shapeId)) labels.delete(node.shapeId);
     seen.add(node.shapeId);
   }
+  const colors = visible.some(entry => isXml(entry.node.element, P, 'cxnSp')) ? config?.colors : undefined;
   const shapes = visible.map(({ node, group }, index) => {
     const shape = shapeInfo(node, page.sourcePart, index);
     const { element, shapeId } = node;
@@ -150,11 +153,14 @@ export function inspectSlideLayout(
       if (ratio > 0 && ratio < 1) (page.layoutBraces ??= []).push({ shapeId, box, tip, kind: preset.endsWith('Brace') ? 'brace' : 'bracket',
         openRight: preset.startsWith('left') === (transform.matrix[0] > 0) });
     }
+    const paint = colors?.(properties);
     if (isXml(element, P, 'cxnSp')) {
+      if (!text && child(child(properties, A, 'ln'), A, 'noFill')) return shape;
       const binding = child(child(element, P, 'nvCxnSpPr'), P, 'cNvCxnSpPr');
-      connectors.push({ ...readConnector(shape.sourceObject, binding, properties), group, label: text });
+      connectors.push({ ...readConnector(shape.sourceObject, binding, properties), group, stroke: paint?.stroke, label: text });
     } else {
       nodes.push({ id: shapeId > 0 ? shapeId : -(index + 1), sourceObject: shape.sourceObject, text, group, box: shape.box ?? undefined,
+        title: shape.isTitlePlaceholder ? true : undefined, fill: paint?.fill, border: paint?.border,
         geometry: get(child(properties, A, 'prstGeom'), 'prst') ?? element.local });
     }
     return shape;

@@ -1,5 +1,5 @@
 import { DocumentError } from '../errors.js';
-import { readDrawingThemeFonts } from '../font/font-theme.js';
+import { readDrawingThemeColors, readDrawingThemeFonts } from '../font/font-theme.js';
 import { pptxRelationshipKind, type PptxPackage } from './pptx-package.js';
 import { PptxEmbeddedFonts } from './pptx-fonts.js';
 import { DrawingTextStyles } from './pptx-text-styles.js';
@@ -78,12 +78,15 @@ export class PptxStyleParts {
 
   private async theme(page: number, relationships: Relationships, inherited?: DrawingFontTheme): Promise<DrawingFontTheme | undefined> {
     const linked = await this.linked(page, relationships, 'theme', 'theme', A);
-    const base = linked ? { part: linked.part, fonts: readDrawingThemeFonts(linked.root), base: linked }
+    const base = linked ? { part: linked.part, fonts: readDrawingThemeFonts(linked.root), colors: readDrawingThemeColors(linked.root), base: linked }
       : linked === null ? undefined : inherited;
     const override = await this.linked(page, relationships, 'themeOverride', 'themeOverride', A);
     if (!override) return override === null ? undefined : base;
     const fonts = readDrawingThemeFonts(override.root);
-    return fonts.present ? { part: override.part, fonts, base: base?.base } : base;
+    const colors = override.root.children.some(node => isXml(node, A, 'clrScheme'))
+      ? readDrawingThemeColors(override.root) : base?.colors;
+    return fonts.present ? { part: override.part, fonts, colors, base: base?.base }
+      : base && { ...base, colors };
   }
 
   async slide(page: number, part: string, relationships: Relationships) {

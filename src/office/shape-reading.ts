@@ -1,3 +1,5 @@
+import { shapePanels } from './shape-panels.js';
+import { shapeLegend } from './shape-legend.js';
 import { counted, packed, quoted } from './shape-labels.js';
 import { renderConnectionsMermaid, type ExplicitGraphEdge } from '../mermaid-projection.js';
 import { arrowRelation, type ShapeConnector, type ShapeEdge, type ShapeGraph, type ShapeNode } from './shape-graph.js';
@@ -23,7 +25,8 @@ function indexGraph(graph: ShapeGraph) {
     for (const end of [edge.start, edge.end]) if (end && nodes.get(end.id)) partial.add(end.id);
   }
   const other = graph.nodes.filter(n => !endpoints.has(n.id) && !partial.has(n.id) && !labels.has(n.id));
-  return { nodes, endpoints, labels, partial, other };
+  const strokes = new Set([...graph.edges, ...graph.unresolved].map(e => e.stroke).filter(Boolean));
+  return { nodes, endpoints, labels, partial, other, colors: strokes.size > 1 };
 }
 type Index = ReturnType<typeof indexGraph>;
 
@@ -63,7 +66,7 @@ function direction(graph: ShapeGraph, { nodes }: Index) {
 
 // A diagram has one connected representation. Keep inferred and explicit
 // relationships distinct, even where they use the same nodes.
-function mermaid(graph: ShapeGraph, index: Index, width?: number, aliases?: Map<string, string>): string[] | undefined {
+function mermaid(graph: ShapeGraph, index: Index, width: number, slide?: number) {
   if (!graph.edges.length || graph.edges.some(edge => !!edge.inferred !== !!graph.edges[0]!.inferred || edge.hidden)) return;
   const visible = new Map<number, { node: ShapeNode; name: string }>();
   let unnamed = 0;
@@ -80,7 +83,13 @@ function mermaid(graph: ShapeGraph, index: Index, width?: number, aliases?: Map<
       fromGeometry: a.node.geometry, toGeometry: b.node.geometry, relation: edge.relation,
       dashed: dashed(edge), label: edgeLabel(edge) };
   });
-  return renderConnectionsMermaid(edges, { mermaidMaxLineChars: width }, direction(graph, index), aliases);
+  const layout = slide ? shapePanels(graph, index.nodes, index.endpoints, index.other, index.partial) : undefined;
+  const aliases = new Map<string, string>();
+  const lines = renderConnectionsMermaid(edges, { mermaidMaxLineChars: width }, direction(graph, index), aliases, layout?.panels);
+  if (!lines) return;
+  const keys = new Map(Array.from(aliases, ([id, key]) => [Number(id), key]));
+  shapeLegend(lines, graph, index.nodes, keys, width, true, layout?.panels);
+  return { lines, keys, included: layout?.included ?? [] };
 }
 
 function summary(graph: ShapeGraph, index: Index) {
@@ -141,7 +150,7 @@ function connections(lines: string[], edges: readonly (ShapeConnector | ShapeEdg
   const groups = new Map<string, string[]>(), unknown: string[] = [];
   for (const edge of edges) {
     const label = edgeLabel(edge);
-    const attrs = [edge.hidden && 'hidden', dashed(edge) && 'dashed', label && quoted(label)].filter(Boolean);
+    const attrs = [edge.hidden && 'hidden', index.colors && edge.stroke, dashed(edge) && 'dashed', label && quoted(label)].filter(Boolean);
     const a = ref('fromShape' in edge ? edge.fromShape : edge.start?.id);
     const b = ref('toShape' in edge ? edge.toShape : edge.end?.id);
     const relation = 'relation' in edge ? edge.relation : arrowRelation(edge.head, edge.tail);
@@ -164,13 +173,13 @@ const inferredHeading = '[inferred connections · verify visually]';
 
 export function relationLines(graph: ShapeGraph, { width = 2000, slide }: ReadingOptions = {}): string[] {
   const index = indexGraph(graph), lines: string[] = [];
-  const aliases = new Map<string, string>();
-  const flow = mermaid(graph, index, width, aliases);
-  const keys = flow ? new Map(Array.from(aliases, ([id, key]) => [Number(id), key])) : legend(graph, index, lines, width);
+  const flow = mermaid(graph, index, width, slide);
+  const keys = flow?.keys ?? legend(graph, index, lines, width);
   if (flow) {
     if (graph.edges[0]!.inferred) lines.push(inferredHeading);
-    lines.push(...flow);
+    lines.push(...flow.lines);
   } else {
+    shapeLegend(lines, graph, index.nodes, keys, width, false);
     for (const inferred of [false, true]) {
       const edges = graph.edges.filter(edge => !!edge.inferred === inferred);
       if (!edges.length) continue;
@@ -183,7 +192,7 @@ export function relationLines(graph: ShapeGraph, { width = 2000, slide }: Readin
     connections(lines, graph.unresolved, keys, index, width);
   }
 
-  const independent = index.other.filter(node => node.text?.trim() || node.range);
+  const independent = index.other.filter(node => !flow?.included.includes(node) && (node.text?.trim() || node.range));
   const ordered = readingOrder(independent.map(n => n.box ?? null), 'rows').map(i => independent[i]!);
   const labels = ordered.filter(n => !slide || !n.text?.includes('\n') && (n.text?.length ?? 0) <= 160);
   packed(lines, 'Independent text · ', counted(labels.map(n => quoted(caption(n)))), width);
@@ -204,12 +213,13 @@ export function graphSummary(graph: ShapeGraph) {
   return summary(graph, indexGraph(graph));
 }
 
-export function slideConnections(graph: ShapeGraph, page: number, width: number): { text: string; diagram?: 'connections' }[] {
+export function slideConnections(graph: ShapeGraph, page: number, width: number): { text: string; diagram?: 'connections'; diagramMembers?: number[] }[] {
   const index = indexGraph(graph), route = `slides/${page}/relations.txt`;
-  const chart = mermaid(graph, index, width);
-  if (chart && chart.join('\n').length <= width) {
-    return [{ text: graph.edges[0]!.inferred ? inferredHeading : '[connections]' },
-      { text: chart.join('\n'), diagram: 'connections' },
+  const chart = mermaid(graph, index, width, page);
+  if (chart && chart.lines.join('\n').length <= width) {
+    return [...(graph.edges[0]!.inferred ? [{ text: inferredHeading }] : []),
+      { text: chart.lines.join('\n'), diagram: 'connections',
+        diagramMembers: [...index.endpoints, ...chart.included.map(n => n.id)] },
       ...(graph.unresolved.length ? [{ text: `[${graph.unresolved.length} unresolved connector${graph.unresolved.length === 1 ? '' : 's'} · ${route}]` }] : [])];
   }
   return graph.edges.length || graph.unresolved.some(edge => edge.start || edge.end)

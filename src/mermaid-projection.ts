@@ -7,6 +7,14 @@ export interface MermaidProjectionLimits {
   mermaidMaxLineChars?: number;
 }
 
+export const DEFAULT_MERMAID_NODES = 32;
+
+export interface MermaidPanel {
+  title: string;
+  members: string[];
+  isolated?: { id: string; text: string; geometry?: string }[];
+}
+
 export interface ExplicitGraphEdge {
   fromId: string;
   toId: string;
@@ -21,7 +29,7 @@ export interface ExplicitGraphEdge {
 
 function resolveMermaidLimits(limits: MermaidProjectionLimits = {}) {
   return {
-    maxNodes: limits.mermaidMaxNodes ?? 32,
+    maxNodes: limits.mermaidMaxNodes ?? DEFAULT_MERMAID_NODES,
     maxEdges: limits.mermaidMaxEdges ?? 48,
     maxNodeChars: limits.mermaidMaxNodeChars ?? 160,
   };
@@ -102,6 +110,7 @@ export function renderConnectionsMermaid(
   limits?: MermaidProjectionLimits,
   direction: 'LR' | 'TD' = 'LR',
   aliases?: Map<string, string>,
+  panels?: readonly MermaidPanel[],
 ): string[] | undefined {
   const { maxNodes, maxEdges, maxNodeChars } = resolveMermaidLimits(limits);
   if (maxNodes <= 0 || maxEdges <= 0 || edges.length === 0 || edges.length > maxEdges) return undefined;
@@ -132,19 +141,49 @@ export function renderConnectionsMermaid(
       arrow: mermaidArrow(edge.relation === '<-' ? '->' : edge.relation, edge.dashed, edge.label) });
   }
 
-  const emitted = new Set<string>();
+  const emitted = new Map<string, string>();
   const nodeRef = (id: string) => {
-    if (emitted.has(id)) return id;
-    emitted.add(id);
-    return id + labels.get(id)!;
+    const alias = emitted.get(id);
+    if (alias) return alias;
+    const name = 'n' + (emitted.size + 1);
+    emitted.set(id, name);
+    return name + labels.get(id)!;
   };
   const bodyLines = ['flowchart ' + direction];
-  for (const edge of resolved) {
-    bodyLines.push(`  ${nodeRef(edge.from)} ${edge.arrow} ${nodeRef(edge.to)}`);
+  const line = (edge: typeof resolved[number]) => `${nodeRef(edge.from)} ${edge.arrow} ${nodeRef(edge.to)}`;
+  if (!panels?.length) {
+    for (const edge of resolved) bodyLines.push('  ' + line(edge));
+  } else {
+    const assigned = new Set<string>();
+    for (const [i, panel] of panels.entries()) {
+      const title = cleanMermaidLabel(panel.title);
+      if (!title || Array.from(title).length > maxNodeChars || !panel.members.length) return;
+      const group = new Set<string>();
+      for (const id of panel.members) {
+        const name = idMap.get(id);
+        if (!name || assigned.has(name)) return;
+        group.add(name);
+        assigned.add(name);
+      }
+      bodyLines.push(`  subgraph p${i + 1}[${quoteMermaid(title)}]`);
+      for (const edge of resolved) {
+        if (group.has(edge.from) !== group.has(edge.to)) return;
+        if (group.has(edge.from)) bodyLines.push('    ' + line(edge));
+      }
+      for (const node of panel.isolated ?? []) {
+        if (idMap.has(node.id)) return;
+        const name = register(node.id, node.text, node.geometry);
+        if (!name) return;
+        assigned.add(name);
+        bodyLines.push('    ' + nodeRef(name));
+      }
+      bodyLines.push('  end');
+    }
+    if (assigned.size !== idMap.size) return;
   }
   const fence = mermaidFence(bodyLines);
   const lines = [`${fence}mermaid`, ...bodyLines, fence];
   if (limits?.mermaidMaxLineChars !== undefined && lines.some(line => line.length > limits.mermaidMaxLineChars!)) return;
-  if (aliases) for (const [id, key] of idMap) aliases.set(id, key);
+  if (aliases) for (const [id, key] of idMap) aliases.set(id, emitted.get(key)!);
   return lines;
 }

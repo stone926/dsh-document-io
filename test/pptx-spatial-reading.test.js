@@ -16,6 +16,22 @@ const entries = (items, layoutBraces, extras = {}) =>
 const read = (...args) => entries(...args).map(v => v.text);
 const tree = [brace(90, 80, 240), brace(185, 40, 120)];
 
+test('multi-paragraph node names fold once with complete provenance, retaining unrelated text', () => {
+  const rows = ['词', '法', '分析'].map((name, i) => ({
+    ...shape(i, name, 16, 45), sourceObject: 'slide#shape-61/paragraph-' + i,
+  }));
+  const diagram = { ...shape(21, '```mermaid\nflowchart LR\n  n1["词法分析"] --> n2["output"]\n```', 0, 0),
+    diagram: 'connections', diagramMembers: [61], label: 'object_marker', generated: true };
+  const slide = { sourcePart: 'slide', shapeGraph: {
+    nodes: [{ id: 61, text: '词法分析', sourceObject: 'slide#shape-61' }], edges: [],
+  } };
+  const result = entries([...rows, shape(40, '词', 4, 80), diagram], [], slide);
+  assert.deepEqual(result.map(v => v.text), [diagram.text, '词']);
+  assert.deepEqual(result[0].block.mergedBlockIds, rows.map(r => r.self_ref));
+  rows[1].partlyOccluded = true;
+  assert.equal(entries([...rows, diagram], [], slide).length, 4);
+});
+
 test('brace layout follows the physical branches across groups, preserving source blocks and authored numbers', () => {
   const rows = [shape(0, 'Section #208', 22, 160), shape(1, '第一', 110, 80),
     { ...shape(1, '节', 110, 80), sourceObject: 'slide#shape-1/paragraph-2', self_ref: '#/texts/6' },

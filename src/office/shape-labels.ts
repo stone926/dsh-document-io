@@ -1,3 +1,10 @@
+// A narrow Office shape often uses one short CJK run per paragraph.
+// Keep a boundary between words in scripts that normally require one.
+export function shapeParagraphs(parts: readonly string[]) {
+  const short = parts.length <= 12 && parts.every(s => /^[\p{Script=Han}]{1,5}$/u.test(s));
+  return parts.join(short ? '' : ' ').replace(/\s+/gu, ' ').trim();
+}
+
 export function quoted(value: string) {
   return '"' + value.replace(/[\r\n\t]+/gu, ' ').replaceAll('"', '\\"') + '"';
 }

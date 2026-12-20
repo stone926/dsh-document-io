@@ -3,6 +3,7 @@ import type { SlideProse } from '../grid-types.js';
 import { formulaBreaks } from '../office/formula-wrapping.js';
 import { alignedColumnRow } from './pptx-aligned-columns.js';
 import { spatialReading } from './pptx-spatial-reading.js';
+import { shapeParagraphs } from '../office/shape-labels.js';
 import { objectCaption } from '../office/object-caption.js';
 import { escapeLine } from '../line-escape.js';
 import { SCRIPT_READING_TOKENS } from './pptx-text.js';
@@ -127,26 +128,36 @@ function inlineDiagram(page: PptxPage, items: readonly PptxItem[], suppressed: R
   const graph = page.shapeGraph;
   const merged: PptxText[] = [];
   const ordered = { items, merged };
-  if (!graph || !items.some(item => 'diagram' in item && item.diagram === 'connections')) return ordered;
-  const endpoints = new Set(graph.edges.flatMap(edge => [edge.fromShape, edge.toShape]));
+  if (!graph) return ordered;
+  const diagram = items.find((item): item is PptxText => 'diagram' in item && item.diagram === 'connections');
+  if (!diagram?.diagramMembers) return ordered;
+  const endpoints = new Set(diagram.diagramMembers);
   const labels = new Map(graph.nodes.filter(n => endpoints.has(n.id) && n.text).map(n => [n.sourceObject, n.text!.trim()]));
   const prefix = page.sourcePart + '#shape-';
-  const source = (item: PptxItem) => {
+  const candidates = new Map<string, PptxText[]>();
+  for (const item of items) {
     if (item.label !== 'paragraph' || item.content_layer !== 'body' || item.generated || item.marker
       || !item.sourceObject?.startsWith(prefix) || item.partlyOccluded || item.positionedOverText
-      || item.visualDetail || item.previewText || suppressed.has(item.self_ref)) return;
+      || item.alignedColumns || item.visualDetail || item.previewText || suppressed.has(item.self_ref)) continue;
     const end = item.sourceObject.indexOf('/', prefix.length);
     const key = end < 0 ? item.sourceObject : item.sourceObject.slice(0, end);
-    const value = (item.readingText ?? item.text).trim();
-    if (labels.get(key) === value && !/\s{2}|[\r\n"`]|<(?=[a-zA-Z!/])|#\w+;/u.test(value)) return item;
-  };
+    if (!labels.has(key)) continue;
+    const rows = candidates.get(key) ?? [];
+    rows.push(item);
+    candidates.set(key, rows);
+  }
+  const included = new Set<PptxItem>();
+  for (const [key, rows] of candidates) {
+    const parts = rows.map(item => (item.readingText ?? item.text).trim());
+    if (parts.some(s => !s || /\s{2}|[\r\n"`]|<(?=[a-zA-Z!/])|#\w+;|%%|&(?=#|\w+;)/u.test(s))) continue;
+    if (shapeParagraphs(parts) === labels.get(key)) for (const row of rows) included.add(row);
+  }
   const rest: PptxItem[] = [], group: PptxItem[] = [];
   let insert: number | undefined;
   for (const item of items) {
-    const paragraph = source(item);
-    if (paragraph) {
+    if (item.label === 'paragraph' && included.has(item)) {
       insert ??= rest.length;
-      merged.push(paragraph);
+      merged.push(item);
     } else if ('diagram' in item && (item.diagram === 'connections' || item.diagram === 'connection-note')) group.push(item);
     else rest.push(item);
   }
