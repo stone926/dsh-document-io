@@ -5,6 +5,7 @@ import type { DrawingFontFace } from './pptx-fonts.js';
 import { levelOf } from './pptx-text-styles.js';
 import type { DrawingTextStyles } from './pptx-text-styles.js';
 import type { XmlNode } from '../word/word-xml.js';
+import { alignParagraphs, alignedRun } from './pptx-aligned-columns.js';
 import { delimitedFormula } from '../office/formula-reading.js';
 import { FURNITURE_ROLES } from './pptx-furniture.js';
 
@@ -70,6 +71,7 @@ export function paragraphText(
   lineBreak = ' ',
   slideNumber?: number,
   resolveHyperlink?: HyperlinkResolver,
+  aligned = false,
 ): string {
   const defaults = get(child(child(paragraph, A, 'pPr'), A, 'defRPr'), 'baseline');
   const output: string[] = [], pending: string[] = [];
@@ -98,7 +100,7 @@ export function paragraphText(
 
   for (const run of paragraph.children) {
     if (isXml(run, A, 'br')) { flushLink(); append(lineBreak); continue; }
-    if (isParagraphFormula(run)) { flushLink(); flush(); output.push(delimitedFormula(textNodes(run))); continue; }
+    if (isParagraphFormula(run)) { flushLink(); flush(); output.push((aligned ? alignedRun(run) : undefined) ?? delimitedFormula(textNodes(run))); continue; }
     const field = isXml(run, A, 'fld');
     if (!field && !isXml(run, A, 'r')) { flushLink(); if (tag) flush(); continue; }
     const rPr = child(run, A, 'rPr');
@@ -199,6 +201,7 @@ function listMarker(styles: DrawingTextStyles, paragraph: XmlNode): Marker {
 }
 
 export interface PptxParagraph {
+  alignedColumns?: import('../grid-types.js').AlignedColumns;
   number: number;
   element: XmlNode;
   text: string;
@@ -244,6 +247,7 @@ export function shapeParagraphs(
     const bulletSymbols = marker.kind === 'bullet' ? marker.symbols : undefined;
     result.push({ ...record, marker: label, depth: openLists.length, ...(bulletSymbols && { bulletSymbols }) });
   }
+  alignParagraphs(result, element => paragraphText(element, '\n', slideNumber, resolveHyperlink, true));
   return result;
 }
 

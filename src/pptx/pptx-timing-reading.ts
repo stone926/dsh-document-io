@@ -254,7 +254,9 @@ function sharedActions(roots: Group[], subject: Subject, cues: Map<string, strin
   if (count >= 3) return common;
 }
 
-export function* timingLines(timing: SlideTiming): Generator<string> {
+interface ClickStep { prefix: string; description: string; target: string; text: string }
+
+function* timingEntries(timing: SlideTiming): Generator<string | ClickStep> {
   const slide = timing.transition;
   if (slide) {
     const change = [slide.kind && words(slide.kind), slide.speed === 'med' ? 'medium' : slide.speed].filter(Boolean).join(' ');
@@ -268,9 +270,9 @@ export function* timingLines(timing: SlideTiming): Generator<string> {
   const subject = subjectNames(timing, media.keys);
   const common = sharedActions(roots, subject, names);
   if (common) yield '[' + join(['Each target', common.category, common.actions]) + ']';
-  const stack = roots.reverse().map(entry => ({ entry, level: 0, carry: [] as string[], click: false }));
+  const stack = roots.reverse().map(entry => ({ entry, level: 0, carry: [] as string[], click: false, sequence: false }));
   while (stack.length) {
-    const { entry, level, carry, click } = stack.pop()!;
+    const { entry, level, carry, click, sequence } = stack.pop()!;
     const { node, children } = entry;
     const single = children.length === 1 && node.kind === 'par' && !(node.id && names.has(node.id));
     const flatten = single && ['clickEffect', 'withEffect', 'afterEffect'].includes(children[0]!.node.role ?? '');
@@ -291,7 +293,14 @@ export function* timingLines(timing: SlideTiming): Generator<string> {
         const repeated = node.target && media.keys.has(node.target);
         const details = label().filter(v => v !== 'media' || !repeated);
         const redundant = repeated && node.kind === metadata(timing, node.target!)?.kind && !node.duration && details.length > 0;
-        yield prefix + join([...details, target, !redundant && action(node)]);
+        const effect = action(node);
+        if (sequence && !children.length && node.target && !node.unresolved && !repeated && !node.mediaRoute
+          && details[0] === 'on click' && details.slice(1).every(detail => /^(?:entrance|exit|emphasis|\+\d+(?:\.\d+)? (?:ms|s))$/u.test(detail))
+          && !/^(?:unresolved|hidden object)/u.test(target)) {
+          const labels = details.slice(1).sort((a, b) => Number(a.startsWith('+')) - Number(b.startsWith('+')));
+          yield { prefix, description: join(['Each click', ...labels, effect]), target,
+            text: prefix + join(['on click', ...labels, target, effect]) };
+        } else yield prefix + join([...details, target, !redundant && effect]);
       } else {
         const kind = node.kind === 'par' ? 'parallel' : node.kind === 'excl' ? 'exclusive' : 'sequence';
         const parts = label();
@@ -301,7 +310,33 @@ export function* timingLines(timing: SlideTiming): Generator<string> {
     }
     for (let i = children.length - 1; i >= 0; i--) {
       stack.push({ entry: children[i]!, level: single ? level : level + 1, carry: single ? attrs : [],
+        sequence: single ? sequence : node.kind === 'seq',
         click: single ? click : node.kind === 'par' && attrs.includes('on click') });
     }
   }
+}
+
+// Factor a consecutive sequence of identical, explicitly click-driven
+// actions. Branches, parallel groups and differing delays end the run.
+export function* timingLines(timing: SlideTiming): Generator<string> {
+  let prior: ClickStep | undefined, count = 0;
+  const pending: ClickStep[] = [];
+  for (const entry of timingEntries(timing)) {
+    if (typeof entry === 'string' || entry.prefix !== prior?.prefix || entry.description !== prior.description) {
+      for (const step of pending) yield step.text;
+      pending.length = 0;
+      count = 0;
+    }
+    if (typeof entry === 'string') { prior = undefined; yield entry; continue; }
+    prior = entry;
+    count++;
+    if (count < 3) { pending.push(entry); continue; }
+    if (count === 3) {
+      yield entry.prefix + '[' + entry.description + ']';
+      for (const [i, step] of pending.entries()) yield step.prefix + '  ' + (i + 1) + '. ' + step.target;
+      pending.length = 0;
+    }
+    yield entry.prefix + '  ' + count + '. ' + entry.target;
+  }
+  for (const step of pending) yield step.text;
 }

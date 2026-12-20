@@ -7,6 +7,12 @@ import { objectCaption } from '../office/object-caption.js';
 import type { SlideTiming, TimingSubject } from './pptx-timing.js';
 import type { PptxPage, PptxStructure } from './pptx-types.js';
 
+function targetText(item: { text: string; readingText?: string; alignedColumns?: import('../grid-types.js').AlignedColumns }) {
+  const pair = item.alignedColumns;
+  const text = pair ? pair.heading ? pair.cells.join(' / ') : pair.cells[0]! : item.readingText ?? item.text;
+  return text.replace(/\s+/gu, ' ').trim();
+}
+
 const kinds = new Map([['sp', 'shape'], ['graphicFrame', 'frame'], ['pic', 'picture'],
   ['ole', 'object'], ['grpSp', 'group'], ['cxnSp', 'connector'], ['tableGroup', 'table']]);
 
@@ -116,7 +122,7 @@ export function timingSubjects(timing: SlideTiming, page: PptxPage, structure: P
         const owner = subjects[String(group.id)];
         if (owner?.kind === 'group' && !owner.hidden && !owner.unresolved) {
           const captions = groups.get(owner) ?? new Set();
-          if (captions.size < 4) captions.add(formulaCaption((item.readingText ?? item.text).replace(/\s+/gu, ' ').trim(), 80));
+          if (captions.size < 4) captions.add(formulaCaption(targetText(item), 80));
           groups.set(owner, captions);
         }
         if (!group.parent || group.parent >= index) break;
@@ -133,7 +139,7 @@ export function timingSubjects(timing: SlideTiming, page: PptxPage, structure: P
       continue;
     }
     if (item.generated || item.diagram) continue;
-    const text = (item.readingText ?? item.text).replace(/\s+/gu, ' ').trim();
+    const text = targetText(item);
     if (!text) continue;
     const paragraph = sections.size && item.label !== 'title' && item.sourceObject?.match(/#shape-(\d+)\/paragraph-(\d+)$/u);
     if (paragraph && sections.has(paragraph[1]!)) {

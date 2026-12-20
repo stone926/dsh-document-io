@@ -566,9 +566,15 @@ class OmmlRenderer {
   private functionName(node: XmlNode): string {
     const name = this.slot(node, 'fName'), names = children(node, 'fName');
     if (names.length !== 1) return name;
+    const readable = normalizeLatex(name).text;
+    // In an explicit fName, styled mathematical alphabets can still
+    // spell an operator. Preserve its weight and any limit or base.
+    const styled = /^\\(?:mathbf|boldsymbol)\{([A-Za-z]+)\}(?=$|[_^])/u.exec(readable);
+    if (styled && MATH_FUNCTIONS.has(styled[1]!)) {
+      return '\\boldsymbol{\\' + styled[1] + '}' + readable.slice(styled[0].length);
+    }
     const rawName = plainMathArgumentText(names[0]!, this.runContext);
     if (!rawName || !/^[A-Za-z]+$/.test(rawName)) return name;
-    const readable = normalizeLatex(name).text;
     if (readable !== rawName && readable !== `\\mathrm{${rawName}}` && readable !== `\\text{${rawName}}`) return name;
     return MATH_FUNCTIONS.has(rawName) ? `\\${rawName}` : `\\operatorname{${rawName}}`;
   }

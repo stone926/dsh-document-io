@@ -64,7 +64,7 @@ function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof proje
   if (table.reconstruction?.method !== 'chart-series-data' && grid.format === 'pipe' && !shortened && !unverified && !table.visualOnly && !imageCells && !visualOverlay && !grid.cuts && rows <= 10) {
     return { marker: `[table ${dimensions}]`, body, hasPath: false };
   }
-  const attributes = [dimensions];
+  const attributes = [grid.preview.cases ? grid.preview.cases + ' cases' : dimensions];
   if (shortened) {
     const resume = shownRows > 0 && body.length < grid.lines.length ? `; rest at lines="${body.length + 1}-"` : '';
     attributes.push(shownRows ? `rows 1-${shownRows} of ${rows} shown${resume}` : `0 of ${rows} rows shown`);
@@ -552,6 +552,7 @@ function rebuildProjectedLines(params: {
     else blocks.push({ _sourceIndex: sourceIndex, blockId: sourceBlock?.blockId ?? 'unmapped',
       ...(sourceBlock?.mergedBlockIds?.length ? { mergedBlockIds: sourceBlock.mergedBlockIds } : {}),
       ...(sourceBlock?.prose && { prose: sourceBlock.prose }),
+      ...(sourceBlock?.alignedColumns && { alignedColumns: sourceBlock.alignedColumns }),
       locations: sourceBlock?.locations ?? [],
       ...(sourceBlock?.generated ? { generated: true } : {}),
       ...(sourceBlock?.contentLayer ? { contentLayer: sourceBlock.contentLayer } : {}),

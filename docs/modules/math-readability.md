@@ -25,6 +25,10 @@
 
 [word-mtef-reader.ts](../../src/word/word-mtef-reader.ts) 读取 MTEF v3 每条修饰记录的零终止字节。修饰符按记录顺序作用于字符，单钩箭头 14、15 分别用右、左上置鱼叉箭头表示。[word-mtef-v3.ts](../../src/word/word-mtef-v3.ts) 按已声明的文本字体读取 Times New Roman、Bookman Old Style、MingLiU、SimSun 及其 CP936 宋体名称对应的可打印 ASCII。符号字体的宽字符与对应字符表核对。[符号表](../../src/assets/symbol-maps.json) 依据 [MathType 字体编码](https://docs.wiris.com/using-mathtype-7/main-tutorials) 将 Euclid Symbol 和 Euclid Extra 分别关联到 Symbol 和 MT Extra。Marlett 的 0x62 和 0x72 字位按该字体的符号映射及字形轮廓表示为 ✓ 和 ✕。MT Extra 的并集和交集沿用对应运算符编码。模板 21–26 中的普通积分按保存的积分号数量和限位槽复原为单、双或三重积分。大型运算符模板 29–38 按选择器、限位槽与保存字形核对求和、乘积、余积、并集和交集，主体与限位可含多行堆叠。Equation Editor v3 产品标识为 1、单个顶层行或堆叠完整结束、数学内容非空且解析与渲染均无诊断时，四字节对齐载荷末尾的 1–3 个非全零字节记录为 `ignoredDwordSlackRange`，包含范围、摘要与预览。全零尾部记录为 `ignoredZeroTailRange`。v3 产品 1 的八字节记录仅含 FULL、END 和一个对齐字节时，数学内容标为 `empty-source`，对齐字节的范围单独保留。
 
+[数学字重](../../src/office/formula-weight.ts)识别变量字重一致的完整子式，将重复的字重声明合入外层，保留直体、复合脚标基座和函数名。带普通变量、其他字母表或不明确参数的式子保留分段样式。OMML 的 `fName` 中明确标出的常用函数使用标准命令并保留上下标。样式和分组测试见 [formula-layout.test.js](../../test/formula-layout.test.js)。
+
+[分支公式](../../src/office/formula-cases.ts)核对跨行单元格的左大括号、式子行数、逐行条件与可选序号。对应的阅读和导出按每个条件列出结果，窄窗口将条件放在结果下一行。表格证据与分隔值导出保留原行列布局。[优化式](../../src/office/formula-optimization.ts)按二列矩阵中的极值运算、变量域和约束标识表达目标与条件。
+
 [公式正文](../../src/office/formula-reading.ts) 复用 LaTeX 词法分析，在可分离的顶层 `\text` 叙述和数学片段之间切换。命令参数、上下标、环境、未平衡的定界符及带缺口的公式保留在数学上下文。首尾与标点周围的排版空距按读序处理，成组空距可简写为 `\quad`。[断行](../../src/office/formula-wrapping.ts) 先保护可同行的短公式，再按命令、参数和脚本边界切分长式。源表达式与位置保留在解码结果和对象证据中。
 
 [公式缺口](../../src/office/office-math-gaps.ts) 在解码节点处区分缺失的分子、分母、上下标等槽位，未识别的运算符、字符、结构与不可读片段。连续缺口保留各自位置，已核实的空尾记录按正文边界处理。Word 正文的行内标记和保存预览分别提供缺口位置和图像证据。`issues.txt` 按缺口类型合并公式，字节、模板编号、节点属性与原始消息保存在对象诊断中。

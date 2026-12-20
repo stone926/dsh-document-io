@@ -293,6 +293,11 @@ export interface GridLocation {
   unit?: string; coordinateOrigin?: string;
   coordinateSpace?: string; rows?: number[]; columns?: number[]; provenance?: Provenance[];
 }
+export interface AlignedColumns {
+  cells: string[];
+  heading?: true;
+}
+
 export interface SlideProse {
   shape: number;
   paragraph: number;
@@ -306,6 +311,7 @@ export interface TableWindow {
 }
 
 export interface LineBlock {
+  alignedColumns?: AlignedColumns;
   spatialPrefix?: string;
   tableWindow?: TableWindow;
   blockId?: string; mergedBlockIds?: string[]; startLine: number; endLine: number; locations?: GridLocation[];

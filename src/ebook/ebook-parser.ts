@@ -4,6 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { posix } from 'node:path';
 import type { EpubMediaCatalog } from './ebook-media.js';
 import type { EbookPacking } from './ebook-packing.js';
+import { uniformFormulaWeight } from '../office/formula-weight.js';
 import { readMathML } from './ebook-mathml.js';
 import { ebookLayout } from './ebook-layout.js';
 import { EbookArchive } from './ebook-archive.js';
@@ -363,7 +364,8 @@ const blockTags = new Set([
 function formulaMarkers(reading: ReturnType<typeof readMathML>): EbookReadingPiece[] {
   const prefix = reading.alternative ? '[formula · alt ' : '$';
   const close = reading.alternative ? ']' : '$';
-  const value = reading.alternative ? JSON.stringify(reading.text) : reading.text;
+  const value = reading.alternative ? JSON.stringify(reading.text)
+    : reading.incomplete ? reading.text : uniformFormulaWeight(reading.text);
   return wrapEbookReading([{ text: value }], EBOOK_ATOMIC_LINE_LIMIT - prefix.length - close.length, '')
     .map(part => ebookMarker(prefix + part + close));
 }

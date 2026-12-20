@@ -208,6 +208,42 @@ test('PPTX DrawingML baselines preserve typography and source boundaries', async
   assert.equal(compatibility.audit.alerts[0].code, 'MATH_SOURCE_EMPTY');
 });
 
+test('a blank math spacer and a genuinely empty object are distinct', async () => {
+  const root = await slide(textbox(3, [
+    paragraph('Before'),
+    '<a:p>' + drawingRun('    ') + drawingMath('<m:r><a:rPr lang="en-US"/><m:t>&#160;</m:t></m:r>') + '</a:p>',
+    '<a:p>' + drawingMath('') + '</a:p>',
+    paragraph('After'),
+  ].join('')));
+  const compatibility = new PptxCompatibility();
+  await compatibility.normalize(root, SLIDE, 1);
+  const [shape] = shapeTree(root);
+  assert.deepEqual(shapeParagraphs(shape.element, new DrawingTextStyles(SLIDE)).map(row => row.text),
+    ['Before', '[equation unavailable: source empty]', 'After']);
+  assert.equal(compatibility.audit.alerts.length, 1);
+  assert.equal(compatibility.audit.alerts[0].code, 'MATH_SOURCE_EMPTY');
+});
+
+test('aligned headings and multiple rows can expose a wide math gap while ordinary spaces stay in the formula', async () => {
+  const wide = ' '.repeat(24);
+  const root = await slide(textbox(3, [
+    paragraph('Proof:' + wide + 'Reason:'),
+    paragraph('First' + wide + 'Given'),
+    '<a:p>' + drawingMath(mathRun('P' + '\u00a0'.repeat(18) + 'R')) + '</a:p>',
+    paragraph('Stop'),
+    paragraph('Lone:' + wide + 'Heading:'),
+    paragraph('One' + wide + 'Row'),
+  ].join('')));
+  await new PptxCompatibility().normalize(root, SLIDE, 1);
+  const [shape] = shapeTree(root);
+  const rows = shapeParagraphs(shape.element, new DrawingTextStyles(SLIDE));
+  assert.deepEqual(rows.map(row => row.alignedColumns), [
+    { cells: ['Proof', 'Reason'], heading: true }, { cells: ['First', 'Given'] }, { cells: ['$P$', '$R$'] },
+    undefined, undefined, undefined,
+  ]);
+  assert.match(rows[2].text, /\\quad/u);
+});
+
 const preview = (id, relId) => `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="Preview" descr="Formula preview"/></p:nvPicPr>
   <p:blipFill><a:blip r:embed="${relId}"/></p:blipFill><p:spPr>${transform('a:xfrm', [10, 10, 20, 20])}</p:spPr></p:pic>`;
 const ole = (id, program, inner = '') => `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Equation"/></p:nvGraphicFramePr>

@@ -117,3 +117,20 @@ test('hidden and duplicate shapes keep their state, repeated titles use local al
   assert.match(timingMarker(timing, 9), /3 targets/);
   assert.equal(nodes[0].effect, 'exec(99198)');
 });
+
+test('identical single-click steps share one description only within a sequential run', () => {
+  const timing = { nodes: [{ ordinal: 1, kind: 'seq', role: 'mainSeq' }], subjects: {}, effects: 4 };
+  for (const [i, label] of ['Intake', 'Check', 'Ship', 'Retry'].entries()) {
+    const target = String(720000 + i);
+    timing.subjects[target] = { kind: 'shape', label };
+    timing.nodes.push({ kind: 'set', ordinal: i + 2, parent: 1, role: 'clickEffect', target,
+      property: 'style.visibility', setTo: 'visible', duration: '1', presetClass: 'entr',
+      conditions: [{ phase: 'start', delay: i === 3 ? '800' : '450' }] });
+  }
+  const reading = [...timingLines(timing)].join('\n');
+  assert.match(reading, /\[Each click · entrance · \+450 ms · show \(1 ms\)\]/u);
+  assert.match(reading, /1\. "Intake"\s+2\. "Check"\s+3\. "Ship"/u);
+  assert.match(reading, /on click · entrance · \+800 ms · "Retry"/u);
+  timing.nodes[0].kind = 'par';
+  assert.doesNotMatch([...timingLines(timing)].join('\n'), /Each click/u);
+});

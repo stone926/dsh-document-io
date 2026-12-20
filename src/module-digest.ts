@@ -44,7 +44,7 @@ const modules = {
     ...officeContainers, ...imageContainers, 'office/office-{image-crop,reading-order}', 'recovery-policy', 'xlsx-worker', 'xlsx/{xlsx-*,biff-*}', 'pptx/pptx-ole-native', 'font/{font-pua-policy,symbol-maps}',
   ],
   ebook: [
-    ...images, ...readingRoutes, 'office/{object-caption,office-math-*}', 'document-formats', 'value-interner', 'recovery-policy',
+    ...images, ...readingRoutes, 'office/{object-caption,formula-weight,office-math-*}', 'document-formats', 'value-interner', 'recovery-policy',
     'ebook/ebook-{packing,parser,reading,layout,visual,mathml,format,mobi,kf8-text,archive,styles,images,package,xml,fonts,media}',
     'ebook/ebook-{kindle-resources,css-resources,warning-policy,text-encoding,character-recovery}',
     'font/font-{sfnt,cmap,pua,pua-policy,pua-diagnostics,glyph-names,post}', 'font/symbol-maps',

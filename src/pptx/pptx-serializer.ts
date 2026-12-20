@@ -1,6 +1,7 @@
 import { CONTINUATION_PREFIX } from '../inline-markup.js';
 import type { SlideProse } from '../grid-types.js';
 import { formulaBreaks } from '../office/formula-wrapping.js';
+import { alignedColumnRow } from './pptx-aligned-columns.js';
 import { spatialReading } from './pptx-spatial-reading.js';
 import { objectCaption } from '../office/object-caption.js';
 import { escapeLine } from '../line-escape.js';
@@ -23,6 +24,7 @@ export interface PptxViewBlock {
   blockId: string;
   mergedBlockIds?: string[];
   prose?: SlideProse;
+  alignedColumns?: import('../grid-types.js').AlignedColumns;
   locations: LineLocation[];
   label: PptxItem['label'] | 'slide_marker' | 'slide_notice';
   contentLayer: PptxItem['content_layer'];
@@ -72,7 +74,10 @@ function itemEntry(item: PptxItem): ViewEntry | undefined {
   if (item.prose && item.content_layer === 'body' && item.label === 'paragraph'
     && !item.positionedOverText && !item.partlyOccluded) block.prose = item.prose;
   const furniture = item.furniture;
-  let text = escapeMultiline(item.readingText ?? item.text);
+  if (item.alignedColumns && !item.partlyOccluded && !item.positionedOverText && item.content_layer === 'body') {
+    block.alignedColumns = item.alignedColumns;
+  }
+  let text = escapeMultiline(block.alignedColumns ? alignedColumnRow(block.alignedColumns) : item.readingText ?? item.text);
   if (!text.trim()) return;
   if (item.content_layer !== 'notes' && item.label !== 'list_item' && !text.includes('\n')) text = text.trim();
   text = text.replace(RESERVED_MARKER, match => '\\' + match);
@@ -178,12 +183,14 @@ export function* slideView(record: PptxPage, items: readonly PptxItem[], suppres
       entry.block.mergedBlockIds = parts.slice(1).map(row => row.block.blockId);
       entry.block.locations = parts.flatMap(row => row.block.locations);
       if (joined) {
+        delete entry.block.alignedColumns;
         delete entry.block.prose;
         entry.text = parts.map((row, i) => !i || !separator || /[，。！？：；、]$/u.test(parts[i - 1]!.text)
           ? row.text : separator + row.text).join('');
       }
     }
     if (prefix) {
+      delete entry.block.alignedColumns;
       delete entry.block.prose;
       if (item.label === 'picture') entry.block.spatialPrefix = prefix;
       entry.text = prefix + entry.text;

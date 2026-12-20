@@ -11,6 +11,7 @@ import type { OriginalPptSymbol } from './pptx-ppt-source-text.js';
 import { PptxSymbolAudit } from './pptx-symbol-audit.js';
 import { DrawingTextStyles } from './pptx-text-styles.js';
 import { isEquationProgram, type OleMathReader } from './pptx-ole-math.js';
+import { recordMathAlignment } from './pptx-aligned-columns.js';
 import { matchingTableFallback } from './pptx-table-fallback.js';
 import { matchingParagraphFallback, type ParagraphFallback } from './pptx-paragraph-order.js';
 import { shapeTreeElement } from './pptx-placeholders.js';
@@ -23,6 +24,20 @@ const SUPPORTED_CHOICES = [MC, A, A14, C, DGM, M, P, R];
 const EMPTY_ELEMENTS = new Set(['oMath', 'oMathPara', 'oMathParaPr', 'r', 'rPr', 't', 'sty', 'scr', 'nor', 'lit', 'aln', 'brk']);
 const EMPTY_MATH_MARKER = '[equation unavailable: source empty]';
 const normalizedMathSourceIds = new WeakMap<XmlNode, string>();
+
+// A formatting-only math run can carry an explicit nonbreaking
+// space in an otherwise blank paragraph. Missing equation slots and
+// structurally empty objects still go through the diagnostic path.
+function blankMathSpace(math: XmlNode) {
+  const paragraph = math.parent;
+  if (!isXml(paragraph, A, 'p') || math.children.length !== 1) return false;
+  const equation = child(math, M, 'oMath');
+  if (equation?.children.length !== 1) return false;
+  const run = child(equation, M, 'r');
+  if (!run || run.children.some(n => !isXml(n, A, 'rPr') && !isXml(n, M, 'rPr') && !isXml(n, M, 't'))) return false;
+  const [text, second] = children(run, M, 't');
+  return !!text && !second && !text.children.length && text.text.includes('\u00a0') && /^[ \u00a0]+$/u.test(text.text) && !xmlText(paragraph).trim();
+}
 
 function emptyMathSource(math: XmlNode): boolean {
   for (const node of descendants(math)) {
@@ -108,6 +123,7 @@ function mathRun(math: XmlNode, text: string, sourceId: string, properties?: Xml
   if (properties) run.children = [cloneNode(properties, run)];
   appendNode(run, A, 't').text = text;
   markParagraphFormula(run, columnRows);
+  if (text.includes('\\quad')) recordMathAlignment(run, text, xmlText(math));
   normalizedMathSourceIds.set(run, sourceId);
   return replaceNode(math, [run]);
 }
@@ -319,6 +335,10 @@ export class PptxCompatibility {
     const symbols = new PptxSymbolAudit(this.audit);
     for (const [index, math] of [...descendants(root, A14, 'm')].entries()) {
       const sourceId = `${context.part}:math:${index}`;
+      if (blankMathSpace(math)) {
+        if (mathRun(math, ' ', sourceId)) this.mathCount++;
+        continue;
+      }
       const empty = emptyMathSource(math), converted = empty ? undefined : renderPptxMath(math, styles);
       if (empty || converted?.diagnostics.length === 1 && converted.diagnostics[0]?.code === 'MATH_SOURCE_EMPTY') {
         if (mathRun(math, EMPTY_MATH_MARKER, sourceId)) {

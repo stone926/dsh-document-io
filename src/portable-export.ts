@@ -2,6 +2,8 @@ import { CONTINUATION_PREFIX as PORTABLE_CONTINUATION_PREFIX } from './inline-ma
 import type { ResourceState, TextResource, ResourceReference, ExtractedStructure } from './resource-types.js';
 import type { WorkbookIR, TableIR } from './grid-types.js';
 import { parseResourceUri } from './resource-registry.js';
+import { alignedColumnRow } from './pptx/pptx-aligned-columns.js';
+import { tableFormulaCases } from './office/formula-cases.js';
 import { portableChart, tableChartMatrix } from './office/chart-reading.js';
 import { exportWorkbookPortable } from './grid.js';
 import { readEbookRaw } from './ebook/ebook-evidence.js';
@@ -25,6 +27,9 @@ class PortableTables {
   render(table: TableIR) {
     const chart = tableChartMatrix(table);
     if (chart) return [...portableChart(chart, this.format)].join('\n');
+    const cases = tableFormulaCases(table);
+    if (cases) return this.format === 'html' ? '<pre>' + escapeHtml(cases.lines.join('\n')) + '</pre>'
+      : cases.lines.map(escapePortableMarkdown).join('  \n');
     const pipe = this.format === 'markdown' && canRenderTableAsMarkdown(table);
     const cellImage = (route: string) => {
       const image = this.byRoute.get(route);
@@ -74,6 +79,37 @@ interface PortableTable {
   markup: string;
 }
 
+
+function alignedTableBlocks(resource: TextResource, tables: Map<number, PortableTable>, markdown: boolean) {
+  const blocks = resource.blocks ?? [];
+  for (let i = 0; i < blocks.length; i++) {
+    const head = blocks[i]!;
+    if (!head.alignedColumns?.heading) continue;
+    const rows = [head.alignedColumns];
+    let end = head.endLine;
+    while (i + 1 < blocks.length) {
+      const next = blocks[i + 1]!;
+      if (!next.alignedColumns || next.alignedColumns.heading || next.startLine !== end + 1) break;
+      rows.push(next.alignedColumns);
+      end = next.endLine;
+      i++;
+    }
+    if (rows.length < 2) continue;
+    if (markdown) {
+      tables.set(head.startLine, { endLine: end, markup: rows.map(row => escapePortableMarkdown(alignedColumnRow(row))).join('\n') });
+      continue;
+    }
+    const grid = tableHtml({ num_rows: rows.length, num_cols: rows[0]!.cells.length,
+      table_cells: rows.flatMap((row, r) => row.cells.map((text, c) => ({
+        text, start_row_offset_idx: r, start_col_offset_idx: c, row_span: 1, col_span: 1,
+        ...(row.heading && { headerScope: 'col' as const }),
+      }))) });
+    // Literal tag-like source text was escaped before the slide serializer
+    // inserted the bare baseline tags. Attributes always stay escaped.
+    const markup = grid.replace(/&lt;(sub|sup)&gt;([^<>]*?)&lt;\/\1&gt;/gu, '<$1>$2</$1>');
+    tables.set(head.startLine, { endLine: end, markup });
+  }
+}
 
 type PortableEntry =
   | { kind: 'table'; markup: string }
@@ -254,6 +290,7 @@ export async function portableResource(
     }, targetFormat);
   }
   const tables = new Map<number, PortableTable>();
+  alignedTableBlocks(resource, tables, targetFormat === 'markdown');
   const included = new Set<string>(), self = new Map<number, string>();
   const tableBlocks = new Map((resource.blocks ?? []).filter(block => block.mapping?.startsWith('source-table-'))
     .map(block => [block.startLine, block]));

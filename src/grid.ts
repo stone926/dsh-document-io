@@ -13,6 +13,7 @@ import { mergeSweep } from './merge-sweep.js';
 import { renderTableRecords, tableVisibleText } from './table-records.js';
 import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableContextRows, tableHeaderLayout, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
 import { displayRoute } from './resource-uri.js';
+import { tableFormulaCases } from './office/formula-cases.js';
 import { chartPreview, chartReading, hasChartMatrix, portableChart, TABLE_PREVIEW_BYTES, TABLE_PREVIEW_ROWS } from './office/chart-reading.js';
 import { chartLookupValue, parseChartFormulaRange } from './office/ooxml-charts.js';
 import { worksheetRangeSegment } from './selection.js';
@@ -973,7 +974,10 @@ export function projectTable(table: TableIR, options: GridOptions = {}) {
       headerScope: cell.headerScope,
       atomic: record.text === cell.text ? cell.readingAtoms : undefined }];
   }));
-  const result = renderTableRecords({ rows, columns, cells: cellRecords, merges: sheet.merges,
+  const candidate = !repaired && !issues.length ? tableFormulaCases(table, Math.min(config.maxLineChars ?? 2000, config.maxCellCharacters)) : undefined;
+  const cases = candidate && candidate.lines.every(line => line.length <= (config.maxLineChars ?? 2000))
+    && Buffer.byteLength(candidate.lines.join('\n')) + 1 <= Math.min(TABLE_PREVIEW_BYTES, config.maxViewBytes) ? candidate : undefined;
+  const result = cases ?? renderTableRecords({ rows, columns, cells: cellRecords, merges: sheet.merges,
     preamble: chart ? [chart.caption, ...chart.details] : table.cellImageRoute
       ? ['[crop · read_image ' + displayRoute(table.cellImageRoute, 'read_image') + ']'] : undefined,
     forceRecords: headerRequiresRecords || repaired || issues.length > 0, maxLineChars: config.maxLineChars ?? 2000,
@@ -996,7 +1000,7 @@ export function projectTable(table: TableIR, options: GridOptions = {}) {
     if (row > 0) {
       tableWindow.firstRowLine ||= line;
       tableWindow.lastRowLine = line;
-      if (row <= headerRows) tableWindow.headerLines = line - tableWindow.firstRowLine + 1;
+      if (cases ? line === 1 : row <= headerRows) tableWindow.headerLines = line - tableWindow.firstRowLine + 1;
       blocks.push({ blockId: `${sheet.id}:row:${row}`, startLine: line, endLine: line,
         ...(pictures ? { tablePictures: pictures } : {}),
         locations: [{ table: sheet.name, rows: [row, row], columns: cols, coordinateSpace: 'table-local' }] });
@@ -1010,10 +1014,10 @@ export function projectTable(table: TableIR, options: GridOptions = {}) {
     }
   }
   return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', format, warnings,
-    preview: { lines: lines.slice(0, previewEnd), shownRows, rows, columns, chartCaption: chart?.caption },
+    preview: { lines: lines.slice(0, previewEnd), shownRows, rows, columns, ...(cases && { cases: rows }), chartCaption: chart?.caption },
     index: { totalLines: lines.length, blocks },
     tableRows: attribution, tableWindow, cuts,
-    coverage: { ...contract, ...headerCoverage, projection: `table-${format}`, displayEscaping: true,
+    coverage: { ...contract, ...headerCoverage, projection: cases ? 'formula-cases' : `table-${format}`, displayEscaping: true,
       source: 'document-table-IR', recognitionAccuracy: 'unverified',
       merges: repaired ? 'anchor-spans-repaired' : sheet.merges.length ? 'anchor-spans' : 'none',
       ...(issues.length ? { tableStructure: 'unverified', tableStructureIssues: issues.length } : {}) } };

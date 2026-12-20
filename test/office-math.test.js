@@ -158,7 +158,9 @@ test('OMML recognizes a function with Word appearance properties and a split par
 
   const styled = element('fName', element('r', properties('r', value('sty', 'b')) + appearance + element('t', 'exp')));
   const bold = await convertOmml(wrap(element('func', styled + slot('e', 'x'))));
-  assert.equal(bold.text, raw`\mathbf{exp} {x}`);
+  assert.equal(bold.text, raw`\boldsymbol{\exp} {x}`);
+  const letters = await convertOmml(wrap(element('r', properties('r', value('sty', 'b')) + element('t', 'exp'))));
+  assert.equal(letters.text, raw`\mathbf{exp}`);
 });
 
 test('OMML represents delimiters, matrix cells, equation arrays and decorations', async () => {

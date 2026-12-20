@@ -1,5 +1,5 @@
 import { pictureCaption } from '../office/object-caption.js';
-import { delimitedFormula } from '../office/formula-reading.js';
+import { standaloneFormula } from '../office/formula-reading.js';
 import { MATH_GAP_LABEL } from '../office/office-math-gaps.js';
 import { mediaMarker } from '../office/object-caption.js';
 import { slideInventory } from '../office/object-coverage.js';
@@ -60,7 +60,7 @@ const OPTIONAL_COMMENT_NAMES = new Set(['cm', 'comment', 'reply']);
 const AUTHOR_NAMES = new Set(['cmAuthor', 'author']);
 type Grid = NonNullable<ReturnType<typeof detectShapeGrid>>;
 
-type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'diagram' | 'visualDetail' | 'xmlFragment' | 'formulaColumnRows' | 'media'>>;
+type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'diagram' | 'visualDetail' | 'xmlFragment' | 'formulaColumnRows' | 'media' | 'alignedColumns'>>;
 
 interface Block extends PositionedReading {
   box: PptxBox | null;
@@ -373,7 +373,8 @@ export class PptxSlideReader {
         const prose = node.shapeId > 0 && !formulaColumnRows && !/^\s*\$.*\$\s*$/su.test(paragraph.text)
           ? { shape: node.shapeId, paragraph: paragraph.number, ...(emuPerEm && { emuPerEm }) } : undefined;
         items.push(this.text(slide, 'paragraph', paragraph.text, node.box, source, 'body', {
-          ...(formulaColumnRows && { formulaColumnRows }), ...(prose && { prose }),
+          ...(formulaColumnRows && { formulaColumnRows }),
+          ...(paragraph.alignedColumns ? { alignedColumns: paragraph.alignedColumns } : prose && { prose }),
         }));
       }
     }
@@ -717,7 +718,7 @@ export class PptxSlideReader {
           (item.label === 'paragraph' || item.label === 'list_item') && !item.generated);
         const standalone = !math && isXml(node.element, P, 'sp') && standalonePptxEquation(node);
         if (text && (math?.complete || standalone && !standalone.empty && !MATH_GAP_LABEL.test(text.text))) {
-          const projection = delimitedFormula(text.text);
+          const projection = standaloneFormula(text.text);
           if (text.text !== projection) text.readingText = projection;
           block.formula = text;
         } else if (text && !math && !standalone && !binding && isXml(node.element, P, 'sp')) {

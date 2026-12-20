@@ -587,3 +587,21 @@ test('Markdown fences match their delimiter and length, leaving surrounding pros
   assert.doesNotMatch(hostile, /<svg|onclick|class=/);
   assert.match(hostile, /&lt;svg/);
 });
+
+test('paragraph columns are exported once from their typed cells with safe script markup', async () => {
+  const blocks = [
+    { heading: true, cells: ['Proof', 'Reason'] },
+    { cells: ['Q<sub>2</sub>', 'x<y'] },
+    { cells: ['P', '<img src="a">'] },
+  ].map((alignedColumns, i) => ({ alignedColumns, startLine: i + 1, endLine: i + 1 }));
+  const view = { lines: ['header', 'record 1', 'record 2'], blocks };
+  const html = await portableResource({}, {}, view, 'html');
+  assert.equal((html.match(/<tr>/gu) ?? []).length, 3);
+  assert.match(html, /<th scope="col"[^>]*>Proof<\/th>/u);
+  assert.match(html, /Q<sub>2<\/sub><\/td>/u);
+  assert.match(html, /x&lt;y/u);
+  assert.doesNotMatch(html, /<img|record|header/u);
+  const md = await portableResource({}, {}, view, 'markdown');
+  assert.match(md, /\| Proof \| Reason \|\n\| --- \| --- \|\n\| Q<sub>2<\/sub> \| x&lt;y \|/u);
+  assert.doesNotMatch(md, /<img|record|header/u);
+});

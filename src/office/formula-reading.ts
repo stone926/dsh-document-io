@@ -1,3 +1,5 @@
+import { mathTextOperators, uniformFormulaWeight } from './formula-weight.js';
+import { optimizationReading } from './formula-optimization.js';
 import { shortCaption } from './object-caption.js';
 import { MATH_GAP_LABEL } from './office-math-gaps.js';
 import { formulaTokens } from './office-math-latex.js';
@@ -9,11 +11,11 @@ const word = /^[\p{Script=Han}，、。！？：； ]+$/u;
 const punct = /^[,，。:：;；、.?？]/u;
 const edge = /[，。！？：；、,.?]$/u;
 const relation = /^(?:leq?|geq?|in|notin|to|neq?|approx|sim|cdot|times|pm|mp|div)$/u;
-const boundary = /^(?:在|令|若|当|设|为|则|而|或|和|与|且|求|的|由|取|有|从|对|到)$/u;
+const boundary = /^(?:在|令|使|若|当|设|为|则|而|或|和|与|且|求|的|由|取|有|从|对|到)$/u;
 
 function units(text: string) {
   if (text.length > 65536 || !/\\(?:text\{|mspace\{|quad|qquad|[,;: ])/u.test(text)
-    || /[\r\n$&]|\\(?:begin|end|left|right|middle|limits|nolimits)\b|\\\\/u.test(text) || MATH_GAP_LABEL.test(text)) return;
+    || /[\r\n$&]|\\(?:begin|end|middle|limits|nolimits)\b|\\left(?![(\[])|\\right(?![)\]])|\\\\/u.test(text) || MATH_GAP_LABEL.test(text)) return;
   let tokens: Token[];
   try { tokens = formulaTokens(text); }
   catch (error) {
@@ -68,6 +70,11 @@ function units(text: string) {
 // The decoder retains its LaTeX. Only the body reading separates an
 // unambiguous sentence from surrounding top-level mathematical spans.
 export function inlineFormula(text: string, delimiter: '$' | '$$' = '$'): string {
+  if (delimiter === '$$') {
+    const optimization = optimizationReading('$' + text + '$');
+    if (optimization) return optimization.replaceAll('\n', ' · ');
+  }
+  text = uniformFormulaWeight(mathTextOperators(text));
   const original = delimiter + text + delimiter;
   const parts = units(text);
   if (!parts?.length) return original;
@@ -75,7 +82,7 @@ export function inlineFormula(text: string, delimiter: '$' | '$$' = '$'): string
   let math = '', prose = '';
   const flush = () => {
     const equation = math.trim();
-    if (equation) pieces.push('$' + equation + '$');
+    if (equation) pieces.push('$' + uniformFormulaWeight(equation) + '$');
     math = '';
   };
   for (let i = 0; i < parts.length; i++) {
@@ -161,7 +168,13 @@ export function formulaCaption(text: string, limit = 80) {
   return lead.trimEnd() ? lead.trimEnd() + '…' : 'formula';
 }
 
+export function standaloneFormula(text: string) {
+  return optimizationReading(text) ?? delimitedFormula(text);
+}
+
 export function delimitedFormula(text: string) {
-  return text.length > 2 && text.startsWith('$') && text.endsWith('$')
-    ? inlineFormula(text.slice(1, -1)) : text;
+  const trimmed = text.trim();
+  if (trimmed.length <= 2 || !trimmed.startsWith('$') || !trimmed.endsWith('$')) return text;
+  const start = text.length - text.trimStart().length;
+  return text.slice(0, start) + inlineFormula(trimmed.slice(1, -1)) + text.slice(start + trimmed.length);
 }
