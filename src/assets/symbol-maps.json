@@ -1,5 +1,16 @@
 {
  "fonts": {
+  "marlett": {
+   "name": "Marlett",
+   "mapVersion": "marlett-check-cross-v1",
+   "mapSha256": "0cfa736e32f16b3dd21d09ac93c02597f1c86f690c46ef2289b186588db04ce2",
+   "source": "Marlett 5.01 symbol cmap and glyph outlines",
+   "verificationScope": "Check and cross at symbol slots 62 and 72 (hex)",
+   "bytes": {
+    "98": "✓",
+    "114": "✕"
+   }
+  },
   "symbol": {
    "name": "Symbol",
    "mapVersion": "adobe-symbol-unicode-v4",
@@ -1436,6 +1447,7 @@
   }
  },
  "aliases": {
+  "marlett": "marlett",
   "symbol": "symbol",
   "euclid symbol": "symbol",
   "euclidsymbol": "symbol",

@@ -148,7 +148,7 @@ function decodeBulletChar(char: string | undefined, fonts: BulletFonts, styles: 
   for (const scalar of char) {
     const index = scalarIndex++, code = scalar.codePointAt(0)!, pua = isPuaCode(code);
     const font = pua ? fonts.symbol ?? fonts.latin : fonts.latin;
-    const symbolEncoding = Boolean(canonicalSymbolFont(font) || fonts.charset === '2' || font?.toLowerCase() === 'marlett');
+    const symbolEncoding = Boolean(canonicalSymbolFont(font) || fonts.charset === '2');
     if (!pua && code >= 0x20 && !(code <= 0xff && symbolEncoding)) {
       out += scalar;
       continue;

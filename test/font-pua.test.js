@@ -436,3 +436,16 @@ test('Euclid math font names select the corresponding symbol encoding only', () 
   assert.equal(symbolFontTable('EuclidExtra'), symbolFontTable('MT Extra'));
   assert.equal(symbolFontTable('Euclid'), undefined);
 });
+
+test('Marlett check and cross mappings are confined to the verified symbol slots', () => {
+  for (const [slot, text] of [['0062', '✓'], ['F062', '✓'], ['72', '✕'], ['f072', '✕']]) {
+    const [decoded, proof] = decodeSymbol('Marlett', slot);
+    assert.equal(decoded, text);
+    assert.equal(proof.recovery.derivation, 'conventional-mapping');
+    assert.equal(proof.mappedByte, parseInt(slot, 16) & 255);
+  }
+  assert.equal(decodeSymbol('Marlett', 'f061')[0], undefined);
+  assert.equal(decodeSymbol('Marlett', 'e062')[0], undefined);
+  assert.equal(decodeSymbol('Unspecified', 'f072')[0], undefined);
+  assert.notEqual(decodeSymbol('Symbol', 'f072')[0], '✕');
+});
