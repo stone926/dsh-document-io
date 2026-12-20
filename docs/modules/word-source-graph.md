@@ -75,4 +75,4 @@ Word 阅读、表格单元格和便携 HTML、Markdown 使用同一行内投影�
 
 `word-drawings.ts` 在选中的 WordprocessingCanvas 中读取形状及连接点。正文以 `drawings/<K>` 提供关系明细，节点文字取自已准入的文本框内容，独立的旁置文字保留为未绑定标签。画布按唯一来源编号逐个绑定可读标签，含有复杂段落和资源的文本框保留自己的正文。同一兼容块有独立 VML 表示且文本序列核对一致时，隔离图可采用保存的 VML 并标记来源。
 
-DrawingML 中的 `wrapNone`、`wrapTopAndBottom` 和已核验的 VML 无环绕浮动对象在锚定段落后显示。关系表中的独立图建议按可用服务和已交付图像选择。Word 索引将标题投影为纯文本，按正文行范围汇总表格、图片和公式。问题计数位于 `issues.txt` 的清单项。Word 文档的显式分页标记以 `saved-page` 保存在对象明细。派生版面的页序来自当前渲染产物。SmartArt 使用绘图所属 story 与数据部件的关系查找伴随图，未确定的对应关系保留已解析的数据模型。画布从可读文本框取得节点和连接线的文字。`drawings/N` 返回连接关系与独立文本，非表格内的短图同时进入正文。Mermaid 图在 Markdown 中使用代码围栏，在 HTML 中使用转义的 `code` 元素。
+[VML 图像判定](../../src/word/word-vml.ts) 区分矢量形状上的空白 `imagedata` 属性与图片框、图片填充及带图像来源的节点。DrawingML 中的 `wrapNone`、`wrapTopAndBottom` 和已核验的 VML 无环绕浮动对象在锚定段落后显示。关系表中的独立图建议按可用服务和已交付图像选择。Word 索引将标题投影为纯文本，按正文行范围汇总表格、图片和公式。问题计数位于 `issues.txt` 的清单项。Word 文档的显式分页标记以 `saved-page` 保存在对象明细。派生版面的页序来自当前渲染产物。SmartArt 使用绘图所属 story 与数据部件的关系查找伴随图，未确定的对应关系保留已解析的数据模型。画布从可读文本框取得节点和连接线的文字。`drawings/N` 返回连接关系与独立文本，非表格内的短图同时进入正文。Mermaid 图在 Markdown 中使用代码围栏，在 HTML 中使用转义的 `code` 元素。

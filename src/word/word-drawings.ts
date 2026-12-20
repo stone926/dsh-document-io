@@ -1,4 +1,5 @@
 import { objectCaption } from '../office/object-caption.js';
+import { emptyVectorImage, VML_SHAPES, vmlStyle } from './word-vml.js';
 import { inkTransform } from '../office/ink.js';
 import { readConnector, type ShapeConnector, type ShapeNode } from '../office/shape-graph.js';
 import { A, child, get, xmlInteger } from '../pptx/pptx-xml.js';
@@ -26,19 +27,12 @@ const WORD_DRAWING_NAMESPACES: ReadonlySet<string> = new Set([
 ]);
 const VML_WORD_NAMESPACE = 'urn:schemas-microsoft-com:office:word';
 const DECORATIVE_NAMESPACE = 'http://schemas.microsoft.com/office/drawing/2017/decorative';
-const VML_SHAPES = new Set(['shape', 'line', 'arc', 'curve', 'polyline', 'oval', 'rect', 'roundrect']);
 const DRAWING_SHAPES = new Set(['wsp', 'sp', 'cxnSp']);
 const ABSOLUTE_POSITION = /(?:^|;)\s*position\s*:\s*absolute\s*(?:;|$)/i;
 const EMU_PER_POINT = 12700;
 
 function isHorizontalRule(widthPoints: number, heightPoints: number): boolean {
   return Number.isFinite(widthPoints) && widthPoints >= 72 && heightPoints > 0 && heightPoints <= 1;
-}
-
-function vmlStyle(shape: XmlNode): Map<string, string> {
-  const style = plainAttr(shape, 'style') ?? '';
-  return new Map(Array.from(style.matchAll(/(?:^|;)\s*([\w-]+)\s*:\s*([^;]*)/g),
-    ([, key, value]) => [key!.toLowerCase(), value!.trim().toLowerCase()]));
 }
 
 function isVmlRule(drawing: XmlNode): boolean {
@@ -326,7 +320,8 @@ export class WordDrawings implements DrawingReader {
     );
     const drawCtx = hiddenDrawing ? { ...ctx, excluded: true } : ctx;
     const boxes = elements.filter(node => isWord(node, 'txbxContent'));
-    const images = elements.filter(node => (node.local === 'blip' || node.local === 'imagedata') && DRAWING_NAMESPACES.has(node.ns));
+    const images = elements.filter(node => (node.local === 'blip' || node.local === 'imagedata')
+      && DRAWING_NAMESPACES.has(node.ns) && !emptyVectorImage(node));
     const embedded = elements.filter(node => node.local === 'OLEObject' && DRAWING_NAMESPACES.has(node.ns));
     const crops = wordPictureCropContext(elements);
     const disposition = drawCtx.excluded ? 'excluded' : 'unresolved';

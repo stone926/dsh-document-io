@@ -24,7 +24,7 @@ function metadata(value: string) {
   if (/[\u0080-\u009f]/u.test(value) && /[\u00c2-\u00f4][\u0080-\u00bf]/u.test(value)) return;
   const text = value.replace(/^(?:说明|描述|description)\s*[:：]\s*/iu, '')
     .replace(/[\s\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu, ' ').trim();
-  if (!text || officeName(text) || /^(?:#?\d+|\{?[0-9a-f-]{32,38}\}?|rId\d+|_x0000_\w+)$/iu.test(text)) return;
+  if (!text || officeName(text) || /^(?:#?\d+|\d{10,17}\s*\(\d+\)|\{?[0-9a-f-]{32,38}\}?|rId\d+|_x0000_\w+)$/iu.test(text)) return;
   if (/^(?:屏幕录制\s*|screen recording\s*)?\d{4}[-_.]\d{2}[-_.]\d{2}[\s_-]+\d{2}[-_:]?\d{2}[-_:]?\d{2}(?:\.\w{2,4})?$/iu.test(text)) return;
   if (internal.test(text) || placeholder.test(text) || filename.test(text)) return;
   if (/^(?:[a-f0-9]{32,}|(?:img|dsc|未标题|未命名|untitled)[_ -]?\d+|屏幕剪辑|screen clipping|line arrow straight|IguanaTex (?:Bitmap|Vector) Display|(?:screenshot|屏幕快照) \d{4}[-./]\d{2}[-./]\d{2} .+)$/iu.test(text)

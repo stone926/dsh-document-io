@@ -27,7 +27,7 @@ test('object captions reject technical labels, distinguish generated description
 test('caption filters remove selection-pane names, preview programs and damaged metadata without erasing authored titles', () => {
   for (const name of ['直接连接符 273', '直接箭头连接符 133', '流程图: 联系 83', 'PA-文本框 11', '文字方塊 8',
     '矩形: 圆角 19', 'Arrow: Right 4', 'Freeform: Shape 102', 'CustomShape 5', 'Line 43_SpCnt 2', 'IMG_256',
-    '未标题-2', 'preview', 'IguanaTex Bitmap Display', String.raw`\documentclass{article} $x$`, 'A0123BCDEF'.repeat(5),
+    '未标题-2', 'preview', '1680227561858(1)', 'IguanaTex Bitmap Display', String.raw`\documentclass{article} $x$`, 'A0123BCDEF'.repeat(5),
     '图示, 示意图\n描述已自动生成', 'â\u0080\u009cå\u008c\u0097è\u0088ª']) assert.equal(objectCaption(name), undefined, name);
   for (const title of ['图的搜索算法', '2026 年度', 'N = 1024', '北航航空学院 LOGO', 'Earth #2044468584', 'Slide 11 overview',
     '同一表达式 (x + 2) * 4']) assert.equal(objectCaption(title), title);
