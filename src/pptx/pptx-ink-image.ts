@@ -2,7 +2,7 @@ import { aborted, memoryFailure } from '../errors.js';
 import { requireSharp } from '../image/sharp-runtime.js';
 import { encodeStaticPng } from '../office/office-static-png.js';
 import { union } from './pptx-geometry.js';
-import type { InkPlacement } from './pptx-ink.js';
+import type { InkPlacement } from './pptx-layout-types.js';
 
 interface Limits { maxImagePixels: number; maxImageBytes: number }
 export interface InkInput { width: number; height: number; mimeType: string; bytes: Buffer }

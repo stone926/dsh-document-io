@@ -18,7 +18,7 @@ import { EMBEDDED_IMAGE_RENDERER_UNAVAILABLE, PICTURE_ASSET_HEADER_BYTES, PICTUR
 import { indexedPngTop } from '../image/png-top.js';
 import { pngAlphaRows, pngChunk } from '../image/png-image.js';
 import { inkImage } from './pptx-ink-image.js';
-import type { InkPlacement } from './pptx-ink.js';
+import type { InkPlacement } from './pptx-layout-types.js';
 import type { PptxPicture } from './pptx-types.js';
 import { A, P, R, child, get, qattr, relativeRectangle } from './pptx-xml.js';
 import type { DocumentConfig } from '../service-types.js';

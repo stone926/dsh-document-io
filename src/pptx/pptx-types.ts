@@ -104,8 +104,8 @@ export interface PptxPicture {
   plainPlacement?: true;
   sourceImage?: Record<string, unknown>;
   modelPreview?: string;
-  ink?: import('./pptx-ink.js').SlideInk;
-  inkLayer?: import('./pptx-ink.js').InkLayer;
+  ink?: import('./pptx-layout-types.js').SlideInk;
+  inkLayer?: import('./pptx-layout-types.js').InkLayer;
   equationPreview?: 'complete' | 'partial' | 'text';
   hiddenReason?: PptxHiddenReason;
   shapeName?: string;
@@ -158,7 +158,7 @@ export interface PptxLayoutBrace {
 
 export interface PptxPage {
   layoutBraces?: PptxLayoutBrace[];
-  outlines?: import('./pptx-outlines.js').SlideOutline[];
+  outlines?: import('./pptx-layout-types.js').SlideOutline[];
   media?: import('../image/media-containers.js').MediaPart[];
   links?: string[];
   page_no: number;

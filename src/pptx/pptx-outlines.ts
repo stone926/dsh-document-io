@@ -1,17 +1,9 @@
+import type { SlideOutline } from './pptx-layout-types.js';
 import { relativePosition } from '../office/office-reading-order.js';
 import type { XmlNode } from '../word/word-xml.js';
 import type { PptxBox, PptxItem, PptxPage, PptxShapeNode, PptxStructure, PptxTable } from './pptx-types.js';
 import { A, child, get } from './pptx-xml.js';
 import { tableMarks } from './pptx-table-marks.js';
-
-export interface SlideOutline {
-  id: number;
-  box: PptxBox;
-  geometry: string;
-  name: string;
-  over?: { id: number; position: string; figure?: number };
-  around?: number[];
-}
 
 export function placedId(item: PptxItem) {
   const source = 'placedShape' in item && item.placedShape || item.sourceObject;

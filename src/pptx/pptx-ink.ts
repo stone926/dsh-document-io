@@ -1,3 +1,4 @@
+import type { InkLayer, InkPlacement } from './pptx-layout-types.js';
 import { DocumentError } from '../errors.js';
 import { inkEvidence, inkTransform, INKML } from '../office/ink.js';
 import { pictureCaption } from '../office/object-caption.js';
@@ -9,23 +10,6 @@ import { pptxRelationshipKind, type PptxPackage } from './pptx-package.js';
 import { intersectsBox, union } from './pptx-geometry.js';
 import { A, P, P14, R, child, descendants, get, qattr, xmlInteger } from './pptx-xml.js';
 
-export interface SlideInk {
-  part: string;
-  relationship: string;
-  traces: number;
-  transform?: ReturnType<typeof inkTransform>;
-  maskPen?: string;
-}
-export interface InkLayer {
-  traces: number;
-  members: number[]; // slide-local source picture ordinals, in paint order
-  background?: number;
-}
-export interface InkPlacement {
-  box: PptxBox;
-  pictureIndex: number;
-  maskPen?: string;
-}
 type Appearance = { node: PptxShapeNode; picture: PptxPicture; box: PptxBox };
 const MAX_PARTS = 256;
 

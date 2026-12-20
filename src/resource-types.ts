@@ -167,8 +167,8 @@ export interface ExtractedObject {
   media?: import('./pptx/pptx-types.js').PptxText['media'];
   prov?: Provenance[]; self_ref?: string; sourceObject?: string; description?: string; title?: string; shapeName?: string;
   modelPreview?: string;
-  ink?: import('./pptx/pptx-ink.js').SlideInk;
-  inkLayer?: import('./pptx/pptx-ink.js').InkLayer;
+  ink?: import('./pptx/pptx-layout-types.js').SlideInk;
+  inkLayer?: import('./pptx/pptx-layout-types.js').InkLayer;
   plainPlacement?: true; sourceOrdinal?: number; equationPreview?: 'complete' | 'partial' | 'text';
 }
 export interface ExtractedTable extends TableIR, PptxTableLayers {

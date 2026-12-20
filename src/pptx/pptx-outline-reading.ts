@@ -1,6 +1,7 @@
 import { readingOrder } from '../office/office-reading-order.js';
 import { outlineReading } from '../office/outline-reading.js';
-import { placedId, type SlideOutline } from './pptx-outlines.js';
+import type { SlideOutline } from './pptx-layout-types.js';
+import { placedId } from './pptx-outlines.js';
 import type { PptxPage } from './pptx-types.js';
 import type { SpatialEntry } from './pptx-spatial-reading.js';
 
