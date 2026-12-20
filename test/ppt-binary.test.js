@@ -295,3 +295,30 @@ test('a MathType WMF rule needs a selected solid pen, two horizontal endpoints a
     [pen, select, move, line, [0x20b, 0, 0]], [[0x2fa, 1, 1, 0, 0, 0], select, move, line],
   ]) assert.equal(wmfEquationReading(frame(...operations), true), undefined);
 });
+
+test('MathType WMF follows selected pen widths for an inner fraction and one complete radical path', () => {
+  const pen = width => [0x2fa, 0, width, 0, 0, 0];
+  const select = id => [0x12d, id];
+  const stroke = (a, b, c, d) => [[0x214, b, a], [0x213, d, c]];
+  const char = (x, y, c) => [0xa32, y, x, 1, 0, c.charCodeAt(0)];
+  const group = [
+    pen(1), select(0), ...stroke(130, 90, 190, 90),
+    pen(2), select(1), ...stroke(30, 278, 45, 270),
+    pen(4), select(2), ...stroke(45, 271, 65, 304),
+    select(1), ...stroke(66, 304, 90, 215), ...stroke(90, 215, 155, 215),
+    ...stroke(0, 200, 200, 200),
+  ];
+  const preview = records => wmfEquationReading(wmf([...header, ...records, font(100), select(3),
+    char(7, 115, 'd'), char(70, 115, '+'), char(144, 50, 'a'), char(144, 185, 'b'), char(98, 300, 'Z')]), true);
+  const recovered = preview(group);
+  assert.equal(recovered.text, '$\\frac{d+\\frac{a}{b}}{\\sqrt{Z}}$');
+  assert.equal(recovered.rules.length, 6);
+  assert.equal(recovered.rules[2].endY, 304);
+  assert.equal(recovered.rules[2].width, 4);
+  for (const invalid of [
+    group.with(9, select(7)), group.with(9, select(0)), group.with(8, pen(3)),
+    group.with(10, [0x214, 279, 45]), group.with(13, [0x214, 304, 57]),
+    group.with(16, [0x213, 215, 96]), group.with(3, [0x213, 90, 220]),
+    [...group, ...stroke(10, 79, 25, 74)], group.filter((_, i) => i < 6 || i > 7),
+  ]) assert.equal(preview(invalid), undefined);
+});

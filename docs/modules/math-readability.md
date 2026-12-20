@@ -35,7 +35,7 @@
 
 原生 DOC 的 EQ 读取保留 `\s` 两个元素的上下顺序。分数参数中，紧跟数字的因子括号按配对深度读取，括号内含未转义分隔符时保留歧义诊断。MTEF v3 根据成对的括号字形识别取整与混合区间，核对水平花括号的方向和注释槽。斜分数的两项用 `\frac` 表示。模板 42、43 使用独立符号槽和上下限，空运算符的空行槽仅在内容之间表示间隔。v3 无标志的 字体类别 24按 EB01、EB02、EB04、EB05、EB08 保留间距依据。v5 在相同条件下识别 EB04，字体类别 11 的 MTCode E98F 在未提供额外字位或字位为 0x67 时按中点运算符 `\centerdot` 输出。
 
-[office-metafile-equation.ts](../../src/office/office-metafile-equation.ts) 按文字基线、字位、字号和画笔端点恢复图元预览。原生 PPT 中，单坐标系的公式预览可表示分数、单字上划线、帽号、两行左花括号、上下标和带限位的求和、并集、积分。布局识别核对每条线段和每个字符的归属。存在多种归属、未解释的笔画、字形索引、裁剪或绘制中途变换时保留原图入口。预览与源公式的解码状态分别记录。测试见 [office-metafile-equation.test.js](../../test/office-metafile-equation.test.js)。
+[office-metafile-equation.ts](../../src/office/office-metafile-equation.ts) 按文字基线、字位、字号和画笔端点恢复图元预览。原生 PPT 中，单坐标系的公式预览可表示分数、单字上划线、帽号、两行左花括号、上下标和带限位的求和、并集、积分。[组合结构](../../src/office/office-metafile-groups.ts) 通过分数线划分上下两部分，用两列相互匹配的 Symbol 括号部件识别双行组合数，用选中的实心画笔、三段相连的折线和顶线识别根号。分子和分母中还可各含单层分式。布局识别核对每条线段和每个字符的归属。存在多种归属、未解释的笔画、字形索引、裁剪或绘制中途变换时保留原图入口。预览与源公式的解码状态分别记录。测试见 [office-metafile-equation.test.js](../../test/office-metafile-equation.test.js)。
 
 [word-mtef-preview.ts](../../src/word/word-mtef-preview.ts) 核对单个未决的 v3 字形与同一域结果关联的 WMF 文本。匹配条件包括完整的数学流、同名符号字体、字位、单字符绘制记录、全式文本顺序和上下标。证据记录原字位、WMF 摘要、记录偏移、显示字节和源诊断。原数学流和对应 WMF 均为空时，正文标记空对象，原始字段保留在 `binary/fields/N`。
 

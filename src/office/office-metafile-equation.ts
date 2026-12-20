@@ -1,8 +1,9 @@
+import { groupedFraction, isParenPiece } from './office-metafile-groups.js';
 import { latexText, normalizeLatex } from './office-math-latex.js';
 
 export interface EquationGlyph { x: number; y: number; height: number; text: string; font: string; pos: number }
-export interface MathRule { left: number; right: number; y: number; width: number; pos: number }
-interface Atom { x: number; y: number; height: number; value: string }
+export interface MathRule { left: number; right: number; y: number; endY?: number; width: number; pos: number }
+export interface EquationAtom { x: number; y: number; height: number; value: string }
 
 const operators = new Map([['∑', '\\sum'], ['⋃', '\\bigcup'], ['∫', '\\int']]);
 const hat = 'ˆ';
@@ -12,7 +13,7 @@ const byX = (a: { x: number }, b: { x: number }) => a.x - b.x;
 
 // Require one common baseline and, for each attached script, a single
 // smaller type size and a consistent vertical displacement.
-function line(atoms: Atom[], em: number, baseline: number): string | undefined {
+function line(atoms: EquationAtom[], em: number, baseline: number): string | undefined {
   atoms.sort(byX);
   let result = '';
   for (let i = 0; i < atoms.length;) {
@@ -36,19 +37,19 @@ function line(atoms: Atom[], em: number, baseline: number): string | undefined {
   return result || undefined;
 }
 
-function limit(atoms: Atom[]) {
+function limit(atoms: EquationAtom[]) {
   const normal = atoms.reduce((a, b) => a.height >= b.height ? a : b);
   return line(atoms, normal.height, normal.y);
 }
 
 // A large operator has its own raised baseline and independent upper and
 // lower lines. Only assign a limit to an unambiguous sign in the same band.
-function band(glyphs: EquationGlyph[], em: number, labels: Map<EquationGlyph, string>, fractions: Atom[] = []) {
+function band(glyphs: EquationGlyph[], em: number, labels: Map<EquationGlyph, string>, fractions: EquationAtom[] = []) {
   const signs = glyphs.filter(g => operators.has(g.text));
   const ordinary = glyphs.filter(g => !operators.has(g.text));
   const baseline = ordinary.find(g => g.height === em)?.y ?? fractions[0]?.y;
   if (baseline === undefined) return;
-  const atoms: Atom[] = [], limits = new Map(signs.map(sign => [sign, { upper: [] as Atom[], lower: [] as Atom[] }]));
+  const atoms: EquationAtom[] = [], limits = new Map(signs.map(sign => [sign, { upper: [] as EquationAtom[], lower: [] as EquationAtom[] }]));
   for (const g of ordinary) {
     const value = labels.get(g);
     if (!value) return;
@@ -110,7 +111,7 @@ function bracedPair(glyphs: EquationGlyph[]) {
   for (const [index, members] of bands.entries()) {
     const baseline = members.find(g => g.height === em)?.y;
     if (baseline === undefined || Math.abs(baseline - (index ? last.y : left.y)) > em / 4) return;
-    const atoms: Atom[] = [];
+    const atoms: EquationAtom[] = [];
     let braces = 0;
     for (const glyph of members.sort(byX)) {
       const { x, y, height, text } = glyph;
@@ -130,22 +131,30 @@ function bracedPair(glyphs: EquationGlyph[]) {
   return normalizeLatex('\\begin{cases}' + rows.join('\\\\') + '\\end{cases}').text;
 }
 
-// A deliberately small grammar for baseline-aligned MathType previews.
-// Every drawing operation must be explained by the grammar. Nested rules,
-// vector paths, distinct full-size baselines and unmatched marks retain the image.
+// Every mark in a MathType preview must belong to a verified layout.
+// Parenthesis pieces and sloping strokes require a complete group.
 function equationLayout(glyphs: EquationGlyph[], rules: MathRule[]) {
   if (!glyphs.length || glyphs.length > 256 || rules.length > 16) return;
   if (!rules.length && glyphs.some(g => g.text === '⎧')) return bracedPair(glyphs);
+  const grouped = glyphs.some(isParenPiece) || rules.some(s => s.endY !== undefined);
   const labels = new Map<EquationGlyph, string>();
   let em = 0, special = false;
   for (const g of glyphs) {
     if (operators.has(g.text) || g.text === hat) { special = true; continue; }
-    if (!formulaChars.test(g.text)) return;
+    if (!formulaChars.test(g.text) && !(grouped && (isParenPiece(g) || /^[{}]$/.test(g.text)))) return;
     em = Math.max(em, g.height);
     labels.set(g, latexText(g.text.replaceAll('µ', 'μ')));
   }
   if (!em || !special && !rules.length) return;
-  const fractions: Atom[] = [], covered = new Set<EquationGlyph>();
+  if (grouped) {
+    const result = groupedFraction(glyphs, rules, em, (pieces, insert) => {
+      const row = labelGlyphs(pieces, labels, em);
+      if (row) return band(row, em, labels, insert ? [insert] : []);
+    });
+    if (result) return normalizeLatex(result.text).text;
+    return;
+  }
+  const fractions: EquationAtom[] = [], covered = new Set<EquationGlyph>();
   let right = -Infinity;
   for (const rule of rules.slice().sort((a, b) => a.left - b.left)) {
     if (rule.left <= right || rule.width > em / 16 || rule.right - rule.left < 0.25 * em) return;
@@ -185,6 +194,7 @@ export interface PositionedEquation<T extends EquationGlyph = EquationGlyph> {
 
 export function placedEquation<T extends EquationGlyph>(runs: T[], rules: MathRule[], structured: boolean): PositionedEquation<T> | undefined {
   if (!runs.length || runs.length > 256) return;
+  if (structured && !rules.length && runs.some(isParenPiece)) return;
   if (structured && (rules.length || runs.some(g => /^[∑∫⋃ˆ⎧]$/u.test(g.text)))) {
     const math = equationLayout(runs, rules);
     if (math) return { text: '$' + math + '$', runs, rules, layout: true, scripts: /[_^]/u.test(math) };

@@ -31,32 +31,35 @@ function chunk(data: Buffer, record: WmfTextRecord) {
 }
 
 // Text records can be grouped by font rather than in visual reading order.
-// The optional layout grammar accepts a single solid black pen at handle 0
-// and paired MOVETO/LINETO before the first font, with no mapping changes.
+// Only solid black pens occupy handles before the first font. Each segment
+// is an explicit MOVETO/LINETO pair with no intervening mapping changes.
 export function wmfEquationReading(data: Buffer, structured = false): PositionedEquation<ReturnType<typeof chunk>> | undefined {
   try {
     if (data.length > 65536 || standardWmfFrame(data, reject).windowPhases !== 1) return;
     let count = 0, marker = false, aligned = false;
     const rules: MathRule[] = [];
-    let width = 0, fontSeen = false, selected = false;
+    const pens: number[] = [];
+    let width = 0, fontSeen = false;
     let start: { left: number; y: number; pos: number } | undefined;
     visitWmf(data, 0, reject, (pos, type, words) => {
       if (start && type !== 0x213) reject();
       if (type === 0x2fb) fontSeen = true;
-      if (width && [0x103, 0x20b, 0x20c].includes(type)) reject();
+      if (pens.length && [0x103, 0x20b, 0x20c].includes(type)) reject();
       if (structured && !fontSeen && type === 0x2fa) {
-        if (width || words < 8 || data.readUInt16LE(pos + 6) || data.readUInt32LE(pos + 12)) reject();
-        width = data.readInt16LE(pos + 8);
-        if (width <= 0) reject();
-      } else if (width && !fontSeen && type === 0x12d) {
-        if (words !== 4 || data.readUInt16LE(pos + 6)) reject();
-        selected = true;
-      } else if (width && !fontSeen && type === 0x1f0) reject();
-      else if (selected && !fontSeen && type === 0x214 && words === 5) {
+        if (pens.length >= 16 || words < 8 || data.readUInt16LE(pos + 6) || data.readUInt32LE(pos + 12)) reject();
+        const size = data.readInt16LE(pos + 8);
+        if (size <= 0) reject();
+        pens.push(size);
+      } else if (pens.length && !fontSeen && type === 0x12d) {
+        if (words !== 4) reject();
+        width = pens[data.readUInt16LE(pos + 6)] ?? reject();
+      } else if (pens.length && !fontSeen && type === 0x1f0) reject();
+      else if (width && !fontSeen && type === 0x214 && words === 5) {
         start = { left: data.readInt16LE(pos + 8), y: data.readInt16LE(pos + 6), pos };
       } else if (start && type === 0x213) {
-        if (words !== 5 || start.y !== data.readInt16LE(pos + 6) || rules.length >= 16) reject();
-        rules.push({ ...start, right: data.readInt16LE(pos + 8), width });
+        if (words !== 5 || rules.length >= 16) reject();
+        const endY = data.readInt16LE(pos + 6);
+        rules.push({ ...start, right: data.readInt16LE(pos + 8), width, ...(endY !== start.y && { endY }) });
         start = undefined;
       } else if (type === 0xa32) {
         if (!aligned || words < 7 || data.readUInt16LE(pos + 12) || ++count > 256) reject();
@@ -69,7 +72,7 @@ export function wmfEquationReading(data: Buffer, structured = false): Positioned
         if (size >= 8 && data.toString('latin1', pos + 10, pos + 18) === 'MathType') marker = true;
       }
     });
-    if (!marker || start || width && (!count || !rules.length)) return;
+    if (!marker || start || pens.length && (!count || !rules.length)) return;
     if (!count) return { text: '', scripts: false, runs: [], blank: true };
     const runs: ReturnType<typeof chunk>[] = [];
     inspectWmf(data, record => runs.push(chunk(data, record)));

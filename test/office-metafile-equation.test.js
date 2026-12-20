@@ -75,3 +75,23 @@ test('EMF previews accept a shared positive scale and reject mid-expression tran
     assert.equal(emfEquationReading(bad), undefined);
   }
 });
+
+test('two-row combinations consume complete paired Symbol parentheses and both aligned baselines', () => {
+  const stack = (x, y, a, b) => [
+    ...[...'⎛⎜⎝⎞⎟⎠'].map((text, i) => ({
+      ...glyph(text, x + (i < 3 ? 0 : 140), y + 75 * (i % 3)), font: 'Symbol',
+    })),
+    glyph(a, x + 55, y - 10), glyph(b, x + 55, y + 140),
+  ];
+  const runs = [...stack(8, 20, 'A', 'a'), ...stack(190, 20, 'B', 'b'), ...stack(100, 300, 'C', 'c')];
+  const bar = { left: 10, right: 355, y: 200, width: 2, pos: 3 };
+  assert.equal(read([...runs].reverse(), [bar]), '$\\frac{\\binom{A}{a}\\binom{B}{b}}{\\binom{C}{c}}$');
+  for (const changed of [
+    runs.slice(1), runs.slice(0, -1), [{ ...runs[0], font: 'Unknown' }, ...runs.slice(1)],
+    [...runs, glyph('a', 164, 100)], [...runs, glyph('M', 80, 101)],
+    runs.map((g, i) => i === 3 ? { ...g, y: g.y + 1 } : g),
+    runs.map((g, i) => i === 7 ? { ...g, x: 150 } : g),
+  ]) assert.equal(read(changed, [bar]), undefined);
+  assert.equal(read(runs, [bar, { ...bar, y: 95, left: 36, right: 121 }]), undefined);
+  assert.equal(read([glyph('⎛', 1)]), undefined);
+});
