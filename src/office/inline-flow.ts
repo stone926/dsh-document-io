@@ -28,6 +28,18 @@ export function wordBoundary(text: string, start: number, end: number, clauses =
   return end;
 }
 
+// Return a forward-only boundary for the same generated markers in prose
+// and in structured fields such as animation targets.
+export function inlineTagBreaks(text: string, width: number) {
+  const tags = text.matchAll(inlineTags);
+  let tag = tags.next().value;
+  return (start: number, end: number) => {
+    while (tag && tag.index! + tag[0].length <= end) tag = tags.next().value;
+    if (!tag || tag.index! < start || tag.index! >= end || tag[0].length > width) return end;
+    return tag.index! > start ? tag.index! : start + tag[0].length;
+  };
+}
+
 // Keep the saved characters, including spaces: a continuation is joined
 // without inserting another space. Short highlighted phrases stay intact.
 export function* inlineFlow(text: string, width: number, initial = ''): Generator<string> {
@@ -35,8 +47,8 @@ export function* inlineFlow(text: string, width: number, initial = ''): Generato
   const continuation = width > CONTINUATION_PREFIX.length + 2 ? CONTINUATION_PREFIX : '';
   const room = width - continuation.length;
   const formula = text.includes('$') ? formulaBreaks(text, room) : undefined;
-  const marks = text.matchAll(marked), tags = text.matchAll(inlineTags);
-  let mark = marks.next().value, tag = tags.next().value;
+  const marks = text.matchAll(marked), tagBreak = inlineTagBreaks(text, width);
+  let mark = marks.next().value;
   for (let start = 0; start < text.length;) {
     let prefix = start ? continuation : initial;
     let end = Math.min(text.length, start + width - prefix.length);
@@ -46,14 +58,8 @@ export function* inlineFlow(text: string, width: number, initial = ''): Generato
     if (!formula) end = wordBoundary(text, start, end);
     while (mark && mark.index! + mark[0].length <= end) mark = marks.next().value;
     if (mark && mark.index! > start && mark.index! < end && mark[0].length <= room) end = mark.index!;
-    while (tag && tag.index! + tag[0].length <= end) tag = tags.next().value;
-    if (tag && tag.index! >= start && tag.index! < end && tag[0].length <= width) {
-      if (tag.index! > start) end = tag.index!;
-      else {
-        end = start + tag[0].length;
-        if (prefix.length + tag[0].length > width) prefix = '';
-      }
-    }
+    end = tagBreak(start, end);
+    if (prefix.length + end - start > width) prefix = '';
     if (end < text.length && /[\uDC00-\uDFFF]/u.test(text[end]!)) end--;
     if (end <= start) {
       if (initial && !start) { yield initial.trimEnd(); initial = ''; continue; }

@@ -60,6 +60,18 @@ test('a timing target ends on a complete mathematical boundary', () => {
   assert.equal(formulaCaption(l`A $\frac{a=b}{` + 'y'.repeat(100) + '}$'), 'A…');
 });
 
+test('narrow rows preserve inline figure names and keep the closing delimiter with the radical', () => {
+  const line = '  on click · entrance · group "给定近似解 [figure 5]，形成并求解线性方程组" · show (1 ms)';
+  const fields = [...linePieces(line, 32, false, true)].map(p => p.prefix + line.slice(p.start, p.end));
+  assert.ok(fields.some(chunk => chunk.includes('[figure 5]')));
+  assert.equal(fields.map(chunk => chunk.replace(/^\[continued\] /u, '')).join(''), line);
+  const math = l`$d=\frac{|Ax_0+By_0+Cz_0+D|}{\sqrt{A^2+B^2+C^2}}$`;
+  const chunks = [...viewLines(math, 32)];
+  assert.ok(chunks.at(-1).endsWith(l`\sqrt{A^2+B^2+C^2}}$`), chunks.join('\n'));
+  assert.equal(chunks.map(chunk => chunk.replace(/^\[continued\] /u, '')).join(''), math);
+  assert.ok([...chunks, ...fields].every(chunk => chunk.length <= 32));
+});
+
 test('wrapping preserves every source position and keeps short formulas and long control words intact', () => {
   const formula = l`$\lim_{n\to\infty} \frac{n^8+3n^5+2}{n^9+10n^8+3n}=\lim_{n\to\infty} \frac{\frac{1}{n}+\frac{3}{n^4}+\frac{2}{n^9}}{1+\frac{10}{n}+\frac{3}{n^8}}=0$`;
   const lines = ['（2） ' + formula, '前缀 😀 ' + 'a'.repeat(46) + l`$\frac{1}{x}$ 尾部`, '甲 $x+𝛼$ 乙 $β$ 丙',

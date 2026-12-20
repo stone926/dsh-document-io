@@ -30,11 +30,14 @@ export function* formulaAtoms(line: string, width: number): Generator<Span> {
       const room = width - (i === 0 ? pad : 0);
       const args = atom[0] === '\\' ? commandArgumentCount(atom.slice(1)) : 0;
       const grouped = groups.get(atom[0] === '_' || atom[0] === '^' ? i + 1 : i);
-      if (grouped && grouped - i <= room) to = grouped;
+      // A final group that exactly fills the line leaves only '$' on
+      // the next one. Prefer an inner boundary when that is avoidable.
+      const fits = (at: number) => at - i + (at === inner.length ? pad : 0) <= room;
+      if (grouped && fits(grouped)) to = grouped;
       const atomBudget = Math.max(atom.length, Math.floor(room * 0.76));
       for (let n = 0; n < args; n++) {
         const next = groups.get(to);
-        if (next === undefined || next - i > room) break;
+        if (next === undefined || !fits(next)) break;
         // A fraction near the line width leaves its following result
         // stranded. Allow an argument boundary before forcing that split.
         if (next - i > atomBudget && (n > 0 || args > 1 && inner.slice(to, next).includes('\\'))) break;
@@ -42,7 +45,7 @@ export function* formulaAtoms(line: string, width: number): Generator<Span> {
       }
       while (inner[to] === '_' || inner[to] === '^') {
         const sub = groups.get(to + 1) ?? (/[a-z0-9]/iu.test(inner[to + 1] ?? '') ? to + 2 : undefined);
-        if (sub === undefined || sub - i > room) break;
+        if (sub === undefined || !fits(sub)) break;
         to = sub;
       }
       // Avoid separating a command argument from its opening brace.

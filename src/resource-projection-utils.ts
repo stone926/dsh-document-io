@@ -1,6 +1,6 @@
 import { CONTINUATION_PREFIX } from './inline-markup.js';
 import { formulaBreaks } from './office/formula-wrapping.js';
-import { wordBoundary } from './office/inline-flow.js';
+import { inlineTagBreaks, wordBoundary } from './office/inline-flow.js';
 import type { TextResource, PublishedResource, ResourceReference, ResourceAlert } from './resource-types.js';
 import type { Selection, LineBlock } from './grid-types.js';
 import type { DocumentErrorOptions } from './errors.js';
@@ -37,12 +37,15 @@ const uriInText = /docio:\/\/\S{0,2048}/g;
 export function* linePieces(line: string, max: number, continued = false, words = false) {
   let start = 0;
   let prefix = continued ? CONTINUATION_PREFIX : '';
+  const tagBreak = words && line.length + prefix.length > max && line.includes('[')
+    ? inlineTagBreaks(line, max - CONTINUATION_PREFIX.length) : undefined;
   const mathBreak = line.length + prefix.length > max && line.includes('$')
     ? formulaBreaks(line, max - CONTINUATION_PREFIX.length) : undefined;
   while (prefix.length + line.length - start > max) {
     let end = start + max - prefix.length;
     if (mathBreak) end = mathBreak(start, end);
     else if (words) end = wordBoundary(line, start, end, true);
+    if (tagBreak) end = tagBreak(start, end);
     if (end <= start) fail('TOO_LARGE', 'The configured line budget cannot hold a reading view.');
     if (/^[\uDC00-\uDFFF]$/.test(line[end]!)) end--;
     if (end <= start) fail('TOO_LARGE', 'The configured line budget cannot hold a complete Unicode character.');
