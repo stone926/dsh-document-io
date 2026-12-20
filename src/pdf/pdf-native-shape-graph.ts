@@ -1,3 +1,4 @@
+import { levelRows } from './pdf-native-levels.js';
 import type { PdfPageShapes } from './pdfium-engine-shapes.js';
 import type { PdfiumBox } from './pdfium-engine.js';
 import type { PdfiumPoint } from './pdfium-engine-vector.js';
@@ -149,6 +150,8 @@ export function connectedRows(shapes: PdfPageShapes, runs: FigureRun[], size: { 
   const output: PositionedRow[][] = [];
   if (shapes.overflow || shapes.frames.length > 256 || shapes.lines.length > 512) return output;
   const nodes = nodesFor(shapes, runs, size);
+  const levels = levelRows(nodes, shapes, runs);
+  if (levels) output.push(levels);
   for (const group of components(nodes, shapes)) {
     const rows = chain(group, runs) ?? branches(group, runs, shapes);
     if (rows) output.push(rows);

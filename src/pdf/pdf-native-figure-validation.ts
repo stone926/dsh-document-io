@@ -1,3 +1,4 @@
+import { fractionBounds } from './pdf-native-fraction-layout.js';
 import { rowTokens, validShapeRow, type ShapeRowLayout } from './pdf-native-shape-rows.js';
 import { hasInvalidUtf16 } from './pdf-native-diagnostics.js';
 import { DocumentError } from '../errors.js';
@@ -72,6 +73,7 @@ export class PdfFigureValidation {
       const separators = figureJoiners(parts.length, fraction);
       content.push(parts.map((part, index) => separators[index]! + part).join(''));
     }
+    if (layout?.fractions) check(fractionBounds(layout.fractions, labels));
     const tokens = layout && rowTokens(layout, content);
     check(!layout || tokens);
     const data = { sources: [...sources], text: tokens

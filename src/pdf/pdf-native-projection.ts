@@ -186,7 +186,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
       }
     }
   }
-  if (layout && !figures?.length) ordered = diagramReading(layout, scriptLine, policy.lineWidth, tableRange, repeatedPage?.line) ?? ordered;
+  if (layout && !figures?.length) ordered = diagramReading(layout, scriptLine, policy.lineWidth, tableRange, repeatedPage?.line, fractionRules, pageTop) ?? ordered;
   let current = 'body';
   let currentPanel: number | undefined;
   let figure = 0;

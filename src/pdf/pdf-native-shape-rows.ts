@@ -1,3 +1,4 @@
+import { validFractions, wrapFractions, type FractionLayout } from './pdf-native-fraction-layout.js';
 import type { PdfiumCharacter } from './pdfium-engine.js';
 import type { FigureRun, PdfFigureLabel } from './pdf-native-figure-labels.js';
 import { syntheticPdfSpace, unionPdfLineBounds, type PdfScriptLine } from './pdf-native-split-script.js';
@@ -8,26 +9,34 @@ export interface PositionedRow extends PdfScriptLine {
 }
 
 const prefixes = {
+  leftMath: '[left] ', levels: '[levels] ', level: '  ',
   tree: '[tree] ', array: '[rows] ',
   flow: '[flow] ', chain: '[connected] ', below: '[below] ', right: '[right] ',
   branches: '[branches] ', child: '  ├─ ', last: '  └─ ',
   cluster: '  ├─ [group] ', endCluster: '  └─ [group] ',
   inventory: '[diagram labels] ',
-  labels: '[diagram labels] ', aligned: '[aligned] ', row: '  ', fragment: '',
+  labels: '[diagram labels] ', aligned: '[aligned] ', row: '  ', fragment: '', math: '',
 } as const;
 
 const gaps = {
-  arrow: ' → ', link: ' — ', column: ' │ ', separate: ' · ', space: ' ', join: '', repeat: '',
+  leader: '  ┄  ', arrow: ' → ', link: ' — ', column: ' │ ', separate: ' · ', space: ' ', join: '', repeat: '',
 } as const;
 
 type Gap = keyof typeof gaps;
 type Kind = keyof typeof prefixes;
 export type LabelPlace = 'top' | 'bottom' | 'left' | 'center' | 'right' | 'top left' | 'top right' | 'bottom left' | 'bottom right';
-export interface ShapeRowLayout { kind: Kind; gaps: Gap[]; place?: LabelPlace; ancestors?: boolean[] }
+export interface ShapeRowLayout { kind: Kind; gaps: Gap[]; place?: LabelPlace; ancestors?: boolean[]; fractions?: FractionLayout[] }
 
 export function validShapeRow(row: ShapeRowLayout, count: number) {
   if (!row || typeof row.kind !== 'string' || !Object.hasOwn(prefixes, row.kind)
     || !Array.isArray(row.gaps) || row.gaps.length !== count - 1 || count > 256) return false;
+  if (row.kind === 'levels' || row.kind === 'level') {
+    if (row.gaps.at(-1) !== 'leader' || row.gaps.slice(0, -1).some(g => g !== 'column' && g !== 'separate')) return false;
+  } else if (row.gaps.includes('leader')) return false;
+  if (row.kind === 'math' || row.kind === 'leftMath') {
+    if (!row.fractions || !validFractions(row.fractions, count) || row.gaps.some(g => g !== 'space' && g !== 'join')
+      || row.fractions.some(f => row.gaps[f.denominator - 1] !== 'join' || f.subscript && row.gaps[f.start - 1] !== 'join')) return false;
+  } else if (row.fractions !== undefined) return false;
   if (row.gaps.includes('repeat') && row.kind !== 'inventory') return false;
   if (row.place !== undefined && (row.kind !== 'inventory' || typeof row.place !== 'string'
     || !/^(?:(?:top|bottom)(?: left| right)?|left|right|center)$/u.test(row.place))) return false;
@@ -54,6 +63,7 @@ export function rowTokens(layout: ShapeRowLayout, parts: string[]) {
     tokens.push({ i, before, after: j > i + 1 ? ' ×' + (j - i) : '' });
     i = j;
   }
+  if (layout.fractions) wrapFractions(layout.fractions, tokens, parts);
   return tokens;
 }
 
@@ -70,7 +80,7 @@ function wrapGap(previous: FigureRun, next: FigureRun, fallback: Gap): Gap {
   return fallback;
 }
 
-export function shapeRow(kind: Kind, groups: readonly FigureRun[][], between: Gap, within: Gap = 'space', options?: Pick<ShapeRowLayout, 'place' | 'ancestors'> & { gaps?: Gap[] }): PositionedRow {
+export function shapeRow(kind: Kind, groups: readonly FigureRun[][], between: Gap, within: Gap = 'space', options?: Pick<ShapeRowLayout, 'place' | 'ancestors' | 'fractions'> & { gaps?: Gap[] }): PositionedRow {
   const labels: PdfFigureLabel[] = [], parts: FigureRun[] = [];
   const layout: ShapeRowLayout = { kind, ...(options?.place && { place: options.place }), ...(options?.ancestors?.length && { ancestors: options.ancestors }), gaps: [] };
   for (const group of groups) for (const [i, run] of group.entries()) {
@@ -79,12 +89,15 @@ export function shapeRow(kind: Kind, groups: readonly FigureRun[][], between: Ga
     parts.push(run);
   }
   if (options?.gaps) layout.gaps = options.gaps;
+  if (options?.fractions) layout.fractions = options.fractions;
   const glyphs: PdfiumCharacter[] = [];
+  const red = !!layout.fractions && parts.every(part => part.glyphs.every(g => !g.text.trim() || g.redText));
+  const decoration = red ? { ...syntheticPdfSpace(), redText: true } : syntheticPdfSpace();
   const tokens = rowTokens(layout, parts.map(part => part.text))!;
   for (const { i, before, after } of tokens) {
-    for (const text of before) glyphs.push({ ...syntheticPdfSpace(), text });
+    for (const text of before) glyphs.push({ ...(kind === 'leftMath' && !i ? syntheticPdfSpace() : decoration), text });
     for (const glyph of parts[i]!.glyphs) glyphs.push(glyph);
-    for (const text of after) glyphs.push({ ...syntheticPdfSpace(), text });
+    for (const text of after) glyphs.push({ ...decoration, text });
   }
   return { labels, glyphs, layout, text: glyphs.map(g => g.text).join(''),
     bbox: labels.map(label => label.bbox).reduce(unionPdfLineBounds) };
@@ -95,7 +108,7 @@ export function shapeRow(kind: Kind, groups: readonly FigureRun[][], between: Ga
 export function collectRows(rows: PositionedRow[], sources: Map<number, FigureRun[]>, limit: number) {
   const owned = new Map<number, Set<FigureRun['span']>>();
   for (const row of rows) {
-    if (!row.layout || !validShapeRow(row.layout, row.labels.length) || row.text.length > limit) return;
+    if (!row.layout || !validShapeRow(row.layout, row.labels.length) || row.text.length > Math.max(limit, limit >= 64 ? 512 : 0)) return;
     for (const label of row.labels) for (const span of label.spans) {
       const set = owned.get(span[0]) ?? new Set();
       if (set.has(span)) return;
