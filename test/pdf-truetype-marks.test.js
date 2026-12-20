@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { equivalentSymbol } from '../dist/pdf/pdf-native-alternate-symbol.js';
 import { braceContour, braceText, verticalAdvances } from '../dist/pdf/pdf-native-math-brace.js';
 import { validatePdfDeclarations } from '../dist/pdf/pdf-declaration-validation.js';
 import { markContour } from '../dist/pdf/pdf-native-truetype-contour.js';
@@ -84,6 +85,23 @@ test('the original declaration and the CID must both refer to the painted brace'
   assert.throws(() => check({}, 'A'));
   for (const bad of [{ showIndex: 2 }, { declared: 'x' }, { verticalAdvance: 1800 }, { glyphId: 1200 },
     { sourceCode: '04D3' }, { shape: 'right-brace' }, { objectPath: [1] }]) assert.throws(() => check(bad));
+});
+
+test('a private-use symbol alternative must reference the same glyph, object and verified character', () => {
+  const source = { pageId: '1 0 R', streamId: '4 0 R', invocation: 'page:1 0 R', offset: 41, operator: 'TJ',
+    fontId: '2 0 R', objectPath: [4], stringIndex: 0, operandRange: [31,39], byteRange: [0,2],
+    sourceCode: '0032', codeCount: 1, cmapId: '7 0 R' };
+  const symbol = { baseFont: 'ABCDEF+Wingdings-Regular', glyphId: 50, fontProgramId: '8 0 R',
+    embeddedFontSha256: 'b'.repeat(64), showIndex: 2, text: '\uf06c',
+    source: { pageId: source.pageId, type: 'structure-tree', location: { structureId: '6 0 R' },
+      objectPaths: [[4]], showRange: [2, 3] } };
+  const check = (update, native = '⚫') => validatePdfDeclarations('⚫', native, [{
+    kind: 'ToUnicode', source: { ...source, symbol: { ...symbol, ...update } }, text: '⚫', nativeRange: [0, 1], logicalRange: [0, 1] }]);
+  assert.equal(equivalentSymbol(source, symbol), '⚫');
+  assert.doesNotThrow(() => check({}));
+  for (const overrides of [{ glyphId: 72 }, { baseFont: 'Arial' }, { text: '\uf021' }, { showIndex: 0 },
+    { text: '◉' }, { source: { ...symbol.source, objectPaths: [[2]] } }]) assert.throws(() => check(overrides));
+  assert.throws(() => check({}, '•'));
 });
 
 test('a raised comma needs a head, a curved tail and upper placement', () => {

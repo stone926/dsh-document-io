@@ -1,3 +1,4 @@
+import type { FencePair } from './pdfium-engine-compound.js';
 import type { PdfiumBox } from './pdfium-engine.js';
 import { figureRuns, type FigureRun } from './pdf-native-figure-labels.js';
 import { fractionBounds, validFractions, type FractionLayout } from './pdf-native-fraction-layout.js';
@@ -110,7 +111,7 @@ function fraction(pieces: Set<Piece>, bar: PdfiumBox) {
   pieces.add(combined);
 }
 
-function extend(pieces: Set<Piece>, fraction: Piece, left: boolean) {
+function extend(pieces: Set<Piece>, fraction: Piece, left: boolean, bows: PdfiumBox[]) {
   const near = [...pieces].filter(candidate => {
     if (candidate === fraction || !candidate.math) return false;
     const dx = left ? fraction.box[0] - candidate.box[2] : candidate.box[0] - fraction.box[2];
@@ -118,13 +119,21 @@ function extend(pieces: Set<Piece>, fraction: Piece, left: boolean) {
     const before = (left ? candidate : fraction).runs.at(-1)!.span;
     const after = (left ? fraction : candidate).runs[0]!.span;
     const adjacent = before[0] === after[0] && after[1] >= before[2] && after[1] <= before[2] + 1;
-    if (dx < -.045 * em || dx > (adjacent ? .9 : .6) * em) return false;
+    if (dx < -.045 * em || dx > 2 * em) return false;
+    const l = (left ? candidate : fraction).box[2], r = l + dx;
+    const gap = dx - bows.reduce((sum, b) => b[0] >= l - .05 * em && b[2] <= r + .05 * em
+      && Math.abs(middle(b) - fraction.axis) < .24 * em ? sum + width(b) : sum, 0);
+    if (gap < -.1 * em || gap > (adjacent ? .9 : .6) * em) return false;
     if (sameAxis(fraction, candidate)) return true;
     const rise = (fraction.axis - candidate.axis) / candidate.em;
     return left && dx <= .22 * em && fraction.em <= .82 * candidate.em && fraction.em >= .45 * candidate.em
       && rise >= .24 && rise < .85 && /\p{L}$/u.test(ink(candidate)) && fraction.fractions.some(f => !f.start && f.end === fraction.runs.length);
   });
-  if (near.length !== 1) return;
+  if (!near.length) return;
+  if (near.length > 1) {
+    near.sort((a, b) => left ? b.box[2] - a.box[2] : a.box[0] - b.box[0]);
+    if (near.slice(1).some(p => left ? p.box[2] >= near[0]!.box[0] : p.box[0] <= near[0]!.box[2])) return;
+  }
   const next = near[0]!;
   const a = left ? next : fraction, b = left ? fraction : next;
   const subscript = !sameAxis(a, b);
@@ -139,7 +148,8 @@ function extend(pieces: Set<Piece>, fraction: Piece, left: boolean) {
   return combined;
 }
 
-export function mathRows(runs: FigureRun[], rules: readonly PdfiumBox[], top: number) {
+export function mathRows(runs: FigureRun[], rules: readonly PdfiumBox[], top: number, pairs?: FencePair[]) {
+  const bows = pairs?.flat() ?? [];
   const bars = rules.filter(b => b[3] > b[1] && b[3] - b[1] <= 2.5 && width(b) >= 5 * (b[3] - b[1])
     && b[0] >= 0 && b[1] >= 0).sort((a, b) => width(a) - width(b));
   if (!bars.length || bars.length > 128 || runs.reduce((n, r) => n + r.glyphs.length, 0) * bars.length > maxSpatialChecks) return [];
@@ -157,8 +167,8 @@ export function mathRows(runs: FigureRun[], rules: readonly PdfiumBox[], top: nu
   for (const piece of [...pieces]) {
     if (!piece.fractions.length || !pieces.has(piece)) continue;
     let current = piece;
-    for (const left of [true, false]) for (let i = 0; i < 8; i++) {
-      const more = extend(pieces, current, left);
+    for (const left of [true, false]) for (let i = 0; i < 32; i++) {
+      const more = extend(pieces, current, left, bows);
       if (!more) break;
       current = more;
     }

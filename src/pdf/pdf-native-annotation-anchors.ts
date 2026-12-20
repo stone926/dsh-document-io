@@ -54,7 +54,7 @@ export function selectedText(box: PdfiumBox, characters: PdfiumCharacter[], repl
       continue;
     }
     if (space) { if (text && !text.endsWith(' ')) text += ' '; continue; }
-    if (gap || glyph.textRenderMode === 3 || glyph.textRenderMode === 7 || glyph.generated || glyph.unicodeMapError
+    if (gap || glyph.blankPaint || glyph.textRenderMode === 3 || glyph.textRenderMode === 7 || glyph.generated || glyph.unicodeMapError
       || glyph.rectangularClip && !covered(b, glyph.rectangularClip) || glyph.unverifiedFontId || text.length > 1024) return;
     const em = glyph.fontSize || b[3] - b[1];
     if (em <= 0 || bottom - top > 2 * em || b[3] - b[1] > 1.5 * (bottom - top)) return;

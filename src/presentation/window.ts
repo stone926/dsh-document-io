@@ -106,6 +106,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
   const pool = readingNotes(candidate, options.disclosure?.seenNotice);
 
   const facts = { ...candidate.facts };
+  if (part?.kind === 'page' && options.disclosure?.coveredLines?.(route, 1, 1)) delete facts.hiddenSummary;
   const adjacent = options.disclosure?.coveredContext?.(route, offset, candidate.context?.lines ?? []);
   const context = takeContext(candidate.context, offset, adjacent);
   const defaultCount = lines.length ? Math.max(1, fitPrefix(prefix, targetBytes)) : 0;

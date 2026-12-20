@@ -14,7 +14,7 @@ export type FencePair = [PdfiumBox, PdfiumBox];
 // straight caps are at the tips, well away from the middle of the arc.
 function bow({ points, curves, box: [l, t, r, b] }: Contour, left: boolean) {
   const w = r - l, h = b - t;
-  if (points.length !== 10 || curves.size !== 8 || h < 4 || h > 90 || w < .17 * h || w > .47 * h) return;
+  if (points.length !== 10 || curves.size !== 8 || h < 4 || h > 90 || w < .13 * h || w > .47 * h) return;
   const start = points.findIndex(p => p[1] === t);
   const at = (i: number) => points[(start + i + 10) % 10]!;
   const d = curves.has(at(1)) ? 1 : -1;

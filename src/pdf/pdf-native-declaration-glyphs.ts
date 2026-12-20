@@ -1,4 +1,5 @@
 import type { PdfDeclarationFont, PdfDeclarationShow } from './pdf-native-declaration-source.js';
+import { alternateSymbol } from './pdf-native-alternate-symbol.js';
 import { bindMathBrace } from './pdf-native-math-brace.js';
 import { misplacedByteTargets, pdfToUnicodeDecoder, type PdfToUnicodeCode, type PdfToUnicodeDecoder } from './pdf-native-tounicode.js';
 import { glyphSource, PdfDeclarationPageBudget, PdfNativeRanges, type BoundDeclaration, type PdfGlyphSource } from './pdf-native-declaration-reading.js';
@@ -22,14 +23,17 @@ function decoder(font: PdfDeclarationFont) {
   return decoders.get(font);
 }
 
-export function braceForAlternate(objects: PdfiumDeclarationObjects, record: BoundDeclaration) {
+export function glyphForAlternate(objects: PdfiumDeclarationObjects, record: BoundDeclaration) {
   if (record.kind !== 'ActualText' || record.text.length !== 1 || record.end !== record.start + 1) return;
   const [a, b] = record.source.showRange;
   const show = objects.source.shows[a], object = objects.shows[a];
   if (b !== a + 1 || !show?.font?.cidFont || object?.glyphs.length !== 1 || show.strings.length !== 1
-    || show.strings[0]!.bytes.length !== 2 || object.glyphs[0]!.character.text !== record.text) return;
+    || show.strings[0]!.bytes.length !== 2) return;
   const codes = decoder(show.font)?.(show.strings[0]!.bytes);
-  if (codes?.length === 1) return bindMathBrace(objects, show, codes[0]!, object.glyphs[0]!.character, record.start, 0, record.source);
+  if (codes?.length !== 1) return;
+  const character = object.glyphs[0]!.character;
+  return character.text === record.text ? bindMathBrace(objects, show, codes[0]!, character, record.start, 0, record.source)
+    : alternateSymbol(objects, show, object, codes[0]!, record);
 }
 
 function glyphGroups(objects: PdfiumDeclarationObjects, object: PdfiumPaint, count: number, vertical: boolean): ObjectCharacter[][] | undefined {

@@ -720,10 +720,11 @@ export class PdfResources {
       }
       rawPages.push(content.raw.pages.find(item => item.page === page)!);
       const base = lines.length;
-      const shift = base + 1 - entry.startLine;
       for (let index = entry.startLine - 1; index < entry.endLine; index++) {
         const line = content.map.lines[index]!;
-        mapLines.push(shift ? { ...line, line: line.line + shift } : line);
+        if (line.contentLayer === 'hidden' && format !== 'json') continue;
+        const target = lines.length + 1;
+        mapLines.push(line.line === target ? line : { ...line, line: target });
         lines.push(exportedPdfLine(content.view[index]!, line, includeAssets, assetLinkPrefix));
       }
       indexPages.push({

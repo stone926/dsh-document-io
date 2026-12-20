@@ -1,6 +1,8 @@
 import { DocumentError } from '../errors.js';
 import { PDFIUM_WRAP_HYPHEN, pdfDeclarationLines, pdfSourceLines, type PdfOffsetRange } from './pdf-native-source.js';
 import { alignedUnderDot, sameMarkScope, type MarkEvidence } from './pdf-native-emphasis.js';
+import { equivalentSymbol, type SymbolAlternative } from './pdf-native-alternate-symbol.js';
+import type { ToUnicodeSource } from './pdf-native-declaration-reading.js';
 import { braceText, type BraceEvidence } from './pdf-native-math-brace.js';
 import { markText, type TrueTypeMark } from './pdf-native-truetype-marks.js';
 import { winAnsiCharacter } from './pdf-native-truetype.js';
@@ -94,7 +96,17 @@ function validateSource(kind: unknown, source: unknown, text: string) {
           && Array.isArray(source.glyphIds) && source.glyphIds.length === text.length
           && source.glyphIds.every(id => natural(id) && id > 0 && id < 65535));
       } else requireEvidence(source.fontProgramId === undefined && source.embeddedFontSha256 === undefined && source.glyphIds === undefined);
-    } else requireEvidence(kind === 'ToUnicode' && identifier(source.cmapId));
+    } else {
+      requireEvidence(kind === 'ToUnicode' && identifier(source.cmapId));
+      if (source.symbol !== undefined) {
+        const s = source.symbol;
+        requireEvidence(record(s) && natural(s.showIndex) && natural(s.glyphId) && identifier(s.baseFont) && identifier(s.text)
+          && identifier(s.fontProgramId) && /^[1-9]\d* \d+ R$/u.test(s.fontProgramId)
+          && identifier(s.embeddedFontSha256) && /^[0-9a-f]{64}$/u.test(s.embeddedFontSha256));
+        validateSource('ActualText', s.source, s.text);
+        requireEvidence(equivalentSymbol(source as unknown as ToUnicodeSource, s as unknown as SymbolAlternative) === text);
+      }
+    }
   }
 }
 
@@ -172,6 +184,9 @@ export function validatePdfDeclarations(text: string, nativeText: unknown, decla
       && boundary(text, c) && boundary(text, d) && typeof declaration.text === 'string' && d - c === declaration.text.length
       && text.startsWith(declaration.text, c) && native.slice(previousNative, a) === restored.slice(previousLogical, c));
     validateSource(declaration.kind, declaration.source, declaration.text);
+    if (declaration.kind === 'ToUnicode' && (declaration.source as ToUnicodeSource).symbol) {
+      requireEvidence(native.slice(a, b) === declaration.text);
+    }
     if (declaration.kind === 'EmphasisMark') {
       const mark = declaration.source as MarkEvidence;
       const nominal = mark.alternate?.text ?? cffGlyphText(mark.glyphName);

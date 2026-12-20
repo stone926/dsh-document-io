@@ -109,6 +109,7 @@ export function collectRows(rows: PositionedRow[], sources: Map<number, FigureRu
   const owned = new Map<number, Set<FigureRun['span']>>();
   for (const row of rows) {
     if (!row.layout || !validShapeRow(row.layout, row.labels.length) || row.text.length > Math.max(limit, limit >= 64 ? 512 : 0)) return;
+    if (row.glyphs.some(g => g.blankPaint) && row.glyphs.some(g => !g.generated && g.text.trim() && !g.blankPaint)) return;
     for (const label of row.labels) for (const span of label.spans) {
       const set = owned.get(span[0]) ?? new Set();
       if (set.has(span)) return;

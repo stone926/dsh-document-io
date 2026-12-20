@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { PDFDocument, PDFName, PDFNumber, PDFString, StandardFonts, pushGraphicsState, popGraphicsState, PDFOperator, PDFOperatorNames } from '@cantoo/pdf-lib';
+import { PDFDocument, rgb, PDFName, PDFNumber, PDFString, StandardFonts, pushGraphicsState, popGraphicsState, PDFOperator, PDFOperatorNames } from '@cantoo/pdf-lib';
 import { zipSync, strToU8 } from 'fflate';
 import { resolveAdapterCaps } from '../dist/config.js';
 import { parseImageRequest, parseReadRequest } from '../dist/host/request.js';
@@ -293,6 +293,33 @@ test('PDF separates non-scan invisible Tr=3 text, reads annotation /F hidden fla
   const forms = await h.call('read', { file_path: 'docio://layered.pdf/forms.txt' });
   assert.equal(forms.isError, false, JSON.stringify(forms.error));
   assert.match(forms.content[0].text, /InternalCode = SECRET-99 \[hidden\]/);
+});
+
+test('PDF white text on blank paper stays out of visible reading and prose exports, white on blue stays visible', async t => {
+  const h = await hostHarness(t);
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([450, 300]);
+  page.drawText('Worked example', { x: 25, y: 255, size: 18 });
+  page.drawText('Later proof', { x: 30, y: 165, color: rgb(1,1,1), size: 15 });
+  page.drawRectangle({ x: 18, y: 45, width: 200, height: 60, color: rgb(0,.2,.8) });
+  page.drawText('Visible formula', { x: 30, y: 60, size: 15, color: rgb(1,1,1) });
+  await writeFile(join(h.directory, 'contrast.pdf'), Buffer.from(await doc.save()));
+  const file_path = 'contrast.pdf';
+  const visible = await h.call('read', { file_path, pages: '1' });
+  assert.equal(visible.isError, false, JSON.stringify(visible.error));
+  assert.match(visible.content[0].text, /Worked example[\s\S]*Visible formula/u);
+  assert.match(visible.content[0].text, /Hidden: 1 invisible text line.*content="hidden"/u);
+  assert.doesNotMatch(visible.content[0].text, /Later proof/u);
+  const hidden = await h.call('read', { file_path, pages: '1', content: 'hidden' });
+  assert.match(hidden.content[0].text, /\[hidden text\] Later proof/u);
+  assert.doesNotMatch(hidden.content[0].text, /Visible formula/u);
+  for (const [format, ext] of [['text','txt'], ['html','html'], ['markdown','md']]) {
+    const out = await h.call('export', { file_path, format, output: 'contrast.' + ext });
+    assert.equal(out.isError, false, JSON.stringify(out.error));
+    const body = await readFile(out.value.file.path, 'utf8');
+    assert.doesNotMatch(body, /Later proof/u);
+    assert.match(body, /Visible formula/u);
+  }
 });
 
 test('Ebook separates static hidden elements and nonlinear chapters while exempting popup footnotes', async t => {

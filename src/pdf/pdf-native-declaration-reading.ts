@@ -5,6 +5,7 @@ import type { PdfDeclarationIssues } from './pdf-native-diagnostics.js';
 import type { PdfiumCharacter } from './pdfium-engine.js';
 import type { PdfSourcePua } from './pdf-native-pua-evidence.js';
 import type { MarkEvidence } from './pdf-native-emphasis.js';
+import type { SymbolAlternative } from './pdf-native-alternate-symbol.js';
 import type { BraceEvidence } from './pdf-native-math-brace.js';
 import type { TrueTypeMark } from './pdf-native-truetype-marks.js';
 import type { TrueTypeEvidence } from './pdf-native-truetype.js';
@@ -33,7 +34,7 @@ export function glyphSource(pageId: string, show: PdfDeclarationShow, objectPath
     sourceCode: code.sourceCode, codeCount: 1 };
 }
 
-export type ToUnicodeSource = PdfGlyphSource & { cmapId: string };
+export type ToUnicodeSource = PdfGlyphSource & { cmapId: string; symbol?: SymbolAlternative };
 
 type Declaration = { kind: 'ActualText'; source: ActualTextSource } | { kind: 'ToUnicode'; source: ToUnicodeSource }
   | { kind: 'TrueTypeBrace'; source: BraceEvidence }

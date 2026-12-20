@@ -15,6 +15,7 @@ import { PdfiumDeclarationObjects, type PdfiumMaskedPaint } from './pdfium-engin
 import type { PdfiumArrowhead, PdfiumVectorPrimitive } from './pdfium-engine-vector.js';
 import type { PdfSourcePua } from './pdf-native-pua-evidence.js';
 import type { PdfGlyphFinding } from './pdf-native-glyph-readings.js';
+import { checkWhiteText } from './pdfium-engine-contrast.js';
 import { legacyPdfSymbolByteText } from './pdf-native-source.js';
 
 export type { PdfiumIdentity } from './pdfium-engine-runtime.js';
@@ -34,6 +35,8 @@ export interface PdfiumCharacter {
   fontWeight?: number;
   textRenderMode?: number;
   redText?: boolean;
+  whiteText?: true;
+  blankPaint?: true;
   underDot?: true;
   unverifiedFontId?: string;
   horizontalBaseline?: number;
@@ -134,6 +137,9 @@ function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacte
       const geometry = pageTextGeometry(runtime, page, scratch, crop, rotation, rotation === 0, objects, maxImages);
       objects?.bind(page);
       const characters = readCharacters(runtime, textPage, scratch, crop, rotation, rangeText, count, visiblePage, geometry.clips, objects, geometry.figureObjects);
+      if (!rotation && !geometry.imageObjects.some(({ bbox }) => (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]) >= .5 * width * height)) {
+        checkWhiteText(runtime, page, width, height, characters);
+      }
       objects?.markGlyphEvidenceRequirements();
       const text = characters.map(character => character.text).join('');
       let reading: PdfLogicalReading;
@@ -255,7 +261,7 @@ function readCharacters(runtime: PdfiumRuntime, textPage: Ptr, scratch: Ptr, cro
   const characters: PdfiumCharacter[] = [];
   const objectIndices = new Map<Ptr, number>();
   const objectRenderModes = new Map<Ptr, number>();
-  const redTextObjects = new Map<Ptr, boolean>();
+  const textColors = new Map<Ptr, ReturnType<typeof textColor>>();
   const names = new Map<Ptr, string | undefined>();
   const fontEvidence = new Map<Ptr, PdfiumFontEvidence | undefined>();
   const cffPrograms = new Map<Ptr, boolean>();
@@ -291,12 +297,10 @@ function readCharacters(runtime: PdfiumRuntime, textPage: Ptr, scratch: Ptr, cro
     }
     if (renderMode >= 0) item.textRenderMode = renderMode;
     if (renderMode === 0 || renderMode === 2 || renderMode === 4 || renderMode === 6) {
-      let red = redTextObjects.get(object);
-      if (red === undefined) {
-        red = isRedTextObject(runtime, object, scratch);
-        redTextObjects.set(object, red);
-      }
-      if (red) item.redText = true;
+      if (!textColors.has(object)) textColors.set(object, textColor(runtime, object, scratch));
+      const color = textColors.get(object);
+      if (color === 'red') item.redText = true;
+      if (color === 'white' && renderMode === 0) item.whiteText = true;
     }
     const font = api.FPDFTextObj_GetFont(object);
     if (!font) continue;
@@ -314,9 +318,11 @@ function readCharacters(runtime: PdfiumRuntime, textPage: Ptr, scratch: Ptr, cro
   return retainPageCharacters(characters, clipped);
 }
 
-function isRedTextObject(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr) {
+function textColor(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr) {
   if (!runtime.api.FPDFPageObj_GetFillColor(object, scratch, addPointer(scratch, 4), addPointer(scratch, 8), addPointer(scratch, 12))) return false;
   const rgba = runtime.view(scratch, 16);
   const red = rgba.getUint32(0, true), green = rgba.getUint32(4, true), blue = rgba.getUint32(8, true);
-  return rgba.getUint32(12, true) >= 224 && red >= 128 && red - Math.max(green, blue) >= 90;
+  if (rgba.getUint32(12, true) < 224) return;
+  if (red >= 128 && red - Math.max(green, blue) >= 90) return 'red';
+  if (red === 255 && green === 255 && blue === 255) return 'white';
 }

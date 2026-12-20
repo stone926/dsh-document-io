@@ -10,13 +10,23 @@ import { textTrees } from './pdf-native-text-tree.js';
 import { connectedRows } from './pdf-native-shape-graph.js';
 import { collectRows, shapeRow, type PositionedRow } from './pdf-native-shape-rows.js';
 
+// Separate math text objects at the same baseline can contain just one
+// operator, operand or punctuation mark.
+function caseGaps(band: FigureRun[], column = -1) {
+  return band.slice(1).map((r, i) => {
+    if (i + 1 === column) return 'column';
+    const prev = band[i]!;
+    return /^[/,.，]/u.test(r.text) || prev.text.endsWith('/') || r.bbox[0] - prev.bbox[2] <= .12 * r.em ? 'join' : 'space';
+  });
+}
+
 // Aligned rows to the right of one tall brace. Keep each condition in
 // its own column and retain the brace as the start of the definition.
 function cases(runs: FigureRun[]) {
   const output: PositionedRow[][] = [];
   for (const run of runs) {
     const glyph = run.glyphs.at(-1);
-    if (!glyph?.bbox || !/= *\{$/u.test(run.text) || glyph.bbox[3] - glyph.bbox[1] < run.em * 1.65) continue;
+    if (!glyph?.bbox || !/(?:= *|^)\{$/u.test(run.text) || glyph.bbox[3] - glyph.bbox[1] < run.em * 1.65) continue;
     const [, top, right, bottom] = glyph.bbox;
     const rows = runs.filter(r => r.bbox[0] >= right - .05 * run.em && r.bbox[1] >= top - .08 * run.em
       && r.bbox[3] <= bottom + .08 * run.em && Math.abs(r.em - run.em) < run.em * .2).sort((a, b) => b.baseline - a.baseline);
@@ -29,15 +39,22 @@ function cases(runs: FigureRun[]) {
     }
     if (bands.length < 2 || bands.length > 12 || bands.some(b => b.length < 2)) continue;
     for (const band of bands) band.sort((a, b) => a.bbox[0] - b.bbox[0]);
-    const x = bands[0]![0]!.bbox[0], condition = bands[0]!.at(-1)!.bbox[0];
-    const head = runs.filter(r => r.span[0] === run.span[0]);
-    if (head.at(-1) !== run || head.some(r => Math.abs(r.baseline - run.baseline) > run.em * .1)
+    const head = runs.filter(r => r.bbox[2] <= right && Math.abs(r.baseline - run.baseline) <= run.em * .1
+      && (r === run || r.span[0] === run.span[0] || r.glyphs.some(g => /math/iu.test(g.fontName ?? ''))
+        || /^[⚫●•]$/u.test(r.text))).sort((a, b) => a.bbox[0] - b.bbox[0]);
+    const x = bands[0]![0]!.bbox[0];
+    const candidates = bands[0]!.slice(1).map(r => r.bbox[0]).map(pos => bands.map(band => {
+      return band.findIndex((r, i) => i > 0 && Math.abs(r.bbox[0] - pos) <= .25 * run.em
+        && r.bbox[0] - band[i - 1]!.bbox[2] >= .75 * run.em);
+    })).filter(columns => columns.every(i => i > 0));
+    if (head.at(-1) !== run || !/= *\{$/u.test(head.map(r => r.text).join('')) || candidates.length !== 1
+      || head.some((r, i) => i && (r.bbox[0] - head[i - 1]!.bbox[2] > run.em || r.bbox[0] < head[i - 1]!.bbox[2]))
       || x - right > .4 * run.em || bands[0]![0]!.bbox[1] - top > run.em * .6 || bottom - bands.at(-1)![0]!.bbox[3] > run.em * .6
       || bands.some((band, i) => Math.abs(band[0]!.bbox[0] - x) > .25 * run.em
-        || Math.abs(band.at(-1)!.bbox[0] - condition) > .25 * run.em
-        || band.at(-2)!.bbox[2] + .65 * run.em > condition || band.some((r, k) => k && r.bbox[0] <= band[k - 1]!.bbox[2])
+        || band.some((r, k) => k && r.bbox[0] <= band[k - 1]!.bbox[2])
         || i && band[0]!.bbox[1] <= bands[i - 1]![0]!.bbox[3])) continue;
-    output.push([shapeRow('fragment', [head], 'space'), ...bands.map(band => shapeRow('row', [band.slice(0, -1), [band.at(-1)!]], 'column'))]);
+    output.push([shapeRow('fragment', [head], 'space', 'space', { gaps: caseGaps(head) }),
+      ...bands.map((band, i) => shapeRow('row', [band], 'space', 'space', { gaps: caseGaps(band, candidates[0]![i]) }))]);
   }
   return output;
 }
@@ -72,7 +89,7 @@ export function diagramReading(layout: PdfLayout, read: (n: number) => PdfScript
     const anchor = order.find(n => owned.includes(n))!;
     for (const line of owned) plan.set(line, line === anchor ? rows : []);
   }
-  if (top !== undefined && rules.length) for (const { rows, lines, withLeftTitle } of mathRows(runs, rules, top)) {
+  if (top !== undefined && rules.length) for (const { rows, lines, withLeftTitle } of mathRows(runs, rules, top, shapes.parentheses)) {
     if (lines.some(n => plan.has(n))) continue;
     if (levels && rows.length === 1) {
       const title = leftAnnotation(levels, runs, rows[0]!, lines);

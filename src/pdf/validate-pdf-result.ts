@@ -381,7 +381,8 @@ function validatePdfPage(params: {
       const continued = mapping.rules.includes('generated-continuation-prefix');
       let figureText: string | undefined;
       if (label) {
-        requireProtocol(!merged && sourceLine !== undefined && !panelValidation && mapping.contentLayer === 'body'
+        requireProtocol(!merged && sourceLine !== undefined && !panelValidation
+          && (mapping.contentLayer === 'body' || !openFigure && mapping.contentLayer === 'hidden')
           && continued === (line <= labelContinuationThrough) && !mapping.rules.includes('symbol-control-byte-decode'));
         if (!openFigure) {
           rawLines ??= pdfSourceLines(source.text);

@@ -169,6 +169,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
   };
   function* labelRows(rows: PositionedRow[]): Generator<[string, PdfLineMapping]> {
     for (const row of rows) {
+      const hidden = !!row.layout && row.glyphs.every(g => g.generated || !g.text.trim() || g.blankPaint);
       const sources = [...new Set(row.labels.flatMap(label => label.spans.map(span => span[0])))];
       const declaration = pdfLineDeclarationEvidence(declarationLines, sources);
       const styles = pdfInlineStyles(row.text, row.glyphs, row.layout ? [] : horizontalStyleRules ?? [], pageWidth, pageTop, undefined, undefined, fences);
@@ -180,7 +181,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
       if (styled.sourceEscaped) rules.push('reserved-inline-style-marker');
       for (const part of projectPdfLineText(styled.text, policy, false)) {
         yield [part.value, { page, origin: 'source', mapping: 'physical-page-only', sourceLine: sources[0]!,
-          rules: rules.concat(part.rules), contentLayer: 'body', bbox: row.bbox, coordinateOrigin: 'TOPLEFT',
+          rules: rules.concat(part.rules), contentLayer: hidden ? 'hidden' : 'body', bbox: row.bbox, coordinateOrigin: 'TOPLEFT',
           unit: 'pdf-point', bboxScope: 'source-figure-labels', transformationScope: 'source-line-before-wrap',
           ...declaration, ...(!part.continued && { figureLabels: row.labels, ...(row.layout && { diagram: row.layout }), ...(styles.length && { inlineStyles: styles }) }) }];
       }
@@ -276,6 +277,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
       if (printed ? successor !== printed.content
         : successor !== mergedSourceLines.at(-1)! + 1 || location?.layoutEvidence === 'printed-line-number-column') break;
       const right = scriptLine(successor);
+      if (right && (right.glyphs.some(g => g.blankPaint) || joined.glyphs.some(g => g.blankPaint))) break;
       const joiner = right && (printed?.gap ?? pdfSplitScriptJoiner(joined, right, fractionRules));
       if (!right || joiner === undefined) break;
       joined = { text: joined.text + joiner + right.text,
@@ -299,7 +301,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
       let visibleCount = 0, invisibleCount = 0;
       for (const glyph of glyphs!) {
         if (glyph.generated || !glyph.text.trim()) continue;
-        if (glyph.textRenderMode === 3 || glyph.textRenderMode === 7) invisibleCount++;
+        if (glyph.blankPaint || glyph.textRenderMode === 3 || glyph.textRenderMode === 7) invisibleCount++;
         else visibleCount++;
       }
       return invisibleCount > 0 && visibleCount === 0;

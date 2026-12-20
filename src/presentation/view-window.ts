@@ -8,7 +8,7 @@ import type { ViewResources, TextLeaf } from '../view/resources.js';
 import { flattenGroups, type ViewGroup, type ViewResult } from '../view/result.js';
 import { FORMULA_LEGEND_NOTE_CODE, readingNotes, notesInWindow, selectNotes } from './notes.js';
 import { renderViewHints, type ViewHints } from './view-hints.js';
-import { WORD_LAYOUT_FIELD } from './header.js';
+import { hiddenNotice, WORD_LAYOUT_FIELD } from './header.js';
 import { needsWordLayoutNote } from '../word/word-image-routes.js';
 import { compactSeenFigures, selectRelated, relatedInWindow, renderRelated, selectExplore, undisclosedExplore } from './related.js';
 import { fitReadingExcerpt } from './excerpt.js';
@@ -90,6 +90,11 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
     && !shown.has(sharedKey(alert)) && (!alert.lines?.length || alert.lines.some(selected))
     && (!alert.unit || alert.unit.kind !== visible?.kind || indices.has(alert.unit.index)));
   const pool = readingNotes({ ...evidence, alerts }, disclosure?.seenNotice);
+  if (part?.kind === 'page' && plan.operation.kind === 'text' && first === 1 && lines.length
+    && !disclosure?.coveredLines?.(route, 1, 1)) {
+    const hidden = hiddenNotice(evidence);
+    if (hidden) group.hints.push(hidden);
+  }
   const page = part?.kind === 'page' || part?.kind === 'slide';
   const notes = notesInWindow(pool, { first, last, part, selected, showDocument: true,
     showTableLegend: disclosure?.tableLegend,

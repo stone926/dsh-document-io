@@ -148,6 +148,15 @@ export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], cha
     ordered.splice(ordered.indexOf(heading), 1);
     ordered.unshift(heading);
     heading.layoutEvidence = 'title-above-divider';
+    const lead = positionedBody[1], after = positionedBody[2];
+    if (lead && after && isHorizontal(lead) && /^[•●⚫▪■] +\p{L}/u.test(lead.text) && lead.text.length <= 80
+      && lead.fontSize <= heading.fontSize && lead.fontSize >= .62 * heading.fontSize
+      && Math.abs(lead.bbox[0] - heading.bbox[0]) < lead.fontSize
+      && lead.bbox[1] - heading.bbox[3] < lead.fontSize * 2 && lead.bbox[3] < after.bbox[1] - lead.fontSize * .25) {
+      ordered.splice(ordered.indexOf(lead), 1);
+      ordered.splice(1, 0, lead);
+      lead.layoutEvidence = 'lead-below-title-divider';
+    }
     if (footer && footer !== heading && pageNumber && footer.contentLayer === 'body' && isHorizontal(footer)
       && footer.text === String(pageNumber) && footer.bbox[1] >= .92 * page.height && footer.fontSize < .65 * heading.fontSize
       && (footer.bbox[0] > .86 * page.width || footer.bbox[2] < .14 * page.width)

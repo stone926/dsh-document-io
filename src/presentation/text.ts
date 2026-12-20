@@ -150,7 +150,7 @@ export function textEnvelope(value: DocioTextValue): Envelope {
   const { changes, limit } = readingPreamble(value);
   const showDocument = isDocumentReading(value) && value.documentDisclosure !== 'compact';
   const explore = renderExplore(value.explore);
-  const hidden = showDocument ? hiddenNotice(value) : undefined;
+  const hidden = showDocument || value.part?.kind === 'page' && value.offset === 1 ? hiddenNotice(value) : undefined;
   const notes = renderNotes(value.notes, value.omitted, showDocument);
   const related = renderRelated(value.root, value.related, value.omitted.related);
   const introduction = contextIntro(value.context);

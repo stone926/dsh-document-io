@@ -137,6 +137,7 @@ function readGrid(grid: RuledGrid, characters: readonly PdfiumCharacter[], sourc
       ? [Math.max(position[0], clip[0]), Math.max(position[1], clip[1]), Math.min(position[2], clip[2]), Math.min(position[3], clip[3])]
       : position;
     const placement = gridCell(grid, visible, position, clip);
+    if (placement && glyph.blankPaint) return;
     if (!placement && containsCellText && prior && rightAside(rows[previousRow]!, prior, glyph,
       bbox[2], y[previousRow]!, y[previousRow + 1]!, [line, start, offset], sourceLines[line - 1]!)) {
       prior = glyph;
