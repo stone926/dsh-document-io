@@ -255,8 +255,8 @@ test('outline uses physical pages in PDF, projected sheets in workbooks and styl
 });
 
 test('PDF outlines distinguish readable headings from graphics prompts and isolated glyphs', async () => {
-  const reading = leaf(['[page 1]', '[1 vector diagram region, pages/1/image.png]', 'I', 'n',
-    '<span style="color:red">Pipeline stages</span>', '[page 2]', '[visual-only page]'], {
+  const reading = leaf(['[page 1]', '[1 vector region]', 'I', 'n',
+    '[red] Pipeline stages', '[page 2]', '[visual-only page]'], {
     format: 'pdf', units: { kind: 'page', total: 2, spans: [
       { unit: 1, startLine: 1, endLine: 5 }, { unit: 2, startLine: 6, endLine: 7 },
     ] },

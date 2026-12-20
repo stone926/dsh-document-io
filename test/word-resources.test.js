@@ -1470,8 +1470,11 @@ test('Streaming Word index.txt and worker pre-projected index.txt match full-bod
 
 test('derived diagram addresses bind to the layout only for generated PDF markers', async () => {
   const { bindPdfImageNote } = await import('../dist/pdf/pdf-resources.js');
-  const line = '[2 vector diagram regions, pages/6/image.png]';
-  const source = { page: 6, line: 2, reason: 'vector-diagram-note', origin: 'generated' };
-  assert.equal(bindPdfImageNote(line, source, 'layout/pages/6'), '[2 vector diagram regions, layout/pages/6]');
+  const { pdfFigureStart, pdfVectorDiagramNote } = await import('../dist/pdf/pdf-native-visual-coverage.js');
+  const line = pdfFigureStart(6);
+  const source = { page: 6, line: 2, reason: 'figure-text-start', origin: 'generated' };
+  assert.equal(bindPdfImageNote(line, source, 'layout/pages/6'), '[figure labels · layout/pages/6]');
+  const count = pdfVectorDiagramNote(6, 2);
+  assert.equal(bindPdfImageNote(count, { ...source, reason: 'vector-diagram-note' }, 'layout/pages/6'), count);
   assert.equal(bindPdfImageNote(line, { ...source, origin: 'source' }, 'layout/pages/6'), line);
 });

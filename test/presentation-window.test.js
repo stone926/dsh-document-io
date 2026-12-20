@@ -242,7 +242,7 @@ test('visual-only summaries need typed evidence and stop at every intervening re
   for (let unit = 1; unit <= 10; unit++) {
     const startLine = lines.length + 1;
     lines.push('[page ' + unit + ']');
-    if (unit === 5) lines.push('[1 vector diagram region, pages/5/image.png]');
+    if (unit === 5) lines.push('[1 vector region]');
     lines.push('[visual-only page]');
     if (unit !== 10) alerts.push(fact('PDF_NO_NATIVE_TEXT', { unit: { kind: 'page', index: unit } }));
     spans.push({ startLine, endLine: lines.length, unit });
@@ -253,7 +253,7 @@ test('visual-only summaries need typed evidence and stop at every intervening re
   const result = assertDocioRead(planWindow(input, budget));
   const text = renderText(result);
   assert.match(text, /Lines 3-8 repeat the marker pair for pages 2-4/u);
-  assert.match(text, /10: \[1 vector diagram region, pages\/5\/image.png\]/u);
+  assert.match(text, /10: \[1 vector region\]/u);
   assert.match(text, /Lines 14-19 repeat the marker pair for pages 7-9/u);
   assert.match(text, /20: \[page 10\]\n21: \[visual-only page\]/u);
   assert.equal(planWindow({ ...input, alerts: [] }, budget).repetitions, undefined);

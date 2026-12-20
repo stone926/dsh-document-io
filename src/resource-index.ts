@@ -427,7 +427,7 @@ export function buildPdfIndex(
     const noText = pageAlerts.some(a => a.code === 'PDF_NO_NATIVE_TEXT');
     const visualGraphics = pageAlerts.find(a => a.code === 'PDF_VISUAL_GRAPHICS_PRESENT' || a.code === 'PDF_SPARSE_TEXT_OVER_IMAGE');
     const rebuiltTables = pageAlerts.filter(a => a.code === 'PDF_TABLE_REBUILT').length;
-    const title = unitTitle(readingLines, entry.startLine, entry.endLine).text;
+    const title = unitTitle(readingLines, entry.startLine, entry.endLine, undefined, true).text;
     const snippet = title && quote(title, 80);
     const notes: string[] = [];
     if (snippet) notes.push(snippet);

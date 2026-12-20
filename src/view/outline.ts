@@ -11,7 +11,7 @@ const UNIT_MARKER = /^\[(?:page|slide|section|sheet)(?=\s|\]|:)/iu;
 const PLACEHOLDER_SECTION_LABEL = /^(?:未知|无标题|unknown|untitled|section\s+\d+|chapter\s+\d+|cover|title\s*page)$/iu;
 const ENTRY_CHARACTERS = 160;
 
-export function unitTitle(lines: readonly string[], start: number, end: number, heading?: (line: number) => boolean) {
+export function unitTitle(lines: readonly string[], start: number, end: number, heading?: (line: number) => boolean, pdf = false) {
   let first = { text: '', line: 0 };
   let fragment = first, fence = '';
   for (let n = start; n <= Math.min(lines.length, end); n++) {
@@ -22,11 +22,11 @@ export function unitTitle(lines: readonly string[], start: number, end: number, 
     }
     const flow = /^(`{3,})mermaid$/u.exec(raw);
     if (flow) { fence = flow[1]!; continue; }
-    if (!raw || UNIT_MARKER.test(raw) || /^\[.*\b(?:pages|slides)\/\d+\/image\.png.*\]$/u.test(raw)
+    if (!raw || UNIT_MARKER.test(raw)
       || /^\[(?:figure|image|table|notes|embedded|graphics|animation|connections|schematic|visual-only page|no native text|masked graphics|\d+ (?:large )?(?:graphic|image|vector region)s?)\b/iu.test(raw)) continue;
     const titled = heading?.(n);
     if (first.line && !titled) continue;
-    const text = stripInlineMarkup(raw, undefined, true).text.trim();
+    const text = stripInlineMarkup(raw, undefined, true, pdf).text.trim();
     if (!text) continue;
     if (titled) return { text, line: n };
     // Some diagrams place each letter or a single axis label on a separate line.
@@ -82,7 +82,7 @@ export function createOutline(frozen: FrozenReading, options?: { allowImageGuida
       const description = extra ? ` — ${extra}` : '';
       if (span && paged) {
         const marker = UNIT_MARKER.test(text) ? text : '[' + frozen.units!.kind + ' ' + span.unit + ']';
-        const title = unitTitle(frozen.lines, number, Math.min(last, span.endLine), heading);
+        const title = unitTitle(frozen.lines, number, Math.min(last, span.endLine), heading, frozen.source.format === 'pdf');
         titleLine = title.line;
         const label = title.text ? leadingExcerpt(title.text, ENTRY_CHARACTERS)
           : allowImageGuidance ? `read_image(pages="${span.unit}")` : '[visual-only page]';
