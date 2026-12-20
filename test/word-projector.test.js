@@ -1173,6 +1173,34 @@ test('generated source markers and long URI tokens remain intact at a narrow pre
   assert.throws(() => projectWord(g, { ...opts, maxOutputBytes: 20 }), { code: 'DOCUMENT_TOO_LARGE' });
 });
 
+test('long single underlines read as one blank with the original runs and width retained in portable output', () => {
+  const g = fixture();
+  object(g, 'p', 'paragraph');
+  const style = { underline: 'single' };
+  text(g, 'q', 'p', '填写');
+  text(g, 'a', 'p', ' '.repeat(27), { style });
+  text(g, 'b', 'p', ' '.repeat(15), { style });
+  text(g, 'literal', 'p', ' [blank]');
+  object(g, 'p2', 'paragraph');
+  text(g, 'answer', 'p2', '  原文  ', { style });
+  object(g, 'p3', 'paragraph');
+  text(g, 'q3', 'p3', '填入合适的答案后确认');
+  text(g, 'gap3', 'p3', ' '.repeat(42), { style });
+  text(g, 'end3', 'p3', '。');
+  const rendered = projectWord(g, { ...options, lineWidth: 24 });
+  assert.equal(rendered.lines.at(-1), '[blank]。');
+  assert.equal(rendered.lines[0], '填写[blank] \\[blank]');
+  assert.equal(rendered.lines[1], '<u>  原文  </u>');
+  for (const owner of ['a', 'b']) {
+    const span = rendered.sourceMap.spans.find(s => s.sourceId === owner && s.generated);
+    assert.equal(rendered.lines[0].slice(span.startChar, span.endChar), '[blank]');
+  }
+  assert.deepEqual(projectWord(g, { ...options, lineWidth: 50 }).lines.slice(0, 2), ['填写', '<u>' + ' '.repeat(42) + '</u> ']);
+  const portable = exportWordPortable(g, 'reading.txt', { ...options, lineWidth: 120 });
+  assert.ok(portable.text.includes('<u>' + ' '.repeat(42) + '</u>'));
+  assert.ok(portable.html.includes(' '.repeat(42) + '</u>'));
+});
+
 test('Word escapes literal marker lines and preserves decorated, underscore and ideographic answer blanks', () => {
   const g = fixture();
   for (const [id, value, style] of [

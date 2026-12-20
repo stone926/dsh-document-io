@@ -1,5 +1,8 @@
+import displayWidth from 'string-width';
 import { highlightTag } from '../office/office-highlights.js';
 import { html, type Decoration, type Segment } from './word-projection-core.js';
+
+export const wordClosing = /^[，。；：？！、）】》〉」』”’.,;:!?)\]]/u;
 
 export function paintsWordWhitespace(decoration: Decoration): boolean {
   return decoration.kind === 'underline' && decoration.style !== 'words'
@@ -53,7 +56,7 @@ function decorationBoundary(decoration: Decoration, closing: boolean, ids: strin
   return { text: closing ? `</${tag}>` : opening, ids, generated: true, decorationTag: { ...decoration, closing, preserveWhitespace } };
 }
 
-function decorateSegments(input: Segment[]): Segment[] {
+function decorateSegments(input: Segment[], readingWidth?: number): Segment[] {
   const result: Segment[] = [];
   for (let index = 0; index < input.length;) {
     const first = input[index++]!;
@@ -63,10 +66,26 @@ function decorateSegments(input: Segment[]): Segment[] {
     const decorations = group.some(hasInlineContent) ? first.decorations
       : group.some(part => part.text.length) ? first.decorations.filter(paintsWordWhitespace) : [];
     const ids = [...new Set(group.flatMap(part => part.ids))];
+    // An underline around an empty answer area can wrap into invisible
+    // lines. Keep its exact spaces and tags together if the group fits.
+    let inlineMarker: Segment['inlineMarker'];
+    if (readingWidth && decorations.length === 1 && decorations[0]!.kind === 'underline'
+      && decorations[0]!.style === 'single' && group.every(part => !part.generated && !part.resourceLink
+        && !part.externalHref && !part.inlineMarker && /^[ \u00a0\u3000]*$/u.test(part.text))) {
+      const text = '<u>' + group.map(part => part.text).join('') + '</u>';
+      const suffix = wordClosing.exec(input[index]?.text ?? '')?.[0] ?? '';
+      if (displayWidth(text + suffix) > readingWidth) {
+        result.push({ text: '[blank]', ids, generated: true, inlineMarker: { text: '[blank]' + suffix } });
+        continue;
+      }
+      inlineMarker = { text: text + suffix };
+    }
     const preserveWhitespace = group.some(part => /\s/u.test(part.text));
+    const start = result.length;
     for (const d of [...decorations].reverse()) result.push(decorationBoundary(d, false, ids, preserveWhitespace));
     for (const { decorations: _, ...part } of group) result.push(part);
     for (const d of decorations) result.push(decorationBoundary(d, true, ids, preserveWhitespace));
+    if (inlineMarker) for (let i = start; i < result.length; i++) result[i]!.inlineMarker = inlineMarker;
   }
   return result;
 }
@@ -109,7 +128,7 @@ function appendScript(result: Segment[], group: readonly Segment[], script: 'sup
   for (let i = end; i < parts.length; i++) result.push(parts[i]!);
 }
 
-export function scriptSegments(input: Segment[]): Segment[] {
+export function scriptSegments(input: Segment[], readingWidth?: number): Segment[] {
   const result: Segment[] = [];
   for (let index = 0; index < input.length;) {
     const part = input[index]!;
@@ -118,7 +137,7 @@ export function scriptSegments(input: Segment[]): Segment[] {
     while (index < input.length && input[index]!.script === part.script) index++;
     appendScript(result, input.slice(start, index), part.script);
   }
-  const decorated = decorateSegments(result), separated: Segment[] = [];
+  const decorated = decorateSegments(result, readingWidth), separated: Segment[] = [];
   let previous: Segment | undefined;
   for (const part of decorated) {
     if (part.tableBlock) { separated.push(part); previous = undefined; continue; }

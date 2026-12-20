@@ -15,7 +15,7 @@ import {
   type WordProjectedDocument, type WordProjectedTable,
 } from './word-projection-core.js';
 import { escapeWordSourceSegments, projectWordTable } from './word-projection-model.js';
-import { paintsWordWhitespace, scriptSegments, uniformTextColor, withoutColor } from './word-inline-styles.js';
+import { paintsWordWhitespace, scriptSegments, uniformTextColor, withoutColor, wordClosing } from './word-inline-styles.js';
 import { wordTableContinuation } from './word-table-continuation.js';
 import type { WordObject } from './word-types.js';
 
@@ -348,14 +348,13 @@ export function renderWordTableFlow(table: WordProjectedTable, ctx: Context, flo
 
 const words = new Intl.Segmenter('zh', { granularity: 'word' });
 const opening = /[（【《〈「『“‘(\[]$/u;
-const closing = /^[，。；：？！、）】》〉」』”’.,;:!?)\]]/u;
 
 function* proseTokens(text: string, canWrap: boolean) {
   let pending = '';
   for (const token of text.split(/(\n|[^\S\n]+|docio:\/\/[^\s]+|\\[<\[]|[\p{L}\p{N}_./:+%=-]+)/u)) {
     if (!token) continue;
     if (!canWrap) { yield token; continue; }
-    if (pending && (token === '\n' || !opening.test(pending) && !closing.test(token))) {
+    if (pending && (token === '\n' || !opening.test(pending) && !wordClosing.test(token))) {
       yield pending;
       pending = '';
     }
@@ -383,7 +382,7 @@ function* wordTokens(text: string, math: boolean, width: number, remaining: numb
 
 function appendSegments(flow: Flow, input: Segment[], ctx: Context, uri?: UriResolver) {
   if (!input.length) return;
-  const parts = scriptSegments(ctx.portable ? input : escapeWordSourceSegments(input));
+  const parts = ctx.portable ? scriptSegments(input) : scriptSegments(escapeWordSourceSegments(input), ctx.width);
   const color = !ctx.portable && uniformTextColor([parts]);
   const prefix = color ? '[' + colorLabel(color) + '] ' : '';
   let line = '', width = 0, scalar = 0;

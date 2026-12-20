@@ -768,7 +768,7 @@ export function projectWordTable(object: WordObject, ctx: Context, stack = new S
     const continuation = isMergeContinuation(attr);
     const rawParts = segments(cell, ctx, next);
     rawPartsByCell.set(cell.sourceId, rawParts);
-    const parts = scriptSegments(ctx.portable ? rawParts : escapeWordSourceSegments(rawParts));
+    const parts = ctx.portable ? scriptSegments(rawParts) : scriptSegments(escapeWordSourceSegments(rawParts), ctx.width);
     const nested = parts.some(part => !!part.tableBlock);
     const hasText = rawParts.some(part => !!part.tableBlock || part.text.length > 0);
     if (![row, col, rowSpan, colSpan].every(integer)) validGrid = false;
