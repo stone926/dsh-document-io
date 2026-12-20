@@ -23,8 +23,8 @@ const officeContainers = [
   'pptx/legacy-*', 'xlsx/legacy-*', 'office/{binary-art,binary-hyperlink,chart-*,diagram-reading,shape-*,formula-*,latex-picture,object-caption,object-coverage}', 'mermaid-projection', 'zip-inflate', 'xml-feed', 'opc-paths',
 ];
 const wordAndOffice = [
-  ...officeContainers, ...images, 'recovery-policy', 'word-worker', 'office-worker', 'word/word-*', 'doc/doc-*',
-  'font/{font-*,symbol-maps}', 'office/office-{math-*,image-*,static-*,bitmap,gdiplus,gdi-fonts,metafile*,reading-order,wmf-reading}',
+  ...officeContainers, ...images, 'recovery-policy', 'view/{outline,search-projection}', 'resource-issues', 'word-worker', 'office-worker', 'word/word-*', 'doc/doc-*',
+  'font/{font-*,symbol-maps}', 'office/office-{math-*,image-*,static-*,bitmap,gdiplus,gdi-fonts,metafile*,reading-order,wmf-*}',
   'office/ink', 'office/office-{numbering,field-readings,chart-grid}', 'media-resources',
 ];
 const pdfium = [
@@ -37,23 +37,23 @@ const modules = {
     'pptx/pptx-{ole-native,package,xml,timing*}',
   ],
   office: [
-    ...wordAndOffice, 'office/office-{parse-identity,emf-equation}', 'pptx/{pptx-*,ppt-binary-*}', 'xlsx/xlsx-{zip*,xml*,budget,opc*}',
+    ...wordAndOffice, 'office/office-{parse-identity,emf-*,scripts,row-colors}', 'pptx/{pptx-*,ppt-binary-*}', 'xlsx/xlsx-{zip*,xml*,budget,opc*,cell*,drawings}',
     'image/picture-resources', 'line-escape', 'config', 'digest-file',
   ],
   xlsx: [
-    ...officeContainers, ...imageContainers, 'office/office-{image-crop,reading-order}', 'recovery-policy', 'xlsx-worker', 'xlsx/{xlsx-*,biff-*}', 'pptx/pptx-ole-native', 'font/{font-pua-policy,symbol-maps}',
+    ...officeContainers, ...imageContainers, 'office/office-{image-crop,reading-order,math-latex*,math-gaps}', 'recovery-policy', 'xlsx-worker', 'xlsx/{xlsx-*,biff-*}', 'pptx/pptx-{ole-native,xml}', 'font/{font-pua-policy,font-theme,font-cmap,symbol-maps}',
   ],
   ebook: [
-    ...images, ...readingRoutes, 'office/{object-caption,formula-weight,office-math-*}', 'document-formats', 'value-interner', 'recovery-policy',
-    'ebook/ebook-{packing,parser,reading,layout,visual,mathml,format,mobi,kf8-text,archive,styles,images,package,xml,fonts,media}',
+    ...images, ...readingRoutes, 'office/{object-caption,formula-weight,formula-wrapping,office-math-*}', 'image/attachment-image-encoder', 'resource-projection-utils', 'document-formats', 'value-interner', 'recovery-policy',
+    'ebook/ebook-{packing,parser,reading,layout,visual,figure-marks,mathml,format,mobi,kf8-text,archive,styles,images,package,xml,fonts,media}',
     'ebook/ebook-{kindle-resources,css-resources,warning-policy,text-encoding,character-recovery}',
     'font/font-{sfnt,cmap,pua,pua-policy,pua-diagnostics,glyph-names,post}', 'font/symbol-maps',
   ],
   pdfText: [
-    ...pdfium, 'recovery-policy', 'inline-markup', 'office/{object-caption,office-reading-order}', 'pdf/pdf-structure', 'pdf/pdfium-figure', 'pdf/pdf-native-*',
+    ...pdfium, 'recovery-policy', 'inline-markup', 'image/{png-image,image-exif}', 'office/{object-caption,office-reading-order}', 'pdf/pdf-structure', 'pdf/pdfium-figure', 'pdf/pdf-native-*',
     'font/font-{pua,pua-*,post,glyph-names}', 'font/unicode-text',
   ],
-  pdfRaster: [...pdfium, 'pdf/pdfium-{raster,raster-*}', 'image/sharp-runtime'],
+  pdfRaster: [...pdfium, 'inline-markup', 'pdf/pdf-native-{policy,cff,mark-contour,encoding-tables}', 'pdf/pdfium-{raster,raster-*}', 'image/sharp-runtime'],
 };
 
 const buildFingerprints = new Map<string, Promise<string>>();

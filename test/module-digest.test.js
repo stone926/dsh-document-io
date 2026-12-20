@@ -48,8 +48,8 @@ test('development fingerprints distinguish parser, renderer and unrelated host m
   const images = ['package-identity.js', 'image/sharp-runtime.js', 'image/original-image.js'];
   const office = ['office/chart-series.js', 'office/ooxml-charts.js', 'word/word-xml.js', 'font/font-cmap.js', ...images];
   assert.equal(await digest('word'), expected(...office, 'xlsx/xlsx-cell.js', 'xlsx/biff-drawings.js'));
-  assert.equal(await digest('office'), expected(...office, 'pptx/pptx-slide-reader.js'));
-  assert.equal(await digest('xlsx'), expected('office/chart-series.js', 'office/ooxml-charts.js', 'xlsx/xlsx-cell.js', 'xlsx/biff-drawings.js', 'image/original-image.js'));
+  assert.equal(await digest('office'), expected(...office, 'pptx/pptx-slide-reader.js', 'xlsx/xlsx-cell.js'));
+  assert.equal(await digest('xlsx'), expected('office/chart-series.js', 'office/ooxml-charts.js', 'xlsx/xlsx-cell.js', 'xlsx/biff-drawings.js', 'image/original-image.js', 'font/font-cmap.js'));
   assert.equal(await digest('ebook'), expected('ebook-worker.js', 'ebook/ebook-parser.js', 'font/font-cmap.js', ...images));
   const pdf = ['pdf/pdfium-engine-font.js', 'font/font-cmap.js'];
   assert.equal(await digest('pdfText'), expected(...pdf, 'pdf/pdf-native-source.js'));
@@ -64,8 +64,8 @@ test('ebook health cannot fingerprint a missing worker as an available backend',
 test('native reader fingerprints cover shared routes and the shape, grid and equation implementations they use', async t => {
   const routes = ['resource-uri.js', 'xlsx/workbook-routes.js'];
   const grid = ['grid.js', 'xlsx/worksheet-annotations.js', 'table-records.js'];
-  const word = ['office/office-numbering.js', 'office/office-metafile-equation.js', 'office/ink.js', 'office/office-field-readings.js'];
-  const presentation = ['office/office-emf-equation.js', 'pptx/ppt-binary-numbering.js', 'pptx/pptx-positioned-math.js'];
+  const word = ['office/office-wmf-glyph.js', 'office/office-numbering.js', 'office/office-metafile-equation.js', 'office/ink.js', 'office/office-field-readings.js'];
+  const presentation = ['office/office-emf-reading.js', 'office/office-emf-fractions.js', 'office/office-scripts.js', 'office/office-row-colors.js', 'office/office-emf-equation.js', 'pptx/ppt-binary-numbering.js', 'pptx/pptx-positioned-math.js'];
   const unrelated = ['host/request.js', 'client.js', 'presentation/header.js'];
   const digest = await fixture(t, [...routes, ...grid, ...word, ...presentation, ...unrelated, 'ebook-worker.js']);
   assert.equal(await digest('office'), expected(...routes, ...grid, ...word, ...presentation));
