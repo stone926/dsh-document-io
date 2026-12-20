@@ -1,3 +1,4 @@
+import { operatorGroups } from './pptx-operator-groups.js';
 import { outlineEntries } from './pptx-outline-reading.js';
 import { lineLayouts } from './pptx-line-layout.js';
 import { braceGroups, pictureGroups, type SpatialCell } from './pptx-spatial-groups.js';
@@ -50,7 +51,7 @@ function labelEntries(cell: SpatialCell, depth: number): SpatialEntry[] {
 // Work on the reading projection only. The original shape text, paragraphs,
 // ordinals and bounds remain available to timing, search and exports.
 export function* spatialReading(page: PptxPage, items: readonly PptxItem[], width: number): Generator<SpatialEntry> {
-  const entries = outlineEntries(page, layout(page, items));
+  const entries = outlineEntries(page, operatorGroups(page, layout(page, items)));
   const placed = page.shapeGraph?.unresolved?.length && items.length <= 512
     ? lineLayouts(page.shapeGraph, items, width, isLabel) : undefined;
   const emitted = new Set<string>();

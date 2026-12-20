@@ -414,6 +414,23 @@ function slideProse() {
   });
 }
 
+test('literal formula symbols find balanced math with command boundaries and original display offsets', () => {
+  const line = '🙂 <mark>A</mark> $x\\infty+\\sum_{i=1}^n$';
+  const reading = leaf([line, 'literal \\infty', '$\\inftySuffix$', String.raw`$\\infty$`, '$\\infty',
+    '| $\\bigcup_i$ | $\\rightarrow$ |', '$\\sum$ ∑'], { format: 'pptx' });
+  const hits = (s, filter) => [...createSearch(reading, s, filter && parseFilter({ find: filter }, 20))(1)].filter(Boolean);
+  const [hit, extra] = hits('∞');
+  assert.equal(extra, undefined);
+  assert.equal(hit.kind, 'math-symbol');
+  assert.equal(Array.from(line).slice(hit.position, hit.position + hit.length).join(''), '\\infty');
+  assert.equal(hits('x∞+∑')[0].number, 1);
+  assert.deepEqual(hits('∑').map(h => [h.number, h.kind]), [[1, 'math-symbol'], [7, 'exact']]);
+  for (const symbol of ['∪', '⋃', '→']) assert.equal(hits(symbol)[0].number, 6);
+  assert.equal(hits('∞', { regex: '∞', normalize: true }).length, 0);
+  assert.equal(hits('∈').length, 0);
+  assert.equal(hits('infty')[0].kind, 'exact');
+});
+
 test('PPT/PPTX search uses frozen recovery mode for adjacent boxes, with consecutive paragraphs in either mode', () => {
   const reading = slideProse();
   const hits = (pattern, regex) => [...createSearch(reading, pattern, regex && parseFilter({ find: regex }, 10))(1)].filter(Boolean);

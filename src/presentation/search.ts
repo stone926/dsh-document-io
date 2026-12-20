@@ -15,6 +15,7 @@ function kindSuffix(kind: SearchMatchKind): string {
     case 'dehyphenated': return 'matched dehyphenated';
     case 'ruby-base': return 'matched via ruby base';
     case 'ruby-reading': return 'matched via ruby reading';
+    case 'math-symbol': return 'matched formula symbol';
     case 'cell-newline': return 'matched across cell newline';
     default: return '';
   }

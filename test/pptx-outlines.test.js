@@ -140,3 +140,31 @@ test('OfficeArt outlines require a visible direct stroke, an empty fill and a vi
   assert.equal(s.page.outlines.length, 1);
   assert.equal([...spatialReading(s.page, [photo], 200)][0].prefix, '[overlay · red oval (top left)] ');
 });
+
+test('a three-part operator group uses box positions for limits and requires a matching indexed operand', () => {
+  const make = () => {
+    const s = slide();
+    s.shape(1, [0,0,900,600], 'grpSp');
+    s.shape(2, [100,140,200,310], 'grpSp');
+    const op = s.paragraph(3, [100,184,200,264], '∩');
+    const below = s.paragraph(4, [115,270,179,315], '<sup>i=1</sup>');
+    const above = s.paragraph(5, [110,155,184,202], '<sub>∞</sub>');
+    const body = s.paragraph(6, [0,120,900,340], '       A<sub>i</sub> = X');
+    const nodes = s.page.inventory.shapes;
+    nodes[1].parent = nodes[5].parent = 1;
+    for (const i of [2,3,4]) nodes[i].parent = 2;
+    return { nodes, op, above, below, body, rows: () => [...spatialReading(s.page, [op, above, below, body], 130)] };
+  };
+  const source = make(), rows = source.rows();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].layoutText, '$\\bigcap_{i=1}^{\\infty} A_i$ = X');
+  assert.equal(rows[0].joined.length, 4);
+  assert.equal(source.below.text, '<sup>i=1</sup>');
+  for (const conflict of [s => s.nodes[4].hidden = true, s => s.nodes[3].parent = 1,
+    s => s.body.text = '    A<sub>j</sub>', s => s.nodes[4].bounds = [350,150,425,210],
+    s => s.nodes[4].id = s.nodes[3].id, s => s.op.text = '∩∪']) {
+    const sample = make();
+    conflict(sample);
+    assert.equal(sample.rows().length, 4);
+  }
+});

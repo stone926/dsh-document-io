@@ -30,7 +30,7 @@ export function unstrippedOffset(text: string, offset: number): number {
   return offset;
 }
 
-export type SearchMatchKind = 'exact' | 'layout-controls' | 'dehyphenated' | 'ruby-base' | 'ruby-reading' | 'cell-newline';
+export type SearchMatchKind = 'exact' | 'layout-controls' | 'dehyphenated' | 'ruby-base' | 'ruby-reading' | 'cell-newline' | 'math-symbol';
 
 export interface MappedText {
   cell?: string;

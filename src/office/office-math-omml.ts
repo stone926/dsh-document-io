@@ -1,6 +1,6 @@
 import { ACCENTS, DELIMITERS, GROUP_CHARACTERS } from './office-math-marks.js';
 import { ommlGap } from './office-math-gaps.js';
-import { escapeLatexText, isUnsupportedLatexScalar, latexSymbolCommand, latexText, MATH_FUNCTIONS, mathFence, normalizeLatex, rootIndex, scriptBase, wrapMathFont } from './office-math-latex.js';
+import { escapeLatexText, isUnsupportedLatexScalar, naryCommand, latexText, MATH_FUNCTIONS, mathFence, normalizeLatex, rootIndex, scriptBase, wrapMathFont } from './office-math-latex.js';
 import type { LatexReadability, MathFontCommand } from './office-math-latex.js';
 import { hasDuplicateWordFillChoice, isSupportedWordFill, isWordFillChild, isWordOmmlMetadata, isWordRunTextFill, OMML_BOOLEAN_PROPERTIES, OMML_LAYOUT_PROPERTIES, OMML_NAMESPACES, OMML_PROPERTIES, OMML_PROPERTY_VALUES, OMML_SLOTS, OMML_WORD_PROPERTIES, wordFillAttributes } from './office-math-omml-properties.js';
 import { isPuaCode, symbolMarker, UNKNOWN_SYMBOL } from '../font/symbol-maps.js';
@@ -25,10 +25,6 @@ const CONTAINERS = new Set('oMath oMathPara e num den sub sup deg lim fName'.spl
 const NESTED_PROPERTIES = new Set(['ctrlPr', 'mcs', 'mc', 'mcPr']);
 const RUN_CONTAINER_CHILDREN = new Set(['r', 'argPr', 'ctrlPr']);
 const WORD_FONT_ATTRIBUTES = new Set(['ascii', 'asciiTheme', 'hAnsi', 'hAnsiTheme', 'eastAsia', 'eastAsiaTheme', 'cs', 'cstheme', 'hint']);
-const NARY = new Map([
-  ...Array.from('∑∏∐∫∬∭∮⋃⋂⋁⋀⨁⨂', glyph => [glyph, latexSymbolCommand(glyph)!] as const),
-  ['∪', 'bigcup'], ['∩', 'bigcap'], ['∧', 'bigwedge'], ['∨', 'bigvee'],
-]);
 const RUN_SCRIPT = new Map<string, MathFontCommand>(Object.entries({
   script: 'mathcal', fraktur: 'mathfrak', 'double-struck': 'mathbb', 'sans-serif': 'mathsf', monospace: 'mathtt',
 }));
@@ -555,7 +551,7 @@ class OmmlRenderer {
   }
 
   private nary(node: XmlNode): string {
-    const character = property(node, 'chr', '∫'), command = NARY.get(character);
+    const character = property(node, 'chr', '∫'), command = naryCommand(character);
     const operator = command ? `\\${command}` : this.issue(node, 'unsupported nary character', 'MATH_SOURCE_UNSUPPORTED', { character })
       + this.literal(node, character, undefined, 'chr');
     const sub = this.slot(node, 'sub', true), sup = this.slot(node, 'sup', true);

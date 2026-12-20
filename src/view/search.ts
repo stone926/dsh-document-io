@@ -1,3 +1,4 @@
+import { mathQuery, mathVariant } from './search-math.js';
 import { CONTINUATION_PREFIX } from '../inline-markup.js';
 import { cellMatchKey, type CellMatch, type CellLocation } from './cell-matches.js';
 import { documentField } from '../document-fields.js';
@@ -278,6 +279,7 @@ function matchAcrossLines(
 export function createSearch(frozen: FrozenReading, pattern: string, filter?: Pick<ViewPlan, 'operation' | 'field'>) {
   const regex = filter?.operation.kind === 'regex' ? filter.operation : undefined;
   const detail = documentField(frozen.route);
+  const symbols = !regex && !detail && !isWorkbook(frozen.source.format) ? mathQuery(pattern) : undefined;
   const multiline = regex && !filter?.field && maySpanLines(regex);
   const foldedPattern = regex ? '' : searchKey(pattern);
   const strippedPattern = stripLayoutInvisible(pattern);
@@ -305,6 +307,10 @@ export function createSearch(frozen: FrozenReading, pattern: string, filter?: Pi
       frozen.searchContext?.softHyphens?.[lineNumber],
       block?.startLine === lineNumber ? block.sourceFurniture : undefined,
     );
+    if (symbols && raw.includes('\\') && raw.includes('$')) {
+      const extra = lines.variants.flatMap(variant => mathVariant(variant, symbols) ?? []);
+      if (extra.length) lines.variants.push(...extra);
+    }
     const projected = { ...lines, block };
     cache.set(lineNumber, projected);
     if (cache.size > MAX_JOIN_LINES * 4) {

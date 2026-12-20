@@ -39,6 +39,12 @@ export function latexSymbolCommand(scalar: string): string | undefined {
   return mathSymbols.get(scalar);
 }
 
+const NARY = new Map([
+  ...Array.from('∑∏∐∫∬∭∮⋃⋂⋁⋀⨁⨂', glyph => [glyph, latexSymbolCommand(glyph)!] as const),
+  ['∪', 'bigcup'], ['∩', 'bigcap'], ['∧', 'bigwedge'], ['∨', 'bigvee'],
+]);
+export function naryCommand(glyph: string) { return NARY.get(glyph); }
+
 export type MathFontCommand = 'mathbf' | 'boldsymbol' | 'mathcal' | 'mathfrak' | 'mathbb' | 'mathsf' | 'mathtt';
 
 export interface LatexTextOptions {
