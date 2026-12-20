@@ -98,9 +98,7 @@ export async function producePngRender(
     alerts.push(...(rendered.alerts ?? []));
     dpi = rendered.dpi ?? dpi;
     selection = rendered.selectionLabel ?? selection;
-    if (isWord(state.format)) {
-      representation = requestedRoute?.startsWith('layout/') ? 'word-layout-image' : 'word-static-preview';
-    }
+    if (isWord(state.format)) representation = rendered.representation;
   } else {
     const batch = await owner.renderBatch(imageArgs);
     const freshState = await owner.registry.load(state.mount, args.signal).catch(() => state);

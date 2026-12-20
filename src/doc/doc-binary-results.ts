@@ -127,16 +127,16 @@ function verifiedEquation(body: BinaryBody, field: DocFieldEntry, equation: DocF
 }
 
 export async function addResultEquation(body: BinaryBody, parent: WordObject, unit: ResultUnit, field: DocFieldEntry,
-  equation: DocFieldEquation, images: BinaryImages, formatting: BinaryFormatting) {
+  equation: DocFieldEquation, images: BinaryImages, formatting: BinaryFormatting, diagramLabel = false) {
   let partial = Boolean(equation.diagnostics?.length || equation.status === 'partial' || equation.sourceCoverage === 'partial');
   let blip: SourceBlip | undefined;
-  if (partial) {
+  if (partial || diagramLabel) {
     try {
       const { offset, byteLength, pieceIndex } = unit.range;
       const saved = images.inline(formatting.character(unit.cp, offset, byteLength, pieceIndex));
       if (saved?.key) {
         blip = saved;
-        const preview = images.equationPreview(blip);
+        const preview = partial ? images.equationPreview(blip) : undefined;
         if (preview?.blank && equation.provenance.mathematicalContent === 'empty-source' && equation.provenance.sourceFullyParsed) {
           const marker = body.object('field', undefined, [unit.range], unit.cp, unit.cp + 1, parent);
           marker.attributes.originalField = docFieldLink(field);

@@ -333,7 +333,7 @@ export class WordGraphBuilder {
     const path = nodePath(element);
     const sourceId = `src-${hash('sha256', `${this.idPrefix}${path.join('/')}\u0000${kind}${identity ? `\u0000${identity}` : ''}`, 'hex').slice(0, 24)}`;
     if (this.byId.has(sourceId)) wordFailures.corrupt('Word walker duplicated a source occurrence.');
-    // Pictures, saved previews and renderable drawings share one public figure sequence per story.
+    // Reserve ordinals before resolving which drawings own a structured reading.
     const key = kind === 'picture' ? 'figure' : kind;
     const count = (story.counters.get(key) ?? 0) + 1;
     story.counters.set(key, count);

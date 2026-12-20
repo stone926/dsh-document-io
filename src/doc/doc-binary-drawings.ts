@@ -1,6 +1,7 @@
 import type { WordObject } from '../word/word-types.js';
-import { artBuffer, artChildren, artRecord, binaryPicture, drawingConnectors, drawingProperties,
+import { artBuffer, artChildren, artRecord, binaryPicture, drawingConnectors, drawingFrame, drawingProperties,
   type ArtRecord, type ArtStream } from '../office/binary-art.js';
+import { docDiagram, type GeometryShape } from './doc-drawing-geometry.js';
 import type { BinaryBody, StreamRange } from './doc-binary-body.js';
 import type { BinaryFormatting, DocFormatRun } from './doc-binary-formatting.js';
 import { imageFailure, type BinaryImages } from './doc-binary-images.js';
@@ -9,16 +10,19 @@ import { DocFieldError } from './doc-fields-structures.js';
 import { DocumentError } from '../errors.js';
 
 interface Anchor { id: number; bounds: number[]; layer: number }
-type Shape = NonNullable<ReturnType<typeof drawingProperties>> & { source: string; offset: number; group?: number };
+type Shape = GeometryShape & { source: string; offset: number };
 
 export class BinaryDrawings {
   readonly wordPicture: boolean;
   private readonly pictureShapes: Shape[] = [];
+  private readonly diagrams: { drawing: WordObject; shapes: Shape[]; anchor: Anchor; children: WordObject[];
+    plan: ReturnType<typeof docDiagram> }[] = [];
+  readonly diagramLabels = new Set<string>();
   private picture?: WordObject;
   private readonly anchors = new Map<number, Anchor>();
   private readonly shapes = new Map<string, Shape[] | null>();
   private readonly rules = new Map<number, Buffer[]>();
-  private readonly ids = new Set<string>();
+  private readonly ids = new Map<string, Shape>();
   private readonly previews = new Map<WordObject, WordObject>();
 
   constructor(private readonly body: BinaryBody, format: BinaryFormatting,
@@ -71,19 +75,34 @@ export class BinaryDrawings {
     parent?: Shape, branch?: Shape[], depth = 0) {
     if (depth > 64) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Word drawing groups exceed their nesting budget.');
     let group = parent;
+    const incomplete = () => {
+      const first = branch?.[0];
+      if (first) first.props.invalidGeometry = true;
+    };
     for (const entry of artChildren(stream, container)) {
       if (entry.kind === 0xf003) {
         this.group(stream, entry, layer, base, group, branch, depth + 1);
         continue;
       }
-      if (entry.kind !== 0xf004) continue;
-      const shape = drawingProperties(stream, entry);
-      if (!shape) continue;
+      if (entry.kind !== 0xf004) { incomplete(); continue; }
+      const records = [...artChildren(stream, entry, 1024)];
+      const shape = drawingProperties(stream, entry, records, true);
+      if (!shape) { incomplete(); continue; }
+      if (entry.flags !== 15 || container.flags !== 15 || records.some(r => r.kind === 0xf00a && (r.flags & 15) !== 2)) {
+        shape.props.invalidGeometry = true;
+      }
       const key = layer + ':' + shape.id;
       const item = { ...shape, offset: base + entry.body - 8, source: 'shape-' + shape.id, group: group?.id,
+        bounds: drawingFrame(stream, records, false), frame: drawingFrame(stream, records, true),
         hidden: shape.hidden || !!group?.hidden };
-      if (this.ids.has(key)) { this.shapes.set(key, null); continue; }
-      this.ids.add(key);
+      const earlier = this.ids.get(key);
+      if (earlier) {
+        earlier.props.invalidGeometry = true;
+        incomplete();
+        this.shapes.set(key, null);
+        continue;
+      }
+      this.ids.set(key, item);
       if (shape.flags & 1) {
         group = item;
         if (depth === 0) continue;
@@ -113,13 +132,14 @@ export class BinaryDrawings {
     };
     const hasVisual = shapes.length > 1 || shapes.some(shape =>
       !this.stories.textboxes.has(layer + ':' + shape.id) && !binaryPicture(shape.props));
+    let drawing: WordObject | undefined;
     if (picture) {
       if (!this.picture && shapes.some(s => !s.hidden)) {
         this.picture = located('drawing', shapes[0]!, true);
         this.picture.attributes.wordPicture = true;
       }
       for (const shape of shapes) this.pictureShapes.push(shape);
-    } else if (hasVisual) this.describe(located('drawing', shapes[0]!, true), shapes, layer);
+    } else if (hasVisual) drawing = located('drawing', shapes[0]!, true);
     for (const shape of shapes) {
       let textbox: WordObject | undefined;
       const story = this.stories.textboxes.get(layer + ':' + shape.id);
@@ -127,6 +147,7 @@ export class BinaryDrawings {
         const item = located('textbox', shape);
         item.attributes.storyRef = story.id;
         textbox = item;
+        shape.textBox = story.id;
         Object.assign(story.attributes!, { anchorId: item.sourceId, ...(shape.hidden && { excludedFromDefault: true }) });
       }
       const picture = binaryPicture(shape.props);
@@ -138,8 +159,14 @@ export class BinaryDrawings {
         reason = image ? await this.images.save(item, { key: image, props: shape.props, locator: {
           kind: 'floating', stream: this.body.source.tableName, offset: shape.offset, shape: shape.id, bstore: picture } }) : 'unavailable';
       } catch (error) { reason = imageFailure(error); }
+      if (!reason) shape.picture = item.route;
       if (!reason && textbox) this.previews.set(textbox, item);
       if (reason) this.body.issue('DOC_INLINE_OBJECT_UNMAPPED', 'Embedded drawing image is unavailable.', item, { reason });
+    }
+    if (drawing) {
+      const plan = docDiagram(anchor.bounds, shapes);
+      for (const item of plan?.items ?? []) if (item.textBox && !item.picture) this.diagramLabels.add(item.textBox);
+      this.diagrams.push({ drawing, shapes, anchor, children: objects, plan });
     }
     return objects;
   }
@@ -151,13 +178,28 @@ export class BinaryDrawings {
         .map(s => ({ sourceObject: s.source, id: s.id, group: s.group })), connectors,
     };
     drawing.attributes.sourceShapes = shapes.map(s => ({ id: s.id, type: s.type, offset: s.offset, group: s.group,
-      fillType: s.props.values.get(0x180), fillBlip: s.props.values.get(0x186) }));
-    this.body.issue('DRAWING_CONTENT_UNSUPPORTED', 'Drawing geometry is represented by its source shapes.', drawing);
+      flags: s.flags, bounds: s.bounds, frame: s.frame, fillType: s.props.values.get(0x180), fillBlip: s.props.values.get(0x186) }));
+    this.body.issue('DRAWING_CONTENT_UNSUPPORTED', drawing.attributes.binaryDiagram
+      ? 'Drawing schematic uses source positions with simplified styling.'
+      : 'Drawing geometry is represented by its source shapes.', drawing);
   }
 
   // A picture in a shape's textbox can be the exact BLIP used to paint
   // that shape. Keep both locators, but project the shared pixels only once.
   reconcile() {
+    // Full paragraphs have line breaks and leading that affect where a
+    // callout points. Only place short captions, never a reflowed story.
+    for (const { drawing, shapes, anchor, children, plan } of this.diagrams) {
+      const short = shapes.every(s => !s.textBox || s.picture ||
+        (this.stories.textboxes.get(anchor.layer + ':' + s.id)?.rootIds.length ?? Infinity) <= 4);
+      const diagram = short && plan;
+      if (diagram) {
+        drawing.attributes.binaryDiagram = diagram;
+        const frames = new Set(diagram.items.map(item => item.picture).filter(Boolean));
+        for (const child of children) if (frames.has(child.route)) child.attributes.diagramOwner = drawing.sourceId;
+      }
+      this.describe(drawing, shapes, anchor.layer);
+    }
     if (this.picture) {
       this.picture.locator.anchors = [...this.anchors.entries()].filter(([, a]) => !a.layer)
         .map(([cp, a]) => ({ cp, id: a.id, bounds: a.bounds }));

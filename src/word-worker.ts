@@ -1,3 +1,4 @@
+import { renderDocDiagram, type DiagramRequest } from './doc/doc-drawing-render.js';
 import { readerMemoryBytes } from './reader-thread.js';
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
@@ -28,6 +29,7 @@ export interface WordWorkerConfig {
 }
 
 export type WordTask =
+  | { op: 'diagram'; request: DiagramRequest }
   | { op: 'build'; request: WordBuildRequest }
   | { op: 'body'; request: WordBodyRequest }
   | { op: 'evidence'; request: WordEvidenceRequest }
@@ -138,6 +140,10 @@ async function run(task: WordTask, config: WordWorkerConfig): Promise<{ result: 
   }
   if (task.op === 'build') return { result: await build(task.request, config), transfer: [] };
   if (task.op === 'evidence') return { result: await evidence(task.request, config), transfer: [] };
+  if (task.op === 'diagram') {
+    const png = ownBytes(await renderDocDiagram(task.request, config.limits.maxImagePixels, config.maxImageBytes));
+    return { result: png, transfer: [png.buffer] };
+  }
   if (task.op === 'preview') {
     const png = ownBytes(await preview(task.request, config));
     return { result: png, transfer: [png.buffer] };

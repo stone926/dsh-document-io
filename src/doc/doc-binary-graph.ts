@@ -198,7 +198,7 @@ async function readStory(context: ReadingContext, story: StoryRange): Promise<vo
       } else if (field?.sourceKind === 'cached-picture') {
         await addResultPicture(body, paragraph, unit, field, config);
       } else if (field && equation?.text && equation.status !== 'unavailable') {
-        await addResultEquation(body, paragraph, unit, field, equation, images, formatting);
+        await addResultEquation(body, paragraph, unit, field, equation, images, formatting, drawings.diagramLabels.has(body.story.id));
       } else {
         const run = formatting.character(cp, range.offset, range.byteLength, range.pieceIndex);
         if (code === 8) {

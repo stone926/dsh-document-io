@@ -1,3 +1,5 @@
+import { mapOfficeArtBounds } from '../office/binary-art.js';
+import type { OfficeBox } from '../office/office-reading-order.js';
 import { hash } from 'node:crypto';
 import type { CfbStream } from '../cfb/cfb-file.js';
 import { GDI_CHARSET_SYMBOL } from '../font/font-charset.js';
@@ -37,7 +39,7 @@ const UTF16 = new TextDecoder('utf-16le', { fatal: true, ignoreBOM: true });
 
 export interface PptSourceByteRange { offset: number; bytes: number }
 type RecordRange = PptSourceByteRange;
-export type PptBounds = readonly [left: number, top: number, right: number, bottom: number];
+export type PptBounds = OfficeBox;
 export interface PptFontEvidence {
   index: number;
   name: string;
@@ -187,16 +189,8 @@ export interface PptDrawingShapeEntry {
 }
 
 function mapChildBounds(child: PptBounds, transform: PptGroupTransform): PptBounds | undefined {
-  const [gx0, gy0, gx1, gy1] = transform.group;
-  const [px0, py0, px1, py1] = transform.outer;
-  const gw = gx1 - gx0, gh = gy1 - gy0;
-  if (gw <= 0 || gh <= 0 || px1 <= px0 || py1 <= py0) return;
-  const mapX = (x: number) => px0 + ((x - gx0) / gw) * (px1 - px0);
-  const mapY = (y: number) => py0 + ((y - gy0) / gh) * (py1 - py0);
-  const left = mapX(child[0]), top = mapY(child[1]), right = mapX(child[2]), bottom = mapY(child[3]);
-  if ([left, top, right, bottom].every(Number.isFinite) && left < right && top < bottom) {
-    return [left, top, right, bottom];
-  }
+  const mapped = mapOfficeArtBounds(child, transform);
+  if (mapped && mapped[0] < mapped[2] && mapped[1] < mapped[3]) return mapped;
 }
 
 function readClientAnchorBounds(stream: CfbStream, shape: PptRecord, children: PptChildren): ShapeEvidence['anchor'] {

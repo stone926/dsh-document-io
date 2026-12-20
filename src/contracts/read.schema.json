@@ -532,6 +532,9 @@
                   "estimated": {
                     "type": "boolean"
                   },
+                  "schematic": {
+                    "type": "boolean"
+                  },
                   "overlay": {
                     "type": "boolean"
                   },
@@ -862,6 +865,8 @@
                     "type": "string",
                     "enum": [
                       "rendered page",
+                      "source schematic (simplified styles)",
+                      "source schematic (partial labels, simplified styles)",
                       "isolated drawing",
                       "isolated drawing (saved VML alternate)",
                       "embedded image",
@@ -1097,6 +1102,9 @@
                     "type": "string"
                   },
                   "estimated": {
+                    "type": "boolean"
+                  },
+                  "schematic": {
                     "type": "boolean"
                   },
                   "overlay": {

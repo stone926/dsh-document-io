@@ -63,6 +63,7 @@ export interface WordPreviewRequest extends WordPictureTransform {
 export interface WordXmlTarget { locator: Record<string, unknown>; attributes: Record<string, unknown> }
 
 export interface WordReaderClient {
+  diagram(request: import('../doc/doc-drawing-render.js').DiagramRequest, signal?: AbortSignal): Promise<Buffer>;
   fingerprint(signal?: AbortSignal): Promise<string>;
   build(request: WordBuildRequest, signal?: AbortSignal): Promise<WordBuildResult>;
   body?(request: WordBodyRequest, signal?: AbortSignal): Promise<WordBodyResult | undefined>;

@@ -98,7 +98,7 @@
 | `reading.txt`、`index.txt`、`issues.txt`、`versions`、`versions/<N>` | 主正文、三段式导航、问题账本、版本列表与版本根 |
 | `comments.txt`、`links.txt`、`forms.txt`、`bookmarks.txt`、`embedded/index.txt`、`media/index.txt` | 批注、超链接、表单、书签、嵌入清单与音视频清单，按格式及提取内容发布 |
 | `pages/<N>/`、`slides/<N>/`、`sheets/<N或表名>/`、`sections/<N>/` | 物理页、幻灯片、工作表与电子书章节。幻灯片备注位于 `slides/<N>/notes.txt` |
-| `tables/<K>`、`figures/<K>/image.png`、`equations/<K>/latex.txt` | 正文表格、图片、Word 公式。可定位的 PPTX 表格共用短地址，`read` 返回单元格，`read_image` 返回声明边框内的幻灯片局部。页、幻灯片、工作表与 Word 故事内的对象以单元路径为前缀 |
+| `tables/<K>`、`figures/<K>`、`equations/<K>`、`drawings/<K>` | 正文表格、图片、Word 公式和结构化绘图。Word 绘图的 `read` 提供关系、图表或形状记录，`read_image` 在同一地址选取可用的独立绘图或 DOC 示意图。可定位的 PPTX 表格共用短地址，`read` 返回单元格，`read_image` 返回声明边框内的幻灯片局部。页、幻灯片、工作表与 Word 故事内的对象以单元路径为前缀 |
 | `meta/report.json`、`meta/source-map.json`、`meta/ir.json` | 报告、逐行映射和结构数据。页、幻灯片、工作表及范围的单元路径位于 `meta/` 与文件名之间 |
 | `meta/…/record.json`、`meta/…/table.html`、`meta/objects/…/source.xml`、`meta/objects/…/payload.bin` | 对象记录、表格 HTML、Word 源片段与嵌入字节 |
 

@@ -47,14 +47,22 @@ Word 阅读、表格单元格和便携 HTML、Markdown 使用同一行内投影�
 | --- | --- |
 | `reading.txt`、`index.txt`、`issues.txt` | 主正文、标题与行区间、外部故事清单、按影响分组的问题。无标题时索引与大纲使用正文摘要 |
 | `hidden/reading.txt`、`all/reading.txt` | 稀疏隐藏/删除修订摘录与原位完整上下文视图（含修订作者、日期与隐藏内容） |
-| `tables/<K>`、`figures/<K>`、`equations/<K>`、`drawings/<K>` | 主正文的表格、插图、公式及图表数据。带保存预览的公式在同一地址按工具选择 LaTeX 或图像 |
+| `tables/<K>`、`figures/<K>`、`equations/<K>`、`drawings/<K>` | 主正文的表格、插图、公式及图表数据。同一公式地址按工具选择 LaTeX 或保存预览，带结构的绘图地址按工具选择记录或可用图像 |
 | `stories/<kind>/<id>/reading.txt` | `headers`、`footers`、`footnotes`、`endnotes`、`comments`、`textboxes` 各故事，故事内表格、插图及公式使用同一前缀 |
 | `meta/report.json`、`meta/source-map.json`、`meta/ir.json` | 来源、诊断与覆盖率，逐行映射以及包含修订属性的完整源图 |
 | `meta/objects/index.txt`、`meta/objects/<story>/<type>/<K>/record.json` | 对象目录及对象记录，包含源定位、表示、候选与恢复依据。嵌套符号和单元格保留 `symbols/<M>` 和 `cells/r<R>c<C>` 段。源片段位于 `source.xml`，单一嵌入源的二进制载体位于 `payload.bin` |
 | `layout/index.txt`、`layout/recovery.txt`、`layout/pages/<N>/{reading.txt,image.png}`、`meta/layout/pages/<N>/{native.txt,report.json}` | Office 布局目录、恢复信息、派生页文字、页图与证据 |
 | `binary/fields/`、`meta/objects/binary/` | DOC 的字段指令、缓存结果与存储证据 |
 
-[word-routes.ts](../../src/word/word-routes.ts) 将源图中的 `body/` 与各故事键映射到公开路径，并从公开路径定位源对象。表格、插图记录使用 `meta/tables/<K>/record.json` 和 `meta/figures/<K>/record.json`。图片、对象预览与独立绘图按故事共用插图序号。[word-image-routes.ts](../../src/word/word-image-routes.ts) 将插图序号关联到相应的源对象。`bookmarks.txt` 和索引使用同一份书签列表。
+[word-routes.ts](../../src/word/word-routes.ts) 将源图中的 `body/` 与各故事键映射到公开路径，并从公开路径定位源对象。表格、插图记录使用 `meta/tables/<K>/record.json` 和 `meta/figures/<K>/record.json`。图片与单独的对象预览按故事分配插图序号。有结构记录的画布、图表、SmartArt 和二进制组合图使用各自的绘图序号。[word-image-routes.ts](../../src/word/word-image-routes.ts) 将插图序号关联到相应的源对象。`bookmarks.txt` 和索引使用同一份书签列表。
+
+## DOC 组合图
+
+[二进制绘图](../../src/doc/doc-binary-drawings.ts) 将 FSPA 锚点、故事层和形状 ID 连接到 OfficeArt 记录。组坐标系由 `OfficeArtFSPGR` 提供，子锚框按编组层次和水平、垂直翻转换算为相对外框左上角的 twip 坐标。原记录偏移、锚点、编号与形状类型保存在对象记录。独立的 Word.Picture.8 锚点按源存储分组。
+
+[几何记录](../../src/doc/doc-drawing-geometry.ts) 支持直线、直连接线、矩形、椭圆、图片、短文本框和[自由路径](../../src/doc/doc-drawing-path.ts)。路径核对顶点表、绘制指令和编辑标记，输出移动、直线、三次贝塞尔曲线和闭合指令。可定位组的每个可见成员都有可核验的锚框和受支持的图形类型。坐标越界、旋转、图形缺失或含超过四个段落的文本框时保留源记录及原文。正文以浮动示意图标记图组。短标签按形状编号绑定，多行标签在图内保留分行。组合图内的原始图片在 `drawings/<K>` 的图形记录中保留独立的 `figures/<N>` 地址。
+
+[绘图投影](../../src/word/word-source-diagram.ts) 为 `read` 生成坐标记录，为 `read_image` 和 PNG 导出准备同一图组。图中公式使用相应文本框内的唯一已解码公式和已保存预览，独立的符号前缀来自同一文本框。[图形渲染](../../src/doc/doc-drawing-render.ts) 按源坐标生成带简化样式的示意图。标签留在自己的框内，未放入的标签由图像回执标识。图形的精确版面与外观仍记为未核实。
 
 ## 画布连接
 

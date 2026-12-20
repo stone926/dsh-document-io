@@ -22,6 +22,7 @@ import type { WordProjectionLimits, WordReadingRequest } from './word-reader-typ
 import { addWordSourceAlerts, hasOriginalFieldEquations, isBodyReading, isStoredWordLeaf, storedViewBytes, storedWordView } from './word-reading-view.js';
 import type { StoredWordResource } from './word-reading-view.js';
 import { isWordEvidenceRoute, WordEvidenceWindows } from './word-evidence-windows.js';
+import { renderSourceDiagram } from './word-source-diagram.js';
 import { WordSourceEvidence, wordPackageArtifact, type WordEvidenceSource } from './word-source-evidence.js';
 import { buildIsolatedDrawingDocx, pngDimensions, trimRenderedDrawingPng } from './word-drawing-render.js';
 import { OFFICE_RENDER_MAX_DIMENSION, OFFICE_RENDER_MAX_PIXELS } from '../office/office-host.js';
@@ -618,16 +619,18 @@ export class WordResources {
     if (graph) {
       const project = wordResourceProjector(graph, this.options(state));
       for (const object of graph.objects) {
-        if (!['picture','object','ole','equation'].includes(object.kind)) continue;
+        const schematic = !!object.attributes.binaryDiagram;
+        if (!schematic && !['picture', 'object', 'ole', 'equation'].includes(object.kind)) continue;
+        if (object.attributes.excludedFromDefault || object.attributes.diagramOwner) continue;
         const route = wordObjectImageRoute(object);
-        const preview = project(route);
-        if (preview?.type !== 'image') continue;
+        if (!schematic && project(route)?.type !== 'image') continue;
         const address = uri(route);
-        lines.push(`Saved preview · read_image ${bound.args.modelRead ? displayRoute(route, 'read_image') : address}`);
-        references.push(printedReference(`Saved preview ${object.route}`,'image',address,lines.length));
+        const title = schematic ? 'Source schematic' : 'Saved preview';
+        lines.push(`${title} · read_image ${bound.args.modelRead ? displayRoute(route, 'read_image') : address}`);
+        references.push(printedReference(`${title} ${object.route}`, 'image', address, lines.length));
       }
     }
-    if (!references.length) lines.push('No saved previews in the current inventory');
+    if (!references.length) lines.push('No drawing previews in the current inventory');
     const resource = {...text(lines, {failure:failure ?? null}, failure ? [{code:failure.code,severity:'warning',message:failure.message}] : []), references};
     return this.graphLeaf(state, resource, graph);
   }
@@ -796,9 +799,11 @@ export class WordResources {
       const preview = state.format === 'docx' ? await this.bodyWindows.preview(state, route) : undefined;
       if (preview) return this.savedPreview(bound, state, { source: { origin: 'original' } }, route, preview, output);
       const selected = await this.loadGraph(bound); state = selected.state;
-      if (state.format === 'docx') {
-        const owner = wordObjectForKey(selected.graph, wordSourceOwner(route));
-        if (owner?.kind === 'drawing') return this.renderDrawing(bound, state, selected.graph, owner, route);
+      const owner = wordObjectForKey(selected.graph, wordSourceOwner(route));
+      if (owner?.kind === 'drawing' && wordObjectImageRoute(owner) === route) {
+        if (state.format === 'docx') return this.renderDrawing(bound, state, selected.graph, owner, route);
+        if (owner.attributes.binaryDiagram) return renderSourceDiagram(this, bound, state, selected.graph, owner, route,
+          (picture, signal) => this.savedPng({ ...bound, args: { ...bound.args, signal } }, state, selected.graph, picture));
       }
       const recipe = projectWordResource(selected.graph, route, this.options(state));
       return this.savedPreview(bound,state,selected.graph,route,recipe,output);

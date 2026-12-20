@@ -1,4 +1,6 @@
+import type { DocDiagram } from '../doc/doc-drawing-geometry.js';
 import { readingOrder, type OfficeBox } from '../office/office-reading-order.js';
+import { stripInlineMarkup } from '../view/search-projection.js';
 import { displayRoute } from '../resource-uri.js';
 import { graphSummary, shapeGraph, type ShapeNode, type ShapeConnector } from '../office/shape-graph.js';
 import { wordEvidencePath, wordObjectPath, wordStoryPath } from '../word/word-routes.js';
@@ -119,6 +121,12 @@ export function wordRelations(object: WordObject, ctx: Context) {
   return shapeGraph(nodes, connectors);
 }
 
+export function diagramCaption(text: string) {
+  const source = text.replace(/<(sub|sup)>([^<>]*)<\/\1>/gu,
+    (_, tag: string, content: string) => (tag === 'sub' ? '_{' : '^{') + content + '}');
+  return source.split('\n').map(line => stripInlineMarkup(line).text.replace(/^#{1,6}\s+/u, '').trim()).join('\n');
+}
+
 function drawingLabelList(group: ReadonlyMap<number, string>, keepPosition: boolean) {
   const values = [...group.values()];
   const compact = (text: string) => {
@@ -135,7 +143,7 @@ function drawingLabelList(group: ReadonlyMap<number, string>, keepPosition: bool
   return values.map(compact).join(', ');
 }
 
-function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGroups']> {
+export function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGroups']> {
   if (ctx.drawingGroups) return ctx.drawingGroups;
   const result: NonNullable<Context['drawingGroups']> = { byDrawingId: new Map(), swallowedAnchors: new Set() };
   ctx.drawingGroups = result;
@@ -164,8 +172,10 @@ function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGroups']>
   for (const [locator, anchors] of anchorsByLocator) {
     const drawing = drawingByLocator.get(locator)!;
     const canvas = drawing.attributes.canvas as { nodes: ShapeNode[]; connectors: ShapeConnector[] } | undefined;
+    const diagram = drawing.attributes.binaryDiagram as DocDiagram | undefined;
+    const positioned = diagram && new Map(diagram.items.map(item => [item.id, item.bounds]));
     const labelsOnly = drawing.attributes.wordPicture === true;
-    if (!canvas && !labelsOnly && anchors.length < 2) continue;
+    if (!canvas && !positioned && !labelsOnly && anchors.length < 2) continue;
     const shapes = new Set<number>(), stories = new Set<number>(), ambiguous = new Set<number>();
     const register = (set: Set<number>, id: number) => {
       if (set.has(id)) ambiguous.add(id);
@@ -174,12 +184,22 @@ function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGroups']>
     if (canvas) {
       for (const node of canvas.nodes) register(shapes, node.id);
       for (const edge of canvas.connectors) register(shapes, Number(edge.sourceObject.slice('shape-'.length)));
+    } else if (positioned) {
+      for (const id of positioned.keys()) register(shapes, id);
+    }
+    if (canvas || positioned) {
       for (const { anchor } of anchors) if (typeof anchor.attributes.canvasId === 'number') register(stories, anchor.attributes.canvasId);
     }
     const labels = new Map<number, string>(), consumed: string[] = [];
     // A Word drawing's text stories are often stored in stacking order.
     // Read its anchor boxes in spatial order (source twips to EMU).
-    const ordered = labelsOnly ? readingOrder(anchors.map(({ anchor }): OfficeBox | null => {
+    const ordered = labelsOnly || positioned ? readingOrder(anchors.map(({ anchor }): OfficeBox | null => {
+      if (positioned) {
+        const b = positioned.get(Number(anchor.attributes.canvasId));
+        if (!b) return null;
+        return [Math.min(b[0], b[2]) * 635, Math.min(b[1], b[3]) * 635,
+          Math.max(b[0], b[2]) * 635, Math.max(b[1], b[3]) * 635];
+      }
       const shape = anchor.locator.shape;
       const b = record(shape) && shape.bounds;
       if (!Array.isArray(b) || b.length !== 4 || !b.every(Number.isFinite) || b[2] <= b[0] || b[3] <= b[1]) return null;
@@ -189,7 +209,7 @@ function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGroups']>
       const id = anchor.attributes.canvasId;
       // A canvas label needs exactly one source object and one admitted story.
       // Keep any other story in the body, independent of its neighbours.
-      if (canvas && (typeof id !== 'number' || !shapes.has(id) || ambiguous.has(id))) continue;
+      if ((canvas || positioned) && (typeof id !== 'number' || !shapes.has(id) || ambiguous.has(id))) continue;
       const content: string[] = [];
       let plain = true;
       for (const rootId of story.rootIds) {
@@ -198,16 +218,16 @@ function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGroups']>
         if (root.kind !== 'paragraph') { plain = false; break; }
         const parts = segments(root, ctx, new Set([drawing.sourceId]));
         if (!parts.some(wordSegmentVisible)) continue;
-        const short = shortStoryContent(parts, canvas ? ctx.width : 40);
+        const short = shortStoryContent(parts, canvas ? ctx.width : positioned ? 80 : 40);
         if (!short) { plain = false; break; }
         content.push(short.map(part => part.text).join('').trim());
       }
-      const text = content.join(' ');
-      if (!plain || !text || text.length > ctx.width || !canvas && !labelsOnly && content.length !== 1) continue;
-      labels.set(canvas && typeof id === 'number' ? id : -1 - labels.size, text);
+      const text = content.join(positioned ? '\n' : ' ');
+      if (!plain || !text || text.length > ctx.width || !canvas && !positioned && !labelsOnly && content.length !== 1) continue;
+      labels.set((canvas || positioned) && typeof id === 'number' ? id : -1 - labels.size, text);
       consumed.push(anchor.sourceId);
     }
-    if (!labels.size || !canvas && !labelsOnly && labels.size !== anchors.length) continue;
+    if (!labels.size || !canvas && !positioned && !labelsOnly && labels.size !== anchors.length) continue;
     result.byDrawingId.set(drawing.sourceId, labels);
     for (const id of consumed) result.swallowedAnchors.add(id);
   }
@@ -342,6 +362,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     return [{ text: `[Excluded source${attr.fieldInstruction ? ' field instruction; not executed' : ''}: ${escapeWordText(attr.text)}]`, ids: [object.sourceId], generated: true }];
   }
   if (attr.duplicatePreviewOf && !ctx.options.review) return [];
+  if (attr.diagramOwner && !attr.pictureText && !ctx.options.review && !ctx.portable) return [];
   if (typeof attr.storyRef === 'string') {
     const story = ctx.stories.get(attr.storyRef);
     if (story) return story.kind === 'textbox' ? textboxSegments(object, story, ctx, next) : noteSegments(object, story, ctx);
@@ -475,7 +496,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     let customLabel: string | undefined;
     const isDrawing = object.kind === 'drawing'
       && (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED');
-    const renderableDrawing = isDrawing && Boolean(drawingLocatorKey(attr.drawingLocator)) && hasSourceXml(object);
+    const renderableDrawing = isDrawing && Boolean(drawingLocatorKey(attr.drawingLocator)) && (hasSourceXml(object) || !!attr.binaryDiagram);
     const graph = isDrawing && !ctx.portable && !ctx.options.review ? wordRelations(object, ctx) : undefined;
     if (graph) {
       customLabel = `[diagram · ${graphSummary(graph)} · read ${wordObjectPath(object.route)}]`;
@@ -483,13 +504,13 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
       const details: string[] = [];
       const grouped = drawingLabelGroups(ctx).byDrawingId.get(object.sourceId);
       if (grouped?.size) {
-        details.push(`labels: ${drawingLabelList(grouped, attr.wordPicture === true)}`);
+        const shown = attr.binaryDiagram ? new Map([...grouped].map(([id, value]) => [id, diagramCaption(value).replace(/\s+/gu, ' ')])) : grouped;
+        details.push(`labels: ${drawingLabelList(shown, attr.wordPicture === true)}`);
       }
       if (renderableDrawing) {
         const imageRoute = displayRoute(wordObjectImageRoute(object), 'read_image');
-        customLabel = details.length
-          ? `[drawing ${imageRoute}; ${details.join('; ')}]`
-          : `[drawing ${imageRoute}]`;
+        const target = attr.binaryDiagram ? `floating schematic ${imageRoute}` : `drawing ${imageRoute}`;
+        customLabel = `[${target}${details.length ? '; ' + details.join('; ') : ''}]`;
       } else if (object.locator.kind === 'doc-binary') {
         customLabel = details.length ? `[drawing · ${details.join(' · ')}]` : '[drawing]';
       } else if (details.length) {

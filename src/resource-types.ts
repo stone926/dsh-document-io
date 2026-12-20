@@ -231,7 +231,8 @@ export interface ImageLabel {
   total?: number;
   sheet?: string;
   range?: string;
-  evidence: 'rendered page' | 'isolated drawing' | 'isolated drawing (saved VML alternate)' | 'embedded image' | 'saved preview' | 'page crop' | 'worksheet range' | 'printed page' | 'overview';
+  evidence: 'source schematic (simplified styles)' | 'source schematic (partial labels, simplified styles)'
+    | 'rendered page' | 'isolated drawing' | 'isolated drawing (saved VML alternate)' | 'embedded image' | 'saved preview' | 'page crop' | 'worksheet range' | 'printed page' | 'overview';
 }
 export type {
   ExportAssetRecord,

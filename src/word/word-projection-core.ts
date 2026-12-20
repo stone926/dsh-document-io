@@ -217,7 +217,7 @@ export function omitWordSoftHyphens(text: string): string {
 }
 
 export const RESERVED_START = new RegExp(
-  '^(?:\\s*\\[(?:page|slide|sheet|workbook|formula|table|image|floating image|figure|media|textbox|labels|drawing|comment|footnote|endnote'
+  '^(?:\\s*\\[(?:page|slide|sheet|workbook|formula|table|image|floating image|floating schematic|figure|media|textbox|labels|drawing|comment|footnote|endnote'
   + '|note|small|code|continued|equation|field|list|unresolved|hidden|revision|cell background)\\b|\\s*#{1,6}\\s)', 'iu',
 );
 

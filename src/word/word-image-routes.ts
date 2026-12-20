@@ -6,13 +6,18 @@ import type { ReadingLine } from '../read-window-types.js';
 type ImageOwner = { route: string; attributes: Record<string, unknown> };
 
 export function wordFigureKey(object: ImageOwner) {
+  // A shape with a structured reading owns its image as well. Plain
+  // pictures and image-only objects still use the story's figure sequence.
+  const { binaryDiagram, canvas, chart, diagram } = object.attributes;
+  if (binaryDiagram || canvas || chart || diagram) return object.route;
   return object.route.replace(/\/(?:objects|drawings|oles)\/([^/]+)$/u,
     (_, ordinal: string) => '/figures/' + String(object.attributes.figureIndex ?? ordinal));
 }
 
 export function wordObjectForKey(graph: WordGraph, key: string) {
-  const figure = key.includes('/figures/');
-  return graph.objects.find(object => object.route === key || (figure && wordFigureKey(object) === key));
+  const direct = graph.objects.find(object => object.route === key);
+  if (direct || !key.includes('/figures/')) return direct;
+  return graph.objects.find(object => wordFigureKey(object) === key);
 }
 
 export const wordObjectImageRoute = (object: ImageOwner) => `${wordObjectPath(wordFigureKey(object))}/${IMAGE_RESOURCE_LEAF}`;

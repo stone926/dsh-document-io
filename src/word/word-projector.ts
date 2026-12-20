@@ -1,3 +1,4 @@
+import { diagramLines } from './word-source-diagram.js';
 import { wordObjectCoverage } from '../office/object-coverage.js';
 import { stripInlineMarkup } from '../view/search-projection.js';
 import { displayRoute } from '../resource-uri.js';
@@ -412,7 +413,7 @@ function recoveryRoutes(object: WordObject, ctx: Context) {
     const originalField = preview.wordPreview?.field !== undefined;
     routes.push({ route: wordObjectImageRoute(object), kind: 'saved-preview',
       containsPayload: originalField ? 'verified' : 'unverified', mapping: originalField ? 'original-doc-field' : 'saved-source-preview' });
-  } else if (object.kind === 'drawing' && Boolean(object.attributes.drawingLocator) && hasSourceXml(object)
+  } else if (object.kind === 'drawing' && Boolean(object.attributes.drawingLocator) && (hasSourceXml(object) || object.attributes.binaryDiagram)
     && (object.attributes.drawingKind === 'chart' || object.attributes.drawingKind === 'diagram'
       || (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED'))) {
     routes.push({ route: wordObjectImageRoute(object), kind: 'isolated-drawing-render',
@@ -927,12 +928,13 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
   }
   if (leaf === 'reading.txt') {
     const graph = wordRelations(object, ctx);
-    if (graph) {
-      const lines = boundedText(relationLines(graph).join('\n'), ctx);
-      const result = textResource(lines, ctx, graph);
-      if (lines.length && hasSourceXml(object) && object.attributes.drawingLocator) {
+    const drawingLines = graph ? relationLines(graph) : diagramLines(object, ctx);
+    if (drawingLines) {
+      const lines = boundedText(drawingLines.join('\n'), ctx);
+      const result = textResource(lines, ctx, graph ?? object.attributes.binaryDiagram);
+      if (lines.length && (hasSourceXml(object) || object.attributes.binaryDiagram) && object.attributes.drawingLocator) {
         result.alerts.push({ code: 'WORD_DRAWING_PREVIEW', severity: 'info', message: 'Isolated drawing available for visual verification.',
-          params: { route: wordObjectImageRoute(object) }, lines: [{ start: 1, end: lines.length }] });
+          params: { route: wordObjectImageRoute(object), ...(!!object.attributes.binaryDiagram && { schematic: true }) }, lines: [{ start: 1, end: lines.length }] });
       }
       return result;
     }

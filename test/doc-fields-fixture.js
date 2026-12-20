@@ -121,6 +121,14 @@ function chunk(kind, body) {
   return Buffer.concat([header, bytes, tail]);
 }
 
+export function officeArtRecord(kind, version, count, body) {
+  const header = Buffer.alloc(8);
+  header.writeUInt16LE(count * 16 + version);
+  header.writeUInt16LE(kind, 2);
+  header.writeUInt32LE(body.length, 4);
+  return Buffer.concat([header, body]);
+}
+
 export function docPicfPngFixture({ raw, compressed, filters = [], width = 2, height = 3, blipProperties = [0x0104], tag = 0x6e0 } = {}) {
   const bitmap = Buffer.alloc((width * 3 + 1) * height);
   for (let row = 0; row < height; row++) {
@@ -133,13 +141,7 @@ export function docPicfPngFixture({ raw, compressed, filters = [], width = 2, he
   ihdr.set([8, 2], 8);
   const payload = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr),
     chunk('IDAT', compressed ?? deflateSync(raw ?? bitmap)), chunk('IEND', Buffer.alloc(0))]);
-  const record = (kind, version, count, body) => {
-    const header = Buffer.alloc(8);
-    header.writeUInt16LE(count * 16 + version);
-    header.writeUInt16LE(kind, 2);
-    header.writeUInt32LE(body.length, 4);
-    return Buffer.concat([header, body]);
-  };
+  const record = officeArtRecord;
   const options = Buffer.alloc(blipProperties.length * 6);
   for (const [index, property] of blipProperties.entries()) {
     const [id, value] = Array.isArray(property) ? property : [property, 1];

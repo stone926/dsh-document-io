@@ -5,7 +5,7 @@ import test from 'node:test';
 import { hostHarness } from './host-document-fixture.js';
 import { docBookmarkFixture } from './doc-bookmark-fixture.js';
 import { binaryPicture } from '../dist/office/binary-art.js';
-import { docPicfPngFixture, docSprm, fieldFixture } from './doc-fields-fixture.js';
+import { docPicfPngFixture, docSprm, fieldFixture, officeArtRecord as art } from './doc-fields-fixture.js';
 import { scanBinaryDoc } from '../dist/doc/doc-binary-graph.js';
 import { readDocPieces } from '../dist/doc/doc-binary-pieces.js';
 import { inventoryOriginalDoc } from '../dist/doc/doc-binary-inventory.js';
@@ -362,4 +362,61 @@ test('header slots keep absent page results distinct from instruction-only text 
   assert.equal(entries[1].storyRoute, 'textboxes/1');
   assert.equal(entries[1].equation?.text, '①', JSON.stringify(entries[1].diagnostics));
   assert.match(projectWordResource(graph, 'stories/textboxes/1/reading.txt', options).lines.join(' '), /①/);
+});
+
+function drawingFixture({ rotation = false, outside = false, incomplete = false } = {}) {
+  const { data } = docPicfPngFixture();
+  const direct = new Map([[0, flag(0x855)], [1, Buffer.concat([flag(0x855), docSprm(0x6a03, u32(0))])]]);
+  const file = fieldFixture('\x08\x01\r', { picture: data, direct });
+  const shape = (id, type, flags, ...extra) => art(0xf004, 15, 0, Buffer.concat([
+    art(0xf00a, 2, type, u32(id, flags)), ...extra,
+  ]));
+  const group = (...shapes) => art(0xf003, 15, 0, Buffer.concat(shapes));
+  const frame = (...bounds) => art(0xf009, 1, 0, u32(...bounds));
+  const child = (...bounds) => art(0xf00f, 0, 0, u32(...bounds));
+  const drawing = group(shape(1024, 0, 5, frame(0, 0, 200, 200)),
+    group(shape(1025, 0, 0x201, frame(5, 10, 105, 110)),
+      shape(1026, 20, 0xa02, child(5, 60, outside ? 150 : 105, 60),
+        art(0xf00b, 3, 1, docSprm(rotation ? 4 : 0x1d1, u32(rotation ? 65536 : 1)))),
+      ...(incomplete ? [art(0xf004, 15, 0, Buffer.alloc(0))] : []),
+      group(shape(1027, 0, 0x243, frame(0, 0, 100, 100), child(10, 15, 50, 55)),
+        shape(1028, 3, 0xa02, child(0, 0, 50, 50)))));
+  pair(file, 40, 1100, Buffer.concat([u32(0, 3, 1025, 20, 100, 1460, 820), Buffer.alloc(6)]));
+  pair(file, 50, 1200, Buffer.concat([art(0xf000, 15, 0, Buffer.alloc(0)), Buffer.of(0), art(0xf002, 15, 0, drawing)]));
+  return file;
+}
+
+test('a binary drawing shares its text and image address, retaining the independent picture with the same ordinal', async t => {
+  const h = await hostHarness(t);
+  await writeFile(join(h.directory, 'geometry.doc'), store(drawingFixture()));
+  const result = await h.call('read', { file_path: 'geometry.doc' });
+  assert.equal(result.isError, false, JSON.stringify(result.error));
+  assert.match(result.content[0].text, /schematic.*drawings\/1/);
+  assert.match(result.content[0].text, /image figures\/1/);
+  const file_path = result.value.root + '/drawings/1';
+  const source = await h.call('read', { file_path });
+  assert.equal(source.isError, false, JSON.stringify(source.error));
+  assert.match(source.content[0].text, /Local twips · 1440×720/);
+  assert.match(source.content[0].text, /#1026 line 0,360 \.\. 1440,360 end marker/);
+  assert.match(source.content[0].text, /#1028 ellipse \(648,36,360,180\)/);
+  const image = await h.call('read_image', { file_path, dpi: 144 });
+  assert.equal(image.isError, false, JSON.stringify(image.error));
+  assert.match(image.content[0].text, /source schematic.*152x80 px/);
+  const repeated = await h.call('read_image', { file_path, dpi: 144 });
+  assert.equal(repeated.isError, false, JSON.stringify(repeated.error));
+  assert.equal(repeated.content[0].text, image.content[0].text);
+  const original = await h.call('read_image', { file_path: result.value.root + '/figures/1' });
+  assert.match(original.content[0].text, /saved preview, 2x3 px/);
+  const again = await h.call('read', { file_path });
+  assert.doesNotMatch(again.content[0].text, /read_image drawings\/1/);
+});
+
+test('invalid or rotated group geometry retains source anchors without offering an incomplete rendering', async t => {
+  for (const file of [drawingFixture({ outside: true }), drawingFixture({ rotation: true }), drawingFixture({ incomplete: true })]) {
+    const { graph, text } = await read(t, file);
+    assert.doesNotMatch(text, /schematic/);
+    const drawing = graph.objects.find(o => o.kind === 'drawing');
+    assert.deepEqual(drawing.attributes.sourceShapes[0].frame, [5, 10, 105, 110]);
+    assert.equal(drawing.attributes.binaryDiagram, undefined);
+  }
 });

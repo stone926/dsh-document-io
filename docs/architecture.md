@@ -19,7 +19,7 @@ DSH read_image → host/request.ts (parseImageRequest) → host/image-tool.ts
 DSH export → host/export-tool.ts → 文档服务及导出管线 → 文件提交
 ```
 
-二进制 Office 的普通读取在插件内完成。[DOC](../src/doc/doc-binary-graph.ts) 由字符片段和格式记录构建 Word 源图，[PPT](../src/pptx/ppt-binary-reader.ts) 由活动幻灯片和形状构建页面，[XLS](../src/xlsx/biff-workbook.ts) 由工作簿流与工作表子流生成稀疏单元格。OfficeKit 处理请求的版面、整页或区域渲染、Office 格式转换和重算。原稿、保存预览与引擎生成的结果各自记录来源。
+二进制 Office 的普通读取在插件内完成。[DOC](../src/doc/doc-binary-graph.ts) 由字符片段和格式记录构建 Word 源图，OfficeArt 编组按锚点保存几何记录，支持的示意图由 Word 线程按请求生成，[PPT](../src/pptx/ppt-binary-reader.ts) 由活动幻灯片和形状构建页面，[XLS](../src/xlsx/biff-workbook.ts) 由工作簿流与工作表子流生成稀疏单元格。OfficeKit 处理请求的版面、整页或区域渲染、Office 格式转换和重算。原稿、保存预览与引擎生成的结果各自记录来源。
 
 在 DSH `0.3.0-rc.3` 中，[mount.ts](../src/host/mount.ts) 按作用域注册工具定义。宿主通过 `ToolStep` 捕获模型步骤的工具声明，`read` 的 `guidance` 随定义注册和释放。
 

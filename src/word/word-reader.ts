@@ -118,6 +118,12 @@ export class WordReader implements WordReaderClient {
     return builtEvidence(await this.run({ op: 'evidence', request }, signal));
   }
 
+  async diagram(request: import('../doc/doc-drawing-render.js').DiagramRequest, signal?: AbortSignal): Promise<Buffer> {
+    const png = receivedBytes(await this.run({ op: 'diagram', request }, signal));
+    if (!png || !isPngOf(png, request.width, request.height)) protocol();
+    return png;
+  }
+
   async preview(request: WordPreviewRequest, signal?: AbortSignal): Promise<Buffer> {
     const transfer: ArrayBuffer[] = [];
     let image = request.image;
@@ -148,7 +154,7 @@ export class WordReader implements WordReaderClient {
     graphReady?: (graph: WordBuiltGraph) => void): Promise<unknown> {
     const signal = caller ? AbortSignal.any([caller, this.controller.signal]) : this.controller.signal;
     aborted(signal);
-    const recoveryMode = task.op === 'preview' ? 'strict' : currentRecoveryMode(this.config.recoveryMode);
+    const recoveryMode = task.op === 'preview' || task.op === 'diagram' ? 'strict' : currentRecoveryMode(this.config.recoveryMode);
     return this.jobs.run(async () => {
       aborted(signal);
       if (this.releaseIdlePdf) {
