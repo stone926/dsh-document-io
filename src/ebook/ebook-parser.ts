@@ -578,7 +578,7 @@ class Builder {
       this.warnings.add('EBOOK_VISUAL_CONTENT_OMITTED: Images and media use markers linked to source occurrences.');
     }
     const records = projectEbookCharacters(sourceOrder, href, styles, options.fontLookup, archivePath, () => {
-      this.warnings.add('SYMBOL_PUA_UNMAPPED: Unresolved private-use characters appear as [U+XXXX] markers.');
+      this.warnings.add('SYMBOL_PUA_UNMAPPED: Unrecognized font symbols have been marked in the text.');
       sectionIssue(section, 'SYMBOL_PUA_UNMAPPED');
     }, bytes => {
       this.textBytes += bytes;

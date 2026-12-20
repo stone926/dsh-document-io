@@ -79,7 +79,7 @@ test('bound CFF glyph names can provide a heuristic read without relying on the 
   for (const postScriptName of ['Symbol-Regular', 'Spoofed']) {
     const data = Buffer.from(cffPrograms[postScriptName], 'base64');
     const bytes = fixture({ embeddedFont: { format: 'cff', data } });
-    assert.equal((await readGlyph(bytes)).text, '[U+F061]');
+    assert.equal((await readGlyph(bytes)).text, '[unknown symbol]');
     const result = await withRecoveryMode('heuristic', () => readGlyph(bytes));
     assert.equal(result.text, 'α');
     assert.equal(result.glyph.font?.embeddedFontName, postScriptName === 'Spoofed' ? undefined : 'Symbol-Regular');
@@ -98,13 +98,13 @@ for (const format of ['pfa', 'pfb']) {
     const postScriptName = 'SymbolMT';
     const matchingFont = createFont(postScriptName);
     const admitted = await readGlyph(fixture({ embeddedFont: matchingFont }));
-    assert.equal(admitted.text, '[U+F061]');
+    assert.equal(admitted.text, '[unknown symbol]');
     assert.equal(admitted.glyph.font.embeddedFontName, postScriptName);
     assert.equal(admitted.glyph.font.embeddedFontSha256, createHash('sha256').update(matchingFont.data).digest('hex'));
     assert.equal(admitted.audit.unresolvedPrivateUseCharacters, 1);
 
     const spoofed = await readGlyph(fixture({ embeddedFont: createFont('Spoofed') }));
-    assert.equal(spoofed.text, '[U+F061]');
+    assert.equal(spoofed.text, '[unknown symbol]');
     assert.equal(spoofed.glyph.font, undefined);
     assert.equal(spoofed.audit.unresolvedPrivateUseCharacters, 1);
   });
@@ -114,7 +114,7 @@ test('a Type 3 glyph program named Symbol cannot attest to an embedded encoding'
   const result = await readGlyph(fixture({ type3: true }));
   assert.equal(result.glyph.fontName, 'ABCDEF+SymbolMT');
   assert.equal(result.glyph.font, undefined);
-  assert.equal(result.text, '[U+F061]');
+  assert.equal(result.text, '[unknown symbol]');
 });
 
 for (const prefer of ['auto', 'wasm']) {

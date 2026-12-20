@@ -3,10 +3,10 @@ import { decideFontPuaCandidate, FONT_PUA_RULES, type FontPuaCandidateDescriptio
 import { pdfLockedFontTable, pdfLockedPuaCandidate, type PdfSelectedPuaProof } from './pdf-native-pua-evidence.js';
 import { PDFIUM_MAX_EMBEDDED_FONT_BYTES } from './pdfium-engine-font.js';
 import { sourceScalars } from './pdf-native-source.js';
-import { hasPua, isPua, symbolFontMapIdentities, symbolMarker } from '../font/symbol-maps.js';
+import { hasPua, isPua, symbolFontMapIdentities, symbolMarker, UNKNOWN_SYMBOL } from '../font/symbol-maps.js';
 import { currentRecoveryMode, type RecoveryMode } from '../recovery-policy.js';
 import type { PdfGlyphSource } from './pdf-native-declaration-reading.js';
-import { pdfUnknownGlyphMarker, type PdfGlyphReading } from './pdf-native-glyph-readings.js';
+import type { PdfGlyphReading } from './pdf-native-glyph-readings.js';
 
 const MAX_AUDIT_CHARACTERS = 100_000;
 const SCOPE = 'source glyph and embedded font or declared font and locked table';
@@ -45,7 +45,7 @@ export function decodePdfPuaFragment(text: string, sourceOffset: number, decoded
   if (!decoded.size && !hasPua(text)) return text;
   const output: string[] = [];
   for (const { character, offset } of sourceScalars(text)) {
-    output.push(decoded.get(sourceOffset + offset) ?? (isPua(character) ? symbolMarker(character.codePointAt(0)!) : character));
+    output.push(decoded.get(sourceOffset + offset) ?? (isPua(character) ? UNKNOWN_SYMBOL : character));
   }
   return output.join('');
 }
@@ -56,7 +56,7 @@ export function pdfReadingReplacements(text: string, audit: Pick<PdfPuaAudit, 'm
   for (const mapping of audit.mappings) decoded.set(mapping.sourceOffsetUtf16, mapping.decoded);
   for (const offset of audit.protectedOffsets ?? []) decoded.set(offset, String.fromCodePoint(text.codePointAt(offset)!));
   for (const glyph of glyphs) {
-    if (glyph.reason === 'unresolved-font-code') decoded.set(glyph.sourceOffsetUtf16, pdfUnknownGlyphMarker(glyph.source.sourceCode));
+    if (glyph.reason === 'unresolved-font-code') decoded.set(glyph.sourceOffsetUtf16, UNKNOWN_SYMBOL);
   }
   return decoded;
 }
@@ -133,7 +133,7 @@ export function decodePdfPua(text: string, characters: PdfiumPage['characters'] 
     if (evidence) audit.mappings.push({ ...location, ...evidence });
     else if (!budgetExceeded) markers.push({ ...location, marker, ...(outcome && 'reason' in outcome ? outcome
       : { reason: missingCharacters ?? 'no-admitted-declared-font-mapping' }) });
-    output.push(text.slice(start, offset), evidence?.decoded ?? marker);
+    output.push(text.slice(start, offset), evidence?.decoded ?? UNKNOWN_SYMBOL);
     start = offset + character.length;
   }
   output.push(text.slice(start));

@@ -1,6 +1,6 @@
 import type { DocAnchoredSymbol } from '../doc/doc-binary-symbol-anchors.js';
 import { isFontPuaConflict } from '../font/font-pua-policy.js';
-import { hasPua, isPuaCode, symbolCode, symbolMarker, type SymbolEvidence } from '../font/symbol-maps.js';
+import { hasPua, isPuaCode, UNKNOWN_SYMBOL, type SymbolEvidence } from '../font/symbol-maps.js';
 import { resolveCharacterFont } from './word-context.js';
 import type { WordStyle } from './word-context.js';
 import { decodeWordFontSymbol, explicitWordSymbolCode } from './word-fonts.js';
@@ -80,8 +80,7 @@ export function materializeSymbol(out: Materialized, object: BuildObject, embedd
     objectIssue(out, object, 'SYMBOL_PUA_UNMAPPED', 'Font symbol has no supported character mapping.',
       { details: { originalFont: attributes.font ?? null, originalCode: attributes.char ?? null, mapping: evidence } });
     attributes.disposition = 'unresolved';
-    const code = symbolCode(lexical);
-    objectRepresentation(out, object, 'reading', code === undefined ? '[symbol: invalid code]' : symbolMarker(code),
+    objectRepresentation(out, object, 'reading', UNKNOWN_SYMBOL,
       { sourceCoverage: 'partial', provenance: evidence });
     return;
   }
@@ -123,7 +122,7 @@ export function materializeText(out: Materialized, object: BuildObject, themeFon
     const occurrence = { ...proof, scalarIndex, codePoint: `U+${hex4(code)}`, fontResolution: proof.fontResolution ?? resolution };
     if (mapped === undefined) unknown.push(occurrence);
     else evidence.push(occurrence);
-    decoded += mapped ?? symbolMarker(code);
+    decoded += mapped ?? UNKNOWN_SYMBOL;
   }
   for (const representation of object.representationIds) if (representation.kind === 'text') representation.admission = 'rejected';
   if (unknown.length) {

@@ -51,14 +51,14 @@ test('a Type 1 built-in glyph definition recovers PUA through the matching progr
   const reading = boundReading(font, { text: '\ue007', mapError: false, programSha256 });
   assert.equal(reading.text, '\ue007');
   assert.equal(reading.declarations[0].kind, 'ToUnicode');
-  assert.equal(decodePdfPua(reading.text, reading.characters).text, '[U+E007]');
+  assert.equal(decodePdfPua(reading.text, reading.characters).text, '[unknown symbol]');
   const projected = withRecoveryMode('heuristic', () => decodePdfPua(reading.text, reading.characters));
   assert.equal(projected.text, 'α');
   assert.equal(projected.audit.mappings[0].glyphName, 'alpha');
   assert.equal(projected.audit.mappings[0].rule, 'source-glyph-name');
   assert.equal(projected.audit.mappings[0].source.sourceCode, '58');
   const unverified = boundReading(font, { text: '\ue007', mapError: false, programSha256: '0'.repeat(64) });
-  assert.equal(decodePdfPua(unverified.text, unverified.characters).text, '[U+E007]');
+  assert.equal(decodePdfPua(unverified.text, unverified.characters).text, '[unknown symbol]');
 });
 
 test('Type 1 embedded summation requires the program assignment, matching glyph inventory and a native mapping error', async () => {

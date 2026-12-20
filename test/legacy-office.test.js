@@ -335,7 +335,7 @@ test('binary PPT font restoration requires a unique positioned normalized shape 
   const sourceAudit = {};
   projectSymbols(root, 'slides/slide1.xml', sourceAudit, 1, undefined, matches);
   assert.equal(text.text, suffix);
-  assert.equal(drawingTextReading(text), '∈[U+E0CE]1 y');
+  assert.equal(drawingTextReading(text), '∈[unknown symbol]1 y');
   assert.equal(sourceAudit.mappings[0].originalPptText.shape.id, 1026);
   assert.equal(sourceAudit.unmapped[0].sourceCodepoint, 'U+E0CE');
   const conflicting = await xml(shape(37, suffix, 317520, '<a:rPr><a:sym typeface="Wingdings"/></a:rPr>'));
@@ -576,7 +576,7 @@ test('native PPT reads only the latest persist tree and maps symbols directly at
   assert.equal(result.pageCount, 1);
   assert.deepEqual(result.selectedSlides, [1]);
   const view = await readFile(join(dir, result.artifacts.view), 'utf8');
-  assert.match(view, /x 😀∈\[U\+E0CE\]1 y/u);
+  assert.match(view, /x 😀∈\[unknown symbol\]1 y/u);
   assert.doesNotMatch(view, /[★\uf0ab\uf056]/u);
   const raw = JSON.parse(await readFile(join(dir, result.artifacts.document), 'utf8'));
   assert.equal(raw.pages[1].sourcePart, 'PowerPoint Document#slide-302');

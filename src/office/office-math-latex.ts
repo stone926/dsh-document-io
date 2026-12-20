@@ -1,4 +1,4 @@
-import { isPuaCode, symbolMarker } from '../font/symbol-maps.js';
+import { isPuaCode, UNKNOWN_SYMBOL } from '../font/symbol-maps.js';
 import { normalizeLatexWithTables } from './office-math-latex-normalize.js';
 import type { LatexReadability } from './office-math-latex-normalize.js';
 import { buildKnownCommands, buildSymbolTerminators, isScriptAtom, MATH_FUNCTIONS, tokenize, WHITE_SPACE } from './office-math-latex-tokens.js';
@@ -142,7 +142,7 @@ export function latexText(value: string, { enclosing = [], upright = false }: La
     const symbol = latexSymbolCommand(scalar);
     const styled = styledMathScalar(scalar, code, enclosing);
     const isPua = isPuaCode(code);
-    const projected = isPua || isUnsupportedLatexScalar(scalar) ? `\\text{${symbolMarker(code)}}`
+    const projected = isPua || isUnsupportedLatexScalar(scalar) ? `\\text{${UNKNOWN_SYMBOL}}`
       : symbol ? `\\${symbol}{}` : styled;
     if (projected === undefined && code > 127 && isTextLetter(scalar)) {
       flushUpright();

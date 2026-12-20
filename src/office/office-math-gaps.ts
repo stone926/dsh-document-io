@@ -20,8 +20,7 @@ export function mathGap(kind: MathGap) { return '\\text{[' + kind + ']}'; }
 
 export function ommlGap(message: string) {
   if (message.startsWith('missing ')) return mathGap(missingMathSlot(message.slice(8)));
-  const character = /^unresolved (U\+[0-9A-F]{4,6})$/u.exec(message);
-  if (character) return '\\text{[' + character[1] + ']}';
+  if (/^unresolved U\+[0-9A-F]{4,6}$/u.test(message)) return mathGap('unknown symbol');
   if (message === 'source empty') return mathGap('empty formula');
   if (message.includes('fonts')) return mathGap('unknown font');
   if (message === 'unsupported delimiter') return mathGap('unknown delimiter');
@@ -34,7 +33,7 @@ export function ommlGap(message: string) {
   return mathGap('unknown format');
 }
 
-const body = String.raw`\[(${labels.join('|')}|U\+[0-9A-F]{4,6})\]`;
+const body = String.raw`\[(${labels.join('|')})\]`;
 export const MATH_GAP_LABEL = new RegExp(body, 'u');
 const marker = new RegExp(String.raw`\\text\{${body}\}`, 'gu');
 

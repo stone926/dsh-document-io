@@ -8,7 +8,7 @@ import type { EbookFontFace, EbookStyles } from './ebook-styles.js';
 import { DocumentError } from '../errors.js';
 import { createFontPuaResolver, FONT_PUA_MAX_BYTES, type FontPuaResolver } from '../font/font-pua.js';
 import type { FontPuaCandidateDescription, MathTokenRole } from '../font/font-pua-policy.js';
-import { hasPua, isPuaCode, symbolMarker } from '../font/symbol-maps.js';
+import { hasPua, isPuaCode, UNKNOWN_SYMBOL } from '../font/symbol-maps.js';
 import { recoveryAssessment, type RecoveryAssessment } from '../recovery-policy.js';
 
 type Node = DefaultTreeAdapterMap['node'];
@@ -166,7 +166,7 @@ export function projectEbookCharacters(order: Node[], chapter: string, styles: E
         const mapping = resolved?.mapping;
         if (!mapping) onUnresolved();
         const unresolved = resolved && !resolved.mapping ? resolved : undefined;
-        const change: CharacterChange = { offset, source, reading: mapping?.text ?? symbolMarker(code), ...(mathToken && { mathToken }),
+        const change: CharacterChange = { offset, source, reading: mapping?.text ?? UNKNOWN_SYMBOL, ...(mathToken && { mathToken }),
           recovery: mapping?.recovery ?? unresolved?.recovery ?? recoveryAssessment({ sourceLayer: 'original', derivation: 'unresolved',
             decision: 'retain-unresolved', evidenceStatus: 'unresolved' }),
           ...(unresolved?.candidates?.length ? { candidates: unresolved.candidates } : {}),

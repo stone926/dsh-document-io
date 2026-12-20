@@ -4,7 +4,7 @@ import type { OriginalPptSymbol } from './pptx-ppt-source-text.js';
 import { PptxSymbolAudit } from './pptx-symbol-audit.js';
 import { DrawingTextStyles, drawingFontEvidence } from './pptx-text-styles.js';
 import { isParagraphFormula, setDrawingTextReading } from './pptx-text.js';
-import { canonicalSymbolFont, hasPua, isPua, symbolMarker } from '../font/symbol-maps.js';
+import { canonicalSymbolFont, hasPua, isPua, symbolMarker, UNKNOWN_SYMBOL } from '../font/symbol-maps.js';
 import type { SymbolEvidence } from '../font/symbol-maps.js';
 import { A, A14, M, child, children, descendants, isNamespace, isXml } from './pptx-xml.js';
 import type { XmlNode } from '../word/word-xml.js';
@@ -62,7 +62,7 @@ export function projectSymbols(root: XmlNode, part: string, audit: Compatibility
           ...(conflict && { originalPptConflict: { original: sourceValue, normalized, originalFont: proof?.font.name, normalizedFont: font?.typeface } }) };
         if (decoded === undefined) unmapped.push({ ...record, marker });
         else if (decoded !== scalar) mappings.push({ ...record, decoded });
-        pieces.push(decoded ?? marker);
+        pieces.push(decoded ?? UNKNOWN_SYMBOL);
       } else pieces.push(scalar);
       scalarIndex++;
       offset += scalar.length;

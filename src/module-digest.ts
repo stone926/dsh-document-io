@@ -20,7 +20,7 @@ const officeGrid = [
 const officeContainers = [
   ...officeGrid,
   'cfb/cfb-*', 'office/{legacy-*,ooxml-*,embedded-office-artifacts,embedded-document-payload}',
-  'pptx/legacy-*', 'xlsx/legacy-*', 'office/{binary-art,binary-hyperlink,chart-*,diagram-reading,shape-*,object-caption,object-coverage}', 'mermaid-projection', 'zip-inflate', 'xml-feed', 'opc-paths',
+  'pptx/legacy-*', 'xlsx/legacy-*', 'office/{binary-art,binary-hyperlink,chart-*,diagram-reading,shape-*,formula-*,object-caption,object-coverage}', 'mermaid-projection', 'zip-inflate', 'xml-feed', 'opc-paths',
 ];
 const wordAndOffice = [
   ...officeContainers, ...images, 'recovery-policy', 'word-worker', 'office-worker', 'word/word-*', 'doc/doc-*',

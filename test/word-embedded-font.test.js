@@ -21,9 +21,9 @@ const project = graph => projectWord(graph, { uri: route => `docio://embedded.do
 
 test('DOCX reading uses the relationship-bound font face for text, explicit symbols, math and bullets', async () => {
   const parts = embeddedWordParts(), graph = await buildGraph(zip(parts)), text = project(graph);
-  assert.match(text, /^Regular α\nBold β\nComplex β\nMissing italic face \[U\+E100\]\nDifferent font slot \[U\+E100\]\nExplicit β\n/m);
+  assert.match(text, /^Regular α\nBold β\nComplex β\nMissing italic face \[unknown symbol\]\nDifferent font slot \[unknown symbol\]\nExplicit β\n/m);
   assert.match(text, /α Bullet/);
-  assert.match(text, /Ambiguous glyph \[U\+E102\]/);
+  assert.match(text, /Ambiguous glyph \[unknown symbol\]/);
   const reading = object => graph.representations.find(rep => object.representationIds.includes(rep.id) && rep.role === 'reading' && rep.admission === 'accepted');
   const normal = objectsOf(graph, 'text').filter(object => object.attributes.text === '\ue100');
   const proof = reading(normal[0]).provenance.mappings[0];
@@ -64,7 +64,7 @@ test('Word binds explicit symbols to the selected embedded face and preserves or
     const reading = graph.representations.find(item => source.representationIds.includes(item.id) && item.role === 'reading');
     assert.equal(reading.provenance.symbolTable.contradicted, true);
   }
-  assert.match(project(strict), /Regular \[U\+E100\]/);
+  assert.match(project(strict), /Regular \[unknown symbol\]/);
   assert.match(project(heuristic), /Regular α/);
   const accepted = objectsOf(heuristic, 'text').find(item => item.attributes.text === '\ue100' &&
     heuristic.representations.some(rep => item.representationIds.includes(rep.id) && rep.text === 'α'));
@@ -74,8 +74,8 @@ test('Word binds explicit symbols to the selected embedded face and preserves or
 test('a repeated font face never picks the first declaration or follows an external target', async () => {
   const graph = await buildGraph(zip(embeddedWordParts({ duplicate: true })));
   const text = project(graph);
-  assert.match(text, /^Regular \[U\+E100\]\nBold β\nComplex β\n/m);
-  assert.match(text, /Explicit \[U\+F034\]/);
+  assert.match(text, /^Regular \[unknown symbol\]\nBold β\nComplex β\n/m);
+  assert.match(text, /Explicit \[unknown symbol\]/);
 });
 
 test('OMML uses inherited Word font and face and preserves a marker when run styles conflict', async () => {
@@ -105,14 +105,14 @@ test('OMML uses inherited Word font and face and preserves a marker when run sty
   assert.match(equations[6].text, /\\alpha/);
   assert.deepEqual(equations.slice(7).map(rep => rep.provenance.symbolUnmapped[0].fontResolution.reason),
     ['conflicting-math-run-style', 'ambiguous-math-run-style', 'direct-word-math-face-unverified', 'word-run-style-unresolved']);
-  for (const rep of equations.slice(7)) assert.match(rep.text, /\[U\+E100\]/);
+  for (const rep of equations.slice(7)) assert.match(rep.text, /\[unknown symbol\]/);
 });
 
 test('an ambiguous font table keeps the source symbol marker and its provenance', async () => {
   const graph = await buildGraph(zip(embeddedWordParts({ fontName: 'Wingdings', duplicateTable: true })));
   const [symbol] = objectsOf(graph, 'symbol');
   const representation = graph.representations.find(rep => symbol.representationIds.includes(rep.id) && rep.admission === 'accepted');
-  assert.equal(representation.text, '[U+F034]');
+  assert.equal(representation.text, '[unknown symbol]');
   assert.equal(representation.sourceCoverage, 'partial');
   assert.equal(representation.provenance.embeddedFontStatus, 'ambiguous-font-table');
   assert.equal(representation.provenance.rule, undefined);
@@ -156,7 +156,7 @@ test('Word reads the selected font mapping and reports competing evidence for al
   const conflict = candidate.alerts.find(alert => alert.code === 'SYMBOL_PUA_CONFLICT');
   assert.equal(conflict.impact, 'degraded');
   assert.equal(conflict.count, 7);
-  assert.deepEqual(conflict.params, { selected: '"β" (reverse-cmap)', alternatives: '"🗐" (declared-font-map 0x34)' });
+  assert.deepEqual(conflict.params, { selected: '"β"', alternatives: '"🗐"' });
   assert.deepEqual(conflict.lines, [{ start: 1, end: 1 }, { start: 6, end: 8 }]);
   const window = assertDocioRead(planWindow(candidate, { targetBytes: 8192, maxBytes: 16384 }));
   const rendered = renderText(window);
@@ -164,11 +164,12 @@ test('Word reads the selected font mapping and reports competing evidence for al
   assert.match(rendered, /Explicit β/);
   assert.match(rendered, /Math .*\\beta\\beta/);
   assert.match(rendered, /ββ Bullet/);
-  assert.match(rendered, /Font mappings disagree for 7 characters.*"β" \(reverse-cmap\).*"🗐" \(declared-font-map 0x34\)/);
+  assert.match(rendered, /7 ambiguous symbols · example "β" \(also "🗐"\)/);
+  assert.doesNotMatch(rendered, /reverse-cmap|0x34|U\+F034/);
   const issues = await service.readResource({ ...args, resourceUri: candidate.root + '/issues.txt', limit: 500 });
   const ledger = issues.lines.map(line => line.text).join('\n');
   assert.match(ledger, /SYMBOL_PUA_CONFLICT ×7 · 4 objects · example meta\/objects\/body\/texts\/2\/record\.json/);
-  assert.match(ledger, /2 conflicting source characters. For one occurrence, reading uses "β" \(reverse-cmap\) for U\+F034. Other candidates include "🗐"/);
+  assert.match(ledger, /2 conflicting source characters. For one occurrence, reading uses "β" \(also "🗐"\)/);
   const details = await service.readResource({ ...args, resourceUri: `${candidate.root}/${wordEvidencePath(symbol.route)}`, limit: 500 });
   const data = JSON.parse(details.lines.map(line => line.text).join('\n'));
   assert.deepEqual(data.issues.find(issue => issue.code === 'SYMBOL_PUA_CONFLICT').details.mappings[0].conflict, proofs[1].conflict);

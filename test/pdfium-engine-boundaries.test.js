@@ -43,7 +43,7 @@ test('effective page crop removes off-page text while retaining partially visibl
   }
   const projection = await artifacts(t, pdfDocumentBytes([[{ commands: draw }]], options));
   assert.equal(projection.map[1].unmappedPuaMarkers[0].sourceOffsetUtf16, 2);
-  assert.equal(projection.reading, '[page 1]\n𠀀[U+F0B3]\nocr\n');
+  assert.equal(projection.reading, '[page 1]\n𠀀[unknown symbol]\nocr\n');
 
   const edge = { commands: textAt('ABC', 100, 400) };
   assert.equal((await readPage(pdfDocumentBytes([[edge]], { mediaBox: [0, 0, 105, 792] }))).text, 'A');

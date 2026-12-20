@@ -47,16 +47,16 @@ test('EPUB projects only the active packaged font and exports the same reading w
   for (const mode of ['strict', 'heuristic']) {
     const result = await withRecoveryMode(mode, () => parseEbook(path, 'epub', config, directory));
     assert.match(result.view, /<em>α<\/em>/);
-    assert.match(result.view, /\[U\+E100\] \[U\+E100\] ⾃/);
+    assert.match(result.view, /\[unknown symbol\] \[U\+E100\] ⾃/);
     assert.equal(result.document.tables[0].data.table_cells[0].text, 'α');
     const section = result.document.sections[0];
     assert.equal(section.sourceHtml, html);
     const changes = section.characterRecovery.flatMap(record => record.changes);
     assert.equal(changes.length, 5);
     const operator = changes.find(change => change.mathToken === 'operator');
-    assert.equal(operator.reading, mode === 'heuristic' ? '=' : '[U+E101]');
+    assert.equal(operator.reading, mode === 'heuristic' ? '=' : '[unknown symbol]');
     assert.ok(result.view.includes(`[formula: ${operator.reading}¼]`));
-    assert.match(result.view, /Ambiguous \[U\+E101\]/);
+    assert.match(result.view, /Ambiguous \[unknown symbol\]/);
     const unresolved = changes.at(-1);
     assert.equal(unresolved.recovery.evidenceStatus, 'ambiguous');
     assert.deepEqual(unresolved.candidates.map(c => c.text).sort(), ['=', '¼']);
@@ -65,11 +65,11 @@ test('EPUB projects only the active packaged font and exports the same reading w
     const output = await buildEbookHtmlExport(result.document, inventory(), {}, config, {});
     const exported = output.files.find(file => file.name.endsWith('.html') && file.name !== 'index.html').bytes.toString();
     assert.match(exported, /<em>α<\/em>/);
-    assert.match(exported, /\[U\+E100\] \[U\+E100\] ⾃/);
+    assert.match(exported, /\[unknown symbol\] \[U\+E100\] ⾃/);
   }
   await save(css + '@media print{.math{font-family:Another}}');
   const uncertain = await parseEbook(path, 'epub', config, directory);
-  assert.match(uncertain.view, /<em>\[U\+E100\]<\/em>/);
+  assert.match(uncertain.view, /<em>\[unknown symbol\]<\/em>/);
 });
 
 test('IDPF and Adobe font transforms use the specified key and exact prefix, preserving source bytes', () => {

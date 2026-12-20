@@ -4,7 +4,7 @@ import { DRAWING_FONT_FACES } from './pptx-fonts.js';
 import { drawingFontEvidence } from './pptx-text-styles.js';
 import type { DrawingTextStyles } from './pptx-text-styles.js';
 import { A, M, child, children, descendants, isNamespace, isXml } from './pptx-xml.js';
-import { isPua, isPuaCode, symbolMarker } from '../font/symbol-maps.js';
+import { isPua, isPuaCode, UNKNOWN_SYMBOL } from '../font/symbol-maps.js';
 import type { XmlNode } from '../word/word-xml.js';
 
 const DRAWING_APPEARANCE = new Set(['ln', 'noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill', 'effectLst',
@@ -67,5 +67,5 @@ export function pptxMathLatex(converted: OmmlConversion | undefined): string | u
 
 export function pptxMathFallbackText(math: XmlNode): string {
   const text = [...descendants(math, M, 't')].map(node => node.text).join('');
-  return Array.from(text, scalar => isPua(scalar) ? symbolMarker(scalar.codePointAt(0)!) : scalar).join('');
+  return Array.from(text, scalar => isPua(scalar) ? UNKNOWN_SYMBOL : scalar).join('');
 }

@@ -87,7 +87,7 @@ test('CFF evidence uses PDF Differences then the PDF base, and verifies the embe
   assert.equal(readBound(declared, 2, digest).logical.text, 'B');
   const pua = await declare({ program, mappings: ['<02> <E100>'] });
   const result = readBound(pua, 2, digest, '\ue100', false).logical;
-  assert.equal(decodePdfPua(result.text, result.characters).text, '[U+E100]');
+  assert.equal(decodePdfPua(result.text, result.characters).text, '[unknown symbol]');
   const projected = withRecoveryMode('heuristic', () => decodePdfPua(result.text, result.characters));
   assert.equal(projected.text, 'α');
   assert.equal(projected.audit.mappings[0].rule, 'source-glyph-name');
@@ -114,7 +114,7 @@ test('the font audit detects omitted opaque codes and uses the encoded bytes aft
 });
 
 test('bound explicit Unicode CFF names are conventional and Zapf-only names are scoped', async () => {
-  for (const [name, expected] of [['uni03B1', 'α'], ['a1', '[U+E100]']]) {
+  for (const [name, expected] of [['uni03B1', 'α'], ['a1', '[unknown symbol]']]) {
     const program = cff({ strings: [name] });
     const font = await declare({ program, mappings: ['<02> <E100>'] });
     for (const mode of ['strict', 'heuristic']) {
@@ -157,7 +157,7 @@ test('PDFium and the artifact validator bind a CFF private-use mapping to the PD
   }));
   const strictOutput = join(directory, 'strict');
   const strictMetadata = await extractNativePdf(source, strictOutput, DEFAULT_CONFIG, 1);
-  assert.equal(await readFile(join(strictOutput, strictMetadata.artifacts.view), 'utf8'), '[page 1]\n[U+E100]\n');
+  assert.equal(await readFile(join(strictOutput, strictMetadata.artifacts.view), 'utf8'), '[page 1]\n[unknown symbol]\n');
   const config = { ...DEFAULT_CONFIG, recoveryMode: 'heuristic' };
   const metadata = await withRecoveryMode('heuristic', () => extractNativePdf(source, join(directory, 'reading'), config, 1));
   const artifacts = Object.fromEntries(await Promise.all(Object.values(metadata.artifacts).map(async name =>
@@ -190,7 +190,7 @@ test('a same-named Symbol CFF missing its Differences glyph leaves the private-u
   const artifacts = Object.fromEntries(await Promise.all(Object.values(metadata.artifacts).map(async name =>
     [name, await readFile(join(output, name))])));
   validateResult('pdf_text_page', metadata, artifacts, DEFAULT_CONFIG, 'pdf', 1);
-  assert.equal(artifacts['reading.txt'].toString(), '[page 1]\n[U+E100]\n');
+  assert.equal(artifacts['reading.txt'].toString(), '[page 1]\n[unknown symbol]\n');
   const { lines } = JSON.parse(artifacts['source-map.json']);
   assert.equal(lines[1].puaMappings, undefined);
   assert.equal(lines[1].unmappedPuaMarkers[0].reason, 'embedded-font-notdef');
@@ -208,7 +208,7 @@ test('embedded CFF symbol labels and control bytes require a bound source glyph'
       if (font === 'Symbol') {
         assert.equal(page.characters[0].font.embeddedFontFormat, 'cff');
         const { text, audit } = decodePdfPua(page.text, page.characters);
-        assert.equal(text, '[U+F061]');
+        assert.equal(text, '[unknown symbol]');
         assert.equal(audit.unmapped[0].reason, 'unverified-embedded-font-glyph');
       } else {
         assert.equal(page.characters[0].cffGlyphCheck, true);

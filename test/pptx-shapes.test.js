@@ -128,7 +128,7 @@ test('PPTX compatibility chooses namespace URIs and audits symbol scalars before
   const compatibility = new PptxCompatibility();
   await compatibility.normalize(root, SLIDE, 2);
   const styles = new DrawingTextStyles(SLIDE);
-  assert.deepEqual(shapeTree(root).map(shape => shapeParagraphs(shape.element, styles)[0]?.text), ['😀A→B $\\frac{1}{x}$', '前😀[U+E076]后']);
+  assert.deepEqual(shapeTree(root).map(shape => shapeParagraphs(shape.element, styles)[0]?.text), ['😀A→B $\\frac{1}{x}$', '前😀[unknown symbol]后']);
   assert.deepEqual([compatibility.alternateCount, compatibility.mathCount, compatibility.mathPartial], [1, 1, 0]);
   assert.deepEqual(compatibility.audit.alerts.map(({ code, slide, sourceIds }) => [code, slide, sourceIds]), [
     ['SYMBOL_PUA_DECODED', 2, [`${SLIDE}:text:0`]], ['SYMBOL_PUA_UNMAPPED', 2, [`${SLIDE}:text:3`]],
@@ -152,8 +152,8 @@ test('PPTX projects intact OMML using Word and DrawingML font declarations and r
   const [shape] = shapeTree(root);
   const output = shapeParagraphs(shape.element, new DrawingTextStyles(SLIDE)).map(({ text }) => text);
   assert.deepEqual(output.slice(0, 2), ['$A\\to$', '$B\\to$']);
-  assert.match(output[2], /\[unreadable part\].*\[U\+E076\].*x.*\[U\+E076\]/);
-  assert.match(output[3], /\[unknown font\].*\[U\+F0AE\]/);
+  assert.match(output[2], /\[unreadable part\].*\[unknown symbol\].*x.*\[unknown symbol\]/);
+  assert.match(output[3], /\[unknown font\].*\[unknown symbol\]/);
   assert.deepEqual(source.map(node => node.text), ['A\uF0AE', 'B\uF0AE', '\uE076x\uE076', '\uF0AE']);
   assert.deepEqual([compatibility.mathCount, compatibility.mathPartial], [4, 2]);
 

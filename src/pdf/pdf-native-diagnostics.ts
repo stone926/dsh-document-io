@@ -44,7 +44,8 @@ export function pdfPuaConflictAlert(mappings: readonly PuaConflictMapping[]): Pd
   }
   if (!first?.conflict) return;
   const params = describeFontPuaConflict(first.conflict);
-  return { code: PDF_PUA_CONFLICT_CODE, count, message: `Font mappings disagree for ${first.sourceCodepoint}. Reading uses ${params.selected}. Other candidates include ${params.alternatives}`,
+  return { code: PDF_PUA_CONFLICT_CODE, count, message: 'Font mappings disagree. Reading uses ' + params.selected
+    + (params.alternatives ? ' (also ' + params.alternatives + ')' : ''),
     params };
 }
 

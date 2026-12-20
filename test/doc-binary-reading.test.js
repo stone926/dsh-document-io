@@ -62,7 +62,7 @@ test('binary DOC resolves the selected PUA slot and keeps a full unrelated code 
   await docBinaryOperation('word_binary', source, output, {});
   const graph = decodeWordGraphStore(await readFile(join(output, 'word-graph.jsonl')));
   const reading = projectWordReading(graph, { uri: route => 'docio://test/' + route });
-  assert.match(reading.lines.join('\n'), /λ\[U\+F06C\]\[U\+F779\] \[U\+F779\]4/);
+  assert.match(reading.lines.join('\n'), /λ\[unknown symbol\]\[unknown symbol\] \[U\+F779\]4/);
   const symbols = graph.representations.find(rep => rep.provenance.symbols).provenance.symbols;
   assert.deepEqual(symbols.map(({ cp, sourceCode, kind }) => [cp, sourceCode, kind]),
     [[0, 0xf06c, 'decoded'], [1, 0xf06c, 'unmapped'], [2, 0xf779, 'unmapped']]);
@@ -90,7 +90,7 @@ test('a unique, unchanged conversion paragraph retains the original DOC font bou
   assert.equal(proof.convertedFontResolution.name, 'Times New Roman');
   for (const body of [part(' for this other instrument.'), part() + part()]) {
     const unmatched = await build(body, options);
-    const rep = unmatched.representations.find(item => item.text === '[U+F06C]');
+    const rep = unmatched.representations.find(item => item.text === '[unknown symbol]');
     assert.equal(rep.provenance.unresolvedCharacters[0].recovery.sourceLayer, 'normalized');
   }
   const duplicate = fieldFixture(raw + '\r' + raw + '\r', { direct: new Map([
@@ -102,7 +102,7 @@ test('a unique, unchanged conversion paragraph retains the original DOC font bou
   const original = await readJson(join(output, repeated.artifacts.inventory));
   assert.equal(original.symbolParagraphs, undefined);
   assert.ok((await build(part(), { origin: 'normalized', original: { legacy: original } }))
-    .representations.some(rep => rep.text === '[U+F06C]'));
+    .representations.some(rep => rep.text === '[unknown symbol]'));
 });
 
 test('DOC fallback retains field controls and byte ranges while reading saved results', async t => {
@@ -122,7 +122,7 @@ test('DOC fallback retains field controls and byte ranges while reading saved re
   }
   const graph = decodeWordGraphStore(await readFile(join(output, 'word-graph.jsonl')));
   const projected = projectWordReading(graph, { uri: route => 'docio://test/' + route });
-  assert.match(projected.lines.join('\n'), /😀 before.*visible.*café—×\[DOC byte 0x81\]/s);
+  assert.match(projected.lines.join('\n'), /😀 before.*visible.*café—×\[unknown symbol\]/s);
   assert.doesNotMatch(projected.lines.join('\n'), /DDEAUTO|nested/);
   assert.doesNotMatch(projected.lines.join('\n'), /normalization|fallback/i);
   const firstRun = graph.objects.find(object => object.attributes.text?.startsWith('😀 before'));

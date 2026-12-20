@@ -1,5 +1,5 @@
 import { formatNumber, numberingFormatProvenance } from '../office/office-numbering.js';
-import { hasPua, isPuaCode, symbolMarker } from '../font/symbol-maps.js';
+import { hasPua, isPuaCode, symbolMarker, UNKNOWN_SYMBOL } from '../font/symbol-maps.js';
 import { applyThemeColorTint, readDrawingThemeColors, readDrawingThemeFonts } from '../font/font-theme.js';
 import { decodeWordFontSymbol } from './word-fonts.js';
 import type { WordEmbeddedFonts } from './word-fonts.js';
@@ -605,7 +605,7 @@ export class WordContext {
       const [text, detail] = decodeWordFontSymbol(font, code.toString(16), style, this.embeddedFonts, resolution.slot);
       if (text === undefined) {
         missing = true;
-        out += symbolMarker(code);
+        out += UNKNOWN_SYMBOL;
         continue;
       }
       out += text;

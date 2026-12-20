@@ -1,5 +1,5 @@
 import type { CellValue, WorkbookCell } from '../grid-types.js';
-import { decodeSymbol, hasPua, isPuaCode, symbolMarker, type SymbolEvidence } from '../font/symbol-maps.js';
+import { decodeSymbol, hasPua, isPuaCode, symbolMarker, UNKNOWN_SYMBOL, type SymbolEvidence } from '../font/symbol-maps.js';
 import { xlsxCorrupt } from './xlsx-budget.js';
 import { excelDateFormat, normalizeExcelDate, validIsoDate } from './xlsx-cell-date.js';
 import type { ExcelDateSystem } from './xlsx-cell-date.js';
@@ -60,7 +60,7 @@ function decodeWorkbookString(value: string, runs: readonly SpreadsheetTextRun[]
         if (origin === 'normalized-file' && evidence.recovery) evidence.recovery = { ...evidence.recovery, sourceLayer: 'normalized' };
         if (decoded === undefined) {
           changed = true;
-          pieces.push(marker);
+          pieces.push(UNKNOWN_SYMBOL);
           unresolved.push({ scalarIndex, sourceCodepoint, marker, ...evidence });
         } else if (decoded !== scalar) {
           changed = true;

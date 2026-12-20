@@ -1,5 +1,5 @@
 import { GDI_CHARSET_SYMBOL } from '../font/font-charset.js';
-import { canonicalSymbolFont, decodeSymbol, isPuaCode, symbolMarker } from '../font/symbol-maps.js';
+import { canonicalSymbolFont, decodeSymbol, isPuaCode, UNKNOWN_SYMBOL } from '../font/symbol-maps.js';
 import { decodeOriginalPptSymbol, originalPptSymbolFont, originalPptTextBytes,
   type PptFontEvidence, type PptTextBodyEvidence } from './legacy-ppt-text.js';
 import type { PptNumberRecord, shapeNumbering } from './ppt-binary-numbering.js';
@@ -53,7 +53,7 @@ export function binaryParagraphs(body: PptTextBodyEvidence, fonts: ReadonlyMap<n
         if (isPuaCode(point)) {
           const mapped = font && run && decodeOriginalPptSymbol(font, run, point.toString(16))[0];
           if (!mapped) unresolved++;
-          value += mapped ?? symbolMarker(point);
+          value += mapped ?? UNKNOWN_SYMBOL;
         } else value += character === '\u000b' ? '\n' : character;
       }
       if (run?.baseline && value.trim()) {

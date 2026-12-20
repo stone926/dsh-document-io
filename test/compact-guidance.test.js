@@ -71,7 +71,7 @@ test('sparse scans retain measured ranges and share one executable selector with
   const { text } = await pages(alerts, args);
   assert.equal(text.match(/sparse text/gu).length, 1);
   assert.match(text, /pages 22,32-33,35,59: sparse text over images \(71–83% coverage\)/u);
-  assert.match(text, /page 33: 2 unmapped characters marked \[U\+XXXX\]/u);
+  assert.match(text, /page 33: 2 unreadable symbols/u);
   assert.match(text, /pages 21,33: graphics/u);
   assert.deepEqual(selectors(text), [args.pages]);
   assert.equal(text.match(/2: U\.S\. 1\.05\. 原文。/gu).length, 6);

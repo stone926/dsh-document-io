@@ -40,7 +40,7 @@ test('Word preserves Monotype Sorts symbol provenance alongside unresolved bytes
   const graph = await build('<x:p><x:r><x:sym x:font="Monotype Sorts" x:char="F034"/><x:sym x:font="Monotype Sorts" x:char="F038"/><x:sym x:font="Monotype Sorts" x:char="F033"/></x:r></x:p>');
   const symbols = objectsOf(graph, 'symbol');
   const reading = symbols.map(object => graph.representations.find(rep => object.representationIds.includes(rep.id) && rep.admission === 'accepted'));
-  assert.deepEqual(reading.map(rep => rep.text), ['✔', '✘', '[U+F033]']);
+  assert.deepEqual(reading.map(rep => rep.text), ['✔', '✘', '[unknown symbol]']);
   assert.equal(reading[0].provenance.mapVersion, 'sas-graph-9.2-monotype-sorts-v1');
   assert.equal(reading[2].sourceCoverage, 'partial');
 });
@@ -51,8 +51,8 @@ const owner = (kind, id, attributes) => ({ kind, sourceId: id, route: `body/${ki
 
 for (const [text, style, expected, disposition] of [
   ['AB', { effectiveFont: { status: 'resolved', name: 'Symbol' } }, 'A⊆B', 'represented'],
-  ['前后', { fonts: { eastAsia: '楷体', hint: 'eastAsia' } }, '前[U+E076]后', 'unresolved'],
-  ...[0xf0043, 0x100043].map(code => [`字😀${String.fromCodePoint(code)}尾`, {}, `字😀[U+${code.toString(16).toUpperCase()}]尾`, 'unresolved']),
+  ['前后', { fonts: { eastAsia: '楷体', hint: 'eastAsia' } }, '前[unknown symbol]后', 'unresolved'],
+  ...[0xf0043, 0x100043].map(code => [`字😀${String.fromCodePoint(code)}尾`, {}, `字😀[unknown symbol]尾`, 'unresolved']),
 ]) test(`文字 ${text} 的源副本和准入表示分别保留`, () => {
   const obj = owner('text', 't', { text, style }), out = ledger(), copy = { id: 'copy', kind: 'text', admission: 'accepted', text };
   obj.representationIds.push(copy);
@@ -77,7 +77,7 @@ test('普通字体不触发替换；重复符号的来源身份和顺序不会�
   assert.equal(out.issues.length, 3);
   const graph = await build('<x:p><x:r><x:t>前后</x:t><x:sym x:font="Symbol" x:char="F0CD"/></x:r></x:p>');
   const read = obj => graph.representations.filter(rep => obj.representationIds.includes(rep.id) && rep.admission === 'accepted').map(rep => rep.text);
-  assert.deepEqual(read(objectsOf(graph, 'text')[0]), ['前[U+F076]后']);
+  assert.deepEqual(read(objectsOf(graph, 'text')[0]), ['前[unknown symbol]后']);
   assert.deepEqual(read(objectsOf(graph, 'symbol')[0]), ['⊆']);
   assert.equal(graph.coverage.dispositions.unresolved, 1);
 });
@@ -90,7 +90,7 @@ test('PUA symbol codepoint uses the selected slot for its actual script', () => 
   const out = ledger();
   materializeText(out, obj);
   assert.equal(obj.attributes.disposition, 'unresolved');
-  assert.equal(out.representations[0].text, '波长[U+F06C]=500nm');
+  assert.equal(out.representations[0].text, '波长[unknown symbol]=500nm');
   assert.equal(out.representations[0].provenance.unresolvedCharacters[0].fontResolution.slot, 'hAnsi');
   const complex = owner('text', 'bidi', { ...obj.attributes, text: '\uf06c', style: { ...obj.attributes.style, cs: true } });
   const bidi = ledger();

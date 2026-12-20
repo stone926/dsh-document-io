@@ -184,7 +184,7 @@ test('ruled table cell spans retain UTF-16 source offsets when mapped or unresol
   const bytes = pdfDocumentBytes([[{ commands }]], { fallbackFont: 'Symbol', unicode: { '61': '\u{F0000}', '58': '\ue100' } });
   const { service, args } = await setup(t, bytes);
   const reading = await service.readResource({ ...args, page: 1 });
-  assert.deepEqual(reading.lines.map(line => line.text), ['[page 1]', '| A | α |', '| B | [U+E100] |', '| C | END |']);
+  assert.deepEqual(reading.lines.map(line => line.text), ['[page 1]', '| A | α |', '| B | [unknown symbol] |', '| C | END |']);
   const map = await readJson(service, args, `${reading.root}/meta/pages/1/source-map.json`);
   const data = await readJson(service, args, `${reading.root}/meta/pages/1/ir.json`);
   const source = data.pages[0].text.split(/\r\n?|\n/);
@@ -260,7 +260,7 @@ test('PDFium reads independently framed panels in row order with source fragment
   assert.deepEqual(complete.lines.map(line => line.text), [
     '[page 1]', '2026-01-01', '[panel 1]', 'Slide 1', long.slice(0, 63), '[continued] ' + long.slice(63),
     'Department 1', '[panel 2]', '\\[panel 99]', 'Text', 'Department 2', '[panel 3]', 'Slide 3',
-    'Unresolved [U+F065]', 'Department 3', '[panel 4]', 'Slide 4', 'Text', 'Department 4', '[page-margin]', '4',
+    'Unresolved [unknown symbol]', 'Department 3', '[panel 4]', 'Slide 4', 'Text', 'Department 4', '[page-margin]', '4',
   ]);
 
   const exported = await service.exportResource({ ...args, exportFormat: 'text', pages: '1' });
@@ -554,7 +554,7 @@ test('native Chinese text and unsupported private-use code points retain source 
   const bytes = pdfDocumentBytes([['ABC']], { unicode: { '41': '中', '42': '文', '43': '\uf0b3' } });
   const { service, args } = await setup(t, bytes);
   const result = await service.readResource(args);
-  assert.deepEqual(result.lines.map(line => line.text), ['[page 1]', '中文[U+F0B3]']);
+  assert.deepEqual(result.lines.map(line => line.text), ['[page 1]', '中文[unknown symbol]']);
   assert.ok(result.alerts.some(alert => alert.code === 'SYMBOL_PUA_UNMAPPED' && alert.count === 1 && alert.unit?.index === 1));
   const json = await service.exportResource({ ...args, exportFormat: 'json' });
   const raw = JSON.parse(artifact(json, 'data.json')).pages[0];
@@ -616,7 +616,7 @@ test('simple Symbol and Zapf Dingbats source glyphs take precedence over PUA lab
     ['Symbol', '41', '\uf061', 'α', 'source-glyph-name', '<< /Differences [65 /alpha] >>'],
     ['Symbol', '61', '\uf061', 'β', 'source-glyph-name', '<< /Differences [97 /beta] >>'],
     ['Symbol', '41', '\ue007', 'β', 'source-glyph-name', '<< /Differences [65 /beta] >>'],
-    ['Symbol', '61', '\uf061', '[U+F061]', 'unverified-simple-font-encoding', '<< /BaseEncoding /WinAnsiEncoding >>'],
+    ['Symbol', '61', '\uf061', '[unknown symbol]', 'unverified-simple-font-encoding', '<< /BaseEncoding /WinAnsiEncoding >>'],
   ];
   for (const [font, code, label, expected, rule, fontEncoding] of cases) await t.test(`${font} ${code} ${expected} ${rule}`, async subtest => {
     const bytes = pdfDocumentBytes([[String.fromCharCode(Number.parseInt(code, 16))]], { font, unicode: { [code]: label }, fontEncoding });
@@ -660,7 +660,7 @@ test('valid supplemental PUA declarations retain their single painted Symbol gly
     const bytes = pdfDocumentBytes([['ab']], { font: 'Symbol', unicode: { '61': '\uDB80', '62': '\uDC00' } });
     const { service, args } = await setup(subtest, bytes);
     const reading = await service.readResource(args);
-    assert.deepEqual(reading.lines.map(line => line.text), ['[page 1]', '[U+F0000]']);
+    assert.deepEqual(reading.lines.map(line => line.text), ['[page 1]', '[unknown symbol]']);
     const json = await service.exportResource({ ...args, exportFormat: 'json' });
     const raw = JSON.parse(artifact(json, 'data.json')).pages[0];
     assert.equal(raw.diagnostics.declarationIssues.unboundTextShows, 1);
@@ -712,7 +712,7 @@ test('CID Symbol with materially competing Unicode and symbol maps stays unresol
     const bytes = pdfCidPuaBytes({ symbol: true, unicode: 'F8EB', type0BaseFont, fontFile });
     const { service, args } = await setup(subtest, bytes, { recoveryMode });
     const result = await service.readResource(args);
-    assert.deepEqual(result.lines.map(line => line.text), ['[page 1]', '[U+F8EB]']);
+    assert.deepEqual(result.lines.map(line => line.text), ['[page 1]', '[unknown symbol]']);
     const json = await service.exportResource({ ...args, exportFormat: 'json' });
     const [marker] = JSON.parse(artifact(json, 'data.json')).pages[0].diagnostics.pua.unmappedMarkers;
     assert.equal(marker.reason, 'no-admitted-glyph-candidate');
@@ -727,9 +727,9 @@ test('PDF embedded recovery keeps declared ActualText, public ToUnicode, and unr
     [{ actualText: 'E008' }, '\ue008', 'ActualText'],
     [{ actualText: 'E007' }, '\ue007', 'ActualText'],
     [{ unicode: '0042' }, 'B', 'ToUnicode'],
-    [{ malformedMap: true, symbol: true, unicode: 'F024' }, '[U+F024]', 'ToUnicode', 'unverified-embedded-font-glyph'],
+    [{ malformedMap: true, symbol: true, unicode: 'F024' }, '[unknown symbol]', 'ToUnicode', 'unverified-embedded-font-glyph'],
     [{ identity: true, cid: 1, unicode: 'E003' }, 'Δ', 'ToUnicode'],
-    [{}, '[U+E007]', 'ToUnicode', 'no-admitted-glyph-candidate'],
+    [{}, '[unknown symbol]', 'ToUnicode', 'no-admitted-glyph-candidate'],
   ];
   for (const [options, projected, kind, reason] of cases) await t.test(reason ?? projected, async subtest => {
     const { service, args } = await setup(subtest, pdfCidPuaBytes(options));
@@ -878,7 +878,7 @@ test('partial symbolic TrueType declarations only verify codes that were actuall
   const { service, args } = await symbolicSubset(t, ['<21><0041>', '<23><0023>', '<31><0042>']);
   const reading = await service.readResource(args);
   assert.equal(reading.alerts.find(a => a.code === 'PDF_FONT_ENCODING_UNVERIFIED').count, 2);
-  assert.equal(reading.lines[1].text, 'A[?0x22]#[?0x24]');
+  assert.equal(reading.lines[1].text, 'A[unknown symbol]#[unknown symbol]');
   const json = await service.exportResource({ ...args, exportFormat: 'json' });
   const [raw] = JSON.parse(artifact(json, 'data.json')).pages;
   assert.deepEqual(raw.diagnostics.glyphReadings.map(entry => entry.source.sourceCode), ['22', '24']);
@@ -889,7 +889,7 @@ test('symbolic TrueType font without Encoding or ToUnicode mappings triggers PDF
   const result = await service.readResource(args);
   assert.ok(result.alerts.some(alert => alert.code === 'PDF_FONT_ENCODING_UNVERIFIED' && alert.unit?.index === 1));
   assert.equal(result.facts.quality, 'known-loss');
-  assert.ok(result.lines.some(line => line.text.includes('[?4 hex codes: 21 22 23 24]')), JSON.stringify(result.lines));
+  assert.ok(result.lines.some(line => line.text.includes('[4 unknown symbols]')), JSON.stringify(result.lines));
 });
 
 test('parallel chunk extraction on a 130-page PDF produces identical ordered output to single-page extraction', async t => {

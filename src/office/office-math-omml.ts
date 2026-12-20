@@ -2,7 +2,7 @@ import { ommlGap } from './office-math-gaps.js';
 import { escapeLatexText, isUnsupportedLatexScalar, latexSymbolCommand, latexText, MATH_FUNCTIONS, mathFence, normalizeLatex, rootIndex, scriptBase, wrapMathFont } from './office-math-latex.js';
 import type { LatexReadability, MathFontCommand } from './office-math-latex.js';
 import { hasDuplicateWordFillChoice, isSupportedWordFill, isWordFillChild, isWordOmmlMetadata, isWordRunTextFill, OMML_BOOLEAN_PROPERTIES, OMML_LAYOUT_PROPERTIES, OMML_NAMESPACES, OMML_PROPERTIES, OMML_PROPERTY_VALUES, OMML_SLOTS, OMML_WORD_PROPERTIES, wordFillAttributes } from './office-math-omml-properties.js';
-import { isPuaCode, symbolMarker } from '../font/symbol-maps.js';
+import { isPuaCode, symbolMarker, UNKNOWN_SYMBOL } from '../font/symbol-maps.js';
 import type { SymbolEvidence } from '../font/symbol-maps.js';
 import { properties as wordProperties, resolveCharacterFont } from '../word/word-context.js';
 import type { WordContext, WordStyle } from '../word/word-context.js';
@@ -325,7 +325,7 @@ class OmmlRenderer {
         } else {
           this.symbolUnmapped.push({ ...evidence, marker });
           this.issue(node, `unresolved ${sourceCodepoint}`, 'SYMBOL_PUA_UNMAPPED', {
-            marker: `\\text{${marker}}`, codePoint: sourceCodepoint, fontResolution,
+            marker: `\\text{${UNKNOWN_SYMBOL}}`, codePoint: sourceCodepoint, fontResolution,
           });
         }
       }

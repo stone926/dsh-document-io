@@ -391,7 +391,7 @@ export class PdfResources {
           for (const line of parsedMap.lines) {
             for (const marker of line.unmappedPuaMarkers ?? []) {
               if (marker.candidates) samples.add('page ' + line.page + ', line ' + line.line,
-                marker.marker, marker.candidates, marker.omittedCandidates);
+                marker.candidates, marker.omittedCandidates);
             }
           }
           const issues = buildIssuesLedger(allAlerts, '', [], samples.lines());

@@ -574,7 +574,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     const combinedText = result.map(part => part.text).join('').trim();
     if (ctrl.kind === 'checkbox') {
       const box = ctrl.checked === true ? '[x]' : '[ ]';
-      const onlyBoxGlyph = !combinedText || /^(?:[☐☑☒☐☑☒□■]|\[U\+[0-9A-F]{4,6}\])$/u.test(combinedText);
+      const onlyBoxGlyph = !combinedText || /^(?:[☐☑☒☐☑☒□■]|\[unknown symbol\])$/u.test(combinedText);
       if (onlyBoxGlyph) {
         return [{ text: box, ids: [object.sourceId], generated: true }];
       }

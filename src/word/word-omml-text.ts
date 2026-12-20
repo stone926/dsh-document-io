@@ -1,7 +1,7 @@
 import { missingMathSlot } from '../office/office-math-gaps.js';
 import { OMML_MAX_DEPTH, OMML_NAMESPACES, OMML_PROPERTIES, OMML_SLOTS, OMML_WORD_PROPERTIES } from '../office/office-math-omml.js';
 import { isSupportedWordFill, isWordOmmlMetadata, isWordRunTextFill } from '../office/office-math-omml-properties.js';
-import { isPuaCode, symbolMarker } from '../font/symbol-maps.js';
+import { isPuaCode, UNKNOWN_SYMBOL } from '../font/symbol-maps.js';
 import { WORD_NAMESPACES } from './word-package.js';
 import { hasNonspace } from './word-text-space.js';
 import { attr, attrLocal } from './word-xml.js';
@@ -17,7 +17,7 @@ function literal(text: string): string {
   let result = '';
   for (const character of text) {
     const code = character.codePointAt(0)!;
-    if (isPuaCode(code)) result += symbolMarker(code);
+    if (isPuaCode(code)) result += UNKNOWN_SYMBOL;
     else if (code < 0x20 && !'\t\n\r'.includes(character)) {
       result += `[控制字符 U+${code.toString(16).toUpperCase().padStart(4, '0')}]`;
     } else result += character;

@@ -77,6 +77,10 @@ export function symbolFontMapIdentities(): Record<string, { version: string; sha
   }]));
 }
 
+export const UNKNOWN_SYMBOL = '[unknown symbol]';
+
+// Encoded labels belong to the source evidence. Reader text uses the
+// semantic placeholder at the exact point where decoding failed.
 export function symbolMarker(code: number): string {
   return `[U+${code.toString(16).toUpperCase().padStart(4, '0')}]`;
 }

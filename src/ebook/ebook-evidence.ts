@@ -167,7 +167,7 @@ function* unresolvedCharacters(book: EbookDocument, samples: PuaIssueSamples) {
     for (const { node, changes } of section.characterRecovery ?? []) {
       for (const { offset, reading, candidates, omittedCandidates } of changes) {
         if (!candidates?.length) continue;
-        samples.add('section ' + section.order + ', node ' + node, reading, candidates, omittedCandidates);
+        samples.add('section ' + section.order, candidates, omittedCandidates);
         yield { section: section.order, node, offset, marker: reading, candidates, omittedCandidates };
       }
     }

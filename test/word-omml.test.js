@@ -165,7 +165,7 @@ test('Word OMML records a locked font mapping and preserves private-use source e
   assert.equal(issue.severity, 'info');
   assert.equal(issue.details.mappings[0].decoded, '⊆');
   assert.match(issue.details.mappings[0].mapSha256, /^[a-f\d]{64}$/);
-  assert.equal(textByRole(object, 'source-text').text, '[U+F0CD]');
+  assert.equal(textByRole(object, 'source-text').text, '[unknown symbol]');
   assert.equal(object.attributes.disposition, 'represented');
 });
 
@@ -240,7 +240,7 @@ for (const [description, body, expected] of [
   ['a stacked fraction', `<m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num>${run('n')}</m:num><m:den>${run('k')}</m:den></m:f>`, 'stack(n; k)'],
   ['hidden n-ary limits', `<m:nary><m:naryPr><m:chr m:val="∑"/><m:subHide m:val="1"/><m:supHide m:val="1"/></m:naryPr><m:sub>${run('i=1')}</m:sub><m:sup>${run('n')}</m:sup><m:e>${run('x')}</m:e></m:nary>`, '∑(x)'],
   ['a missing fraction slot', `<m:f><m:num>${run('x')}</m:num></m:f>`, '(x)/([OMML missing den])'],
-  ['private-use characters', run('x\uf779y'), 'x[U+F779]y'],
+  ['private-use characters', run('x\uf779y'), 'x[unknown symbol]y'],
   ['a character delimiter', `<m:d><m:dPr><m:begChr m:val="["/><m:endChr m:val="]"/><m:sepChr m:val=";"/></m:dPr><m:e>${run('a')}</m:e><m:e>${run('b')}</m:e></m:d>`, '[a;b]'],
   ['matrix cells and rows', `<m:m><m:mr><m:e>${run('a')}</m:e><m:e>${run('b')}</m:e></m:mr><m:mr><m:e>${run('c')}</m:e></m:mr></m:m>`, 'matrix[a, b; c]'],
   ['an unknown node inside text', '<m:r><m:t>a<m:future><m:t>b</m:t></m:future>c</m:t></m:r>', 'a[OMML future: b][OMML XML text: c]'],

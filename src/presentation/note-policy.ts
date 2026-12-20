@@ -4,11 +4,8 @@ import { displayRoute } from '../resource-uri.js';
 import type { ResourceAlert } from '../resource-types.js';
 import { delimitedFormulaLegend, formulaLegend, formulaOrigin } from '../formula-legend.js';
 import { isPresentation } from '../document-formats.js';
-import { pdfUnknownGlyphMarker } from '../pdf/pdf-native-glyph-readings.js';
 import { sheetReference } from '../view/worksheet-reference.js';
 import { escapeLine, quote, truncate } from './escape.js';
-
-const unknownGlyph = pdfUnknownGlyphMarker('…');
 
 export interface NoteContext {
   format: string;
@@ -97,7 +94,7 @@ export function partialFormulaAlert(code: string) {
 const mathUnread = reader('located', formulasUnread);
 const wordMathGap = reader('document', formulasPartial, wordMaterial);
 const fontGap = reader('located', note => {
-  const message = counted(note, 'unmapped character', 'unmapped characters') + ' marked [U+XXXX]';
+  const message = counted(note, 'unreadable symbol', 'unreadable symbols');
   return note.unit?.kind === 'page' || note.units?.kind === 'page' ? onImage(message) : message;
 });
 
@@ -278,12 +275,11 @@ const POLICY: Readonly<Record<string, Policy>> = {
   EQ_FIELD_STRUCTURE_UNRESOLVED: diagnostics,
   SYMBOL_PUA_CONFLICT: reader('located', note => {
     const selected = textParam(note, 'selected'), alternatives = textParam(note, 'alternatives');
-    if (selected && alternatives) {
+    if (selected) {
       const used = escapeLine(truncate(selected, 100), { embedded: true });
-      const competing = escapeLine(truncate(alternatives, 140), { embedded: true });
-      const disagreement = note.count && note.count > 1 ? `Font mappings disagree for ${note.count} characters. For one occurrence, reading uses`
-        : 'Font mappings disagree. Reading uses';
-      return `${disagreement} ${used}. Other candidates include ${competing}`;
+      const competing = alternatives && escapeLine(truncate(alternatives, 180), { embedded: true });
+      const noteText = note.count && note.count > 1 ? `${note.count} ambiguous symbols · example ${used}` : 'Ambiguous symbol · using ' + used;
+      return competing ? noteText + ' (also ' + competing + ')' : noteText;
     }
     return 'Font mappings disagree for the same source character. Reading uses the selected mapping';
   }),
@@ -439,7 +435,7 @@ function decodingPart(note: ReadingNote): string {
     case 'PDF_UNICODE_MAPPING_ERRORS':
       return `${counted(note, 'uncertain Unicode mapping', 'uncertain Unicode mappings')}`;
     case 'PDF_FONT_ENCODING_UNVERIFIED':
-      return `${counted(note, 'text position', 'text positions')} with unresolved font codes (${unknownGlyph}) or uncertain Unicode`;
+      return counted(note, 'unreadable or uncertain symbol', 'unreadable or uncertain symbols');
     default:
       return note.code;
   }

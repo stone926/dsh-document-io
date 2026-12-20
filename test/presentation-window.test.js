@@ -366,7 +366,7 @@ test('PDF missing text notes merge physical page ranges and word notes preserve 
   const planned = planWindow(word, options);
   assert.deepEqual(planned.notes.find(note => note.code === 'WORD_EXTERNAL_STORIES').params, { characters: 103 });
   assert.equal(planned.notes[0].code, 'DRAWING_CONTENT_UNSUPPORTED');
-  assert.match(renderText(planned), /2 unmapped characters marked \[U\+XXXX\]/u);
+  assert.match(renderText(planned), /2 unreadable symbols/u);
   assert.match(renderText(planned), /1 story is outside the body reading \(103 reading characters\)/u);
   assert.match(renderText(planned), /Drawing text and geometry may be incomplete/u);
 });

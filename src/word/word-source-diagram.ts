@@ -54,7 +54,7 @@ function diagramSource(graph: WordGraph, object: WordObject, options: WordProjec
     } else if (item.textBox) {
       const raw = names.get(item.id);
       const label = raw && diagramCaption(raw);
-      if (label && label.length <= 120 && !/[\\$\u0000-\u0009\u000b-\u001f]|\[U\+/u.test(label)) text.set(item.id, label);
+      if (label && label.length <= 120 && !/[\\$\u0000-\u0009\u000b-\u001f]|\[unknown symbol\]/u.test(label)) text.set(item.id, label);
       else {
         const frame = label && equationFrame(item.textBox, label, ctx);
         const box = item.bounds, margins = item.textInsets;

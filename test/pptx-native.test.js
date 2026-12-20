@@ -316,8 +316,8 @@ test('PPTX resolves DrawingML symbol fonts through list, layout, master, theme a
   const { dir, source } = await workspace(t, slideFixture({ selectedContent, presentationDefaults, extraRelationships, extraParts }));
   const { view, files, document } = await parse(source, join(dir, 'font-output'), DEFAULTS, { start: 2 });
   assert.equal(document.texts.find(text => text.sourceObject === 'deck/slides/First.xml#shape-25/paragraph-1').text, '→');
-  for (const reading of ['theme →', '→ list →[U+F0AE]', 'layout →', 'master 🟓', 'presentation →',
-    '[chart: chart 🟓; values unavailable]', '[chart: extended chart →; values unavailable]', 'diagram →', 'unknown [U+F0AE]']) assert.ok(view.includes(reading), reading);
+  for (const reading of ['theme →', '→ list →[unknown symbol]', 'layout →', 'master 🟓', 'presentation →',
+    '[chart: chart 🟓; values unavailable]', '[chart: extended chart →; values unavailable]', 'diagram →', 'unknown [unknown symbol]']) assert.ok(view.includes(reading), reading);
   const { mappings, unmapped } = JSON.parse(files['compatibility-audit.json']);
   assert.deepEqual(mappings.filter(item => item.sourceKind !== 'drawingml-bullet').map(({ part, decoded, fontSource }) =>
     [part, decoded, fontSource.scope, fontSource.part, fontSource.themePart]), [
@@ -367,14 +367,14 @@ test('PPTX applies the selected embedded face and reports the unresolved source 
   const [strict, heuristic] = await Promise.all(['strict', 'heuristic'].map(mode =>
     withRecoveryMode(mode, () => parse(source, join(dir, mode), DEFAULTS, { start: 2 }))));
   for (const result of [strict, heuristic]) {
-    for (const text of ['Public 4 ⾃ [U+E100]', 'Regular 4', 'Bold β', 'Unknown [U+F034]', '4 Bound bullet',
+    for (const text of ['Public 4 ⾃ [U+E100]', 'Regular 4', 'Bold β', 'Unknown [unknown symbol]', '4 Bound bullet',
       '- Unknown byte bullet', '- Unknown PUA bullet']) assert.ok(result.view.includes(text), text);
     const audit = JSON.parse(result.files['compatibility-audit.json']);
     assert.deepEqual(audit.unmapped.filter(item => item.sourceKind === 'drawingml-bullet')
       .map(({ sourceBullet, marker }) => [sourceBullet, marker]), [['n', '[U+006E]'], ['\uf034', '[U+F034]']]);
     assert.ok(audit.mappings.some(item => item.fontPart === 'deck/bold.fntdata' && item.fontFace === 'bold'));
   }
-  assert.ok(strict.view.includes('Named [U+E100]'));
+  assert.ok(strict.view.includes('Named [unknown symbol]'));
   assert.ok(heuristic.view.includes('Named α'));
   const audit = JSON.parse(heuristic.files['compatibility-audit.json']);
   const name = audit.mappings.find(item => item.recovery.derivation === 'heuristic');

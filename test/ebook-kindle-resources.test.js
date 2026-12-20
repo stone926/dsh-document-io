@@ -29,7 +29,7 @@ test('MOBI reading binds a private character to the numbered FONT record selecte
   const source = join(directory, 'book.mobi');
   await writeFile(source, bytes);
   const result = await parseEbook(source, 'mobi', DEFAULTS, directory);
-  assert.match(result.view, /Private Ж\nOther \[U\+E123\]/);
+  assert.match(result.view, /Private Ж\nOther \[unknown symbol\]/);
   const proof = result.document.sections[0].characterRecovery[0].changes[0].font;
   assert.equal(proof.href, 'kindle:embed:1');
   assert.equal(proof.programSha256, createHash('sha256').update(program).digest('hex'));

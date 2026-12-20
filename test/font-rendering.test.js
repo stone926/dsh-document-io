@@ -411,7 +411,7 @@ test('XLSX decodes Wingdings rich-text runs and cell-style symbol fonts while pr
   const formula = cells.find(c => c.address === 'E1');
   assert.equal(formula.formula, '="\ue100"');
   assert.equal(formula.cached.value, '\ue100');
-  assert.equal(formula.cached.readingValue, '[U+E100]');
+  assert.equal(formula.cached.readingValue, '[unknown symbol]');
   assert.equal(formula.unresolvedSymbols[0].scalarIndex, 0);
   const literal = cells.find(c => c.address === 'F1');
   assert.equal(literal.value, '[U+E100]');
@@ -545,6 +545,6 @@ test('binary DOC reading decodes sprmCSymbol (0x6A09) placeholders and PUA Symbo
   const graph = decodeWordGraphStore(await readFile(join(outDir, 'word-graph.jsonl')));
   const projected = projectWordReading(graph, { uri: route => 'docio://sym/' + route });
   const text = projected.lines.join('\n');
-  assert.ok(text.startsWith('→A⋯⊖(⎛[DOC symbol Webdings U+F07F]'));
+  assert.ok(text.startsWith('→A⋯⊖(⎛[unknown symbol]'));
   assert.ok(graph.issues.some(issue => issue.code === 'DOC_BINARY_SYMBOL_UNMAPPED'));
 });

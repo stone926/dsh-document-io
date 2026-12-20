@@ -456,7 +456,7 @@ test('public PPTX single-slide reads skip corrupt unselected slides and publish 
   const selected = await app.readResource({ ...args, page: 2, limit: 200 });
   assert.deepEqual(calls, [2]);
   const contents = selected.lines.map(line => line.text).join('\n');
-  assert.match(contents, /^\[Slide 2\]\nSecond slide only \[U\+E044\]/);
+  assert.match(contents, /^\[Slide 2\]\nSecond slide only \[unknown symbol\]/);
   assert.match(contents, /\$x\+1\$<sup>2<\/sup>/);
   assert.doesNotMatch(contents, /First slide only/);
   const { resources, journal, failures } = await app.resources.registry.load(selected.source.mount);

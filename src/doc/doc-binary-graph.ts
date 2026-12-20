@@ -13,7 +13,7 @@ import { docFieldLink, type OriginalDocInventory } from './doc-binary-inventory.
 import { decodeDocCompressedByte, DocBinaryTextError, type DocTextPieces } from './doc-binary-pieces.js';
 import { DOC_ARTIFACT_LIMIT, type DocBinaryConfig, type OriginalDocSource } from './doc-binary-source.js';
 import { createDocBinarySymbolResolver, type DocBinarySymbolResolver } from './doc-binary-symbols.js';
-import { isPuaCode, symbolMarker } from '../font/symbol-maps.js';
+import { isPuaCode, UNKNOWN_SYMBOL } from '../font/symbol-maps.js';
 import type { WordGraph, WordObject } from '../word/word-types.js';
 
 interface TextUnit { cp: number; code: number; compressed: boolean; range: StreamRange }
@@ -131,7 +131,7 @@ async function readStory(context: ReadingContext, story: StoryRange): Promise<vo
   }
 
   function utf16Invalid(unit: TextUnit, excluded: boolean) {
-    add(`[DOC unpaired UTF-16 0x${hex(unit.code, 4)}]`, unit.cp, 1, [unit.range], excluded, true);
+    add(UNKNOWN_SYMBOL, unit.cp, 1, [unit.range], excluded, true, { sourceCode: unit.code, kind: 'unpaired' });
     body.issue('DOC_UTF16_INVALID', 'Unpaired UTF-16 code unit remains visible.', undefined, { offset: unit.range.offset });
   }
 
@@ -145,7 +145,7 @@ async function readStory(context: ReadingContext, story: StoryRange): Promise<vo
         const scalar = String.fromCharCode(old.unit.code, code);
         const point = scalar.codePointAt(0)!;
         const unresolved = isPuaCode(point);
-        add(unresolved ? symbolMarker(point) : scalar, old.unit.cp, 2, [old.unit.range, range], old.excluded, unresolved,
+        add(unresolved ? UNKNOWN_SYMBOL : scalar, old.unit.cp, 2, [old.unit.range, range], old.excluded, unresolved,
           unresolved ? { sourceCode: point, kind: 'unmapped' } : undefined);
         continue;
       }
@@ -166,7 +166,7 @@ async function readStory(context: ReadingContext, story: StoryRange): Promise<vo
         if (code === 0x14) fields[fields.length - 1] = true;
         else fields.pop();
       } else {
-        const marker = body.object('unresolved', `[DOC orphan field control 0x${hex(code, 2)}]`, [range], cp, cp + 1, paragraph, { partial: true });
+        const marker = body.object('unresolved', '[unmatched field boundary]', [range], cp, cp + 1, paragraph, { partial: true });
         body.issue('DOC_FIELD_CONTROL_INVALID', 'Malformed field control remains visible; no instruction was evaluated.', marker);
       }
       body.object('text', `\\u${hex(code, 4)}`, [range], cp, cp + 1, paragraph, { excluded: true });
@@ -249,18 +249,18 @@ async function readStory(context: ReadingContext, story: StoryRange): Promise<vo
     } else if (compressed && code >= 128) {
       const mapped = decodeDocCompressedByte(code);
       if (mapped !== undefined) add(String.fromCharCode(mapped), cp, 1, [range], excluded);
-      else add(`[DOC byte 0x${hex(code, 2)}]`, cp, 1, [range], excluded, true);
+      else add(UNKNOWN_SYMBOL, cp, 1, [range], excluded, true, { sourceCode: code, kind: 'unassigned-byte' });
     } else if (code === 0x28) {
       const resolved = getSymbols()?.resolvePlaceholder(cp, range.offset, range.byteLength);
       if (resolved?.kind === 'decoded') {
         add(resolved.text, cp, 1, [range], excluded, false, { sourceCode: code, ...resolved });
       } else if (resolved?.kind === 'unmapped') {
-        add(resolved.marker, cp, 1, [range], excluded, true, { sourceCode: code, ...resolved });
+        add(UNKNOWN_SYMBOL, cp, 1, [range], excluded, true, { sourceCode: code, ...resolved });
         const key = `${resolved.font}\0${resolved.charCode}`;
         if (!unmappedSymbols.has(key) && unmappedSymbols.size < 64) {
           unmappedSymbols.add(key);
           body.issue('DOC_BINARY_SYMBOL_UNMAPPED',
-            `Binary DOC symbol ${resolved.font} U+${resolved.charCode} has no verified Unicode mapping and retains a visible marker.`,
+            'A font symbol has no verified character mapping.',
             undefined, { font: resolved.font, charCode: resolved.charCode, cp });
         }
       } else {
@@ -271,12 +271,12 @@ async function readStory(context: ReadingContext, story: StoryRange): Promise<vo
       if (resolved?.kind === 'decoded') {
         add(resolved.text, cp, 1, [range], excluded, false, { sourceCode: code, ...resolved });
       } else {
-        add(symbolMarker(code), cp, 1, [range], excluded, true, { sourceCode: code, kind: 'unmapped', ...resolved });
+        add(UNKNOWN_SYMBOL, cp, 1, [range], excluded, true, { sourceCode: code, kind: 'unmapped', ...resolved });
       }
     } else if (code >= 9 && code <= 12) {
       add(code === 9 ? '\t' : '\n', cp, 1, [range], excluded);
     } else if (code < 32 || (code >= 0x7f && code <= 0x9f)) {
-      add(`[DOC control 0x${hex(code, 2)}]`, cp, 1, [range], excluded, true);
+      add('[unknown control]', cp, 1, [range], excluded, true, { sourceCode: code, kind: 'control' });
     } else {
       add(String.fromCharCode(code), cp, 1, [range], excluded);
     }
@@ -285,7 +285,7 @@ async function readStory(context: ReadingContext, story: StoryRange): Promise<vo
   flush();
   if (paragraphs.at(-1)?.object !== paragraph) finishParagraph(story.end);
   if (fields.length) {
-    const marker = body.object('unresolved', '[DOC unterminated field; instruction withheld]', [], story.end, story.end, paragraph,
+    const marker = body.object('unresolved', '[incomplete field]', [], story.end, story.end, paragraph,
       { partial: true, generated: true });
     body.issue('DOC_FIELD_CONTROL_INVALID', 'Unterminated field instructions remain excluded; saved results are not evaluated.', marker);
   }
@@ -300,7 +300,7 @@ export async function scanBinaryDoc(source: OriginalDocSource, parsed: DocTextPi
   const body = new BinaryBody(source, legacy, config.maxWordObjects ?? 200_000, config.maxArtifactBytes ?? DOC_ARTIFACT_LIMIT);
   for (const warning of source.file.warnings) body.issue('DOC_CFB_RECOVERY', warning, undefined, {}, false);
   if (parsed instanceof DocBinaryTextError) {
-    const marker = body.object('unresolved', '[DOC binary text unavailable: ' + parsed.message + ']', [], 0, 0, undefined,
+    const marker = body.object('unresolved', '[document text unavailable]', [], 0, 0, undefined,
       { partial: true, generated: true });
     body.issue('DOC_BINARY_TEXT_UNAVAILABLE', parsed.message, marker, { offset: parsed.offset,
       stream: parsed.stream === 'Table' ? source.tableName : parsed.stream });

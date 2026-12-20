@@ -20,7 +20,7 @@ import { chineseInlineOrder } from '../dist/pdf/pdf-native-inline-order.js';
 
 test('PDF glyph provenance distinguishes an accepted marker-shaped sequence from an unresolved scalar', () => {
   const glyph = [{ text: '\ue110', generated: false }];
-  const reading = '[U+E110]';
+  const reading = '[unknown symbol]';
   const accepted = projectedPdfGlyphs(glyph, 12, reading, reading, new Map([[12, reading]]));
   const unresolved = projectedPdfGlyphs(glyph, 12, reading, reading, new Map());
   assert.equal(accepted[0].generated, false);
@@ -91,7 +91,7 @@ test('normalizes CRLF for reading, expands tabs, escapes controls and retains so
   const page = native(raw);
   const { rows, diagnostics, view, pua } = project(page, { maxLineChars: 64, lineWidth: 80 });
   assert.equal(page.text, raw);
-  assert.deepEqual(view.slice(0, 4), ['[page 1]', ' e\u0301 \u00a0', '\\[page 99]', '\\u0000\\u202e\\ufffe[U+E001]\ufffd']);
+  assert.deepEqual(view.slice(0, 4), ['[page 1]', ' e\u0301 \u00a0', '\\[page 99]', '\\u0000\\u202e\\ufffe[unknown symbol]\ufffd']);
   assert.equal(view.at(-1), '');
   assert.ok(view.every(line => line.length <= 64));
   assert.ok(view.some(line => line.startsWith('[continued] ')));
@@ -112,7 +112,7 @@ test('wraps by UTF-16 units and escapes a source marker created by wrapping', ()
   assert.deepEqual(view, ['[page 1]', 'x'.repeat(63), '[continued] \\[page 999]', ' ' + 'a'.repeat(61) + ' \u00a0']);
   assert.deepEqual(rows[2][1].rules, ['line-wrap', 'reserved-page-marker', 'generated-continuation-prefix']);
   assert.deepEqual(rows[3][1].rules, []);
-  const marker = '[?0x01]';
+  const marker = '[unknown symbol]';
   assert.deepEqual(project(native('x'.repeat(60) + marker + marker), { lineWidth: 64 }).view,
     ['[page 1]', 'x'.repeat(60), '[continued] ' + marker + marker]);
   const sequence = 'a\u0301';
@@ -140,7 +140,7 @@ test('decodes a locked map with a standard reference and exact source text objec
   assert.equal(mappedSpace.diagnostics.semanticQuality, 'not-verified');
 
   const mismatched = native('\uf061', () => ({ textObjectIndex: 2, font: { ...font, embedded: true, embeddedFontName: 'Arial' } }));
-  assert.deepEqual(project(mismatched).view, ['[page 1]', '[U+F061]']);
+  assert.deepEqual(project(mismatched).view, ['[page 1]', '[unknown symbol]']);
   page.characters[0].text = ' ';
   const failed = project(page);
   assert.equal(failed.pua.reason, 'character-text-does-not-exactly-match-native-text');
@@ -154,7 +154,7 @@ test('caps unresolved private-use evidence while retaining visible markers', () 
   assert.equal(result.audit.reason, 'pua-audit-budget');
   assert.equal(result.audit.unresolvedPrivateUseCharacters, 100001);
   assert.equal(result.audit.unmapped.length, 0);
-  assert.equal(result.text, '[U+F0000]'.repeat(100001));
+  assert.equal(result.text, '[unknown symbol]'.repeat(100001));
 });
 
 test('private-use projection uses the source glyph over a conflicting locked label and keeps structural failures as markers', () => {
@@ -165,7 +165,7 @@ test('private-use projection uses the source glyph over a conflicting locked lab
   for (const reason of ['unverified-embedded-font-glyph', 'embedded-font-notdef']) {
     const sourcePua = { sourceText: text, reason };
     const result = project(native(text, () => ({ ...config, sourcePua })));
-    assert.deepEqual(result.view, ['[page 1]', '[U+F061]']);
+    assert.deepEqual(result.view, ['[page 1]', '[unknown symbol]']);
     assert.equal(result.pua.mappings.length, 0);
     assert.equal(result.pua.unmappedMarkers[0].reason, reason);
   }
@@ -690,7 +690,7 @@ test('ActualText protects PUA and an embedded CID font without a verified symbol
   const bound = glyphs.bind({}, declFont, subsetChar, '', { pageId: '1 0 R', streamId: '4 0 R', invocation: 'page', offset: 0, operator: 'Tj', fontId: '2 0 R', objectPath: [1], stringIndex: 0, operandRange: [0, 2], byteRange: [0, 2], sourceCode: '000C', codeCount: 1 });
   assert.deepEqual(bound.candidates, []);
   subsetChar.sourcePua = bound;
-  assert.equal(decodePdfPua('', [subsetChar]).text, '[U+F0AE]');
+  assert.equal(decodePdfPua('', [subsetChar]).text, '[unknown symbol]');
 });
 
 test('chineseInlineOrder never merges non-generated displaced spaces into overlapping spans', () => {
@@ -787,7 +787,7 @@ test('PUA policy emits deduplicated rejected candidates on ambiguous unresolved 
       ],
     },
   }]);
-  assert.equal(pdfAudit.text, '[U+E001]');
+  assert.equal(pdfAudit.text, '[unknown symbol]');
   assert.equal(pdfAudit.audit.unmappedMarkers[0].candidates?.length, 2);
   assert.ok(isFontPuaCandidateList(pdfAudit.audit.unmappedMarkers[0].candidates));
 });

@@ -330,7 +330,7 @@ test('the DSH setting upgrades recovery versions while old offsets, search and e
   await h.owner.update({ recoveryMode: 'heuristic' });
   const heuristic = await read({ file_path: alias, limit: 1 });
   assert.equal(heuristic.value.source.version, 2);
-  assert.equal((await read(initialContinuation)).value.lines[0].text, '[U+E100]');
+  assert.equal((await read(initialContinuation)).value.lines[0].text, '[unknown symbol]');
   const selection = await read({ file_path: alias, pages: '1', find: 'α' });
   assert.equal(selection.value.source.version, 2);
   assert.deepEqual(selection.value.lines.map(({ text }) => text), ['α', 'αα']);
@@ -349,7 +349,7 @@ test('the DSH setting upgrades recovery versions while old offsets, search and e
   await h.owner.update({ recoveryMode: 'strict' });
   const third = await read({ file_path: file });
   assert.equal(third.value.source.version, 3);
-  assert.match(third.content[0].text, /\[U\+E100\]/u);
+  assert.match(third.content[0].text, /\[unknown symbol\]/u);
   const archived = await read(heuristic.value.window.next);
   assert.equal(archived.value.source.version, 2);
   assert.deepEqual(archived.value.lines.map(({ text }) => text), ['α']);

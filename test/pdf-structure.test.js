@@ -61,19 +61,21 @@ test('PDF parallelism includes the calling lane and honors pdfMaxWorkers', () =>
   assert.throws(() => resolveConfig({ pdfMaxWorkers: 257 }));
 });
 
-test('glyph summaries preserve all unresolved codes and split on font, positioning, literal markers and gaps', () => {
+test('glyph summaries preserve all unresolved source codes outside the reading and split on font, positioning, literal markers and gaps', () => {
   const codes = ['24', '25', '26', '27', '28', '29', '30', '31'];
   const readings = codes.map((sourceCode, i) => ({
     reason: 'unresolved-font-code', backendText: 'x', sourceLine: 1, sourceOffsetUtf16: i,
     source: { fontId: 'A', sourceCode, streamId: 's', invocation: 'i', offset: 4 },
   }));
-  const line = codes.map(code => '[?0x' + code + ']').join('');
-  assert.equal(compactPdfGlyphRuns(line, readings, 4), '[?8 hex codes: 24 25 26 27 28 29 30 31]');
+  const line = '[unknown symbol]'.repeat(codes.length);
+  assert.equal(compactPdfGlyphRuns(line, readings, 4), '[8 unknown symbols]');
+  assert.deepEqual(readings.map(r => r.source.sourceCode), codes);
   assert.equal(compactPdfGlyphRuns(line, readings, 0), line);
   assert.equal(compactPdfGlyphRuns(line, readings, 9), line);
-  assert.equal(compactPdfGlyphRuns('[?0x95]' + line, readings, 4), '[?0x95]' + line);
+  assert.equal(compactPdfGlyphRuns('[unknown symbol]' + line, readings, 4), '[unknown symbol]' + line);
+  assert.equal(compactPdfGlyphRuns('[?0x95]' + line, readings, 4), '[?0x95][8 unknown symbols]');
   for (const item of readings.slice(4)) item.source.fontId = 'B';
-  assert.equal(compactPdfGlyphRuns(line, readings, 4), '[?4 hex codes: 24 25 26 27][?4 hex codes: 28 29 30 31]');
+  assert.equal(compactPdfGlyphRuns(line, readings, 4), '[4 unknown symbols][4 unknown symbols]');
   readings[1].source.offset++;
   readings[6].sourceOffsetUtf16++;
   assert.equal(compactPdfGlyphRuns(line, readings, 4), line);

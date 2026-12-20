@@ -483,8 +483,7 @@ function symbolConflictDetails(issue: WordIssue) {
   if (issue.code !== 'SYMBOL_PUA_CONFLICT' || !record(issue.details) || !Array.isArray(issue.details.mappings)) return;
   const mapping: unknown = issue.details.mappings[0];
   if (!record(mapping) || !isFontPuaConflict(mapping.conflict)) return;
-  const point = typeof mapping.codePoint === 'string' && /^U\+[0-9A-F]{4,6}$/.test(mapping.codePoint) ? mapping.codePoint : undefined;
-  return { count: issue.details.mappings.length, params: describeFontPuaConflict(mapping.conflict), point };
+  return { count: issue.details.mappings.length, params: describeFontPuaConflict(mapping.conflict) };
 }
 
 function issueGroupKey(impact: AlertImpact, issue: { code: string; severity?: string }) {
@@ -857,7 +856,8 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
       const conflict = symbolConflictDetails(issue);
       const selection = conflict && conflict.count > 1 ? 'For one occurrence, reading uses' : 'Reading uses';
       const message = conflict
-        ? `${conflict.count} conflicting source ${conflict.count === 1 ? 'character' : 'characters'}. ${selection} ${conflict.params.selected}${conflict.point ? ` for ${conflict.point}` : ''}. Other candidates include ${conflict.params.alternatives}`
+        ? `${conflict.count} conflicting source ${conflict.count === 1 ? 'character' : 'characters'}. ${selection} ${conflict.params.selected}`
+          + (conflict.params.alternatives ? ' (also ' + conflict.params.alternatives + ')' : '')
         : issue.message;
       const objects = group.sourceIds.length;
       const scope = objects > 1 && objects !== group.count ? ` · ${objects} objects` : '';

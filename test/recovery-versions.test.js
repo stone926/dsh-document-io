@@ -57,7 +57,7 @@ test('concurrent PDF requests, full and sliced caches, and restart preserve boun
   }
   const strict = await pendingStrict;
   assert.equal(strict.source.version, 1);
-  assert.ok(strict.lines.some(line => line.text === '[U+E100]'));
+  assert.ok(strict.lines.some(line => line.text === '[unknown symbol]'));
   const alias = strict.source.mount;
   const registry = service.resources.registry;
   const registered = async version => registry.load((await registry.resolveVersion(alias, version)).mount);
@@ -66,7 +66,7 @@ test('concurrent PDF requests, full and sliced caches, and restart preserve boun
     service.derivePdfDocumentText({ ...options, page: 1, recoveryMode: 'strict' }),
     service.derivePdfDocumentText({ ...options, page: 1, recoveryMode: 'heuristic' }),
   ]);
-  assert.match(strictPage.artifacts['reading.txt'].toString(), /\[U\+E100\]/u);
+  assert.match(strictPage.artifacts['reading.txt'].toString(), /\[unknown symbol\]/u);
   assert.match(heuristicPage.artifacts['reading.txt'].toString(), /α/u);
   assert.notEqual(strictPage.metadata.derivedId, heuristicPage.metadata.derivedId);
   assert.equal(requests.filter(({ op }) => op === 'pdf_text_page').length, 0);

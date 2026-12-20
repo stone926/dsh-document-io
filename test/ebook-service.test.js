@@ -153,7 +153,7 @@ test('ambiguous EPUB characters preserve every location in the source map and de
     'book.ttf': fontWithCmap([[0xe101, 2], [0x003d, 2], [0x00bc, 2]]),
   })));
   const root = await service.readResource(args);
-  assert.deepEqual(root.lines.map(line => line.text), ['One [U+E101]', 'Second [U+E101]']);
+  assert.deepEqual(root.lines.map(line => line.text), ['One [unknown symbol]', 'Second [unknown symbol]']);
   const read = async route => {
     const resourceUri = root.resourceUri.replace(/reading\.txt$/, route);
     const result = await service.readResource({ ...args, resourceUri });
@@ -164,10 +164,10 @@ test('ambiguous EPUB characters preserve every location in the source map and de
   assert.deepEqual(map.unresolvedCharacters.map(item => item.offset), [4, 7]);
   assert.notEqual(map.unresolvedCharacters[0].node, map.unresolvedCharacters[1].node);
   for (const item of map.unresolvedCharacters) {
-    assert.equal(item.marker, '[U+E101]');
+    assert.equal(item.marker, '[unknown symbol]');
     assert.deepEqual(item.candidates.map(c => c.text).sort(), ['=', '¼']);
   }
   const ledger = await read('issues.txt');
   assert.equal(ledger.match(/SYMBOL_PUA_UNMAPPED/g).length, 1);
-  assert.equal(ledger.match(/\[U\+E101\] candidates/g).length, 1);
+  assert.equal(ledger.match(/Possible readings · /g).length, 1);
 });

@@ -73,7 +73,7 @@ test('LaTeX text escapes literal input and preserves mathematical alphabets', ()
   assert.equal(latexText(raw`\input{bad}_%&#$`), raw`\backslash{}input\{bad\}\_\%\&\#\$`);
   assert.equal(latexText('ℱ⊆ℝ'), raw`\mathcal{F}\subseteq{}\mathbb{R}`);
   assert.equal(latexText('𝐀+𝑥+𝜶+𝘼+ℎ+°+中文'), raw`\mathbf{A}+x+\boldsymbol{\alpha{}}+\boldsymbol{\mathsf{A}}+h+°+\text{中文}`);
-  assert.equal(latexText('\u{f0000}'), raw`\text{[U+F0000]}`);
+  assert.equal(latexText('\u{f0000}'), raw`\text{[unknown symbol]}`);
   assert.equal(latexText('5Ω+ᵝᵟᵡᶿ+\u0374+Ω'), raw`5\text{Ω}+\text{ᵝᵟᵡᶿ}+ʹ+\Omega{}`);
   assert.equal(scriptBase('x'), 'x');
   assert.equal(scriptBase("x'"), "{x'}");

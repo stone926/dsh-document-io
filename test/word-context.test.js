@@ -203,7 +203,7 @@ for (const [text, font, expected] of [
     const context = await numberingContext(level(0, 'bullet', text, { content: font === null ? '' : levelFont(font) }));
     const [numbering] = await numbered(context, { numId: '3', ilvl: '0' });
     if (expected === null) {
-      assert.equal(numbering.resolvedMarker, privateUse ? `[${code}]` : text);
+      assert.equal(numbering.resolvedMarker, privateUse ? '[unknown symbol]' : text);
       assert.equal(numbering.provenance, undefined);
     } else {
       assert.equal(numbering.resolvedMarker, expected);
@@ -228,7 +228,7 @@ test('a bullet level in a locked font is decoded and records the table its chara
 
 test('a bullet level without a locked font keeps a visible placeholder', async () => {
   const [numbering, issues] = await numbered(await numberingContext(level(0, 'bullet', '\uf0a7')), { numId: '3', ilvl: '0' });
-  assert.equal(numbering.resolvedMarker, '[U+F0A7]');
+  assert.equal(numbering.resolvedMarker, '[unknown symbol]');
   assert.equal(numbering.status, 'partial');
   assert.deepEqual(numbering.unresolvedLevels, [0]);
   assert.deepEqual(numbering.markerFatalCodes, []);
@@ -238,7 +238,7 @@ test('a bullet level without a locked font keeps a visible placeholder', async (
 test('a bullet byte that its locked font does not define stays visible', async () => {
   const context = await numberingContext(level(0, 'bullet', '\uf07f', { content: levelFont('Wingdings') }));
   const [numbering, issues] = await numbered(context, { numId: '3', ilvl: '0' });
-  assert.equal(numbering.resolvedMarker, '[U+F07F]');
+  assert.equal(numbering.resolvedMarker, '[unknown symbol]');
   assert.equal(numbering.status, 'partial');
   assert.deepEqual(issues, ['NUMBERING_SYMBOL_UNRESOLVED']);
 });
