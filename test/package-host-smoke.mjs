@@ -97,7 +97,7 @@ async function runHostChecks() {
       const body = read.value.lines.map(line => line.text).join('\n');
       assert.match(body, expected, name);
       if (name === 'installed.pptx') {
-        assert.match(body, /\[figure slides\/1\/figures\/1\]/);
+        assert.match(body, /\[figure slides\/1\/figures\/1 · name "Saved artwork"\]/);
         assert.doesNotMatch(body, /\/image\.png/);
         const provenance = await call('read', { file_path: `${read.value.root}/meta/slides/1/figures/1/record.json` });
         assert.equal(provenance.isError, false, JSON.stringify(provenance));
