@@ -1,3 +1,4 @@
+import { pictureCaption } from '../office/object-caption.js';
 import { mediaMarker } from './pptx-media.js';
 import { slideInventory } from '../office/object-coverage.js';
 import { timingMarker } from './pptx-timing-reading.js';
@@ -256,7 +257,7 @@ export class PptxSlideReader {
         return targetSlide !== undefined ? link('slide ' + targetSlide) : undefined;
       }
       const showJump = /^ppaction:\/\/hlinkshowjump\?jump=(nextslide|previousslide|firstslide|lastslide)$/iu.exec(action);
-      if (showJump) return link(showJump[1]!.toLowerCase());
+      if (showJump) return link(showJump[1]!.toLowerCase().replace(/slide$/u, ' slide'));
       if (rel?.external && rel.target) {
         const target = cleanLinkTarget(rel.target);
         if (target) return link(target, true);
@@ -298,8 +299,11 @@ export class PptxSlideReader {
     const bound = target ? slide.media.get(target) : undefined;
     const file = bound?.item;
     const name = rawTarget ? basenameOfTarget(rawTarget) : undefined;
+    const property = child(shapeNonvisual(element), P, 'cNvPr');
+    const caption = pictureCaption({ title: get(property, 'title'), description: get(property, 'descr'), name: get(property, 'name') });
     return {
       kind: file?.kind ?? kind,
+      ...(caption && { caption }),
       ...(file && { sourcePart: file.part }),
       ...(bound && (bound.item.unavailable ? { unavailable: bound.item.unavailable }
         : { route: mediaPath(bound.item, bound.ordinal, slide.page) })),
@@ -376,7 +380,7 @@ export class PptxSlideReader {
       if (!last.text.includes(shapeLink)) last.text = `${last.text} ${shapeLink}`;
     }
     if (media) {
-      const mediaLabel = mediaMarker(media);
+      const mediaLabel = mediaMarker(media, this.config.readMaxLineLength);
       items.push(this.text(slide, 'object_marker', mediaLabel, node.box, `${locator}/media`, 'body', { generated: true, media }));
     }
     if (!items.length) return;
@@ -397,13 +401,17 @@ export class PptxSlideReader {
       sourceOrdinal: slide.structure.pictures.length + 1, ...(description && { description }), ...(title && { title }),
       ...(node.shapeName && { shapeName: node.shapeName }),
       ...(isPlainPicturePlacement(node) && { plainPlacement: true }) };
+    const modelId = this.compatibility.modelPreview(node.element);
+    const model = modelId && slide.relationships.get(modelId);
+    if (model && !model.external && model.part && model.type === 'http://schemas.microsoft.com/office/2017/06/relationships/model3d'
+        && this.pkg.archive.has(model.part)) record.modelPreview = model.part;
     this.pictures.add(node.element, slide.relationships, slide.part, record);
     slide.structure.pictures.push(record);
     this.layers.add('body');
     const items: PptxItem[] = media ? [] : [record];
     if (media) {
       const mediaMeta = { ...media, previewPicture: record.self_ref };
-      const mediaLabel = mediaMarker(media);
+      const mediaLabel = mediaMarker(media, this.config.readMaxLineLength);
       items.push(this.text(slide, 'object_marker', mediaLabel, node.box, `${locator}/media`, 'body', { generated: true, media: mediaMeta }));
     } else if (shapeLink) {
       items.push(this.text(slide, 'object_marker', shapeLink, node.box, `${locator}/link`, 'body', { generated: true }));
@@ -885,7 +893,8 @@ export class PptxSlideReader {
       const shapes = shapeTree(tree, [layout?.root, master?.root]);
       const timing = slideTiming(root, shapes);
       if (timing?.effects) slide.diagramSubjects = new Map();
-      record.inventory = slideInventory(shapes, record.size, relationships.values(), target => this.pkg.archive.has(target));
+      record.inventory = slideInventory(shapes, record.size, relationships.values(), target => this.pkg.archive.has(target),
+        element => this.compatibility.modelPreview(element));
       const recovered = original?.ole?.length ? await this.originalOleBlocks(slide, root, shapes, original, originalPairing) : [];
       this.appendOrdered(slide, positionMath([...(await this.blocks(slide, shapes, true)), ...recovered]), items, true);
       inspectSlideLayout(record, shapes, structure.tables, structure.texts);

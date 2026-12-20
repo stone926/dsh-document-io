@@ -266,7 +266,7 @@ const LINE_PREFIX_MARKER = /^(?:\[continued\] |\[notes\] )/iu;
 const INLINE_WRAPPER_OPEN = /^\[(?:note|small|textbox|footnote \d+|endnote \d+|comment \d+(?: by [^\]\n:]+?)?(?: \([^\]\n:]+\))?):\s*/iu;
 const TITLE_NOTE = /^\[(?:footnote|endnote|comments?)\b(?:\\.|[^\]\\\n])*\]/iu;
 const MEDIA_WITH_CAPTION = new RegExp(
-  String.raw`^\[(?:image|inline image|floating image|glyph image|figure|equation preview|audio|video)\b[^\]\n"]*?(${CAPTION_SUFFIX})\]`, 'iu');
+  String.raw`^\[(?:image|inline image|floating image|glyph image|figure|3D model preview|equation preview|audio|video)\b[^\]\n"]*?(${CAPTION_SUFFIX})\]`, 'iu');
 
 function captionInMarker(line: string, at: number) {
   const media = MEDIA_WITH_CAPTION.exec(line.slice(at));
@@ -279,7 +279,7 @@ function captionInMarker(line: string, at: number) {
 }
 
 const STANDALONE_INLINE_MARKER = new RegExp(
-  '^\\[(?:image|inline image|floating image|glyph image|figure|equation preview|equation unavailable|equation source|equation object'
+  '^\\[(?:image|inline image|floating image|glyph image|figure|3D model preview|equation preview|equation unavailable|equation source|equation object'
   + '|embedded|media|audio|video|noteref|list number unresolved|blank|Nested table|field|hidden|revision|table|chart|diagram|drawing|brace layout|column|row|right'
   + '|continued|notes|positioned equation|covered shape|animation|textbox continuation|comments? \\d+(?:–\\d+)?|(?:footnote|endnote|comment) · stories/)\\b[^\\]]*\\]',
   'iu',

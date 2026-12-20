@@ -1,19 +1,22 @@
 import type { MediaPart } from './image/media-containers.js';
+import { objectCaption, shortCaption } from './office/object-caption.js';
 import { posix } from 'node:path';
 import { mediaPath } from './image/media-containers.js';
 import type { PptxStructure } from './pptx/pptx-types.js';
 import { EXPORT_ORIGINAL, ref, safeLines, linesByteLength, fail } from './resource-projection-utils.js';
 import type { ResourceReference, TextResource } from './resource-types.js';
 
-type MediaFile = { item: MediaPart; path: string; slides?: number[] };
+type MediaFile = { item: MediaPart; path: string; slides?: number[]; caption?: string };
 type Limits = { lineWidth: number; maxViewBytes: number };
 type Uri = (route: string) => string;
 type Resource = [string, TextResource];
 
-function summary({ item, slides }: MediaFile) {
-  const name = posix.basename(item.part).replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]+/gu, ' ');
+function summary({ item, slides, caption }: MediaFile) {
+  const base = posix.basename(item.part);
+  const stem = base.slice(0, -(item.extension.length + 1));
+  const name = caption ?? (/^(?:audio|video|media|sound)$/iu.test(stem) ? undefined : objectCaption(stem));
   const location = slides?.length ? (slides.length === 1 ? 'Slide ' : 'Slides ') + slides.join(', ') + ' · ' : '';
-  return location + item.kind + ' ' + JSON.stringify(name) + ' (' + item.bytes + ' bytes)';
+  return location + item.kind + (name ? ' ' + JSON.stringify(shortCaption(name, 240)) : '') + ' (' + item.bytes + ' bytes)';
 }
 
 const common = { type: 'text', sealed: true, processedUnits: 1, totalUnits: 1 } as const;
@@ -55,15 +58,26 @@ export function wordMediaResource(items: MediaPart[], route: string, uri: Uri, l
 export function presentationMediaResources(raw: PptxStructure, uri: Uri, limits: Limits, page?: number): Resource[] {
   const resources: Resource[] = [];
   const byPart = new Map<string, MediaFile>();
+  const captions = new Map<string, string | null>();
+  for (const { media, content_layer } of raw.texts ?? []) {
+    const route = media?.route, value = media?.caption?.text;
+    if (!route || !value || content_layer !== 'body') continue;
+    captions.set(route, captions.has(route) && captions.get(route) !== value ? null : value);
+  }
   for (const slide of Object.values(raw.pages ?? {})) {
     if (!slide.media?.length) continue;
     const number = slide.page_no;
-    const files = slide.media.map((item, i) => ({ item, path: mediaPath(item, i + 1, number), slides: [number] }));
+    const files = slide.media.map((item, i) => {
+      const path = mediaPath(item, i + 1, number);
+      return { item, path, slides: [number], caption: captions.get(path) ?? undefined };
+    });
     for (const file of files) {
       if (!file.item.unavailable) resources.push([file.path, handle(file, limits)]);
       const known = byPart.get(file.item.part);
-      if (known) known.slides!.push(number);
-      else byPart.set(file.item.part, { ...file, slides: [number] });
+      if (known) {
+        known.slides!.push(number);
+        if (known.caption !== file.caption) delete known.caption;
+      } else byPart.set(file.item.part, { ...file, slides: [number] });
     }
   }
   if (page === undefined && byPart.size) resources.push(['media/index.txt', catalog([...byPart.values()], uri, limits)]);

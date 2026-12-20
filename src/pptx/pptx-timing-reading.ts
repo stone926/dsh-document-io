@@ -38,8 +38,11 @@ function effect(node: TimingNode) {
   if (node.kind === 'anim' && property) return (node.constant ? 'fixed ' : 'animate ') + property;
   if (node.kind === 'set' && property) return 'set ' + property;
   const filter = node.effect && /^[a-z]+(?:\([a-z0-9 ,.+-]{1,32}\))?$/iu.test(node.effect) && node.effect.length <= 64;
-  const name = filter ? words(node.effect!).replace(/\(([^()]*)\)$/u, ' $1') : actions.get(node.kind) ?? 'action';
-  return [name, node.transition && ['in', 'out', 'none'].includes(node.transition) && node.transition].filter(Boolean).join(' ');
+  const transition = node.transition === 'in' || node.transition === 'out' ? node.transition : '';
+  const name = filter ? words(node.effect!) : actions.get(node.kind) ?? 'action';
+  const options = /^(.+)\(([^()]*)\)$/u.exec(name);
+  if (options && transition) return options[1] + ' ' + transition + ' (' + options[2] + ')';
+  return [name.replace(/\(([^()]*)\)$/u, ' $1'), transition].filter(Boolean).join(' ');
 }
 
 function metadata(timing: SlideTiming, id: string) {
@@ -107,18 +110,47 @@ function subjectTitle(meta: TimingSubject | undefined, node?: TimingNode) {
   }
   const label = meta?.label || objectCaption(meta?.name, node?.targetName);
   const route = meta?.mediaRoute ?? node?.mediaRoute;
+  if (meta?.kind === 'group' && meta.label) return 'group ' + quoted(meta.label);
   if (label || route) return join([label && quoted(label), route]);
+  if (meta?.position && / (?:brace|bracket)$/u.test(meta.kind ?? '')) return meta.kind + ' (' + meta.position + ')';
   return [meta?.position, meta?.kind || 'object'].filter(Boolean).join(' ');
 }
 
-function subjectNames(timing: SlideTiming) {
+// Preserve a playable resource address once when several effects or
+// triggers refer to the same media shape.
+function repeatedMedia(timing: SlideTiming) {
+  const calls = new Map<string, number>();
+  const add = (id?: string) => {
+    if (id) calls.set(id, (calls.get(id) ?? 0) + 1);
+  };
+  for (const node of timing.nodes) {
+    if (!node.unresolved && !node.paragraphs && !node.diagramPart) add(node.target);
+    for (const c of node.conditions ?? []) add(c.shape);
+  }
+  const keys = new Map<string, string>(), headers: string[] = [];
+  for (const kind of ['audio', 'video']) {
+    const targets = [...calls].filter(([id]) => {
+      const meta = metadata(timing, id);
+      return meta?.kind === kind && meta.mediaRoute && !meta.hidden && !meta.unresolved;
+    });
+    for (const [index, [id, count]] of targets.entries()) {
+      if (count < 2) continue;
+      const key = targets.length === 1 ? kind : kind + ' ' + (index + 1);
+      keys.set(id, key);
+      headers.push('[' + join([key, subjectTitle(metadata(timing, id))]) + ']');
+    }
+  }
+  return { keys, headers };
+}
+
+function subjectNames(timing: SlideTiming, media: Map<string, string>) {
   const aliases = new Map<string, string>(), distinct = new Map<string, Set<string>>();
   const remember = (id: string, node?: TimingNode) => {
     const key = objectKey(id, node);
     if (aliases.has(key) || node?.unresolved) return;
     const meta = metadata(timing, id);
     if (meta?.unresolved || meta?.hidden || !node && !meta) return;
-    const text = subjectTitle(meta, node);
+    const text = !node?.paragraphs && !node?.diagramPart && media.get(id) || subjectTitle(meta, node);
     aliases.set(key, text);
     if (text === 'unresolved diagram element') return;
     const same = distinct.get(text) ?? new Set<string>();
@@ -161,6 +193,9 @@ function modifiers(n: TimingNode, subject: Subject, cues: Map<string, string>, f
     !(role === 'on click' && triggers.some(t => t.startsWith('on click')))) parts.push(role);
   if (on(n.concurrent)) parts.push('overlap allowed');
   if (triggers.length === 2 && triggers[0] === 'next' && triggers[1] === 'previous') parts.push('next/previous');
+  else if (triggers.length === 2 && triggers[0]?.startsWith('on ') && triggers[1] === 'next ' + triggers[0]) {
+    parts.push('start/next ' + triggers[0]);
+  }
   else for (const t of triggers) if (!(t === 'wait for trigger' && role === 'on click')) parts.push(t);
   const category = n.presetClass && classes.get(n.presetClass);
   if (category) parts.push(category);
@@ -224,7 +259,9 @@ export function* timingLines(timing: SlideTiming): Generator<string> {
     if (change || manual || automatic) yield join(['Transition', change, manual, automatic]);
   }
   const { roots, names } = timingTree(timing);
-  const subject = subjectNames(timing);
+  const media = repeatedMedia(timing);
+  yield* media.headers;
+  const subject = subjectNames(timing, media.keys);
   const common = sharedActions(roots, subject, names);
   if (common) yield '[' + join(['Each target', common.category, common.actions]) + ']';
   const stack = roots.reverse().map(entry => ({ entry, level: 0, carry: [] as string[], click: false }));
@@ -246,7 +283,11 @@ export function* timingLines(timing: SlideTiming): Generator<string> {
     }
     if (!single) {
       if (!group) {
-        yield prefix + join([...label(), subject(node.target, node), action(node)]);
+        const target = subject(node.target, node);
+        const repeated = node.target && media.keys.has(node.target);
+        const details = label().filter(v => v !== 'media' || !repeated);
+        const redundant = repeated && node.kind === metadata(timing, node.target!)?.kind && !node.duration && details.length > 0;
+        yield prefix + join([...details, target, !redundant && action(node)]);
       } else {
         const kind = node.kind === 'par' ? 'parallel' : node.kind === 'excl' ? 'exclusive' : 'sequence';
         const parts = label();

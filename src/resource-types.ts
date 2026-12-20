@@ -164,6 +164,7 @@ export interface BoundResource {
 export interface ExtractedObject {
   media?: import('./pptx/pptx-types.js').PptxText['media'];
   prov?: Provenance[]; self_ref?: string; sourceObject?: string; description?: string; title?: string; shapeName?: string;
+  modelPreview?: string;
   plainPlacement?: true; sourceOrdinal?: number; equationPreview?: 'complete' | 'partial' | 'text';
 }
 export interface ExtractedTable extends TableIR, PptxTableLayers {

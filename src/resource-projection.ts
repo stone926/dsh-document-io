@@ -780,7 +780,8 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       const reason = imageRoute ? undefined : prepared?.reason ?? 'embedded-image-unavailable';
       const metaRoute = 'meta/' + directory + '/record.json';
       const meta = { sourcePage: slide ?? null, sourceObject: picture?.sourceObject, description: picture?.description,
-        ...(picture?.title && { title: picture.title }), provenance: picture?.prov ?? [],
+        ...(picture?.title && { title: picture.title }), ...(picture?.modelPreview && { modelPreview: picture.modelPreview }),
+        provenance: picture?.prov ?? [],
         ...(prepared?.sourceImage && { sourceImage: prepared.sourceImage }),
         evidence: imageRoute ? 'embedded-asset' : 'unavailable', ...(imageRoute && { mimeType }), ...(reason ? { limitation: reason } : {}) };
       resources.push([metaRoute, { type: 'text', ...evidenceText(meta), raw: meta, selection: 'figure ' + id + ' provenance', representation: 'figure-metadata', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
@@ -862,8 +863,9 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         });
       } else if (pictureMatch && (presentation ? entry.label === 'picture' : /^\[(?:Figure|EquationPreview) /.test(first))) {
         const eqPreview = /^\[EquationPreview /.test(first);
-        const tag = eqPreview ? 'equation preview' : 'figure';
         const index = Number(pictureMatch[1]);
+        const model = raw.pictures?.[index]?.modelPreview;
+        const tag = eqPreview ? 'equation preview' : model ? '3D model preview' : 'figure';
         const { id, imageRoute, reason } = publishFigure(index, base, slide);
         const caption = pictureCaption(raw.pictures?.[index]);
         const head = imageRoute ? `${tag} ${displayRoute(imageRoute, 'read_image')}`
@@ -874,7 +876,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         const compact = presentation && text.length > maxLineChars;
         const marker = captionedMarker(imageRoute ? `${tag} ${id}` : `${tag} not read`, caption, maxLineChars);
         replacement.set(entry.startLine, { end: entry.endLine, lines: [compact ? marker : text], markerOffset: 0 });
-        if (imageRoute) bind({ ...ref(uri(imageRoute), caption?.text ?? `${eqPreview ? 'Equation preview' : 'Figure'} ${id}`, 'image'), inline: !compact }, entry.startLine);
+        if (imageRoute) bind({ ...ref(uri(imageRoute), caption?.text ?? `${eqPreview ? 'Equation preview' : model ? '3D model preview' : 'Figure'} ${id}`, 'image'), inline: !compact }, entry.startLine);
         else bind({ label: `${eqPreview ? 'Equation preview' : 'Figure'} ${id}`, uri: null, kind: 'image', status: 'unavailable', reason: reason!, inline: true }, entry.startLine);
       }
     }

@@ -149,7 +149,7 @@ export function presentationFields(raw: PptxStructure, config: DocumentConfig, s
       const n = page.page_no;
       const records = field === 'comments' ? comments.get(n) : page.links;
       if (!records?.length) continue;
-      const entries = records.map(content => ({ prefix: '[slide ' + n + '] ', content }));
+      const entries = (field === 'links' ? counted(records) : records).map(content => ({ prefix: '[slide ' + n + '] ', content }));
       result.push(['slides/' + n + '/' + field + '.txt', fieldReading('slide ' + n + ' ' + field, entries, config)]);
       if (slide === undefined) for (const entry of entries) all.push(entry);
     }

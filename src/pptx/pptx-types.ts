@@ -81,6 +81,7 @@ export interface PptxText {
     name?: string;
     external?: boolean;
     target?: string;
+    caption?: import('../office/object-caption.js').PictureCaption;
     previewPicture?: string;
     sourcePart?: string;
     unavailable?: import('../image/media-containers.js').MediaPart['unavailable'];
@@ -99,6 +100,7 @@ export interface PptxPicture {
   title?: string;
   plainPlacement?: true;
   sourceImage?: Record<string, unknown>;
+  modelPreview?: string;
   equationPreview?: 'complete' | 'partial' | 'text';
   hiddenReason?: PptxHiddenReason;
   shapeName?: string;
@@ -142,6 +144,7 @@ export interface PptxTable extends TableIR, PptxTableLayers {
 }
 
 export interface PptxLayoutBrace {
+  kind: 'brace' | 'bracket';
   shapeId: number;
   box: PptxBox;
   openRight: boolean;

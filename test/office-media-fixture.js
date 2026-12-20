@@ -16,8 +16,8 @@ export function wordWithMedia(bytes = wave()) {
   });
 }
 
-export function slidesWithMedia(bytes = wave()) {
-  const files = unzipSync(makePptx([{ text: 'One' }, { text: 'Two' }]));
+export function slidesWithMedia(bytes = wave(), shapeTree) {
+  const files = unzipSync(makePptx([{ text: 'One', shapeTree }, { text: 'Two', shapeTree }]));
   files['ppt/media/audio1.wav'] = bytes;
   files['[Content_Types].xml'] = strToU8(strFromU8(files['[Content_Types].xml']).replace('</Types>',
     '<Default Extension="wav" ContentType="audio/wav"/></Types>'));

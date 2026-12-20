@@ -11,6 +11,7 @@ import type { BinaryDirectory } from './ppt-binary-directory.js';
 import { binaryConnections, binaryShapes, binaryTables } from './ppt-binary-shapes.js';
 import { shapeNumbering } from './ppt-binary-numbering.js';
 import { binaryParagraphs } from './ppt-binary-text.js';
+import { pictureCaption } from '../office/object-caption.js';
 import { mediaMarker } from './pptx-media.js';
 import { binaryTiming } from './ppt-binary-timing.js';
 import { originalPptOleMathText } from './pptx-ppt-source-ole.js';
@@ -149,9 +150,12 @@ export class BinarySlideReader {
       const layer = shape.hidden ? 'hidden' : 'body';
       const prov = [{ ...pptxProvenance(number, box), record: pptSourceRange(shape.record) }];
       let previewPicture: string | undefined;
-      if (clip) items.push(addText({ text: mediaMarker(clip), media: clip, label: 'object_marker',
-        generated: true, content_layer: layer, sourceObject: source, prov }));
-      else if (picture && (!object?.equation || object.partial || object.preview)) {
+      if (clip) {
+        const caption = pictureCaption({ description: props.strings.get(0x381), shapeName: props.strings.get(0x380) });
+        const marker = caption ? { ...clip, caption } : clip;
+        items.push(addText({ text: mediaMarker(marker, this.config.readMaxLineLength), media: marker, label: 'object_marker',
+          generated: true, content_layer: layer, sourceObject: source, prov }));
+      } else if (picture && (!object?.equation || object.partial || object.preview)) {
         const preview: PptxPicture = { self_ref: '#/pictures/' + this.pictures++, label: 'picture', content_layer: layer,
           sourceObject: source, prov, sourceOrdinal: structure.pictures.length + 1, description: props.strings.get(0x381),
           shapeName: props.strings.get(0x380), ...(object?.equation && { equationPreview: object.preview ? 'text' as const : 'partial' as const }) };

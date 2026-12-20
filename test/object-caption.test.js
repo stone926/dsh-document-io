@@ -12,9 +12,10 @@ const pic = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
 const options = { uri: route => 'docio://test.docx/' + route, lineWidth: 200 };
 
 test('object captions reject technical labels, distinguish generated descriptions and preserve meaningful source notation', () => {
-  for (const name of ['图片 42','Picture 7','media1.mp4','rId762','Source image 42','Embedded object','图表 1','glow_mint.png',
+  for (const name of ['图片 42','Picture 7','AutoShape 5', '左大括号 14', '3D 模型 3', '2025-01-21 16-23-15', 'Picture #34','media1.mp4','rId762','Source image 42','Embedded object','图表 1','glow_mint.png',
     '说明: C:\\Users\\user\\archive\\secret.png', 'https://invalid.test/a', 'KSO_WM_TAG_VERSION=1', 'id:789;FounderCES',
     '背景图案\n\n描述已自动生成', 'See the source image', '文本框 1221', '#2044468584']) assert.equal(objectCaption(name), undefined, name);
+  assert.deepEqual(pictureCaption({ description: 'QR 代码  AI 生成的内容可能不正确。' }), { kind: 'auto alt', text: 'QR 代码' });
   assert.deepEqual(pictureCaption({ title: 'Map', description: 'Map of Europe' }), { kind: 'alt', text: 'Map of Europe' });
   assert.deepEqual(pictureCaption({ description: 'North coast\nDescription automatically generated' }), { kind: 'auto alt', text: 'North coast' });
   assert.deepEqual(pictureCaption({ shapeName: 'Revenue #234' }), { kind: 'name', text: 'Revenue #234' });

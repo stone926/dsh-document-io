@@ -40,6 +40,23 @@ test('Word and presentation media originals preserve bytes and deduplicate inter
   }
 });
 
+test('media occurrences, literal search, handles and the catalog use a shared human label', async t => {
+  const h = await hostHarness(t);
+  const shape = `<p:sp><p:nvSpPr><p:cNvPr id="42" name="Conversation [1]"/><p:cNvSpPr/><p:nvPr>
+    <a:audioFile xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:link="audio"/>
+    </p:nvPr></p:nvSpPr><p:spPr/></p:sp>`;
+  await writeFile(join(h.directory, 'named.pptx'), slidesWithMedia(wave(), shape));
+  for (const args of [{ file_path: 'named.pptx' }, { file_path: 'named.pptx', find: 'Conversation [1]' },
+    { file_path: 'docio://named.pptx/versions/1/media/index.txt' },
+    { file_path: 'docio://named.pptx/versions/1/slides/1/media/1.wav' }]) {
+    const result = await h.call('read', args);
+    const text = result.content[0].text;
+    assert.match(text, /"Conversation \[1\]"/u);
+    assert.doesNotMatch(text, /audio1\.wav|#42/u);
+    if (args.find) assert.match(text, /slides\/1\/media\/1\.wav/);
+  }
+});
+
 test('media handles bind to a known revision, reject malformed streams and leave the destination unused', async t => {
   const h = await hostHarness(t);
   const file_path = 'sound.pptx';

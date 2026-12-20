@@ -37,6 +37,19 @@ const slide = body => parse(xml('sld', `<p:cSld><p:spTree>${body}</p:spTree></p:
 const group = (shapes, extra = '') => `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="8"/></p:nvGrpSpPr><p:grpSpPr>${transform('a:xfrm', [1000, 2000, 800000, 400000], extra,
   '<a:chOff x="0" y="0"/><a:chExt cx="400000" cy="200000"/>')}</p:grpSpPr>${shapes}</p:grpSp>`;
 
+test('model previews require a matching alternate branch and refer to its embedded relation', async () => {
+  const ns = 'http://schemas.microsoft.com/office/drawing/2017/model3d';
+  const frame = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="15"/></p:nvGraphicFramePr>
+    <a:graphic><a:graphicData uri="${ns}"><m3:model3d r:embed="m"/></a:graphicData></a:graphic></p:graphicFrame>`;
+  for (const [index, expected] of [[15, 'm'], [27, undefined]]) {
+    const root = await slide(`<mc:AlternateContent><mc:Choice xmlns:m3="${ns}" Requires="m3">${frame}</mc:Choice>
+      <mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id="${index}" name="3D Model 2"/></p:nvPicPr></p:pic></mc:Fallback></mc:AlternateContent>`);
+    const compatibility = new PptxCompatibility();
+    await compatibility.normalize(root, SLIDE, 7);
+    assert.equal(compatibility.modelPreview([...descendants(root, P, 'pic')][0]), expected);
+  }
+});
+
 test('PPTX OMML retains row evidence for a whole single-column formula', async () => {
   const matrix = rows => `<m:m>${rows.map(row => `<m:mr>${row.map(value => `<m:e>${mathRun(value)}</m:e>`).join('')}</m:mr>`).join('')}</m:m>`;
   const column = matrix([['1,02'], ['a+b']]);

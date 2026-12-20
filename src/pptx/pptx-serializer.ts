@@ -6,7 +6,7 @@ import { SCRIPT_READING_TOKENS } from './pptx-text.js';
 import { furniturePrefix } from './pptx-furniture.js';
 import type { PptxBounds, PptxItem, PptxPage, PptxText } from './pptx-types.js';
 
-const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|floating image|glyph image|figure|repeated figures?|media|textbox|labels|drawing|\d+ drawings|chart|diagram|brace layout|column|row|right|connections|embedded|header|footer|date|equation|comment|footnote|endnote|notes?|small|code|continued|no extracted text|visual-only|covered shape|positioned equation)\b/gim;
+const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|floating image|glyph image|figure|3D model preview|repeated figures?|media|textbox|labels|drawing|\d+ drawings|chart|diagram|brace layout|column|row|right|connections|embedded|header|footer|date|equation|comment|footnote|endnote|notes?|small|code|continued|no extracted text|visual-only|covered shape|positioned equation)\b/gim;
 const LINE_PREFIX_RESERVE = 22;
 const CONTINUATION_PREFIX = '[continued] ';
 const MAX_LIST_INDENT = 12;
@@ -66,7 +66,7 @@ function itemEntry(item: PptxItem): ViewEntry | undefined {
   }
   if (item.previewText) block.previewText = true;
   if (item.visualDetail || item.partlyOccluded || item.positionedOverText) block.visualDetail = true;
-  if (item.diagram && item.diagram !== 'connection-note') return { text: escapeMultiline(item.text), block };
+  if (item.media?.caption || item.diagram && item.diagram !== 'connection-note') return { text: escapeMultiline(item.text), block };
   if (item.generated) return { text: escapeMultiline(item.text), block: { ...block, generated: true } };
   if (item.prose && item.content_layer === 'body' && item.label === 'paragraph'
     && !item.positionedOverText && !item.partlyOccluded) block.prose = item.prose;

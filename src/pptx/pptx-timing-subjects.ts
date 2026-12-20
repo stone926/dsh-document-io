@@ -62,16 +62,22 @@ export function timingSubjects(timing: SlideTiming, page: PptxPage, structure: P
   }
   const subjects = Object.create(null) as Record<string, TimingSubject>;
   const parents = new Set<number>();
-  for (const item of page.inventory?.shapes ?? []) {
+  const shapes = page.inventory?.shapes ?? [];
+  const orders = new Map<string, number>();
+  const braces = new Map(page.layoutBraces?.map(brace => [brace.shapeId, brace]));
+  for (const item of shapes) {
     const key = String(item.id);
     const hidden = item.hidden || item.parent && parents.has(item.parent);
     if (hidden) parents.add(item.order);
+    orders.set(key, hidden || orders.has(key) ? 0 : item.order);
     if (!used.has(key)) continue;
     if (subjects[key]) {
       subjects[key] = { unresolved: true };
       continue;
     }
-    const subject: TimingSubject = { kind: kinds.get(item.kind) ?? 'object' };
+    const brace = braces.get(item.id);
+    const subject: TimingSubject = { kind: brace ? (brace.openRight ? 'left ' : 'right ') + brace.kind
+      : kinds.get(item.kind) ?? 'object' };
     const diagram = diagrams?.get(item.id);
     if (hidden) subject.hidden = true;
     else if (diagram) {
@@ -83,21 +89,45 @@ export function timingSubjects(timing: SlideTiming, page: PptxPage, structure: P
     if (item.bounds && page.size) subject.position = relativePosition(item.bounds, page.size);
     subjects[key] = subject;
   }
-  const locate = (source?: string) => {
+  const groups = new Map<TimingSubject, Set<string>>();
+  const sourceKey = (source?: string) => {
     // The OLE placement path in a binary slide uses /shape-, while the
     // regular text and picture shapes use #shape-.
     const match = source?.startsWith(page.sourcePart) && /^[#/]shape-(\d+)(?:\/|$)/u.exec(source.slice(page.sourcePart.length));
-    const key = match && match[1];
+    return match && match[1];
+  };
+  const locate = (source?: string) => {
+    const key = sourceKey(source);
     const subject = key && subjects[key];
     if (subject && !subject.hidden && !subject.unresolved) return subject;
   };
   for (const item of structure.texts) {
     const subject = locate(item.sourceObject);
+    if (item.content_layer === 'body' && !item.generated && !item.diagram) {
+      const key = sourceKey(item.sourceObject);
+      const order = key && orders.get(key);
+      let index = order ? shapes[order - 1]?.parent : undefined;
+      // Parent orders always precede their children. Collect only visible
+      // captions for explicitly targeted groups, including nested ones.
+      for (let depth = 0; index && depth < 64; depth++) {
+        const group = shapes[index - 1];
+        if (!group || group.order !== index || group.hidden) break;
+        const owner = subjects[String(group.id)];
+        if (owner?.kind === 'group' && !owner.hidden && !owner.unresolved) {
+          const captions = groups.get(owner) ?? new Set();
+          if (captions.size < 4) captions.add(shortCaption((item.readingText ?? item.text).replace(/\s+/gu, ' ').trim(), 80));
+          groups.set(owner, captions);
+        }
+        if (!group.parent || group.parent >= index) break;
+        index = group.parent;
+      }
+    }
     if (!subject) continue;
     if (item.content_layer === 'hidden') { subject.hidden = true; continue; }
     if (item.content_layer !== 'body') continue;
     if (item.media) {
       subject.mediaRoute = item.media.route;
+      if (item.media.caption) subject.label = item.media.caption.text;
       subject.kind = item.media.kind;
       continue;
     }
@@ -124,6 +154,10 @@ export function timingSubjects(timing: SlideTiming, page: PptxPage, structure: P
     if (!subject) continue;
     subject.kind = item.chart ? 'chart' : 'table';
     subject.label = item.chart?.title || undefined;
+  }
+  for (const [subject, captions] of groups) {
+    const names = [...captions].filter(Boolean);
+    if (names.length) subject.label ??= shortCaption(names.slice(0, 3).join(' / ') + (names.length > 3 ? ' …' : ''), 80);
   }
   timing.subjects = subjects;
 }

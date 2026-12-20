@@ -52,7 +52,8 @@ export function binaryShapes(directory: BinaryDirectory, slide: PptRecord, page:
     const hidden = (bits & 0x20002) === 0x20002 || !!(parent && shapes[parent - 1]?.hidden);
     const preset = binaryShapePreset(type);
     if (box && !hidden && !props.values.get(4) && preset && /^(?:left|right)(?:Brace|Bracket)$/u.test(preset)) {
-      (page.layoutBraces ??= []).push({ shapeId: id, box, openRight: preset.startsWith('left') !== Boolean(flags & 0x40),
+      (page.layoutBraces ??= []).push({ shapeId: id, box, kind: preset.endsWith('Brace') ? 'brace' : 'bracket',
+        openRight: preset.startsWith('left') !== Boolean(flags & 0x40),
         tip: (box[1] + box[3]) / 2 });
     }
     shapes.push({ id, type, flags, box, hidden, parent, record, props, picture, source: page.sourcePart + '#shape-' + id });

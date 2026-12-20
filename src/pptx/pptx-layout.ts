@@ -147,7 +147,7 @@ export function inspectSlideLayout(
         .find(gd => get(gd, 'name') === 'adj2');
       const ratio = adjust ? Number(/^val (\d+)$/u.exec(get(adjust, 'fmla') ?? '')?.[1]) / 100_000 : 0.5;
       const tip = transform.matrix[5] + transform.matrix[3] * transform.height * ratio;
-      if (ratio > 0 && ratio < 1) (page.layoutBraces ??= []).push({ shapeId, box, tip,
+      if (ratio > 0 && ratio < 1) (page.layoutBraces ??= []).push({ shapeId, box, tip, kind: preset.endsWith('Brace') ? 'brace' : 'bracket',
         openRight: preset.startsWith('left') === (transform.matrix[0] > 0) });
     }
     if (isXml(element, P, 'cxnSp')) {

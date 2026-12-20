@@ -71,6 +71,36 @@ test('different paragraphs, delays or externally referenced cues in one parallel
   ]);
 });
 
+test('animation names only visible group content and separates brace orientation from its position', () => {
+  const slide = page([
+    { order: 1, id: 4200, kind: 'grpSp' },
+    { order: 2, id: 4201, kind: 'sp', parent: 1 },
+    { order: 3, id: 4202, kind: 'sp', parent: 1, hidden: true },
+    { order: 4, id: 4203, kind: 'sp', bounds: [10, 10, 15, 90] },
+  ]);
+  slide.layoutBraces = [{ shapeId: 4203, openRight: true, kind: 'brace' }];
+  slide.size = { width: 100, height: 100 };
+  const timing = { nodes: [
+    { ordinal: 1, kind: 'animEffect', effect: 'barn(outHorizontal)', transition: 'in', target: '4200' },
+    { ordinal: 2, kind: 'animEffect', effect: 'wipe(up)', transition: 'in', target: '4203', targetName: '左大括号 14' },
+  ] };
+  timingSubjects(timing, slide, structure(...['Overview', 'Hidden'].map((text, i) => ({
+    text, sourceObject: 'slide9#shape-' + (4201 + i), content_layer: 'body',
+  }))));
+  assert.deepEqual([...timingLines(timing)], ['group "Overview" · barn in (out horizontal)', 'left brace (left) · wipe in (up)']);
+});
+
+test('repeated media actions and triggers share one named address per target', () => {
+  const timing = { nodes: [
+    { ordinal: 1, kind: 'cmd', effect: 'play', target: '1', presetClass: 'mediacall' },
+    { ordinal: 2, kind: 'cmd', effect: 'togglePause', target: '1',
+      conditions: ['start', 'next'].map(phase => ({ event: 'onClick', phase, shape: '1' })) },
+  ], subjects: { '1': { kind: 'audio', label: 'Sample #1', mediaRoute: 'slides/9/media/1.wav' } } };
+  assert.deepEqual([...timingLines(timing)], [
+    '[audio · "Sample #1" · slides/9/media/1.wav]', 'audio · play', 'start/next on click audio · audio · toggle pause',
+  ]);
+});
+
 test('hidden and duplicate shapes keep their state, repeated titles use local aliases and opaque commands stay in metadata', () => {
   const hidden = { id: 11, order: 1, hidden: true };
   const nodes = [12, 13, 14, 15, 16].map((id, i) => ({ ordinal: i + 1, kind: 'cmd', effect: 'exec(99198)',

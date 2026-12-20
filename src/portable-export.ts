@@ -40,9 +40,9 @@ function imageMarkerPattern(image: PortableImageAsset): RegExp {
   const figureNumber = /^figures\/(\d+)\//u.exec(image.route)?.[1];
   const slideFigureNumber = /^slides\/\d+\/figures\/(\d+)\//u.exec(image.route)?.[1];
   const suffix = `(?:${CAPTION_SUFFIX})?`;
-  const patterns = [`\\[(?:figure|equation preview) (?:${figureRoute})${suffix}\\]`];
+  const patterns = [`\\[(?:figure|3D model preview|equation preview) (?:${figureRoute})${suffix}\\]`];
   if (figureNumber) patterns.push(`\\[(?:inline )?image ${figureNumber}(?:\\s+"[^"]*")?\\]`);
-  if (slideFigureNumber) patterns.push(`\\[(?:figure|equation preview) ${slideFigureNumber}${suffix}\\]`);
+  if (slideFigureNumber) patterns.push(`\\[(?:figure|3D model preview|equation preview) ${slideFigureNumber}${suffix}\\]`);
   return new RegExp(`(?<!\\\\)(?:${patterns.join('|')})`, 'u');
 }
 
