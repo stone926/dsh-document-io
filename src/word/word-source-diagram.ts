@@ -1,4 +1,5 @@
-import { diagramCaption, schematicReading } from './word-drawing-reading.js';
+import { diagramCaption, drawingLayout, schematicReading } from './word-drawing-reading.js';
+import { pictureCaption } from '../office/object-caption.js';
 import { diagramSize, type DocDiagram } from '../doc/doc-drawing-geometry.js';
 import { DocumentError } from '../errors.js';
 import { hash } from '../resource-registry.js';
@@ -14,9 +15,24 @@ function labels(object: WordObject, ctx: Context) {
 }
 
 export function diagramLines(object: WordObject, ctx: Context) {
-  const diagram = object.attributes.binaryDiagram as DocDiagram | undefined;
+  const diagram = drawingLayout(object);
   if (!diagram) return;
-  return schematicReading(diagram, labels(object, ctx), ctx.width).lines;
+  const names = new Map(labels(object, ctx));
+  const items = !object.attributes.vectorLayout ? diagram.items : diagram.items.map(item => {
+    if (!item.picture) return item;
+    const image = ctx.routes.get(item.picture);
+    if (!image || image.attributes.diagramOwner !== object.sourceId || image.attributes.canvasId !== item.id
+      || excluded(image) || previewAsset(image, ctx)?.type !== 'image') {
+      names.set(item.id, 'image unavailable');
+      return { ...item, picture: undefined };
+    }
+    const caption = pictureCaption(image.attributes);
+    if (caption) names.set(item.id, caption.kind + ' ' + caption.text);
+    return item;
+  });
+  const output = schematicReading({ ...diagram, items }, names, ctx.width).lines;
+  if (diagram.partial) output.push('[partial geometry · verify visually]');
+  return output;
 }
 
 function equationFrame(storyId: string, text: string, ctx: Context) {

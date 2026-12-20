@@ -76,3 +76,7 @@ Word 阅读、表格单元格和便携 HTML、Markdown 使用同一行内投影�
 `word-drawings.ts` 在选中的 WordprocessingCanvas 中读取形状及连接点。正文以 `drawings/<K>` 提供关系明细，节点文字取自已准入的文本框内容，独立的旁置文字保留为未绑定标签。画布按唯一来源编号逐个绑定可读标签，含有复杂段落和资源的文本框保留自己的正文。同一兼容块有独立 VML 表示且文本序列核对一致时，隔离图可采用保存的 VML 并标记来源。
 
 [VML 图像判定](../../src/word/word-vml.ts) 区分矢量形状上的空白 `imagedata` 属性与图片框、图片填充及带图像来源的节点。[独立图形](../../src/word/word-simple-shapes.ts) 将简单直线、箭头和纯色矩形表示为形状说明。带备选内容的图形按形状、方向、颜色类别和尺寸核对两个分支。相邻浮动图形按类别计数，段落里的浮动图形和正文分行。多个单元格中的水平线共用表头图例，符号位于源锚点。DrawingML 中的 `wrapNone`、`wrapTopAndBottom` 和已核验的 VML 无环绕浮动对象在锚定段落后显示。关系表中的独立图建议按可用服务和已交付图像选择。Word 索引将标题投影为纯文本，按正文行范围汇总表格、图片和公式。问题计数位于 `issues.txt` 的清单项。Word 文档的显式分页标记以 `saved-page` 保存在对象明细。派生版面的页序来自当前渲染产物。SmartArt 使用绘图所属 story 与数据部件的关系查找伴随图，未确定的对应关系保留已解析的数据模型。画布从可读文本框取得节点和连接线的文字。`drawings/N` 返回连接关系与独立文本，非表格内的短图同时进入正文。Mermaid 图在 Markdown 中使用代码围栏，在 HTML 中使用转义的 `code` 元素。
+
+[VML 组合图](../../src/word/word-vml-layout.ts) 按 XML 实例关联文本框与图片，将各级组的原点、比例和翻转变换到整图的局部坐标。[数值路径](../../src/word/word-vml-path.ts) 记录线段与三次贝塞尔曲线。整图在正文显示图注、要点和 `drawings/N`。读取该地址获得位置、图形与子图地址，图像读取使用同一地址取得独立绘图。完整投影的布局核对信息保留在问题清单，几何记录不完整的绘图另有局部提示。
+
+[图形阅读](../../src/word/word-drawing-reading.ts) 根据连续且对齐的图注和贯通空隙划分[并列图](../../src/word/word-drawing-panels.ts)。[坐标轴](../../src/word/word-drawing-axes.ts) 按相交箭头、轴端文字及刻度顺序归组。[数据点](../../src/word/word-drawing-plots.ts) 按点位、连续线段和线上箭头描述趋势或带位置提示的路径。[几何分析](../../src/doc/doc-drawing-marks.ts) 共用 DOC 和 DOCX 的网格、符号及同心圆识别。[曲线走势](../../src/doc/doc-drawing-traces.ts) 使用横坐标单调性、纵坐标极值和横轴覆盖范围，正文用箭头表示从左到右的升降，明细给出文字说明。

@@ -2,12 +2,12 @@ import { inlineFormula } from '../office/formula-reading.js';
 import { formulaGaps } from '../office/office-math-gaps.js';
 import { captionedMarker, pictureCaption } from '../office/object-caption.js';
 import { groupComments, noteName, storyAddress, textboxChainSuffix } from './word-story-reading.js';
-import { drawingLabelList, schematicReading } from './word-drawing-reading.js';
+import { drawingLabelList, drawingLayout, schematicReading } from './word-drawing-reading.js';
 import { groupSimpleShapes } from './word-simple-shapes.js';
+import { packed } from '../office/shape-labels.js';
 import { pipeReadingCell } from '../table-records.js';
 import { markdownTableRow, markdownTableSeparator } from '../table-semantics.js';
 import { chartMatrix, hasChartMatrix } from '../office/chart-reading.js';
-import type { DocDiagram } from '../doc/doc-drawing-geometry.js';
 import { readingOrder, type OfficeBox } from '../office/office-reading-order.js';
 import { stripInlineMarkup } from '../view/search-projection.js';
 import { displayRoute } from '../resource-uri.js';
@@ -16,7 +16,7 @@ import { shapeGraph, type ShapeNode, type ShapeConnector } from '../office/shape
 import { wordEvidencePath, wordObjectPath, wordStoryPath } from '../word/word-routes.js';
 import type { TableIR } from '../grid-types.js';
 import {
-  alert, containers, content, conversionReasons, drawingLocatorKey, escapeWordText, excluded, fail, fieldContainsSource, fieldPieces,
+  alert, containers, content, conversionReasons, drawingContent, drawingLocatorKey, escapeWordText, excluded, fail, fieldContainsSource, fieldPieces,
   hasHeading, hasUnsupportedTableChild, integer, isFormulaIssue, isMergeContinuation, leaves, marker, markerRef, nontext, omitWordSoftHyphens,
   paragraphSemantics, previewAsset, previewMarker, reading, record, ref, reps, tableCells, visualOnly,
   wordInlineEscapeOffsets, wordRunDecorations, wordRunScript,
@@ -70,10 +70,11 @@ export function escapeWordSourceSegments(input: Segment[]): Segment[] {
   return result;
 }
 
-function shortStoryContent(parts: Segment[], limit: number): Segment[] | null {
+function shortStoryContent(parts: Segment[], limit: number, plain = false): Segment[] | null {
   if (parts.some(part => part.tableBlock || part.resourceLink || part.text.includes('\n')
     || part.generated && !part.structural && part.text.trim())) return null;
-  const rendered = scriptSegments(parts);
+  const styled = scriptSegments(parts);
+  const rendered = plain ? styled.filter(part => !part.decorationTag) : styled;
   const text = rendered.map(part => part.text).join('');
   return /\S|\u3000/u.test(text) && Array.from(text).length <= limit ? rendered : null;
 }
@@ -155,8 +156,7 @@ export function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGr
     if (object.kind !== 'drawing' || excluded(object)) continue;
     const locator = drawingLocatorKey(object.attributes.drawingLocator);
     if (!locator) continue;
-    const isDrawing = (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED');
-    if (!isDrawing) continue;
+    if (!drawingContent(object, ctx)) continue;
     drawingByLocator.set(locator, drawingByLocator.has(locator) ? null : object);
   }
   if (!drawingByLocator.size) return result;
@@ -174,10 +174,10 @@ export function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGr
   for (const [locator, anchors] of anchorsByLocator) {
     const drawing = drawingByLocator.get(locator)!;
     const canvas = drawing.attributes.canvas as { nodes: ShapeNode[]; connectors: ShapeConnector[] } | undefined;
-    const diagram = drawing.attributes.binaryDiagram as DocDiagram | undefined;
+    const diagram = drawingLayout(drawing);
     const positioned = diagram && new Map(diagram.items.map(item => [item.id, item.bounds]));
     const labelsOnly = drawing.attributes.wordPicture === true;
-    if (ctx.portable && !canvas) continue;
+    if (ctx.portable && !canvas && !drawing.attributes.vectorLayout) continue;
     if (!canvas && !positioned && !labelsOnly && anchors.length < 2) continue;
     const shapes = new Set<number>(), stories = new Set<number>(), ambiguous = new Set<number>();
     const register = (set: Set<number>, id: number) => {
@@ -221,7 +221,7 @@ export function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGr
         if (root.kind !== 'paragraph') { plain = false; break; }
         const parts = segments(root, ctx, new Set([drawing.sourceId]));
         if (!parts.some(wordSegmentVisible)) continue;
-        const short = shortStoryContent(parts, canvas ? ctx.width : positioned ? 80 : 40);
+        const short = shortStoryContent(parts, canvas ? ctx.width : positioned ? 80 : 40, !!positioned);
         if (!short) { plain = false; break; }
         content.push(short.map(part => part.text).join('').trim());
       }
@@ -341,7 +341,10 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     return [{ text: `[Excluded source${attr.fieldInstruction ? ' field instruction; not executed' : ''}: ${escapeWordText(attr.text)}]`, ids: [object.sourceId], generated: true }];
   }
   if ((attr.duplicatePreviewOf || attr.drawingDecoration === 'transparent-placeholder') && !ctx.options.review) return [];
-  if (attr.diagramOwner && !attr.pictureText && !ctx.options.review && !ctx.portable) return [];
+  if (attr.diagramOwner && !attr.pictureText && !ctx.options.review && !ctx.portable) {
+    const owner = ctx.objects.get(String(attr.diagramOwner));
+    if (owner && !excluded(owner) && (!owner.attributes.vectorLayout || previewAsset(object, ctx)?.type === 'image')) return [];
+  }
   if (typeof attr.storyRef === 'string') {
     const story = ctx.stories.get(attr.storyRef);
     if (story) return story.kind === 'textbox' ? textboxSegments(object, story, ctx, next) : noteSegments(object, story, ctx);
@@ -488,8 +491,8 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
   if (leaves.has(object.kind)) return marker(object, ctx, 'source text has no admitted representation');
   if (nontext.has(object.kind) || attr.disposition === 'unresolved' && !object.childIds.length) {
     let customLabel: string | undefined;
-    const isDrawing = object.kind === 'drawing'
-      && (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED');
+    let vector: string[] | undefined;
+    const isDrawing = drawingContent(object, ctx);
     const renderableDrawing = isDrawing && Boolean(drawingLocatorKey(attr.drawingLocator)) && (hasSourceXml(object) || !!attr.binaryDiagram);
     const graph = isDrawing && !ctx.options.review ? wordRelations(object, ctx) : undefined;
     const diagram = graph && (ctx.portable ? relationLines(graph, { width: ctx.width })
@@ -500,13 +503,21 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
         : `[${graphSummary(graph)} · read ${address}]`;
     } else if (isDrawing && !ctx.options.review) {
       const grouped = drawingLabelGroups(ctx).byDrawingId.get(object.sourceId);
-      const plan = attr.binaryDiagram as DocDiagram | undefined;
+      const plan = drawingLayout(object);
       const labels = !plan && grouped?.size ? drawingLabelList(grouped, attr.wordPicture === true) : undefined;
       if (renderableDrawing && plan) {
         const source = schematicReading(plan, grouped ?? new Map(), ctx.width);
-        const prefix = ctx.portable ? 'schematic' : 'schematic ' + displayRoute(wordObjectImageRoute(object), 'read_image');
+        const kind = attr.vectorLayout ? 'diagram' : 'schematic';
+        const prefix = ctx.portable ? kind : kind + ' ' + displayRoute(wordObjectImageRoute(object), 'read_image');
         const details = ctx.portable ? source.geometry : source.brief;
-        customLabel = '[' + [prefix, details].filter(Boolean).join(' · ') + ']';
+        if (attr.vectorLayout) {
+          customLabel = '[' + prefix + (plan.partial ? ' · partial geometry' : '') + ']';
+          vector = source.panels ? [...source.summary] : [];
+          if (!source.panels) {
+            packed(vector, '', source.summary, Math.min(ctx.width, 160));
+            if (vector.length && customLabel.length + vector[0]!.length + 1 <= Math.min(ctx.width, 160)) customLabel += ' ' + vector.shift();
+          }
+        } else customLabel = '[' + [prefix, details].filter(Boolean).join(' · ') + ']';
       } else if (renderableDrawing && !ctx.portable) {
         const imageRoute = displayRoute(wordObjectImageRoute(object), 'read_image');
         customLabel = `[drawing ${imageRoute}${labels ? '; labels: ' + labels : ''}]`;
@@ -516,13 +527,15 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
         customLabel = `[drawing not rendered · labels: ${labels} · issues.txt]`;
       }
     }
-    const parts: Segment[] = diagram
+    const parts: Segment[] = vector
+      ? [{ ids: [object.sourceId], generated: true, text: '\n' + [customLabel, ...vector].join('\n') + '\n', diagram: 'text' }]
+      : diagram
       ? [{ ids: [object.sourceId], text: '\n' + customLabel!, generated: true, diagram: 'text' }, ...diagramParts(diagram, object)]
       : marker(object, ctx, 'source content is unresolved or unsupported', customLabel);
-    if (graph && parts[0] && !ctx.portable) {
+    if ((graph || vector) && parts[0] && !ctx.portable) {
       const route = wordObjectPath(object.route) + '/reading.txt';
       parts[0].evidenceRoutes = [route];
-      parts[0].evidenceUris = [markerRef(ctx, object, route, 'Shape relations', 'text')];
+      parts[0].evidenceUris = [markerRef(ctx, object, route, vector ? 'Diagram layout' : 'Shape relations', 'text')];
     } else if (renderableDrawing && !ctx.portable) {
       const imageRoute = wordObjectImageRoute(object);
       const imageUri = markerRef(ctx, object, imageRoute, 'Drawing preview', 'image');

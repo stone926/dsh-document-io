@@ -75,6 +75,40 @@ export function gridStrokes(shapes: DocPrimitive[]) {
   };
 }
 
+// A ruled plot may use its two arrows as the left and bottom borders.
+// Require full spans, uniform spacing and the same major line interval
+// on both axes. Short ticks and a separate trace stay outside the grid.
+export function axisGrid(shapes: DocPrimitive[], axes: { horizontal: DocPrimitive; vertical: DocPrimitive }) {
+  const [x] = axes.vertical.bounds, y = axes.horizontal.bounds[1];
+  const tolerance = Math.max(axes.horizontal.line!.width, axes.vertical.line!.width) / 2;
+  const candidates = shapes.filter(s => s.kind === 'line' && s.line && !s.line.start && !s.line.end);
+  function comb(vertical: boolean) {
+    const strokes = [];
+    for (const item of candidates) {
+      const [l, t, r, b] = item.bounds;
+      if (vertical ? l !== r || l <= x : t !== b || t >= y) continue;
+      const from = vertical ? y - Math.max(t, b) : Math.min(l, r) - x;
+      const to = vertical ? y - Math.min(t, b) : Math.max(l, r) - x;
+      if (Math.abs(from) > tolerance || to <= tolerance) continue;
+      strokes.push({ item, at: vertical ? l - x : y - t, to });
+    }
+    if (strokes.length < 5) return;
+    strokes.sort((a, b) => a.at - b.at);
+    const span = strokes.at(-1)!.at, step = span / strokes.length;
+    const major = 1 + strokes.findIndex(s => !s.item.line?.dash);
+    if (!major || major > 10 || strokes.length % major
+      || strokes.some((s, i) => Math.abs(s.at - (i + 1) * step) > step * .09 || !!s.item.line?.dash !== !!((i + 1) % major))) return;
+    return { strokes, span, major };
+  }
+  const rows = comb(false), cols = comb(true);
+  if (!rows || !cols || rows.major !== cols.major
+    || rows.strokes.some(s => Math.abs(s.to - cols.span) > tolerance)
+    || cols.strokes.some(s => Math.abs(s.to - rows.span) > tolerance)) return;
+  const strokes = new Set(rows.strokes.concat(cols.strokes).map(s => s.item));
+  const layout = rows.major > 1 ? ' · solid every ' + rows.major + ' divisions, dashed between' : '';
+  return { strokes, text: `grid · ${rows.strokes.length} rows × ${cols.strokes.length} columns${layout}` };
+}
+
 function ordinate(y0: number, a: number, b: number, y1: number, t: number) {
   const s = 1 - t;
   return s ** 3 * y0 + 3 * s ** 2 * t * a + 3 * s * t ** 2 * b + t ** 3 * y1;
@@ -93,10 +127,25 @@ function turns(y: number, a: number, b: number, end: number) {
 function trace(item: DocPrimitive) {
   const path = item.path!, first = path[0];
   if (!first || first[0] !== 'M') return;
+  const end = path.at(-1)!;
+  if (end[0] === 'Z') return;
+  const direction = Math.sign((end[0] === 'C' ? end[5] : end[1]) - first[1]);
+  if (!direction) return;
   const xs = [first[1]], ys = [first[2]];
   for (const cmd of path.slice(1)) {
     if (cmd[0] === 'C') {
-      xs.push(cmd[1], cmd[3], cmd[5]);
+      // Some paths end with a small round-off loop. Its controls stay
+      // inside one stroke width and it ends at exactly its starting point.
+      if (cmd === path.at(-1) && xs.length > 1 && cmd[5] === xs.at(-1) && cmd[6] === ys.at(-1)) {
+        const size = Math.min(item.line?.width ?? 0, Math.abs(item.bounds[2] - item.bounds[0]) / 64);
+        if (Math.hypot(cmd[1] - cmd[5], cmd[2] - cmd[6]) <= size
+          && Math.hypot(cmd[3] - cmd[5], cmd[4] - cmd[6]) <= size) continue;
+      }
+      // In Bernstein form dx/dt is proportional to a(1−t)² + 2b(1−t)t
+      // + ct². The inner controls may cross while the curve stays monotone.
+      const a = direction * (cmd[1] - xs.at(-1)!), b = direction * (cmd[3] - cmd[1]), c = direction * (cmd[5] - cmd[3]);
+      if (a < 0 || c < 0 || b < 0 && b * b > a * c) return;
+      xs.push(cmd[5]);
       ys.push(...turns(ys.at(-1)!, cmd[2], cmd[4], cmd[6]), cmd[6]);
     } else if (cmd[0] === 'L') {
       xs.push(cmd[1]);
@@ -104,8 +153,7 @@ function trace(item: DocPrimitive) {
     } else return;
   }
   // An open path can be read left to right only when x is monotone.
-  if (xs[0] === xs.at(-1)) return;
-  if (xs[0]! > xs.at(-1)!) { xs.reverse(); ys.reverse(); }
+  if (direction < 0) { xs.reverse(); ys.reverse(); }
   if (xs.some((x, i) => i > 0 && xs[i - 1]! > x)) return;
   return { xs, ys };
 }
@@ -114,9 +162,9 @@ export function pathShape(item: DocPrimitive, horizontal?: OfficeBox) {
   const path = item.path!;
   const curve = path.some(command => command[0] === 'C');
   const kind = curve ? 'curve' : 'polyline';
-  if (path.at(-1)?.[0] === 'Z') return curve ? 'closed curve' : 'polygon';
+  if (path.at(-1)?.[0] === 'Z') return { text: curve ? 'closed curve' : 'polygon' };
   const span = trace(item);
-  if (!span) return curve ? kind : kind + ' (' + (path.length - 1) + ' segments)';
+  if (!span) return { text: curve ? kind : kind + ' (' + (path.length - 1) + ' segments)' };
   const { xs, ys } = span;
   const motion = [ys[0]!];
   const threshold = Math.abs(item.bounds[3] - item.bounds[1]) / 100;
@@ -126,16 +174,23 @@ export function pathShape(item: DocPrimitive, horizontal?: OfficeBox) {
     if (motion.length >= 2 && (last - motion.at(-2)!) * (y - last) > 0) motion.pop();
     motion.push(y);
   }
-  if (motion.length < 2 || motion.length > 7) return kind;
+  if (motion.length < 2 || motion.length > 7) return { text: kind };
   const directions = motion.slice(1).map((y, i) => y < motion[i]! ? 'rises' : 'falls');
-  let crossings = '';
-  if (horizontal && Math.min(horizontal[0], horizontal[2]) <= xs[0]! && Math.max(horizontal[0], horizontal[2]) >= xs.at(-1)!) {
+  let count = 0;
+  const margin = item.line?.width ?? 0;
+  if (horizontal && Math.min(horizontal[0], horizontal[2]) <= xs[0]! + margin / 2
+    && Math.max(horizontal[0], horizontal[2]) >= xs.at(-1)! - margin / 2) {
     const base = horizontal[1];
     const signs = ys.map(y => Math.sign(y - base));
+    // A terminal stroke touching the axis has no definite side.
+    if (Math.abs(ys.at(-1)! - base) <= margin) signs.pop();
+    if (Math.abs(ys[0]! - base) <= margin) signs.shift();
     if (signs.every(Boolean)) {
-      const n = signs.filter((s, i) => i && signs[i - 1] !== s).length;
-      if (n) crossings = `, crosses horizontal arrow ${n === 1 ? 'once' : n + ' times'}`;
+      count = signs.filter((s, i) => i && signs[i - 1] !== s).length;
     }
   }
-  return kind + ' (left to right, overall ' + directions.join(', ') + crossings + ')';
+  const crossings = count ? `, crosses horizontal arrow ${count === 1 ? 'once' : count + ' times'}` : '';
+  const trend = directions.map(direction => direction === 'rises' ? '↗' : '↘').join('');
+  const short = kind + ' ' + trend + (count ? ' · ' + count + (count === 1 ? ' crossing' : ' crossings') : '');
+  return { text: kind + ' (left to right, overall ' + directions.join(', ') + crossings + ')', short };
 }

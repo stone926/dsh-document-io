@@ -3,7 +3,7 @@ import { diagramLines } from './word-source-diagram.js';
 import { wordObjectCoverage } from '../office/object-coverage.js';
 import { stripInlineMarkup } from '../view/search-projection.js';
 import { displayRoute } from '../resource-uri.js';
-import { reviewObject, wordHiddenKind, wordHiddenSummary } from './word-projection-core.js';
+import { drawingContent, reviewObject, wordHiddenKind, wordHiddenSummary } from './word-projection-core.js';
 import { wordSourceOwner, wordEvidencePath, wordObjectPath, wordStoryPath } from '../word/word-routes.js';
 import { wordMediaResource } from '../media-resources.js';
 import { chartGrid } from '../office/office-chart-grid.js';
@@ -361,7 +361,8 @@ function coverage(ctx: Context) {
   const counts: Record<string, number> = {};
   for (const object of responsibilities) {
     const rep = reading(object, ctx);
-    const key = excluded(object) ? 'excluded' : object.attributes.canvas ? 'partial' : rep?.sourceCoverage === 'partial' ? 'unresolved' : rep ? 'represented' : String(object.attributes.disposition ?? 'unresolved');
+    const partial = (object.attributes.canvas || object.attributes.vectorLayout) && object.attributes.disposition !== 'represented';
+    const key = excluded(object) ? 'excluded' : partial ? 'partial' : rep?.sourceCoverage === 'partial' ? 'unresolved' : rep ? 'represented' : String(object.attributes.disposition ?? 'unresolved');
     counts[key] = (counts[key] ?? 0) + 1;
   }
   const impacts = emptyReadingImpact();
@@ -387,6 +388,7 @@ function readingImpact(object: WordObject, ctx: Context): 'blocking' | 'degraded
   if (excluded(object) || object.attributes.disposition === 'metadata') return 'none';
   const rep = reading(object, ctx);
   if (rep) return rep.sourceCoverage === 'partial' ? 'degraded' : 'none';
+  if (object.attributes.canvas || object.attributes.vectorLayout) return object.attributes.disposition === 'represented' ? 'none' : 'degraded';
   if (visualOnly(object, ctx)) {
     if (!previewAsset(object, ctx)) return 'blocking';
     const mathDeclared = Array.isArray(object.attributes.objects) && object.attributes.objects.some(entry => record(entry)
@@ -422,7 +424,7 @@ function recoveryRoutes(object: WordObject, ctx: Context) {
       containsPayload: originalField ? 'verified' : 'unverified', mapping: originalField ? 'original-doc-field' : 'saved-source-preview' });
   } else if (object.kind === 'drawing' && Boolean(object.attributes.drawingLocator) && (hasSourceXml(object) || object.attributes.binaryDiagram)
     && (object.attributes.drawingKind === 'chart' || object.attributes.drawingKind === 'diagram' || object.attributes.drawingKind === 'primitive'
-      || (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED'))) {
+      || drawingContent(object, ctx))) {
     routes.push({ route: wordObjectImageRoute(object), kind: 'isolated-drawing-render',
       containsPayload: 'verified', mapping: 'source-object' });
   }

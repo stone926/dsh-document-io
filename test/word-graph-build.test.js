@@ -286,6 +286,7 @@ test('Word canvas keeps anonymous endpoints, explicit arrows and independent bra
   const options = { uri: route => 'docio://drawing.docx/' + route, lineWidth: 180 };
   const reading = projectWord(graph, options);
   assert.match(reading.lines.join('\n'), /\[diagram drawings\/1\]\n```mermaid/u);
+  assert.ok(!reading.alerts.some(alert => alert.code === 'DRAWING_CONTENT_UNSUPPORTED'));
   assert.match(reading.markdown, /```mermaid\nflowchart/u);
   assert.match(reading.html, /<pre><code class="language-mermaid">flowchart/u);
   const detail = projectWordResource(graph, 'drawings/1/reading.txt', options);

@@ -6,7 +6,7 @@ import { pptxRelationshipKind, type PptxPackage } from './pptx-package.js';
 import { tableCell, tableRecord } from './pptx-tables.js';
 import type { PptxBox, PptxTable, PptxTableCell } from './pptx-types.js';
 import type { DocumentConfig } from '../service-types.js';
-import { buildContext, excluded, integer } from '../word/word-projection-core.js';
+import { buildContext, drawingContent, excluded, integer } from '../word/word-projection-core.js';
 import type { Context, WordProjectedTableCell } from '../word/word-projection-core.js';
 import { projectWordTable } from '../word/word-projection-model.js';
 import { isWord } from '../word/word-package.js';
@@ -47,7 +47,7 @@ function embeddedCell(cell: WordProjectedTableCell, ctx: Context, source: WordTa
     if (segment.resourceLink) {
       const owner = ctx.objects.get(segment.ids.at(-1)!)!;
       const visual = segment.resourceLink.kind === 'preview' || ['picture', 'ole', 'object'].includes(owner.kind)
-        || (ctx.issuesByOwner.get(owner.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED');
+        || drawingContent(owner, ctx);
       if (visual) {
         const locator = sourceObject(source, owner);
         visuals.set(locator, { sourceObject: locator });

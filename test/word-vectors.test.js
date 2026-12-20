@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { build, objectsOf } from './word-docx-fixture.js';
-import { projectWord } from '../dist/word/word-projector.js';
+import { projectWord, projectWordResource } from '../dist/word/word-projector.js';
+import { vmlPath } from '../dist/word/word-vml-path.js';
 
 const options = { uri: route => 'docio://fixture.docx/' + route, lineWidth: 200 };
 const pict = xml => `<x:p><x:r><x:pict>${xml}</x:pict></x:r></x:p>`;
@@ -69,4 +70,53 @@ test('floating arrows stay apart from prose and repeated horizontal line anchors
   const literal = projectWord(await build(source('─')), options).lines.join(' ');
   assert.doesNotMatch(literal, /line anchor/);
   assert.match(literal, /\[horizontal line\]Name─/);
+});
+
+test('VML links labels by occurrence through nested spaces, even with duplicate Office IDs and formatted units', async () => {
+  const frame = (x, y, s) => `<v:shape id="repeat" o:spid="_x0000_s2044468584" type="#_x0000_t202"
+    style="position:absolute;left:${x};top:${y};width:60;height:60"><v:textbox><x:txbxContent><x:p>${
+      Array.from(s).map(c => `<x:r><x:rPr><x:i/><x:color x:val="000000"/></x:rPr><x:t>${c}</x:t></x:r>`).join('')
+    }</x:p></x:txbxContent></v:textbox></v:shape>`;
+  const axis = (start, end) => `<v:line from="${start}" to="${end}"><v:stroke endarrow="classic"/></v:line>`;
+  const body = pict(`<v:group style="width:100pt;height:100pt" coordorigin="200,100" coordsize="3000,3000">
+    <v:group style="left:200;top:100;width:3000;height:3000" coordsize="1000,1000">
+    ${axis('100,800', '980,800')}${axis('100,800', '100,20')}
+    ${frame(920,800,'t/s')}${frame(100,20,'y/cm')}${frame(510,820,'2')}${frame(280,820,'1')}
+    ${frame(20,220,'3')}${frame(20,700,'1')}${frame(20,460,'2')}
+    </v:group></v:group>`);
+  const graph = await build(body);
+  const out = projectWord(graph, options);
+  const detail = projectWordResource(graph, 'drawings/1/reading.txt', options);
+  for (const text of [out.lines.join('\n'), out.markdown, out.html, detail.lines.join('\n')]) {
+    assert.match(text, /t\/s → 1, 2 · y\/cm ↑ 1, 2, 3/u);
+    assert.doesNotMatch(text, /2044468584|repeat|\[textbox/);
+  }
+  assert.match(out.lines[0], /^\[diagram drawings\/1\]/u);
+  assert.equal(detail.alerts.find(a => a.code === 'WORD_DRAWING_PREVIEW')?.params.route, 'drawings/1/image.png');
+  const partial = await build(body.replace('width:3000', 'rotation:22;width:3000'));
+  assert.doesNotMatch(projectWord(partial, options).lines.join('\n'), /t\/s →/u);
+});
+
+test('VML paths keep absolute and relative controls and only draw a single explicit stroke', () => {
+  const box = { group: [0, 0, 100, 100], outer: [0, 10, 200, 110] };
+  assert.deepEqual(vmlPath('m,5l10,20v5,10,20,30,40,50e', box),
+    [['M', 0, 15], ['L', 20, 30], ['C', 30, 40, 60, 60, 100, 80]]);
+  assert.deepEqual(vmlPath('m,nsl50,50xem,nfc10,20,30,40,50,60e', box, true),
+    [['M', 0, 10], ['C', 40, 20, 80, 40, 120, 60]]);
+  for (const malformed of ['m,lc1,2,3e','m,c1,2,3,4,5,@2e', 'm,l100,100', 'm,l1,2em,l3,4e', 'm,nsr30,30e',
+    'm,l1,3xe,', 'm,v5,8e','m,l' + '0,0,'.repeat(5000) + '0,0e']) assert.equal(vmlPath(malformed, box), undefined);
+});
+
+test('quarter-turn paths read in drawing coordinates and broken image addresses stay out of the diagram', async () => {
+  const source = pict(`<v:group style="width:100pt;height:100pt" coordsize="1000,1000">
+    <v:shape path="m,c10,20,40,60,100,100e" filled="f" coordsize="100,100"
+      style="left:100;top:200;width:600;height:400;rotation:-90"/>
+    <v:shape type="#_x0000_t75" style="left:100;top:50;width:100;height:100"><v:imagedata r:id="missing"/></v:shape>
+    </v:group>`);
+  const graph = await build(source);
+  const detail = projectWordResource(graph, 'drawings/1/reading.txt', options).lines.join('\n');
+  assert.match(detail, /curve \(left to right, overall rises\)/);
+  assert.match(detail, /image unavailable/);
+  assert.doesNotMatch(detail, /figures\//u);
+  assert.match(projectWord(graph, options).lines.join('\n'), /image unavailable/);
 });

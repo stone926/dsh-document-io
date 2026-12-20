@@ -209,6 +209,10 @@ export function fail(message: string, large = false): never {
 }
 
 export const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+export function drawingContent(object: WordObject, ctx: Context) {
+  return object.kind === 'drawing' && (!!object.attributes.canvas || !!object.attributes.vectorLayout || !!object.attributes.binaryDiagram
+    || (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED'));
+}
 export const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 export function drawingLocatorKey(value: unknown): string | undefined {
   if (typeof value === 'string' && value) return value;

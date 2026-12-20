@@ -49,7 +49,62 @@ test('crossings require a single spanning arrow and a monotone horizontal path w
     [arch, line([0,500,1000,500], { end: 4 })]]) {
     assert.doesNotMatch(read(items).geometry, /crosses/);
   }
-  for (const curve of [path(...arch.path,['Z']), path(['M',0,900],['C',900,20,100,20,1000,900])]) {
+  // Crossed controls alone are insufficient. The first curve's minimum
+  // horizontal derivative is positive. Moving both ends inward reverses it.
+  const crossed = path(['M',0,900],['C',900,20,100,20,1000,900]);
+  assert.match(read([crossed, axis]).geometry, /crosses horizontal arrow 2 times/);
+  for (const curve of [path(...arch.path,['Z']), path(['M',200,900],['C',900,20,100,20,800,900])]) {
     assert.doesNotMatch(read([curve, axis]).geometry, /rises|falls|crosses/);
   }
+});
+
+test('tiny closed terminal loops do not change a rising trace, genuine backtracking keeps a neutral caption', () => {
+  const end = size => ['C', 1000 + size, 100, 1000 + size / 2, 100, 1000, 100];
+  const body = [['M', 0, 900], ['L', 1000, 100]];
+  assert.match(read([path(...body, end(.4))]).geometry, /overall rises/);
+  assert.doesNotMatch(read([path(...body, end(5))]).geometry, /overall/);
+  assert.doesNotMatch(read([path(...body, end(.4), ['L', 1005, 96])]).geometry, /overall/);
+  const arch = path(['M',0,900], ['C',500,20,450,20,1000,900]);
+  assert.match(read([arch]).geometry, /rises, falls/);
+});
+
+test('scales use increasing labels on a unique pair of arrows, dots need a spanning line', () => {
+  const base = [line([100, 800, 980, 800], { end: 1 }), line([100, 800, 100, 20], { end: 2 }),
+    frame(1, 920, 800), frame(2, 100, 20), frame(3, 510, 820), frame(4, 280, 820),
+    frame(5, 20, 220), frame(6, 20, 700), frame(7, 20, 460)];
+  const captions = [[1,'t/s'],[2,'d/m'],[3,'2'],[4,'1'],[5,'3'],[6,'1'],[7,'2']];
+  const dots = [200, 400, 600].map(x => ({
+    kind: 'ellipse', bounds: [x - 7, 893 - x, x + 7, 907 - x], fill: 0,
+  }));
+  const trace = line([170, 730, 720, 180]);
+  const view = read([...base, ...dots, trace], captions);
+  assert.match(view.lines[0], /t\/s → 1, 2 · d\/m ↑ 1, 2, 3/);
+  assert.match(view.brief, /3 dots along a rising line/);
+  assert.doesNotMatch(read([...base, ...dots, trace, trace], captions).brief, /along/);
+  assert.doesNotMatch(read([...base, ...dots, base[0]], captions).brief, /d\/m ↑/);
+  assert.doesNotMatch(read(base, captions.with(2, [3, '1'])).lines.join(' '), /Axis labels/);
+});
+
+test('two captions split independent panels in spatial order, a connecting stroke or missing geometry keeps one drawing', () => {
+  const panels = [frame(1, 710, 900), frame(2, 210, 900), frame(3, 180, 140), frame(4, 680, 140),
+    line([0, 600, 300, 600]), line([0, 650, 300, 650]), line([600, 300, 900, 300]), line([600, 360, 900, 360])];
+  const labels = [[1,'乙'],[2,'甲'],[3,'A'],[4,'B']];
+  const split = read(panels, labels);
+  assert.ok(split.panels);
+  assert.match(split.lines.join('\n'), /\[甲\][^]*"A"[^]*\[乙\][^]*"B"/u);
+  assert.ok(!read([...panels, line([200, 200, 740, 200])], labels).panels);
+  assert.ok(!schematicReading({ items: panels, width: 1000, height: 1000, partial: true }, new Map(labels), 300).panels);
+});
+
+test('overlaid arrows trace labeled points by position only with unambiguous dots, labels and segments', () => {
+  const dot = (x, y) => ({ kind: 'ellipse', bounds: [x - 12, y - 12, x + 12, y + 12], fill: 0 });
+  const items = [line([100, 800, 980, 800], { end: 1 }), line([100, 800, 100, 20], { end: 2 }),
+    frame(1,920,800), frame(2,100,20), frame(3,290,600), frame(4,490,400), frame(5,690,400),
+    dot(300,600), dot(500,400), dot(700,400), line([300,600,500,400]), line([500,400,700,400]),
+    line([380,520,420,480], { end: 1 }), line([550,400,650,400], { end: 2 })];
+  const names = [[1,'t'],[2,'v'],[3,'A'],[4,'B'],[5,'C']];
+  assert.match(read(items, names).brief, /by position · A ↗ B → C/u);
+  assert.doesNotMatch(read(items.slice(0, -1), names).brief, /A ↗/u);
+  assert.doesNotMatch(read([...items, frame(6, 290, 610)], [...names, [6,'D']]).brief, /A ↗/u);
+  assert.doesNotMatch(read(items.with(-1, line([550,530,650,530], { end: 1 })), names).brief, /A ↗/u);
 });

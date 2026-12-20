@@ -52,6 +52,14 @@ export function pair(value: string | undefined, absolute = false): [number, numb
 }
 
 export const vmlOff = (value?: string) => /^(?:f|false|0|off)$/iu.test(value ?? '');
+export function vmlReflections(style: ReadonlyMap<string, string>) {
+  const flip = style.get('flip') ?? '';
+  const raw = style.get('rotation') ?? '0';
+  const angle = raw.endsWith('f') ? Number(raw.slice(0, -1)) / 65536 : Number(raw);
+  if (!/^(?:x|y|x y|y x)?$/u.test(flip) || !Number.isFinite(angle) || angle % 180 !== 0) return;
+  const turn = angle % 360 !== 0;
+  return { x: flip.includes('x') !== turn, y: flip.includes('y') !== turn };
+}
 const lineEnds = ['none', 'block', 'classic', 'diamond', 'oval', 'open'];
 export function vmlLine(node: XmlNode, absolute: boolean) {
   const styles = vmlStyle(node);
@@ -61,8 +69,8 @@ export function vmlLine(node: XmlNode, absolute: boolean) {
   const dx = number(styles.get('width')), dy = number(styles.get('height'));
   const end = !connector ? pair(plainAttr(node, 'to'), absolute)
     : dx !== undefined && dy !== undefined && dx >= 0 && dy >= 0 ? [dx, dy] as const : undefined;
-  const flip = styles.get('flip') ?? '';
-  if (!start || !end || Number(styles.get('rotation') ?? 0) !== 0 || !/^(?:x|y|x y|y x)?$/u.test(flip)) return;
+  const flip = vmlReflections(styles);
+  if (!start || !end || !flip) return;
   const [stroke, extra] = node.children.filter(c => c.ns === VML_NAMESPACE && c.local === 'stroke');
   if (extra || vmlOff(plainAttr(node, 'stroked')) || vmlOff(get(stroke, 'on')) || get(stroke, 'opacity') !== undefined
       || get(stroke, 'linestyle') && get(stroke, 'linestyle') !== 'single') return;
@@ -71,8 +79,7 @@ export function vmlLine(node: XmlNode, absolute: boolean) {
   const width = points(get(stroke, 'weight') ?? plainAttr(node, 'strokeweight') ?? '.75pt');
   if (first < 0 || last < 0 || !width || width < 0) return;
   const [x, y] = start, [u, v] = end;
-  const bounds: OfficeBox = [flip.includes('x') ? u : x, flip.includes('y') ? v : y,
-    flip.includes('x') ? x : u, flip.includes('y') ? y : v];
+  const bounds: OfficeBox = [flip.x ? u : x, flip.y ? v : y, flip.x ? x : u, flip.y ? y : v];
   const dashed = (get(stroke, 'dashstyle') ?? 'solid') !== 'solid';
   return { bounds, width: width * 20, start: first, end: last, dashed, color: get(stroke, 'color') ?? plainAttr(node, 'strokecolor') };
 }

@@ -14,7 +14,7 @@ export function lineDescription(bounds: OfficeBox, head?: string, tail?: string)
     return { text: (!dx && !dy ? 'point' : !dx ? 'vertical line' : !dy ? 'horizontal line' : 'slanted line') + markers };
   }
   const arrow = (relation === '<->' ? '↔⤡↕⤢' : '→↘↓↙←↖↑↗')[sector % (relation === '<->' ? 4 : 8)];
-  return { text: 'arrow ' + arrow + markers, horizontal: !dy };
+  return { text: 'arrow ' + arrow + markers, arrow, horizontal: !dy };
 }
 
 export function dashed(edge: ShapeConnector) { return !!edge.dash && edge.dash !== 'solid'; }

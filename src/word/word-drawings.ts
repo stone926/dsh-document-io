@@ -1,8 +1,9 @@
 import { objectCaption } from '../office/object-caption.js';
 import { emptyVectorImage, VML_SHAPES, vmlStyle } from './word-vml.js';
 import { simpleShape } from './word-simple-shapes.js';
+import { vmlLayout } from './word-vml-layout.js';
 import { inkTransform } from '../office/ink.js';
-import { readConnector, type ShapeConnector, type ShapeNode } from '../office/shape-graph.js';
+import { readConnector, shapeGraph, type ShapeConnector, type ShapeNode } from '../office/shape-graph.js';
 import { A, child, get, xmlInteger } from '../pptx/pptx-xml.js';
 import { isWord } from './word-package.js';
 import { DRAWING_NAMESPACES, MARKUP_COMPATIBILITY, VML_NAMESPACE } from './word-graph-builder.js';
@@ -197,6 +198,20 @@ function wordCanvas(elements: readonly XmlNode[]) {
   return connectors.length ? { nodes, connectors } : undefined;
 }
 
+function accountedCanvas(canvas: NonNullable<ReturnType<typeof wordCanvas>>, elements: readonly XmlNode[]) {
+  const ids = new Set(canvas.nodes.map(n => n.id));
+  if (ids.size !== canvas.nodes.length || canvas.nodes.some(n => n.id <= 0 || !n.geometry)
+    || canvas.connectors.some(edge => !edge.start || !edge.end)) return false;
+  if (elements.some(n => n.local === 'wsp' && (!wordShapeId(n) || child(n, n.ns, 'linkedTxbx'))
+    || ['object', 'contentPart', 'custGeom', 'pic', 'blip', 'OLEObject'].includes(n.local) || carriesDrawingContent(n))) return false;
+  for (const edge of canvas.connectors) {
+    const id = Number(edge.sourceObject.slice('shape-'.length));
+    if (!(id > 0) || ids.has(id)) return false;
+    ids.add(id);
+  }
+  return !shapeGraph(canvas.nodes, canvas.connectors).unresolved.length;
+}
+
 // A saved alternate can be a better visual representation than reflowing a
 // canvas. Use only a single self-contained sibling with the same text runs.
 function canvasPreview(element: XmlNode): XmlNode | undefined {
@@ -273,7 +288,7 @@ export class WordDrawings implements DrawingReader {
   }
 
   private remainder(builder: WordGraphBuilder, element: XmlNode, elements: readonly XmlNode[], carried: readonly XmlNode[],
-    story: StoryState, parent: BuildObject | null, ctx: WalkContext): boolean {
+    story: StoryState, parent: BuildObject | null, ctx: WalkContext, placements?: ReadonlyMap<XmlNode, BuildObject>): boolean {
     const carriers = new Set<XmlNode>();
     for (const supported of carried) for (let at: XmlNode | undefined = supported; at; at = at.parent) carriers.add(at);
     const roots = new Set<XmlNode>(), residuals: Attributes[] = [];
@@ -307,11 +322,20 @@ export class WordDrawings implements DrawingReader {
       return true;
     }
     const canvas = wordCanvas(elements);
-    const object = builder.drawing(element, story, builder.fieldParent(story, parent), ctx, 'DRAWING_CONTENT_UNSUPPORTED',
-      canvas ? 'Canvas shape and connector records retained. Label placement and visual layout require verification.'
-        : 'Independent visual content is only partially represented. Available images and textbox text are retained separately.');
+    const object = builder.drawing(element, story, builder.fieldParent(story, parent), ctx, null);
     this.opaquePlacement(builder, object, element, parent);
     const preview = canvas && canvasPreview(element);
+    const layout = !canvas && !ctx.excluded && placements && vmlLayout(element, object, placements);
+    const represented = residuals.every(r => r.kind === 'vector-shape')
+      && (layout && !layout.partial || canvas && accountedCanvas(canvas, elements));
+    if (represented) {
+      if (!object.attributes.excludedFromDefault) object.attributes.disposition = 'represented';
+      builder.issue(object, 'DRAWING_LAYOUT_NOT_RECONSTRUCTED',
+        'Shape records are projected in the drawing reading. Exact placement remains in the source.');
+    } else builder.issue(object, 'DRAWING_CONTENT_UNSUPPORTED', canvas || layout
+      ? 'Drawing labels and available geometry are projected. Some shapes or connections need visual verification.'
+      : 'Independent visual content is only partially represented. Available images and textbox text are retained separately.');
+    if (layout) object.attributes.vectorLayout = layout;
     Object.assign(object.attributes, {
       ...(canvas && { canvas }), ...(preview && { canvasPreview: builder.locator(preview) }), drawingResiduals: residuals, drawingLocator: builder.locator(element), ...(decoration && { drawingDecoration: decoration }),
     });
@@ -360,6 +384,7 @@ export class WordDrawings implements DrawingReader {
       this.remainder(builder, element, elements, [...boxes, ...images], story, parent, drawCtx);
       return;
     }
+    const placements = new Map<XmlNode, BuildObject>();
     if (images.length) {
       const details = pictureDescriptions(element, elements, images);
       const smallInline = images.length === 1 && !hiddenDrawing && smallInlinePicture(elements) && !inkAlternate(element);
@@ -374,6 +399,7 @@ export class WordDrawings implements DrawingReader {
           { ...builder.targetInfo(image), disposition, excludedFromDefault: drawCtx.excluded, ...(hiddenDrawing ? { hidden: true } : {}), ...details(image), drawingLocator: builder.locator(element),
             ...(pictureLayout ? { layout: pictureLayout } : {}) }, true);
         this.imageAsset(builder, object, image, 'image', crops, smallInline);
+        placements.set(image, object);
         const ink = images.length === 1 && !drawCtx.excluded && inkAlternate(element);
         if (ink) {
           const info = builder.targetInfo(ink);
@@ -396,6 +422,7 @@ export class WordDrawings implements DrawingReader {
         const chainId = txbxParent ? plainAttr(txbxParent, 'id')?.trim() : undefined;
         const chain = chainId ? { id: chainId, seq: 0 } : undefined;
         const anchor = builder.textboxAnchor(box, story, parent, drawCtx, chain);
+        placements.set(box, anchor);
         if (txbxParent?.parent?.local === 'wsp') anchor.attributes.canvasId = wordShapeId(txbxParent.parent);
         anchor.attributes.drawingLocator = builder.locator(element);
         if (hiddenDrawing) anchor.attributes.hidden = true;
@@ -447,7 +474,8 @@ export class WordDrawings implements DrawingReader {
       if (!ctx.excluded) this.diagramJobs.push({ object, part: target });
       resolvedStructured.push(diagram);
     }
-    const residual = this.remainder(builder, element, elements, [...boxes, ...linkedTxbxNodes, ...images, ...resolvedStructured], story, parent, ctx);
+    const residual = this.remainder(builder, element, elements, [...boxes, ...linkedTxbxNodes, ...images, ...resolvedStructured],
+      story, parent, drawCtx, placements);
     if (!images.length && !boxes.length && !linkedTxbxNodes.length && !resolvedStructured.length && !residual) {
       const object = builder.drawing(element, story, parent, ctx, 'DRAWING_UNSUPPORTED', 'Drawing has no supported static image or textbox representation.');
       this.opaquePlacement(builder, object, element, parent);

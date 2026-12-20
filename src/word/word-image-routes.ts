@@ -8,8 +8,8 @@ type ImageOwner = { route: string; attributes: Record<string, unknown> };
 export function wordFigureKey(object: ImageOwner) {
   // A shape with a structured reading owns its image as well. Plain
   // pictures and image-only objects still use the story's figure sequence.
-  const { binaryDiagram, canvas, chart, diagram } = object.attributes;
-  if (binaryDiagram || canvas || chart || diagram) return object.route;
+  const { binaryDiagram, vectorLayout, canvas, chart, diagram } = object.attributes;
+  if (binaryDiagram || vectorLayout || canvas || chart || diagram) return object.route;
   return object.route.replace(/\/(?:objects|drawings|oles)\/([^/]+)$/u,
     (_, ordinal: string) => '/figures/' + String(object.attributes.figureIndex ?? ordinal));
 }

@@ -489,11 +489,11 @@ export class WordGraphBuilder {
     return selected;
   }
 
-  drawing(element: XmlNode, story: StoryState, parent: BuildObject | null, ctx: WalkContext, code = 'DRAWING_CONTENT_UNSUPPORTED',
+  drawing(element: XmlNode, story: StoryState, parent: BuildObject | null, ctx: WalkContext, code: string | null = 'DRAWING_CONTENT_UNSUPPORTED',
     message = 'Independent drawing shapes, connectors, chart/diagram content or unresolved compatibility content have no reading representation; supported pictures and textbox text are retained separately.'): BuildObject {
     const object = this.object(element, 'drawing', story, parent, { tag: clarkName(element),
       disposition: ctx.excluded ? 'excluded' : 'unresolved', excludedFromDefault: ctx.excluded }, true);
-    this.issue(object, code, message);
+    if (code) this.issue(object, code, message);
     return object;
   }
 
