@@ -6,7 +6,13 @@ import { decodeSymbol } from '../font/symbol-maps.js';
 import type { XmlNode } from '../word/word-xml.js';
 
 export interface DrawingStylePart { root: XmlNode; part: string }
-export interface DrawingFontTheme { fonts: DrawingThemeFonts; part: string; base?: DrawingStylePart; colors?: ReadonlyMap<string, string> }
+export interface DrawingFontTheme {
+  fonts: DrawingThemeFonts;
+  part: string;
+  base?: DrawingStylePart;
+  colors?: ReadonlyMap<string, string>;
+  formats?: XmlNode;
+}
 
 type FontScope = 'run' | 'paragraph' | 'list-style' | 'shape-style' | 'layout-placeholder' | 'master-placeholder'
   | 'master-text-style' | 'presentation-default' | 'notes-style' | 'chart-text-style' | 'theme-object-default';

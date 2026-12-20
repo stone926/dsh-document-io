@@ -500,6 +500,37 @@ test('diagram borders and fills follow the effective colour map and ignore parti
   assert.equal(paint(drawing(color('tx2', element(A, 'alpha', [attr('val', '0')])))).fill, undefined);
 });
 
+test('theme line and fill references follow the effective matrix and individual shape overrides', async t => {
+  const ph = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
+  const ln = '<a:ln>' + ph + '<a:prstDash val="dash"/><a:tailEnd type="triangle"/></a:ln>';
+  const matrix = `<a:fmtScheme name="colours"><a:fillStyleLst>${ph}<a:gradFill/></a:fillStyleLst>
+    <a:lnStyleLst>${ln}<a:ln><a:noFill/></a:ln></a:lnStyleLst>
+    <a:bgFillStyleLst><a:solidFill><a:srgbClr val="008800"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme>`;
+  const style = (line, fill) => `<p:style><a:lnRef idx="${line}"><a:schemeClr val="dk2"/></a:lnRef>
+    <a:fillRef idx="${fill}"><a:srgbClr val="FF0000"/></a:fillRef></p:style>`;
+  const connector = (id, start, end, index, local = '') => `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="${id}" name="wire"/>
+    <p:cNvCxnSpPr><a:stCxn id="${start}"/><a:endCxn id="${end}"/></p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr>
+    <p:spPr><a:xfrm>${frame(100000, 1400000, 300000, 50000)}</a:xfrm><a:prstGeom prst="line"/>
+    <a:ln>${local}</a:ln></p:spPr>${style(index, 0)}</p:cxnSp>`;
+  const item = (id, fill, local = '') => shape(id, 'Item ' + id, [(id - 40) * 400000, 1250000, 300000, 100000])
+    .replace('</p:spPr>', local + '</p:spPr>' + style(1, fill));
+  const selectedContent = item(41, 1) + item(42, 2) + item(43, 1001) + item(44, 1, '<a:noFill/><a:ln><a:noFill/></a:ln>')
+    + connector(51, 41, 42, 1) + connector(52, 42, 43, 1, '<a:prstDash val="solid"/><a:tailEnd type="none"/>')
+    + connector(53, 43, 41, 2) + connector(54, 43, 44, 1, '<a:noFill/>');
+  const extraParts = {
+    'deck/theme.xml': `<a:theme ${XMLNS}><a:themeElements><a:clrScheme name="original">
+       <a:dk2><a:srgbClr val="0000FF"/></a:dk2></a:clrScheme><a:fmtScheme name="empty"/></a:themeElements></a:theme>`,
+    'deck/override.xml': `<a:themeOverride ${XMLNS}>${matrix}</a:themeOverride>`,
+  };
+  const extraRelationships = [['parts', 'theme', '../theme.xml'], ['changes', 'themeOverride', '../override.xml']];
+  const { dir, source } = await workspace(t, slideFixture({ selectedContent, extraRelationships, extraParts }));
+  const { document } = await parse(source, join(dir, 'theme-graph'), DEFAULTS, { start: 2 });
+  const { edges, nodes } = document.pages[2].shapeGraph;
+  assert.deepEqual(edges.map(e => [e.relation, e.stroke, e.dash]), [['->', 'blue', 'dash'], ['--', 'blue', 'solid']]);
+  assert.deepEqual(nodes.filter(n => n.id >= 41 && n.id <= 44).map(n => [n.fill, n.border]),
+    [['red', 'dashed blue'], [undefined, 'dashed blue'], ['green', 'dashed blue'], [undefined, undefined]]);
+});
+
 test('PPTX table image cells register embedded blip pictures and expose their slide figure route', async t => {
   const tableXml = `<a:tbl><a:tblGrid><a:gridCol w="2000000"/><a:gridCol w="2000000"/></a:tblGrid>`
     + `<a:tr h="400000"><a:tc><a:txBody><a:bodyPr/>${paragraph('Header')}</a:txBody></a:tc>`

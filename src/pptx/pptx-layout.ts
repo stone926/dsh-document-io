@@ -1,7 +1,7 @@
 import { collectOutline, shortStroke } from './pptx-outlines.js';
-import type { diagramColors } from './pptx-diagram-colors.js';
+import type { diagramColors, DiagramPaint } from './pptx-diagram-colors.js';
 import { shapeParagraphs } from '../office/shape-labels.js';
-import { readConnector, shapeGraph, type ShapeConnector, type ShapeNode } from '../office/shape-graph.js';
+import { lineAttributes, readConnector, shapeGraph, type ShapeConnector, type ShapeNode } from '../office/shape-graph.js';
 import { nonnegativeConfigValue } from '../config.js';
 import { currentRecoveryMode } from '../recovery-policy.js';
 import { intersectsBox } from './pptx-geometry.js';
@@ -35,7 +35,7 @@ function* visibleShapes(nodes: readonly PptxShapeNode[], group?: number): Genera
   }
 }
 
-function shapeInfo(node: PptxShapeNode, part: string, order: number): ShapeInfo {
+function shapeInfo(node: PptxShapeNode, part: string, order: number, paint?: DiagramPaint): ShapeInfo {
   const { box, element, shapeId } = node, sourceObject = `${part}#shape-${shapeId}`;
   const body = child(element, P, 'txBody');
   const hasText = Boolean(body && isXml(element, P, 'sp') && Array.from(descendants(body, A, 't')).some(run => run.text.trim()));
@@ -52,12 +52,12 @@ function shapeInfo(node: PptxShapeNode, part: string, order: number): ShapeInfo 
   const connector = child(child(element, P, 'nvCxnSpPr'), P, 'cNvCxnSpPr');
   const startShape = xmlInteger(get(child(connector, A, 'stCxn'), 'id'));
   const endShape = xmlInteger(get(child(connector, A, 'endCxn'), 'id'));
-  const head = get(child(stroke, A, 'headEnd'), 'type'), tail = get(child(stroke, A, 'tailEnd'), 'type');
+  const { head, tail } = paint?.traits ?? lineAttributes(stroke);
   const headArrow = Boolean(head && head !== 'none');
   const tailArrow = Boolean(tail && tail !== 'none');
   const preset = get(child(properties, A, 'prstGeom'), 'prst');
   const block = preset && Object.hasOwn(BLOCK_ARROW_SPEC, preset);
-  if (hasText && !block || isXml(element, P, 'cxnSp') && child(stroke, A, 'noFill')) return shape;
+  if (hasText && !block || isXml(element, P, 'cxnSp') && (paint?.noLine || child(stroke, A, 'noFill'))) return shape;
   const geometry = isXml(element, P, 'cxnSp') ? 'connector'
     : block ? preset
     : headArrow || tailArrow ? 'arrow-stroke'
@@ -139,14 +139,16 @@ export function inspectSlideLayout(
   }
   const colors = visible.some(entry => isXml(entry.node.element, P, 'cxnSp')) ? config?.colors : undefined;
   const shapes = visible.map(({ node, group }, index) => {
-    const shape = shapeInfo(node, page.sourcePart, index);
     const { element, shapeId } = node;
     const properties = child(element, P, 'spPr');
+    const style = child(element, P, 'style');
+    const paint = colors?.(properties, style);
+    const shape = shapeInfo(node, page.sourcePart, index, paint);
     const text = labels.get(shapeId);
     const { transform, box } = node;
     const preset = shape.diagram?.geometry;
     if (box && transform && !text && preset && /^(?:left|right)(?:Brace|Bracket)$/u.test(preset)
-      && !child(child(properties, A, 'ln'), A, 'noFill')
+      && !paint?.noLine && !child(child(properties, A, 'ln'), A, 'noFill')
       && transform.matrix[1] === 0 && transform.matrix[2] === 0) {
       const adjust = children(child(child(properties, A, 'prstGeom'), A, 'avLst'), A, 'gd')
         .find(gd => get(gd, 'name') === 'adj2');
@@ -155,14 +157,14 @@ export function inspectSlideLayout(
       if (ratio > 0 && ratio < 1) (page.layoutBraces ??= []).push({ shapeId, box, tip, kind: preset.endsWith('Brace') ? 'brace' : 'bracket',
         openRight: preset.startsWith('left') === (transform.matrix[0] > 0) });
     }
-    const paint = colors?.(properties);
     if (!text && !shape.hasText && !shape.diagram && isXml(element, P, 'sp') && properties && child(properties, A, 'noFill')) {
-      collectOutline(page, node, properties, paint ?? config?.colors?.(properties));
+      collectOutline(page, node, properties, paint ?? config?.colors?.(properties, style));
     }
     if (isXml(element, P, 'cxnSp')) {
-      if (!text && child(child(properties, A, 'ln'), A, 'noFill')) return shape;
+      if (!text && (paint?.noLine || child(child(properties, A, 'ln'), A, 'noFill'))) return shape;
       const binding = child(child(element, P, 'nvCxnSpPr'), P, 'cNvCxnSpPr');
-      const connector: ShapeConnector = { ...readConnector(shape.sourceObject, binding, properties), group, stroke: paint?.stroke, label: text };
+      const connector: ShapeConnector = { ...readConnector(shape.sourceObject, binding, properties, paint?.traits),
+        group, stroke: paint?.stroke, label: text };
       const type = get(child(properties, A, 'prstGeom'), 'prst');
       if (!connector.start && !connector.end && shape.diagram && transform && (type === 'line' || type === 'straightConnector1')) {
         const { start, end } = connectorEndpoints(shape.diagram, transform);

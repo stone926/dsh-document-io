@@ -972,7 +972,7 @@ export class PptxSlideReader {
         }
       }
       inspectSlideLayout(record, shapes, structure.tables, structure.texts, {
-        colors: diagramColors(theme?.colors, root, layout?.root, master?.root),
+        colors: diagramColors(theme?.colors, root, layout?.root, master?.root, theme?.formats),
       });
       placeOutlines(record, structure);
       const graph = record.shapeGraph;

@@ -4,12 +4,17 @@ import { pptxRelationshipKind, type PptxPackage } from './pptx-package.js';
 import { PptxEmbeddedFonts } from './pptx-fonts.js';
 import { DrawingTextStyles } from './pptx-text-styles.js';
 import type { DrawingFontTheme, DrawingStylePart } from './pptx-text-styles.js';
-import { A, P, isXml } from './pptx-xml.js';
+import { A, P, child, children, isXml } from './pptx-xml.js';
 import type { XlsxRelationship } from '../xlsx/xlsx-opc.js';
 
 const SHARED_XML_BYTES = 2 * 1024 ** 2;
 type Relationships = ReadonlyMap<string, XlsxRelationship>;
 interface StylePart extends DrawingStylePart { bytes: number; relationships?: Relationships }
+
+function formats(root?: DrawingStylePart['root'], inherited?: DrawingFontTheme) {
+  const choices = children(root, A, 'fmtScheme');
+  return choices.length ? choices.length === 1 ? choices[0] : undefined : inherited?.formats;
+}
 
 export class PptxStyleParts {
   private presentation?: Promise<{ defaults?: DrawingStylePart; embeddedFonts: PptxEmbeddedFonts }>;
@@ -78,15 +83,17 @@ export class PptxStyleParts {
 
   private async theme(page: number, relationships: Relationships, inherited?: DrawingFontTheme): Promise<DrawingFontTheme | undefined> {
     const linked = await this.linked(page, relationships, 'theme', 'theme', A);
-    const base = linked ? { part: linked.part, fonts: readDrawingThemeFonts(linked.root), colors: readDrawingThemeColors(linked.root), base: linked }
+    const base = linked ? { part: linked.part, fonts: readDrawingThemeFonts(linked.root), colors: readDrawingThemeColors(linked.root),
+      formats: formats(child(linked.root, A, 'themeElements')), base: linked }
       : linked === null ? undefined : inherited;
     const override = await this.linked(page, relationships, 'themeOverride', 'themeOverride', A);
     if (!override) return override === null ? undefined : base;
     const fonts = readDrawingThemeFonts(override.root);
     const colors = override.root.children.some(node => isXml(node, A, 'clrScheme'))
       ? readDrawingThemeColors(override.root) : base?.colors;
-    return fonts.present ? { part: override.part, fonts, colors, base: base?.base }
-      : base && { ...base, colors };
+    const palette = { colors, formats: formats(override.root, base) };
+    return fonts.present ? { part: override.part, fonts, ...palette, base: base?.base }
+      : base && { ...base, ...palette };
   }
 
   async slide(page: number, part: string, relationships: Relationships) {

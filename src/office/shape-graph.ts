@@ -57,16 +57,20 @@ export function endpoint(id: string | undefined, index: string | undefined): Sha
   return { id: value, ...(site !== undefined && site >= 0 && { site }) };
 }
 
-export function readConnector(sourceObject: string, binding: XmlNode | undefined, properties: XmlNode | undefined): ShapeConnector {
+export function lineAttributes(line?: XmlNode, inherited?: XmlNode) {
+  const value = (name: string, attr: string) => get(child(line, A, name) ?? child(inherited, A, name), attr);
+  const dash = child(line, A, 'custDash') ? 'custom' : value('prstDash', 'val') ?? (child(inherited, A, 'custDash') && 'custom');
+  return { head: value('headEnd', 'type'), tail: value('tailEnd', 'type'), dash };
+}
+
+export function readConnector(sourceObject: string, binding: XmlNode | undefined, properties: XmlNode | undefined,
+  traits = lineAttributes(child(properties, A, 'ln'))): ShapeConnector {
   const start = child(binding, A, 'stCxn'), end = child(binding, A, 'endCxn');
-  const stroke = child(properties, A, 'ln');
   return {
     sourceObject,
     start: endpoint(get(start, 'id'), get(start, 'idx')),
     end: endpoint(get(end, 'id'), get(end, 'idx')),
-    head: get(child(stroke, A, 'headEnd'), 'type'),
-    tail: get(child(stroke, A, 'tailEnd'), 'type'),
-    dash: get(child(stroke, A, 'prstDash'), 'val'),
+    ...traits,
   };
 }
 

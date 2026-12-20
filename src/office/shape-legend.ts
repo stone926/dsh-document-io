@@ -40,6 +40,7 @@ export function shapeLegend(lines: string[], graph: ShapeGraph, nodes: Map<numbe
   const panelId = new Map<number, string>();
   for (const [i, panel] of panels?.entries() ?? []) for (const key of panel.members) panelId.set(Number(key), 'p' + (i + 1));
   for (const kind of ['fill', 'border'] as const) {
+    if (kind === 'border' && members.every(n => n.fill === n.border)) continue;
     const groups = labelsByStyle(members, n => n[kind], n => keys.get(n.id)!);
     const names = groups.map(([style, refs]) => refs.length > 8 && refs.length > members.length / 2 && members.every(n => n[kind])
       ? 'all others ' + style : style + ' ' + keyRanges(refs).join(', '));
