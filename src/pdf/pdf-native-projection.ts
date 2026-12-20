@@ -1,3 +1,6 @@
+import type { ColumnMarker, DiagramOrder } from './pdf-native-column-diagrams.js';
+import { diagramReading } from './pdf-native-diagrams.js';
+import type { PositionedRow, ShapeRowLayout } from './pdf-native-shape-rows.js';
 import { currentRecoveryMode } from '../recovery-policy.js';
 import type { PdfLayout, PdfLineLocation } from './pdf-native-layout.js';
 import type { PdfiumBox, PdfiumCharacter } from './pdfium-engine.js';
@@ -34,6 +37,7 @@ type SourceMapping = Omit<Partial<PdfLineLocation>, 'contentLayer'> & PdfLineDec
   mergedSourceLines?: number[];
   mergedJoiners?: string[];
   figureLabels?: PdfFigureLabel[];
+  diagram?: ShapeRowLayout;
 };
 type TableMapping = PdfTableRow & FontEvidence & {
   page: number; origin: 'source'; mapping: 'physical-page-only'; rules: string[]; contentLayer: 'body';
@@ -41,7 +45,8 @@ type TableMapping = PdfTableRow & FontEvidence & {
   transformationScope?: 'source-table-cells';
 };
 export type PdfLineMapping = SourceMapping | TableMapping
-  | { page: number; origin: 'generated'; reason: GeneratedReason; contentLayer?: string }
+  | ({ page: number; origin: 'generated'; reason: 'column-marker' } & ColumnMarker)
+  | { page: number; origin: 'generated'; reason: GeneratedReason; contentLayer?: string; repeatedPage?: PdfLayout['repeatedPage'] }
   | { page: number; origin: 'generated'; reason: 'figure-text-start'; figure: number; composite?: true; labelSourceRange?: PdfOffsetRange; bbox: PdfiumBox; coordinateOrigin: 'TOPLEFT'; unit: 'pdf-point' }
   | { page: number; origin: 'generated'; reason: 'figure-text-end'; figure: number }
   | { page: number; origin: 'generated'; reason: 'panel-marker'; panel: number; bbox: PdfiumBox; coordinateOrigin: 'TOPLEFT'; unit: 'pdf-point' };
@@ -105,7 +110,11 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
   symbolControlLines?: ReadonlySet<number>,
   sourceText = text, fractionRules = horizontalStyleRules ?? [], pageTop?: number, glyphReadings: readonly PdfGlyphReading[] = [],
   decoded = pdfReadingReplacements(sourceText, pua, glyphReadings)): Generator<[string, PdfLineMapping]> {
-  yield [`[page ${page}]`, { page, origin: 'generated', reason: 'page-marker' }];
+  const tableRange = table && pdfTableSourceRange(table);
+  const repeatedPage = !figures?.length && !layout?.panels && layout?.repeatedPage
+    && (!tableRange || layout.repeatedPage.line < tableRange[0] || layout.repeatedPage.line >= tableRange[1])
+    ? layout.repeatedPage : undefined;
+  yield [`[page ${page}]`, { page, origin: 'generated', reason: 'page-marker', ...(repeatedPage && { repeatedPage }) }];
   if (rasterRegions?.length) {
     const above = rasterRegions.filter(region => region.placement === 'above-text').length;
     yield [pdfRasterRegionNote(page, above, rasterRegions.length - above), { page, origin: 'generated', reason: 'masked-raster-regions' }];
@@ -134,18 +143,21 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
   const normalized = text.includes('\r');
   const mappings = bySourceLine(pua.mappings), markers = bySourceLine(pua.unmappedMarkers);
   const glyphFindings = bySourceLine(glyphReadings);
-  const tableRange = table && pdfTableSourceRange(table);
   const panels = table ? undefined : layout?.panels;
   const extras = currentRecoveryMode() === 'heuristic' && layout && !panels && !table
     ? { rasterRegions, imageObjects: layout.imageObjects, horizontalStyleRules } : undefined;
   const graphics = pageTop !== undefined && (layout?.smallContours?.length || extras?.rasterRegions?.length || extras?.imageObjects?.length)
     ? new PdfInlineGraphics(layout?.smallContours ?? [], pageTop, extras) : undefined;
-  const sourceAt = (ordinal: number) => layout?.order[ordinal] ?? ordinal + 1;
+  let ordered: DiagramOrder | undefined = layout?.order;
+  const sourceAt = (ordinal: number) => {
+    const item = ordered?.[ordinal];
+    return typeof item === 'number' ? item : item ? 0 : ordinal + 1;
+  };
   const scriptLine = (line: number): PdfScriptLine | undefined => {
     const location = layout?.lines.get(line);
     const glyphs = lineCharacters?.get(line);
     const input = lines[line - 1]!;
-    if (!location?.bbox || location.contentLayer !== 'body' || location.inlineSourceRangesUtf16
+    if (line === repeatedPage?.line || !location?.bbox || location.contentLayer !== 'body' || location.inlineSourceRangesUtf16
       || location.layoutEvidence === 'aligned-scoring-form' || location.layoutEvidence === 'aligned-form-label'
       || location.layoutEvidence === 'aligned-numbered-list'
       || tableRange && line >= tableRange[0] && line < tableRange[1]
@@ -153,12 +165,39 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
       || mappings.has(line) || markers.has(line) || glyphFindings.has(line) || !glyphs || glyphs.map(glyph => glyph.text).join('') !== input) return;
     return { text: input, bbox: location.bbox, glyphs };
   };
+  function* labelRows(rows: PositionedRow[]): Generator<[string, PdfLineMapping]> {
+    for (const row of rows) {
+      const sources = [...new Set(row.labels.flatMap(label => label.spans.map(span => span[0])))];
+      const declaration = pdfLineDeclarationEvidence(declarationLines, sources);
+      const styles = pdfInlineStyles(row.text, row.glyphs, row.layout ? [] : horizontalStyleRules ?? [], pageWidth, pageTop);
+      const styled = renderPdfInlineStyles(row.text, styles);
+      const rules = [PDF_FIGURE_LABELS];
+      if (normalized) rules.push('normalize-newlines');
+      if (declaration) rules.push('source-declared-text');
+      if (styles.length) rules.push('inline-style-annotation');
+      if (styled.sourceEscaped) rules.push('reserved-inline-style-marker');
+      for (const part of projectPdfLineText(styled.text, policy, false)) {
+        yield [part.value, { page, origin: 'source', mapping: 'physical-page-only', sourceLine: sources[0]!,
+          rules: rules.concat(part.rules), contentLayer: 'body', bbox: row.bbox, coordinateOrigin: 'TOPLEFT',
+          unit: 'pdf-point', bboxScope: 'source-figure-labels', transformationScope: 'source-line-before-wrap',
+          ...declaration, ...(!part.continued && { figureLabels: row.labels, ...(row.layout && { diagram: row.layout }), ...(styles.length && { inlineStyles: styles }) }) }];
+      }
+    }
+  }
+  if (layout && !figures?.length) ordered = diagramReading(layout, scriptLine, policy.lineWidth, tableRange, repeatedPage?.line) ?? ordered;
   let current = 'body';
   let currentPanel: number | undefined;
   let figure = 0;
-  for (let ordinal = 0; ordinal < (panels?.lines.length ?? lines.length); ordinal++) {
+  for (let ordinal = 0; ordinal < (panels?.lines.length ?? ordered?.length ?? lines.length); ordinal++) {
+    const diagram = ordered?.[ordinal];
+    if (!panels && diagram && typeof diagram !== 'number') {
+      if (Array.isArray(diagram)) yield* labelRows(diagram);
+      else yield ['[' + diagram.column + ' column]', { page, origin: 'generated', reason: 'column-marker', ...diagram }];
+      continue;
+    }
     const fragment = panels?.lines[ordinal];
     const sourceLine = fragment?.sourceLine ?? sourceAt(ordinal);
+    if (sourceLine === repeatedPage?.line) continue;
     const rawLine = lines[sourceLine - 1]!;
     const lineLocation = layout?.lines.get(sourceLine);
     const location: PdfLineLocation | undefined = fragment ? { contentLayer: fragment.panel === undefined ? 'page-margin' : 'body', bbox: fragment.bbox,
@@ -209,23 +248,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
         ...(rows && { labelSourceRange: [sourceLine, sourceAt(framed.end) + 1] as PdfOffsetRange }),
         bbox: framed.bbox, coordinateOrigin: 'TOPLEFT', unit: 'pdf-point' }];
       if (rows) {
-        for (const row of rows) {
-          const sources = [...new Set(row.labels.flatMap(label => label.spans.map(span => span[0])))];
-          const declaration = pdfLineDeclarationEvidence(declarationLines, sources);
-          const styles = pdfInlineStyles(row.text, row.glyphs, horizontalStyleRules ?? [], pageWidth, pageTop);
-          const styled = renderPdfInlineStyles(row.text, styles);
-          const rules = [PDF_FIGURE_LABELS];
-          if (normalized) rules.push('normalize-newlines');
-          if (declaration) rules.push('source-declared-text');
-          if (styles.length) rules.push('inline-style-annotation');
-          if (styled.sourceEscaped) rules.push('reserved-inline-style-marker');
-          for (const part of projectPdfLineText(styled.text, policy, false)) {
-            yield [part.value, { page, origin: 'source', mapping: 'physical-page-only', sourceLine: sources[0]!,
-              rules: rules.concat(part.rules), contentLayer: 'body', bbox: row.bbox, coordinateOrigin: 'TOPLEFT',
-              unit: 'pdf-point', bboxScope: 'source-figure-labels', transformationScope: 'source-line-before-wrap',
-              ...declaration, ...(!part.continued && { figureLabels: row.labels, ...(styles.length && { inlineStyles: styles }) }) }];
-          }
-        }
+        yield* labelRows(rows);
         ordinal = framed.end;
         yield [PDF_FIGURE_END, { page, origin: 'generated', reason: 'figure-text-end', figure: ++figure }];
         continue;
@@ -245,8 +268,9 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
     let joined = !panels && (!framed || ordinal < framed.start) ? scriptLine(sourceLine) : undefined;
     const printed = layout?.printedRows?.get(sourceLine);
     const mergedSourceLines = [sourceLine], mergedJoiners: string[] = [];
-    while (joined && ordinal + 1 < lines.length && (!framed || ordinal + 1 < framed.start)) {
+    while (joined && ordinal + 1 < (ordered?.length ?? lines.length) && (!framed || ordinal + 1 < framed.start)) {
       const successor = sourceAt(ordinal + 1);
+      if (!successor) break;
       if (printed ? successor !== printed.content
         : successor !== mergedSourceLines.at(-1)! + 1 || location?.layoutEvidence === 'printed-line-number-column') break;
       const right = scriptLine(successor);

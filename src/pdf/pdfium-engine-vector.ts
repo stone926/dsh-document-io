@@ -87,7 +87,7 @@ export function readPdfiumVectorPath(runtime: PdfiumRuntime, object: Ptr, scratc
     const ring = closed || paint.fill || start[0] === end[0] && start[1] === end[1];
     if (ring) leg(end, start);
     if (start[0] === end[0] && start[1] === end[1]) {
-      if (curveEndpoints.has(end)) curveEndpoints.add(start);
+      if (curveEndpoints.delete(end)) curveEndpoints.add(start);
       points.pop();
     }
     const bbox = pointsBox(points);

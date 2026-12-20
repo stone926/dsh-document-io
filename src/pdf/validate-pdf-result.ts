@@ -16,7 +16,7 @@ import { PdfFigureValidation } from './pdf-native-figure-validation.js';
 import { PDF_FIGURE_LABELS } from './pdf-native-figure-labels.js';
 import { PdfPanelValidation } from './pdf-native-panel-validation.js';
 import { pdfRasterRegionNote } from './pdf-native-raster-regions.js';
-import { MAX_PDF_VECTOR_REGIONS, PDF_FIGURE_END, pdfFigureStart, pdfSparseTextNote, PDF_VECTOR_NOTE_REASON, PDF_VISUAL_GRAPHICS_CODE, PDF_VISUAL_ONLY_MARKER, pdfVectorDiagramAlert, pdfVectorDiagramNote, pdfVisualGraphicsNote } from './pdf-native-visual-coverage.js';
+import { uncoveredVectorRegions, MAX_PDF_VECTOR_REGIONS, PDF_FIGURE_END, pdfFigureStart, pdfSparseTextNote, PDF_VECTOR_NOTE_REASON, PDF_VISUAL_GRAPHICS_CODE, PDF_VISUAL_ONLY_MARKER, pdfVectorDiagramAlert, pdfVectorDiagramNote, pdfVisualGraphicsNote } from './pdf-native-visual-coverage.js';
 import { pdfTableCellCovers, pdfTableCellProjector, renderPdfTableRow, tableCoversSource, type PdfTableCells, type PdfTableCellSpans, type PdfTableRow } from './pdf-native-ruled-table.js';
 import { validCffGlyphEvidence, validPdfCffRecovery, validPdfFontRecovery, validPdfGlyphSource, validatePdfDeclarationCoverage, validatePdfDeclarations } from './pdf-declaration-validation.js';
 import { decodeSymbol, isPuaCode, symbolFontTable, symbolMarker } from '../font/symbol-maps.js';
@@ -115,6 +115,7 @@ function validatePdfPageHeaderNotes(
   next: number,
   source: Record<string, unknown>,
   sourceText: string,
+  pageMappings: readonly unknown[],
   vectorAlerts: (PdfDiagnosticAlert & { page: number })[],
 ): { headerNotes: { reason: string; text: string }[]; pageVectorAlert: PdfDiagnosticAlert | undefined } {
   let rasterNote: string | undefined;
@@ -167,7 +168,8 @@ function validatePdfPageHeaderNotes(
       && vectors.every(box => Array.isArray(box) && box.length === 4
         && box.every(coord => typeof coord === 'number' && Number.isFinite(coord) && coord >= 0)
         && box[0] < box[2] && box[1] < box[3]));
-    headerNotes.push({ reason: PDF_VECTOR_NOTE_REASON, text: pdfVectorDiagramNote(page, vectors.length) });
+    const count = uncoveredVectorRegions(vectors as [number, number, number, number][], pageMappings);
+    if (count) headerNotes.push({ reason: PDF_VECTOR_NOTE_REASON, text: pdfVectorDiagramNote(page, count) });
     pageVectorAlert = pdfVectorDiagramAlert(vectors.length);
     vectorAlerts.push({ page, ...pageVectorAlert });
   }
@@ -202,7 +204,8 @@ function validatePdfPage(params: {
   requireProtocol(object(source) && source.page === page && typeof source.text === 'string' && object(source.diagnostics));
   const declarations: PdfLogicalDeclaration[] = Array.isArray(source.declarations) ? source.declarations : [];
   const declarationLines = validatePdfDeclarations(source.text, source.nativeText, source.declarations, source.wrapHyphenOffsets, config.recoveryMode);
-  const { headerNotes, pageVectorAlert } = validatePdfPageHeaderNotes(page, entry.endLine, next, source, source.text, vectorAlerts);
+  const pageMappings = sourceMapLines.slice(next - 1, entry.endLine);
+  const { headerNotes, pageVectorAlert } = validatePdfPageHeaderNotes(page, entry.endLine, next, source, source.text, pageMappings, vectorAlerts);
   const declaredEmpty = declarationLines !== undefined && pdfWhitespaceOnly(source.text)
     && Array.isArray(source.declarations) && source.declarations.some((item: unknown) => object(item) && item.kind === 'ActualText');
   const seenDeclarationLines = new Set<number>();
@@ -224,7 +227,6 @@ function validatePdfPage(params: {
   validatePdfDeclarationCoverage(pageDiagnostics.declarationIssues, pageDiagnostics.alerts);
   requireProtocol(canonicalJson(pageDiagnostics.declarationIssues) === canonicalJson(source.diagnostics.declarationIssues));
   const puaPolicy = object(metadata.textPolicy) ? metadata.textPolicy.puaPolicy : undefined;
-  const pageMappings = sourceMapLines.slice(next - 1, entry.endLine);
   const glyphReadings = validateGlyphReadings(source.text, declarations, source.diagnostics, pageDiagnostics, pageMappings,
     source.wrapHyphenOffsets as number[] | undefined);
   let replacements = new Map<number, string>();
@@ -254,6 +256,8 @@ function validatePdfPage(params: {
       && bbox.every(coord => typeof coord === 'number' && Number.isFinite(coord) && coord >= 0)
       && bbox[0] < bbox[2] && bbox[1] < bbox[3]));
   let nextFigure = 0, openFigure: number[] | undefined, figureLines = 0;
+  let divider: number[] | undefined, rightColumn = false;
+  let diagramValidation: PdfFigureValidation | undefined;
   let figureValidation: PdfFigureValidation | undefined, labelContinuationThrough = 0;
   let tableRows = 0;
   let tableStart = Infinity, tableEnd = 0;
@@ -276,13 +280,34 @@ function validatePdfPage(params: {
     if (merged) mergedRule = rule;
     const label = Array.isArray(mapping.rules) && mapping.rules.includes(PDF_FIGURE_LABELS);
     requireProtocol(label || mapping.figureLabels === undefined && line > labelContinuationThrough);
+    requireProtocol(mapping.diagram === undefined || label && !openFigure && !panelValidation);
     if (sourceLine !== undefined && !label) ordinarySourceLines.add(sourceLine);
     if (sourceLine !== undefined && declarationLines?.has(sourceLine)) seenDeclarationLines.add(sourceLine);
-    if (line === next) requireProtocol(mapping.origin === 'generated' && mapping.reason === 'page-marker' && mapping.bbox === undefined && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
+    if (line === next) {
+      requireProtocol(mapping.origin === 'generated' && mapping.reason === 'page-marker' && mapping.bbox === undefined && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
+      const repeated = mapping.repeatedPage;
+      if (repeated !== undefined) {
+        rawLines ??= pdfSourceLines(source.text);
+        requireProtocol(object(repeated) && typeof repeated.line === 'number' && Number.isSafeInteger(repeated.line)
+          && rawLines[repeated.line - 1] === String(page) && Array.isArray(repeated.box) && repeated.box.length === 4
+          && repeated.box.every(Number.isFinite) && repeated.box[0] < repeated.box[2] && repeated.box[1] < repeated.box[3]);
+        mergedSourceLines.add(repeated.line);
+        if (declarationLines?.has(repeated.line)) seenDeclarationLines.add(repeated.line);
+      }
+    }
     else if (line > next && line <= next + headerNotes.length) {
       const expectedNote = headerNotes[line - next - 1]!;
       requireProtocol(mapping.origin === 'generated' && mapping.reason === expectedNote.reason
         && lines[line - 1] === expectedNote.text && mapping.bbox === undefined && mapping.sourceStart === undefined && mapping.sourceEnd === undefined);
+    }
+    else if (mapping.origin === 'generated' && mapping.reason === 'column-marker') {
+      const box = mapping.divider;
+      requireProtocol(!panelValidation && !openFigure && !rightColumn && Array.isArray(box) && box.length === 4
+        && box.every(Number.isFinite) && box[0] <= box[2] && box[1] < box[3]
+        && (divider ? mapping.column === 'right' && canonicalJson(box) === canonicalJson(divider) : mapping.column === 'left')
+        && lines[line - 1] === '[' + mapping.column + ' column]');
+      rightColumn = !!divider;
+      divider = box;
     }
     else if (mapping.origin === 'generated' && mapping.reason === 'panel-marker') {
       requireProtocol(panelValidation);
@@ -356,9 +381,16 @@ function validatePdfPage(params: {
       const continued = mapping.rules.includes('generated-continuation-prefix');
       let figureText: string | undefined;
       if (label) {
-        requireProtocol(openFigure && figureValidation && !merged && sourceLine !== undefined
+        requireProtocol(!merged && sourceLine !== undefined && !panelValidation && mapping.contentLayer === 'body'
           && continued === (line <= labelContinuationThrough) && !mapping.rules.includes('symbol-control-byte-decode'));
-        const row = figureValidation.row(mapping, continued);
+        if (!openFigure) {
+          rawLines ??= pdfSourceLines(source.text);
+          diagramValidation ??= new PdfFigureValidation(rawLines);
+          requireProtocol((mapping.diagram !== undefined) === !continued);
+        }
+        const validator = openFigure ? figureValidation : diagramValidation;
+        requireProtocol(validator);
+        const row = validator.row(mapping, continued);
         if (!continued) figureText = row.text;
         expectedDeclarations = pdfLineDeclarationEvidence(declarationLines, row.sources);
         for (const n of row.sources) if (declarationLines?.has(n)) seenDeclarationLines.add(n);
@@ -466,6 +498,10 @@ function validatePdfPage(params: {
       requireProtocol(!ordinarySourceLines.has(native));
       if (declarationLines?.has(native)) seenDeclarationLines.add(native);
     }
+  }
+  requireProtocol(!divider || rightColumn);
+  if (diagramValidation) for (const n of diagramValidation.finish()) {
+    requireProtocol(!ordinarySourceLines.has(n) && !mergedSourceLines.has(n) && (n < tableStart || n >= tableEnd));
   }
   requireProtocol(!openFigure && nextFigure === (frames?.length ?? 0));
   requireProtocol(tableRows === (object(pageDiagnostics.layout) ? pageDiagnostics.layout.tableRows ?? 0 : 0));

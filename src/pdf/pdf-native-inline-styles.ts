@@ -299,7 +299,13 @@ export function pdfInlineStyles(
     ...blanks.filter(start => !marked?.has(start)).map(start => ({ start, end: start, kind: 'blank' as const })),
   ];
   const selected: PdfInlineStyle[] = [];
+  // Some applications paint URL underlines as disconnected fragments.
+  // Partial styling must not split a usable address into isolated letters.
+  const links = underlines.length && /https?:\/\//iu.test(rawLine)
+    ? [...rawLine.matchAll(/https?:\/\/[^\s<>"\u0000-\u001f]+/giu)] : [];
   for (const style of styles) {
+    if (style.kind === 'underline' && links.some(m => style.start >= m.index && style.end <= m.index + m[0].length
+      && style.end - style.start < m[0].length)) continue;
     if (selected.some(other => style.start < other.start && other.start < style.end && style.end < other.end
       || other.start < style.start && style.start < other.end && other.end < style.end)) continue;
     selected.push(style);

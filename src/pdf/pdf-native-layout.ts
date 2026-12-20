@@ -29,6 +29,10 @@ export interface PdfLayout {
   printedRows?: ReadonlyMap<number, NumberedRow>;
   smallContours?: Bounds[];
   imageObjects?: PdfiumImageObject[];
+  shapes?: PdfiumPage['shapes'];
+  vectorRegions?: Bounds[];
+  pageSize?: { width: number; height: number };
+  repeatedPage?: { line: number; box: Bounds };
   figureFrames?: ReadonlyMap<number, Bounds>;
 }
 export interface PdfLayoutAudit { order: string; gutter?: [number, number]; admitted: boolean; separatedLines?: number; tableRows?: number; panelCount?: number; boundary: string; reason?: string }
@@ -43,8 +47,22 @@ function hasBounds(line: SourceLine): line is SourceLine & { bbox: Bounds } {
   return line.bbox !== undefined;
 }
 
+// A long horizontal separator can isolate one heading on a landscape
+// handout even when the PDF producer painted it after the body.
+function topHeading(page: PdfiumPage, lines: (SourceLine & { bbox: Bounds })[]) {
+  const heading = lines[0], next = lines[1];
+  if (!heading || !next || page.width <= page.height || !isHorizontal(heading) || !page.shapes || page.shapes.overflow
+    || heading.bbox[3] >= page.height * .18 || heading.bbox[3] >= next.bbox[1] || heading.fontSize < next.fontSize
+    || !/\p{L}/u.test(heading.text)) return;
+  const separator = page.shapes.lines.some(({ from, to, white, blockArrow, dashed }) =>
+    !white && !blockArrow && !dashed && Math.abs(from[1] - to[1]) < .1 && from[1] > heading.bbox[3]
+    && from[1] < next.bbox[1] && Math.abs(from[0] - to[0]) > .7 * page.width
+    && Math.min(from[0], to[0]) <= heading.bbox[0] && Math.max(from[0], to[0]) >= heading.bbox[2]);
+  if (separator) return heading;
+}
+
 export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], characters: PdfiumPage['characters'] | undefined,
-  declarationLines?: ReadonlyMap<number, PdfOffsetRange>): { layout?: PdfLayout; audit: PdfLayoutAudit } {
+  declarationLines?: ReadonlyMap<number, PdfOffsetRange>, pageNumber?: number): { layout?: PdfLayout; audit: PdfLayoutAudit } {
   const fallback = (reason: string): { audit: PdfLayoutAudit } => ({ audit: { order: 'native-source-lines', admitted: false, reason,
     boundary: 'Native content order retained; page furniture, columns and figure/caption relationships are unverified.' } });
   if (page.rotation) return fallback('rotated-page-geometry-unverified');
@@ -53,13 +71,13 @@ export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], cha
   if (!Number.isFinite(page.width) || !Number.isFinite(page.height) || page.width <= 0 || page.height <= 0) return fallback('page-bounds-unavailable');
 
   const lines: SourceLine[] = sourceLines.map((text, index) => ({ text, sourceLine: index + 1, fontSize: 0, contentLayer: 'body' }));
-  const chineseLines = sourceLines.map(text => /\p{Script=Han}/u.test(text) ? [] as typeof page.characters : undefined);
+  const positionedLines = sourceLines.map(text => /\p{Script=Han}/u.test(text) || pageNumber && text === String(pageNumber) ? [] as typeof page.characters : undefined);
   let lineIndex = 0, previousCr = false;
   for (const character of characters) {
     for (const scalar of character.text) {
       if (scalar === '\r' || scalar === '\n' && !previousCr) lineIndex++;
       previousCr = scalar === '\r';
-      if (scalar !== '\r' && scalar !== '\n') chineseLines[lineIndex]?.push(character);
+      if (scalar !== '\r' && scalar !== '\n') positionedLines[lineIndex]?.push(character);
       if (!character.generated && !isPdfWhitespace(scalar)) {
         const line = lines[lineIndex]!, bounds = character.bbox, baseline = character.horizontalBaseline;
         if (!line.bbox) line.figureFrame = character.figureFrame;
@@ -110,7 +128,7 @@ export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], cha
   const separated = lines.filter(line => line.contentLayer !== 'body');
   const positionedBody = positioned.filter(line => line.contentLayer === 'body');
   const flow = horizontalFlowOrder(body, positionedBody);
-  const numbered = flow ? undefined : numberedFlowOrder(body, positionedBody, line => chineseLines[line - 1]);
+  const numbered = flow ? undefined : numberedFlowOrder(body, positionedBody, line => positionedLines[line - 1]);
   const printed = flow || numbered ? undefined : printedLineOrder(body, positionedBody, page.text, characters);
   const scoring = flow || numbered || printed ? undefined : scoringFormOrder(body, positionedBody, page.strokedHorizontalRules);
   const form = flow || numbered || printed || scoring ? undefined : detachedFormOrder(body, positionedBody);
@@ -123,12 +141,29 @@ export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], cha
   if (form) for (const line of form.moved) line.layoutEvidence = 'aligned-form-label';
   if (columns) for (const line of columns.ordered) line.layoutEvidence = 'two-column-gutter';
   const ordered = (flow ?? numbered ?? printed?.ordered ?? scoring?.ordered ?? form?.ordered ?? columns?.ordered ?? body).concat(separated);
+  const heading = !panels && !printed && !form && !scoring && !columns && ordered.length === positioned.length
+    ? topHeading(page, positionedBody) : undefined;
+  let repeatedPage: PdfLayout['repeatedPage'];
+  if (heading) {
+    ordered.splice(ordered.indexOf(heading), 1);
+    ordered.unshift(heading);
+    heading.layoutEvidence = 'title-above-divider';
+    if (footer && footer !== heading && pageNumber && footer.contentLayer === 'body' && isHorizontal(footer)
+      && footer.text === String(pageNumber) && footer.bbox[1] >= .92 * page.height && footer.fontSize < .65 * heading.fontSize
+      && (footer.bbox[0] > .86 * page.width || footer.bbox[2] < .14 * page.width)
+      && positioned.every(line => line === footer || line.bbox[3] < footer.bbox[1] - footer.fontSize
+        || line.bbox[3] < footer.bbox[1] && (line.bbox[2] < footer.bbox[0] - .2 * page.width || line.bbox[0] > footer.bbox[2] + .2 * page.width))
+      && positionedLines[footer.sourceLine - 1]?.every(c => !c.generated && !c.unicodeMapError && !c.glyphFinding
+        && c.textRenderMode !== 3 && c.textRenderMode !== 7)) {
+      repeatedPage = { line: footer.sourceLine, box: footer.bbox };
+    }
+  }
   const locations = new Map<number, PdfLineLocation>();
   const figureFrames = new Map<number, Bounds>();
   for (const { sourceLine, bbox, contentLayer, layoutEvidence, figureFrame, incompleteGeometry } of ordered) {
     if (figureFrame && !incompleteGeometry && contentLayer === 'body') figureFrames.set(sourceLine, figureFrame);
-    const glyphs = chineseLines[sourceLine - 1];
-    const inlineOrder = glyphs && chineseInlineOrder(sourceLines[sourceLine - 1]!, glyphs);
+    const glyphs = positionedLines[sourceLine - 1];
+    const inlineOrder = glyphs && /\p{Script=Han}/u.test(sourceLines[sourceLine - 1]!) ? chineseInlineOrder(sourceLines[sourceLine - 1]!, glyphs) : undefined;
     locations.set(sourceLine, { bbox: bbox ?? null, contentLayer,
       ...(bbox ? { coordinateOrigin: 'TOPLEFT', unit: 'pdf-point', bboxScope: 'source-native-line' } : {}),
       ...(layoutEvidence ? { layoutEvidence } : {}), ...(inlineOrder && { inlineSourceRangesUtf16: inlineOrder }) });
@@ -144,22 +179,22 @@ export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], cha
   }
   const layout = {
     order: ordered.map(line => line.sourceLine),
-    lines: locations,
+    lines: locations, repeatedPage,
     panels,
     figureFrames,
     smallContours: page.smallContours,
-    imageObjects: page.imageObjects,
+    imageObjects: page.imageObjects, shapes: page.shapes, pageSize: { width: page.width, height: page.height },
     ...(!panels && printed && { printedRows: printed.pairs }),
   };
   if (panels) return { layout,
     audit: { order: 'framed-panels-row-major', admitted: true, panelCount: panels.frames.length,
       boundary: 'Independent drawn frames establish panel reading order. Glyph positions separate native line fragments. Repeated footers follow the content of their panel.' } };
   return { layout,
-    audit: { order: flow ? 'horizontal-flow-then-marginal-lines' : numbered ? 'numbered-list-then-marginal-lines'
+    audit: { order: heading ? 'title-above-divider' : flow ? 'horizontal-flow-then-marginal-lines' : numbered ? 'numbered-list-then-marginal-lines'
       : printed ? 'printed-line-numbers-in-vertical-order' : scoring ? 'body-and-aligned-scoring-form' : form ? 'body-and-aligned-form-labels'
         : columns ? 'two-column-gutter-flow' : 'native-body-then-marginal-lines', admitted: true, separatedLines: separated.length,
       ...(columns && { gutter: columns.gutter }),
-      boundary: `${flow ? 'A single horizontal flow follows vertical row order.' : numbered ? 'Aligned list numbers and labels follow vertical row order.'
+      boundary: `${heading ? 'An isolated title precedes the content below the divider.' : flow ? 'A single horizontal flow follows vertical row order.' : numbered ? 'Aligned list numbers and labels follow vertical row order.'
         : printed ? 'Consecutive monospaced line numbers and code follow shared baselines. Spaces reflect measured columns where available.'
         : scoring ? 'An isolated score form with sequential rows and score rules follows the adjacent main text.'
           : form ? 'Detached prompt labels precede the aligned prose. Fill-in fields follow their baseline partner.'

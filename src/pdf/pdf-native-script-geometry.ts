@@ -13,7 +13,7 @@ interface ScriptRun {
 const baseGlyph = /[\p{L}\p{N})\]）】]/u;
 const preScript = /^(?=[+＋\p{Nd}−－-]*\p{Nd})[+＋\p{Nd}−－-]+$/u;
 const opening = /^[\p{Ps}\p{Pi}"'\-]$/u;
-const scriptText = /^[\p{L}\p{N}\p{M}+＋−–－*†‡′″()[\]［］,-]+$/u;
+const scriptText = /^[\p{L}\p{N}\p{M}+＋−–－*∗†‡′″()[\]［］,-]+$/u;
 const squareBrackets = /[[\]［］]/u;
 const referenceStart = /^(?:\[\p{Nd}+(?:[,−–-]\p{Nd}+)*\]|［\p{Nd}+(?:[,−–-]\p{Nd}+)*］)/u;
 const numericReference = new RegExp(`${referenceStart.source}(?: *\\p{Nd}+(?: *[−–－-] *\\p{Nd}+)?)?$`, 'u');
@@ -113,6 +113,12 @@ export function pdfScriptRuns(glyphs: readonly PdfiumCharacter[]): ScriptRun[] {
         top = Math.min(top, neighbor.bbox[1]);
         bottom = Math.max(bottom, neighbor.bbox[3]);
       }
+      // A short connecting dash can be drawn slightly higher and smaller
+      // than the letters touching it. A charge sits beyond the letter pair.
+      if (/^[-–—]$/u.test(text) && positionedScriptGlyph(left) && positionedScriptGlyph(right)
+        && /^\p{L}$/u.test(left.text) && /^\p{L}$/u.test(right.text) && sameScriptBaseline(left, right)
+        && adjacent(first, right, right.fontSize, .25) && adjacent(left, first, left.fontSize, .25)
+        && first.bbox[1] >= top && first.bbox[3] <= bottom) { start = end; continue; }
       const kind = classifyScript(representative, anchor, top, bottom);
       if (kind && classifyScript(first, anchor, top, bottom) === kind && classifyScript(last, anchor, top, bottom) === kind) {
         if (previousRun?.end === start && previousRun.kind === kind && previousRun.anchor === anchor) previousRun.end = end;

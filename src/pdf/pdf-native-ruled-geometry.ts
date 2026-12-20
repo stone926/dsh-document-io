@@ -221,7 +221,7 @@ export function strokedGrid(shapes: PdfPageShapes | undefined): RuledGrid | unde
   if (!shapes || shapes.overflow || shapes.lines.length < 7) return;
   const borders: PdfiumBox[] = [], light: PdfiumBox[] = [];
   for (const { from: [x, y], to: [u, v], dashed, width, white, blockArrow } of shapes.lines) {
-    if (blockArrow || dashed || !width || width <= 0 || width > 4) continue;
+    if (blockArrow || dashed || !width || width <= 0 || width > 4 || Math.hypot(x - u, y - v) < 4) continue;
     const half = width / 2, candidates = white ? light : borders;
     if (Math.abs(x - u) < .02) candidates.push([x - half, Math.min(y, v), u + half, Math.max(y, v)]);
     else if (Math.abs(y - v) < .02) candidates.push([Math.min(x, u), y - half, Math.max(x, u), v + half]);

@@ -10,18 +10,19 @@ export const PDF_FIGURE_LABELS = 'positioned-figure-labels';
 type Span = [line: number, start: number, end: number];
 export interface PdfFigureLabel { spans: Span[]; bbox: PdfiumBox; fractionBar?: PdfiumBox }
 
-interface Run extends PdfScriptLine {
+export interface FigureRun extends PdfScriptLine {
   glyphs: PdfiumCharacter[];
   span: Span;
   em: number;
   baseline: number;
 }
+type Run = FigureRun;
 interface Label { parts: Run[]; evidence: PdfFigureLabel }
 
 // Reposition horizontal labels only when the script has a known left-to-right order.
 const forwardLabel = /^[\p{Script=Common}\p{Script=Inherited}\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+$/u;
 
-function splitLine(line: number, { glyphs, text }: PdfScriptLine, maxRuns: number) {
+export function figureRuns(line: number, { glyphs, text }: PdfScriptLine, maxRuns: number) {
   if (hasUnescapedPdfControls(text) || text.includes('\ufeff') || !forwardLabel.test(text)) return;
   const parts: Run[] = [];
   let previousInk = -1, offset = 0;
@@ -146,7 +147,7 @@ export function positionedFigureRows(lines: number[], read: (line: number) => Pd
   const runs: Run[] = [];
   for (const line of lines) {
     const source = read(line);
-    const parts = source && splitLine(line, source, maxRuns - runs.length);
+    const parts = source && figureRuns(line, source, maxRuns - runs.length);
     if (!parts) return;
     runs.push(...parts);
   }

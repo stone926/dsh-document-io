@@ -4,7 +4,7 @@ import type { PdfiumPoint } from './pdfium-engine-vector.js';
 
 export interface DiagramFrame {
   box: PdfiumBox;
-  kind: 'rectangle' | 'rounded' | 'oval';
+  kind: 'rectangle' | 'rounded' | 'oval' | 'barrel';
   fill: boolean;
   stroke: boolean;
 }
@@ -39,6 +39,14 @@ export function blockArrow(points: PdfiumPoint[], box: PdfiumBox): DiagramLine |
 
 function frameKind(points: PdfiumPoint[], curves: Set<PdfiumPoint>, box: PdfiumBox) {
   if (!curves.size && points.length === 4 && isAxisAlignedRectangle(points)) return 'rectangle';
+  if (points.length === 6 && curves.size === 4) {
+    const sides = points.filter(p => !curves.has(p)).map(p => {
+      const i = points.indexOf(p), prev = points[(i + 5) % 6]!;
+      if (!same(prev[0], p[0]) || Math.abs(prev[1] - p[1]) < (box[3] - box[1]) * .5) return;
+      return p[0];
+    });
+    if (sides.some(x => x !== undefined && same(x, box[0])) && sides.some(x => x !== undefined && same(x, box[2]))) return 'barrel';
+  }
   if (curves.size !== 4 || points.length !== 8 && points.length !== 4) return;
   const [l, t, r, b] = box;
   const sides = [0, 0, 0, 0];
@@ -59,7 +67,7 @@ export function collectShape(shapes: PdfPageShapes, points: PdfiumPoint[], curve
   if (shapes.overflow) return;
   if (shapes.lines.length + shapes.frames.length >= 4096) { shapes.overflow = true; return; }
   const w = box[2] - box[0], h = box[3] - box[1];
-  if (points.length === 2 && !curves.size && paint.stroke && Math.hypot(w, h) >= 4) {
+  if (points.length === 2 && !curves.size && paint.stroke && (Math.hypot(w, h) >= 4 || w < .5 && h > 1)) {
     shapes.lines.push({ from: points[0]!, to: points[1]!, width: paint.width, ...(paint.dashed && { dashed: true }), ...(paint.white && { white: true }) });
   } else if (ring && w >= 4 && h >= 4) {
     const kind = frameKind(points, curves, box);

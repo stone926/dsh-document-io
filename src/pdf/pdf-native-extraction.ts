@@ -29,7 +29,7 @@ import { positionedImages } from './pdf-native-image-labels.js';
 import { pdfPageText } from './pdf-native-page-text.js';
 import { pdfRasterRegions } from './pdf-native-raster-regions.js';
 import { collectHorizontalStyleRules } from './pdf-native-inline-styles.js';
-import { analyzePdfVisualCoverage, framedPdfFigures, PDF_VISUAL_GRAPHICS_CODE, pdfVectorBudgetAlert, pdfVectorDiagramAlert } from './pdf-native-visual-coverage.js';
+import { analyzePdfVisualCoverage, framedPdfFigures, uncoveredVectorRegions, pdfVectorDiagramNote, PDF_VECTOR_NOTE_REASON, PDF_VISUAL_GRAPHICS_CODE, pdfVectorBudgetAlert, pdfVectorDiagramAlert } from './pdf-native-visual-coverage.js';
 import { pdfHorizontalArrowShafts, pdfVectorDiagramClusters } from './pdf-native-vector-diagrams.js';
 import { pdfRuledTable, pdfTableCellCovers, pdfTableCellProjector, pdfTableSourceRange } from './pdf-native-ruled-table.js';
 import { pdfSourceLineOffsets } from './pdf-native-projected-glyphs.js';
@@ -169,11 +169,12 @@ async function extractSinglePdfPage(
   const declaredEmpty = declarations.length > 0 && pdfWhitespaceOnly(projectedPage.text)
     && declarations.some(declaration => declaration.kind === 'ActualText');
   const declarationLines = pdfDeclarationLines(projectedPage.text, logicalLines, declarations);
-  const { layout, audit } = layoutNativePdfPage(projectedPage, logicalLines, characters, declarationLines);
+  const { layout, audit } = layoutNativePdfPage(projectedPage, logicalLines, characters, declarationLines, number);
   const rasterRegions = pdfRasterRegions(native, characters, layout);
   const arrows = pdfHorizontalArrowShafts(native);
   const vector = pdfVectorDiagramClusters(native, arrows.shafts, layout, logicalLines);
   const vectorDiagramClusters = vector.regions;
+  if (layout && vectorDiagramClusters.length) layout.vectorRegions = vectorDiagramClusters;
   const lineOffsets = pdfSourceLineOffsets(projectedPage.text);
   let table = layout && !layout.panels && characters && (native.filledRules || native.shapes)
     ? pdfRuledTable(native.filledRules ?? [], characters, logicalLines, Math.min(projectionPolicy.lineWidth, projectionPolicy.maxLineChars),
@@ -278,6 +279,12 @@ async function extractSinglePdfPage(
     rasterRegions, characters, visualCoverage, horizontalStyleRules, native.width, figures, wrapHyphens.lines, symbolControls.lines,
     projectedPage.text, [...(native.filledRules ?? []), ...(native.strokedHorizontalRules ?? []), ...(native.shortBars ?? [])], native.cropTop, glyphReadings, replacements,
   ));
+  if (vectorDiagramClusters.length) {
+    const visible = uncoveredVectorRegions(vectorDiagramClusters, rows.map(([, mapping]) => mapping));
+    const i = rows.findIndex(([, m]) => m.origin === 'generated' && m.reason === PDF_VECTOR_NOTE_REASON);
+    if (i >= 0 && !visible) rows.splice(i, 1);
+    else if (i >= 0 && visible !== vectorDiagramClusters.length) rows[i]![0] = pdfVectorDiagramNote(number, visible);
+  }
   let inlineGraphics = 0;
   for (const [, mapping] of rows) if ('inlineStyles' in mapping) {
     for (const style of mapping.inlineStyles ?? []) if (style.kind === 'graphic') inlineGraphics++;

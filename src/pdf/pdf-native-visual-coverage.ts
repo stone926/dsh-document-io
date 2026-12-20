@@ -24,6 +24,21 @@ export function pdfVectorDiagramNote(_page: number, count: number): string {
   return '[' + count + ' vector region' + (count === 1 ? '' : 's') + ']';
 }
 
+// Suppress a generic region count only for the drawings already located
+// by two or more positioned labels. The full alert and geometry remain.
+export function uncoveredVectorRegions(boxes: readonly PdfiumBox[], mappings: Iterable<unknown>) {
+  const labels: PdfiumBox[] = [];
+  for (const mapping of mappings) {
+    const row = mapping as { diagram?: unknown; figureLabels?: { bbox: PdfiumBox }[] } | null;
+    if (!row?.diagram || !Array.isArray(row.figureLabels)) continue;
+    for (const item of row.figureLabels) {
+      if (Array.isArray(item?.bbox) && item.bbox.length === 4 && item.bbox.every(Number.isFinite)) labels.push(item.bbox);
+      if (labels.length > 512) return boxes.length;
+    }
+  }
+  return boxes.filter(box => labels.filter(label => contains(box, label)).length < 2).length;
+}
+
 export function pdfVectorDiagramAlert(count: number): PdfDiagnosticAlert {
   return {
     code: PDF_VISUAL_GRAPHICS_CODE,

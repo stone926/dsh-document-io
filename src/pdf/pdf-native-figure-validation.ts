@@ -1,3 +1,4 @@
+import { rowTokens, validShapeRow, type ShapeRowLayout } from './pdf-native-shape-rows.js';
 import { hasInvalidUtf16 } from './pdf-native-diagnostics.js';
 import { DocumentError } from '../errors.js';
 import { PDF_FIGURE_GAP, figureJoiners, validFractionParts, type PdfFigureLabel } from './pdf-native-figure-labels.js';
@@ -18,8 +19,11 @@ export class PdfFigureValidation {
   private last?: { sources: number[]; text: string };
 
   private readonly range: PdfOffsetRange;
+  private readonly diagrams: boolean;
 
-  constructor(private readonly lines: string[], range: unknown) {
+  constructor(private readonly lines: string[], range?: unknown) {
+    this.diagrams = range === undefined;
+    if (this.diagrams) { this.range = [1, lines.length + 1]; return; }
     check(Array.isArray(range) && range.length === 2 && range.every(Number.isSafeInteger)
       && range[0] >= 1 && range[1] > range[0] && range[1] <= lines.length + 1);
     this.range = [range[0], range[1]];
@@ -35,13 +39,17 @@ export class PdfFigureValidation {
     }
     const labels = mapping.figureLabels;
     check(Array.isArray(labels) && labels.length);
+    const layout = mapping.diagram as ShapeRowLayout | undefined;
+    if (this.diagrams) check(layout && validShapeRow(layout, labels.length));
+    else check(layout === undefined);
     const sources = new Set<number>();
     let previous = -Infinity;
-    const content = [];
+    const content: string[] = [];
     for (const item of labels as PdfFigureLabel[]) {
-      check(item && inside(item.bbox, mapping.bbox) && item.bbox[0] >= previous && Array.isArray(item.spans));
+      check(item && inside(item.bbox, mapping.bbox) && (layout || item.bbox[0] >= previous) && Array.isArray(item.spans));
       previous = item.bbox[2];
       const fraction = item.fractionBar !== undefined;
+      if (layout) check(!fraction && item.spans.length === 1);
       check(fraction ? item.spans.length === 4 && inside(item.fractionBar, item.bbox)
         : item.spans.length === 1 || item.spans.length === 2);
       const parts = [];
@@ -64,7 +72,10 @@ export class PdfFigureValidation {
       const separators = figureJoiners(parts.length, fraction);
       content.push(parts.map((part, index) => separators[index]! + part).join(''));
     }
-    const data = { sources: [...sources], text: content.join(PDF_FIGURE_GAP) };
+    const tokens = layout && rowTokens(layout, content);
+    check(!layout || tokens);
+    const data = { sources: [...sources], text: tokens
+      ? tokens.map(({ i, before, after }) => before + content[i]! + after).join('') : content.join(PDF_FIGURE_GAP) };
     check(mapping.sourceLine === data.sources[0]);
     this.last = data;
     return data;
@@ -72,7 +83,7 @@ export class PdfFigureValidation {
 
   finish() {
     const lines = [...this.coverage.keys()].sort((a, b) => a - b);
-    check(lines.length === this.range[1] - this.range[0]);
+    check(this.diagrams || lines.length === this.range[1] - this.range[0]);
     for (const line of lines) {
       const text = this.lines[line - 1]!;
       let previous = 0;
