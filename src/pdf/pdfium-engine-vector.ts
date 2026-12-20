@@ -1,5 +1,6 @@
 import type { Ptr } from '@embedpdf/engine-runtime';
 import type { PdfiumBox } from './pdfium-engine-document.js';
+import { collectShape, type PdfPageShapes } from './pdfium-engine-shapes.js';
 import { unconditionalPath } from './pdfium-engine-rule.js';
 import { addPointer, type PdfiumRuntime } from './pdfium-engine-runtime.js';
 
@@ -52,12 +53,15 @@ export function paintsVectorPath(runtime: PdfiumRuntime, object: Ptr, scratch: P
     && runtime.view(alpha, 4).getUint32(0, true) > 0);
   const stroke = !!(strokeMode && api.FPDFPageObj_GetStrokeColor(object, scratch, next, blue, alpha)
     && runtime.view(alpha, 4).getUint32(0, true) > 0);
-  if ((fill || stroke) && unconditionalPath(runtime, object, scratch)) return { fill, stroke };
+  const white = !!stroke && [0, 4, 8].every(at => runtime.view(scratch, 16).getUint32(at, true) === 255);
+  if ((!fill && !stroke) || !unconditionalPath(runtime, object, scratch)) return;
+  const dashed = !!stroke && api.FPDFPageObj_GetDashCount(object) > 0;
+  return { fill, stroke, white, dashed };
 }
 
 export function readPdfiumVectorPath(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr, count: number,
-  display: (x: number, y: number) => PdfiumPoint, limit: PdfiumBox, paint: { fill: boolean; stroke: boolean },
-  primitives: PdfiumVectorPrimitive[], heads: PdfiumArrowhead[]) {
+  display: (x: number, y: number) => PdfiumPoint, limit: PdfiumBox, paint: { fill: boolean; stroke: boolean; dashed?: boolean; white?: boolean; width?: number },
+  primitives: PdfiumVectorPrimitive[], heads: PdfiumArrowhead[], shapes?: PdfPageShapes) {
   const { api } = runtime;
   let points: PdfiumPoint[] = [], curve: PdfiumPoint[] = [];
   let curveEndpoints = new Set<PdfiumPoint>();
@@ -91,6 +95,7 @@ export function readPdfiumVectorPath(runtime: PdfiumRuntime, object: Ptr, scratc
     if (bbox[0] < limit[0] || bbox[1] < limit[1] || bbox[2] > limit[2] || bbox[3] > limit[3]
       || obliqueBox && (obliqueBox[0] < limit[0] || obliqueBox[1] < limit[1]
         || obliqueBox[2] > limit[2] || obliqueBox[3] > limit[3])) return;
+    if (shapes) collectShape(shapes, points, curveEndpoints, bbox, ring, paint);
     const hasArea = ring && oblique > 0 && width * height >= 36 && (curveEndpoints.size || closedArea(points) >= 36);
     if (hasArea) primitives.push({
       bbox: obliqueBox ? unionVectorBoxes(bbox, obliqueBox) : bbox, segments: legs, obliqueSegments: oblique,

@@ -17,7 +17,7 @@ import { PDF_FIGURE_LABELS } from './pdf-native-figure-labels.js';
 import { PdfPanelValidation } from './pdf-native-panel-validation.js';
 import { pdfRasterRegionNote } from './pdf-native-raster-regions.js';
 import { MAX_PDF_VECTOR_REGIONS, PDF_FIGURE_END, pdfFigureStart, pdfSparseTextNote, PDF_VECTOR_NOTE_REASON, PDF_VISUAL_GRAPHICS_CODE, PDF_VISUAL_ONLY_MARKER, pdfVectorDiagramAlert, pdfVectorDiagramNote, pdfVisualGraphicsNote } from './pdf-native-visual-coverage.js';
-import { pdfTableCellCovers, pdfTableCellProjector, renderPdfTableRow, tableCoversSource, type PdfTableCells, type PdfTableCellSpans } from './pdf-native-ruled-table.js';
+import { pdfTableCellCovers, pdfTableCellProjector, renderPdfTableRow, tableCoversSource, type PdfTableCells, type PdfTableCellSpans, type PdfTableRow } from './pdf-native-ruled-table.js';
 import { validCffGlyphEvidence, validPdfCffRecovery, validPdfFontRecovery, validPdfGlyphSource, validatePdfDeclarationCoverage, validatePdfDeclarations } from './pdf-declaration-validation.js';
 import { decodeSymbol, isPuaCode, symbolFontTable, symbolMarker } from '../font/symbol-maps.js';
 import { isFontPuaTarget, glyphNameToUnicode } from '../font/font-pua.js';
@@ -330,7 +330,7 @@ function validatePdfPage(params: {
         rawLines ??= pdfSourceLines(source.text);
         rawLineOffsets ??= pdfSourceLineOffsets(source.text);
         const projectCell = pdfTableCellProjector(rawLineOffsets, replacements);
-        const { first, end, cells, remaining } = verifyTableRow(rawLines, lines[line - 1]!, mapping, projectCell, previousTableRow?.remaining);
+        const { first, end, cells, remaining, aside } = verifyTableRow(rawLines, lines[line - 1]!, mapping, projectCell, previousTableRow?.remaining);
         requireProtocol(mapping.openTop === undefined || mapping.openTop === true && !previousTableRow);
         if (previousTableRow) {
           requireProtocol(previousTableRow.line + 1 === line && previousTableRow.remaining.length === cells.length
@@ -343,10 +343,16 @@ function validatePdfPage(params: {
         tableStart = Math.min(tableStart, first);
         tableEnd = Math.max(tableEnd, end);
         for (const cell of cells) tableCells.push(cell);
+        if (aside) {
+          const b = aside.box;
+          requireProtocol(b[0] < b[2] && b[1] < b[3] && b[1] >= bounds[1] && b[3] <= bounds[3]
+            && b[0] + b[2] >= 2 * bounds[2] && b[2] - bounds[2] >= b[3] - b[1]);
+          tableCells.push([aside.span]);
+        }
         previousTableRow = { line, remaining, bbox: bounds };
         tableRows++;
       } else requireProtocol(mapping.cells === undefined && mapping.sourceLineRange === undefined && mapping.cellSpans === undefined
-        && mapping.cellLineContinuations === undefined && mapping.emptyRowsBefore === undefined && mapping.openTop === undefined);
+        && mapping.aside === undefined && mapping.cellLineContinuations === undefined && mapping.emptyRowsBefore === undefined && mapping.openTop === undefined);
       const continued = mapping.rules.includes('generated-continuation-prefix');
       let figureText: string | undefined;
       if (label) {
@@ -527,9 +533,18 @@ function verifyTableRow(raw: readonly string[], reading: string, mapping: Record
     hasFirst ||= line === first;
     hasLast ||= line === end - 1;
   }
-  requireProtocol(hasFirst && hasLast && renderPdfTableRow({ cells: spans, cellSpans: cellSpans as PdfTableCellSpans | undefined,
+  const aside = mapping.aside as PdfTableRow['aside'];
+  if (aside !== undefined) {
+    const last = spans.at(-1)?.at(-1);
+    requireProtocol(aside && Array.isArray(aside.span) && aside.span.length === 3 && aside.span.every(Number.isSafeInteger)
+      && Array.isArray(aside.box) && aside.box.length === 4 && aside.box.every(Number.isFinite)
+      && last && aside.span[0] === last[0] && aside.span[1] > last[2] && aside.span[2] > aside.span[1]
+      && aside.span[2] <= raw[last[0] - 1]!.length && aside.span[2] - aside.span[1] <= 64);
+  }
+  requireProtocol(mapping.borders === undefined || mapping.borders === 'stroked');
+  requireProtocol(hasFirst && hasLast && renderPdfTableRow({ cells: spans, aside, cellSpans: cellSpans as PdfTableCellSpans | undefined,
     cellLineContinuations }, raw, projectCell) === reading);
-  return { first, end, cells: spans, remaining };
+  return { first, end, cells: spans, remaining, aside };
 }
 
 function verifyTableCellSpans(cells: PdfTableCells, spans: unknown, occupied?: readonly number[]): number[] {

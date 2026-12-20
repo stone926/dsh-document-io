@@ -65,6 +65,7 @@ export interface PdfiumPage extends PdfLogicalReading {
   maskedPaints?: PdfiumMaskedPaint[];
   imageObjects?: PdfiumImageObject[];
   vectorPrimitives?: PdfiumVectorPrimitive[];
+  shapes?: import('./pdfium-engine-shapes.js').PdfPageShapes;
   smallContours?: PdfiumBox[];
   arrowheads?: PdfiumArrowhead[];
   fontTrustIssues?: PdfFontTrustIssue[];
@@ -160,6 +161,7 @@ function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacte
         ...(strokedFrames.length && { strokedFrames }),
         ...(geometry.shortBars.length && { shortBars: geometry.shortBars }),
         ...(imageObjects.length && { imageObjects }),
+        ...((geometry.shapes.frames.length || geometry.shapes.lines.length) && { shapes: geometry.shapes }),
         ...(vectorPrimitives.length && { vectorPrimitives }),
         ...(smallContours.length && { smallContours }),
         ...(arrowheads.length && { arrowheads }),

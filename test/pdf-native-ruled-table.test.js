@@ -8,19 +8,19 @@ function extract(rules, rows) {
   return project(rules, text, rows.flatMap(row => [...row, ['\n']]));
 }
 
-function project(rules, text, parts) {
-  const glyphs = parts.flatMap(([part, x, y, clip]) => Array.from(part, (text, offset) => ({
+function project(rules, text, parts, shapes) {
+  const glyphs = parts.flatMap(([part, x, y, clip, textObjectIndex]) => Array.from(part, (text, offset) => ({
     text,
     bbox: /\s/u.test(text) ? null : [x + 5 * offset, y, x + 5 * offset + 4, y + 6],
     horizontalBaseline: 600 - y,
     fontSize: 8,
     generated: /\s/u.test(text),
     unicodeMapError: false,
-    rectangularClip: clip,
+    rectangularClip: clip, textObjectIndex,
   })));
   if (glyphs.at(-1)?.text === '\n') glyphs.pop();
   const lines = pdfSourceLines(text);
-  const table = pdfRuledTable(rules, glyphs, lines, 1200);
+  const table = pdfRuledTable(rules, glyphs, lines, 1200, undefined, shapes);
   return { table, reading: table?.map(row => renderPdfTableRow(row, lines)) };
 }
 
@@ -132,4 +132,32 @@ test('coalesces per-cell horizontal rules separated by flush vertical rules into
     '| 村 | ソン |  | town |',
     '| 税 | ゼ |  | tax |',
   ]);
+});
+
+test('white stroked grids require matching fills, tolerate thick header intersections and keep a margin note outside cells', () => {
+  const xs = [10, 50, 90, 130], ys = [10, 30, 50, 70];
+  const frames = [];
+  for (const y of ys.slice(0, -1)) for (const x of xs.slice(0, -1)) {
+    if (y === 30 && x === 90) continue;
+    const right = y === 30 && x === 50 ? 130 : x + 40;
+    frames.push({ kind: 'rectangle', fill: true, stroke: false, box: [x, y, right, y + 20] });
+  }
+  const lines = ys.map(y => ({ from: [9.5, y], to: [130.5, y], white: true, width: y === 30 ? 3 : 1 }));
+  for (const x of xs) {
+    lines.push({ from: [x, 9.5], to: [x, x === 90 ? 31.5 : 70.5], white: true, width: 1 });
+    if (x === 90) lines.push({ from: [x, 49.5], to: [x, 70.5], white: true, width: 1 });
+  }
+  const rows = (cfg = {}, last = 2) => project([], 'Item A B\nBoth same\nCost 2 3 extra', [
+    ['Item', 15, 15], [' '], ['A', 65, 15], [' '], ['B', 95, 15], ['\n'],
+    ['Both', 15, 35], [' '], ['same', 80, 35], ['\n'],
+    ['Cost', 15, 55], [' '], ['2', 65, 55], [' '], ['3', 95, 55, undefined, 1],
+    [' '], ['extra', 129, 55, undefined, last],
+  ], { frames, lines, ...cfg });
+  const ok = rows();
+  assert.deepEqual(ok.reading, ['| Item | A | B |', '| Both | [colspan=2] same |', '| Cost | 2 | 3 |  [right] extra']);
+  assert.deepEqual(ok.table[2].aside.span, [3, 9, 14]);
+  assert.equal(rows({ frames: frames.slice(1) }).table, undefined);
+  assert.equal(rows({ lines: lines.slice(1) }).table, undefined);
+  assert.equal(rows({ overflow: true }).table, undefined);
+  assert.equal(rows({}, 1).table, undefined);
 });

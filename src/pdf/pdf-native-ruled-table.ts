@@ -1,7 +1,7 @@
 import type { PdfiumBox, PdfiumCharacter } from './pdfium-engine.js';
 import { escapePdfControls } from './pdf-native-diagnostics.js';
 import { escapePdfInlineSource } from './pdf-native-inline-styles.js';
-import { findRuledGrid, overlaps, ruleTolerance as tolerance, type GridCell, type RuledGrid } from './pdf-native-ruled-geometry.js';
+import { findRuledGrid, strokedGrid, overlaps, ruleTolerance as tolerance, type GridCell, type RuledGrid } from './pdf-native-ruled-geometry.js';
 import { expandPdfTabs, pdfWhitespaceOnly } from './pdf-native-source.js';
 import { decodePdfPuaFragment } from './pdf-native-pua.js';
 
@@ -17,6 +17,8 @@ export interface PdfTableRow {
   cellLineContinuations?: number[][];
   emptyRowsBefore?: number;
   openTop?: true;
+  borders?: 'stroked';
+  aside?: { span: Segment; box: PdfiumBox };
 }
 
 function bandIndex(start: number, end: number, edges: readonly number[]): number {
@@ -47,7 +49,35 @@ function gridCell(grid: RuledGrid, visible: PdfiumBox, position: PdfiumBox, clip
 }
 
 interface CellPart { spans: Segment[]; baseline: number; left: number; em: number }
-interface Row { cells: CellPart[][]; sourceStart: number; sourceEnd: number }
+interface Row { cells: CellPart[][]; sourceStart: number; sourceEnd: number; aside?: PdfTableRow['aside'] }
+
+function rightAside(row: Row, previous: PdfiumCharacter, glyph: PdfiumCharacter, edge: number, top: number, bottom: number,
+  [line, start, end]: Segment, text: string) {
+  const b = glyph.bbox!, a = previous.bbox!, em = glyph.fontSize;
+  if (!a || !glyph.textObjectIndex || !previous.textObjectIndex || !em || !previous.fontSize
+    || glyph.generated || glyph.unicodeMapError || glyph.textRenderMode === 3 || glyph.textRenderMode === 7
+    || glyph.horizontalBaseline === undefined || previous.horizontalBaseline === undefined
+    || Math.abs(glyph.horizontalBaseline - previous.horizontalBaseline) > Math.min(em, previous.fontSize) * .15
+    || b[1] < top || b[3] > bottom || b[0] + b[2] < 2 * edge || b[0] > edge + 12 * em) return false;
+  const note = row.aside;
+  if (note) {
+    if (line !== note.span[0] || start < note.span[2] || end - note.span[1] > 64
+      || previous.textObjectIndex !== glyph.textObjectIndex || b[0] < a[0] || b[0] - a[2] > em) return false;
+    note.span[2] = end;
+    note.box[1] = Math.min(note.box[1], b[1]);
+    note.box[2] = Math.max(note.box[2], b[2]);
+    note.box[3] = Math.max(note.box[3], b[3]);
+    return true;
+  }
+  // Some producers put a margin note and the last cell in one text
+  // line. Keep it outside the grid only across a clear physical gap.
+  const last = row.cells.at(-1)?.at(-1)?.spans.at(-1);
+  if (!last || last[0] !== line || start <= last[2] || !pdfWhitespaceOnly(text.slice(last[2], start))
+    || previous.textObjectIndex === glyph.textObjectIndex || b[0] - a[2] < 2 * Math.max(em, previous.fontSize)
+    || b[0] > edge + 1.5 * em) return false;
+  row.aside = { span: [line, start, end], box: [...b] };
+  return true;
+}
 
 function addGlyph(part: CellPart[], span: Segment, glyph: PdfiumCharacter, sourceLine: string): boolean {
   const { horizontalBaseline: baseline, fontSize: em } = glyph;
@@ -68,14 +98,22 @@ function addGlyph(part: CellPart[], span: Segment, glyph: PdfiumCharacter, sourc
 }
 
 export function pdfRuledTable(rules: readonly PdfiumBox[], characters: readonly PdfiumCharacter[], sourceLines: readonly string[],
+  width: number, project?: ProjectCellText, shapes?: import('./pdfium-engine-shapes.js').PdfPageShapes): PdfTableRow[] | undefined {
+  const ruled = findRuledGrid(rules);
+  const rows = ruled && readGrid(ruled, characters, sourceLines, width, project);
+  if (rows) return rows;
+  const stroked = strokedGrid(shapes);
+  return stroked && readGrid(stroked, characters, sourceLines, width, project)?.map(row => ({ ...row, borders: 'stroked' }));
+}
+
+function readGrid(grid: RuledGrid, characters: readonly PdfiumCharacter[], sourceLines: readonly string[],
   width: number, project?: ProjectCellText): PdfTableRow[] | undefined {
-  const grid = findRuledGrid(rules);
-  if (!grid) return;
   const { x, y, bbox } = grid;
   const rows: Row[] = Array.from({ length: y.length - 1 }, () => ({
     cells: Array.from({ length: x.length - 1 }, () => []), sourceStart: 0, sourceEnd: 0,
   }));
   let line = 1, offset = 0, previousCr = false, previousRow = -1;
+  let prior: PdfiumCharacter | undefined;
   let containsCellText = false, external = false, tableEnded = false;
   for (const glyph of characters) for (const scalar of glyph.text) {
     if (scalar === '\r' || scalar === '\n') {
@@ -99,6 +137,11 @@ export function pdfRuledTable(rules: readonly PdfiumBox[], characters: readonly 
       ? [Math.max(position[0], clip[0]), Math.max(position[1], clip[1]), Math.min(position[2], clip[2]), Math.min(position[3], clip[3])]
       : position;
     const placement = gridCell(grid, visible, position, clip);
+    if (!placement && containsCellText && prior && rightAside(rows[previousRow]!, prior, glyph,
+      bbox[2], y[previousRow]!, y[previousRow + 1]!, [line, start, offset], sourceLines[line - 1]!)) {
+      prior = glyph;
+      continue;
+    }
     if (!placement && !overlaps(visible, bbox)) {
       if (containsCellText) return;
       external = true;
@@ -111,7 +154,8 @@ export function pdfRuledTable(rules: readonly PdfiumBox[], characters: readonly 
     const row = rows[rowIndex]!;
     row.sourceStart ||= line;
     row.sourceEnd = line;
-    if (!addGlyph(row.cells[column]!, [line, start, offset], glyph, sourceLines[line - 1]!)) return;
+    if (row.aside || !addGlyph(row.cells[column]!, [line, start, offset], glyph, sourceLines[line - 1]!)) return;
+    prior = glyph;
     previousRow = Math.max(previousRow, rowIndex);
     containsCellText = true;
   }
@@ -144,11 +188,15 @@ export function pdfRuledTable(rules: readonly PdfiumBox[], characters: readonly 
     const projected: PdfTableRow = { bbox: [x[0]!, y[index]!, x.at(-1)!, y[index + 1]!], sourceLineRange, cells,
       ...(merged && { cellSpans: merged }), ...(cellLineContinuations && { cellLineContinuations }),
       ...(emptyRowsBefore && { emptyRowsBefore }), ...(index === 0 && grid.openTop && { openTop: true }) };
+    if (row.aside) {
+      if (row.aside.box[2] <= bbox[2] || row.aside.box[2] - bbox[2] < row.aside.box[3] - row.aside.box[1]) return;
+      projected.aside = row.aside;
+    }
     if (renderPdfTableRow(projected, sourceLines, project).length > width) return;
     result.push(projected);
     emptyRowsBefore = 0;
   }
-  if (tableCoversSource(result.flatMap(row => row.cells), pdfTableSourceRange(result), sourceLines)) return result;
+  if (tableCoversSource(result.flatMap(row => row.aside ? [...row.cells, [row.aside.span]] : row.cells), pdfTableSourceRange(result), sourceLines)) return result;
 }
 
 export function pdfTableSourceRange(rows: readonly PdfTableRow[]): [number, number] {
@@ -174,7 +222,7 @@ export function tableCoversSource(cells: PdfTableCells, [first, end]: [number, n
   return range === spans.length;
 }
 
-type TableRowText = Pick<PdfTableRow, 'cells' | 'cellSpans' | 'cellLineContinuations'>;
+type TableRowText = Pick<PdfTableRow, 'cells' | 'cellSpans' | 'cellLineContinuations' | 'aside'>;
 
 export function pdfTableCellProjector(lineOffsets: readonly number[], decoded: ReadonlyMap<number, string>): ProjectCellText {
   return (text, [line, start]) => decodePdfPuaFragment(text, lineOffsets[line - 1]! + start, decoded);
@@ -184,7 +232,7 @@ export function pdfTableCellCovers(cells: PdfTableCells, line: number, start: nu
   return cells.some(cell => cell.some(([sourceLine, from, to]) => sourceLine === line && from <= start && start + length <= to));
 }
 
-export function renderPdfTableRow({ cells, cellSpans, cellLineContinuations }: TableRowText, lines: readonly string[],
+export function renderPdfTableRow({ cells, cellSpans, cellLineContinuations, aside }: TableRowText, lines: readonly string[],
   project?: ProjectCellText): string {
   const values: string[] = [];
   for (const [index, parts] of cells.entries()) {
@@ -205,5 +253,9 @@ export function renderPdfTableRow({ cells, cellSpans, cellLineContinuations }: T
     }).join('').replace(/^\[(?:rowspan=[1-9]\d*(?: colspan=[1-9]\d*)?|colspan=[1-9]\d*)\]/u, '\\$&');
     values.push(marks.length ? `[${marks.join(' ')}]${value ? ` ${value}` : ''}` : value);
   }
-  return `| ${values.join(' | ')} |`;
+  const row = `| ${values.join(' | ')} |`;
+  if (!aside) return row;
+  const [line, start, end] = aside.span;
+  const note = lines[line - 1]!.slice(start, end);
+  return row + '  [right] ' + escapePdfControls(escapePdfInlineSource(project ? project(note, aside.span) : note));
 }

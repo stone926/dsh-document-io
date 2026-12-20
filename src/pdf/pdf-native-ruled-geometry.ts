@@ -1,3 +1,4 @@
+import type { PdfPageShapes } from './pdfium-engine-shapes.js';
 import type { PdfiumBox } from './pdfium-engine.js';
 
 export const ruleTolerance = 0.25;
@@ -66,8 +67,12 @@ type Edge = 'present' | 'absent' | 'partial';
 function edge(axis: Axis, from: Axis, to: Axis): Edge {
   const start = from.coordinate, end = to.coordinate;
   const own = axis.pieces.filter(piece => piece.end > start + ruleTolerance && piece.start < end - ruleTolerance);
-  const pad = maxRuleThickness / 2 + ruleTolerance;
-  if (!own.some(piece => piece.end > start + pad && piece.start < end - pad)) return 'absent';
+  // A post ending at the far edge of a thick horizontal stroke still
+  // finishes on that row. Its cap does not divide the merged cell below.
+  const pad = maxRuleThickness / 2;
+  const insideStart = Math.max(start + pad, ...from.pieces.map(piece => piece.high)) + ruleTolerance;
+  const insideEnd = Math.min(end - pad, ...to.pieces.map(piece => piece.low)) - ruleTolerance;
+  if (!own.some(piece => piece.end > insideStart && piece.start < insideEnd)) return 'absent';
 
   const axisLow = axis.pieces.length ? Math.min(axis.coordinate, ...axis.pieces.map(piece => piece.low)) : axis.coordinate;
   const axisHigh = axis.pieces.length ? Math.max(axis.coordinate, ...axis.pieces.map(piece => piece.high)) : axis.coordinate;
@@ -199,4 +204,33 @@ export function findRuledGrid(boxes: readonly PdfiumBox[]): RuledGrid | undefine
     grid = next;
   }
   return grid;
+}
+
+function matchesCellFills(grid: RuledGrid, shapes: PdfPageShapes) {
+  const { x, y } = grid;
+  const fills = new Set<string>();
+  for (const { kind, fill, box } of shapes.frames) {
+    if (!fill || kind !== 'rectangle') continue;
+    const key = box.map((value, i) => (i % 2 ? y : x).findIndex(edge => near(edge, value)));
+    if (!key.includes(-1)) fills.add(key.join());
+  }
+  return grid.cells.every(row => row.every(cell => fills.has([cell.column, cell.row, cell.right, cell.bottom].join())));
+}
+
+export function strokedGrid(shapes: PdfPageShapes | undefined): RuledGrid | undefined {
+  if (!shapes || shapes.overflow || shapes.lines.length < 7) return;
+  const borders: PdfiumBox[] = [], light: PdfiumBox[] = [];
+  for (const { from: [x, y], to: [u, v], dashed, width, white, blockArrow } of shapes.lines) {
+    if (blockArrow || dashed || !width || width <= 0 || width > 4) continue;
+    const half = width / 2, candidates = white ? light : borders;
+    if (Math.abs(x - u) < .02) candidates.push([x - half, Math.min(y, v), u + half, Math.max(y, v)]);
+    else if (Math.abs(y - v) < .02) candidates.push([Math.min(x, u), y - half, Math.max(x, u), v + half]);
+  }
+  const darkGrid = findRuledGrid(borders);
+  const lightGrid = findRuledGrid(light);
+  // White rules alone can be invisible. Require independent tiled fills
+  // that agree with every physical cell, including merged rectangles.
+  const confirmed = lightGrid && !lightGrid.openTop && matchesCellFills(lightGrid, shapes) ? lightGrid : undefined;
+  if (darkGrid && confirmed) return;
+  return confirmed ?? (darkGrid && !darkGrid.openTop ? darkGrid : undefined);
 }

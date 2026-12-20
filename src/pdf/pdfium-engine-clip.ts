@@ -1,3 +1,4 @@
+import type { PdfPageShapes } from './pdfium-engine-shapes.js';
 import type { Ptr } from '@embedpdf/engine-runtime';
 import { DEFAULT_CONFIG } from '../config.js';
 import { DocumentError } from '../errors.js';
@@ -95,6 +96,7 @@ export function pageTextGeometry(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr
   const figureObjects = new Map<Ptr, PdfiumBox>();
   const imageObjects: PdfiumImageObject[] = [];
   const vectorPrimitives: PdfiumVectorPrimitive[] = [];
+  const shapes: PdfPageShapes = { frames: [], lines: [] };
   const smallContours: PdfiumBox[] = [];
   const arrowheads: PdfiumArrowhead[] = [];
   let remaining = maxGeometryEntries;
@@ -183,7 +185,7 @@ export function pageTextGeometry(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr
     const bbox = displayObjectBounds(object, matrix);
     if (!bbox || !intersectsBox(bbox, limit)) return;
     const width = bbox[2] - bbox[0], height = bbox[3] - bbox[1];
-    if (width < 0.7 || height < 0.7) return;
+    if ((width < 0.7 || height < 0.7) && (count !== 2 || !collectRules)) return;
     if (count >= 32 && width <= 15 && height <= 15) {
       if (collectRules && smallContours.length < 4096 && bbox[0] >= limit[0] && bbox[1] >= limit[1]
         && bbox[2] <= limit[2] && bbox[3] <= limit[3] && paintsVectorPath(runtime, object, scratch)?.fill) {
@@ -196,11 +198,13 @@ export function pageTextGeometry(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr
     if (!paint || !transform) return;
     budget(count);
     const [a, b, c, d, e, f] = transform;
+    const strokeWidth = count === 2 && paint.stroke && api.FPDFPageObj_GetStrokeWidth(object, scratch)
+      ? Math.sqrt(Math.abs(a * d - b * c)) * runtime.view(scratch, 4).getFloat32(0, true) : undefined;
     readPdfiumVectorPath(runtime, object, scratch, count, (x, y) => {
       const px = a * x + c * y + e, py = b * x + d * y + f;
       const box = displayBox(px, py, px, py, crop, rotation);
       return [box[0], box[1]];
-    }, limit, paint, vectorPrimitives, arrowheads);
+    }, limit, { ...paint, width: strokeWidth }, vectorPrimitives, arrowheads, collectRules ? shapes : undefined);
   }
   const stack: { holder: Ptr; isPage: boolean; matrix: Matrix; clip: PdfiumClip; unconditional: boolean }[] =
     [{ holder: page, isPage: true, matrix: identity, clip: { rectangular: true }, unconditional: true }];
@@ -228,7 +232,7 @@ export function pageTextGeometry(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr
       const trackRaster = raster || type === formObject && visitor?.needsRasterBounds;
       const bounds = needsClip || rule || strokedRule || frame ? objectClip(object, matrix, clip, !relevant && !visitor?.needsBounds, trackRaster) : clip;
       const limit = bounds.box ? intersection(pageBox, bounds.box) : pageBox;
-      if (vectorPath && !rule && !strokedRule && !frame && bounds.rectangular) collectVectorPath(object, matrix, limit);
+      if (vectorPath && !rule && bounds.rectangular) collectVectorPath(object, matrix, limit);
       if (type === imageObject && imageObjects.length < maxImages) {
         const rawBox = api.FPDFPageObj_GetIsActive(object, scratch) && runtime.view(scratch, 4).getInt32(0, true)
           && displayObjectBounds(object, matrix);
@@ -287,7 +291,7 @@ export function pageTextGeometry(runtime: PdfiumRuntime, page: Ptr, scratch: Ptr
     rules: rules.length <= 4096 ? rules : [],
     strokedHorizontalRules: strokedHorizontalRules.length <= 2048 ? strokedHorizontalRules : [],
     frames: frames.length <= 128 ? frames : [],
-    imageObjects,
+    imageObjects, shapes,
     vectorPrimitives,
     smallContours,
     arrowheads,

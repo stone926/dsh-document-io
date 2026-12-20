@@ -175,9 +175,9 @@ async function extractSinglePdfPage(
   const vector = pdfVectorDiagramClusters(native, arrows.shafts, layout, logicalLines);
   const vectorDiagramClusters = vector.regions;
   const lineOffsets = pdfSourceLineOffsets(projectedPage.text);
-  let table = layout && !layout.panels && characters && native.filledRules
-    ? pdfRuledTable(native.filledRules, characters, logicalLines, Math.min(projectionPolicy.lineWidth, projectionPolicy.maxLineChars),
-      pdfTableCellProjector(lineOffsets, replacements))
+  let table = layout && !layout.panels && characters && (native.filledRules || native.shapes)
+    ? pdfRuledTable(native.filledRules ?? [], characters, logicalLines, Math.min(projectionPolicy.lineWidth, projectionPolicy.maxLineChars),
+      pdfTableCellProjector(lineOffsets, replacements), native.shapes)
     : undefined;
   if (table && layout) {
     const [start, end] = pdfTableSourceRange(table);
@@ -197,7 +197,7 @@ async function extractSinglePdfPage(
   }
   if (table) {
     audit.tableRows = table.length;
-    audit.boundary += ' Complete filled rules and glyph positions establish table rows and cells.';
+    audit.boundary += ' Continuous grid lines and glyph positions establish table rows and cells.';
   }
   let resolvedMappingErrors = 0;
   let charOffset = 0;
