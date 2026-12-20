@@ -29,7 +29,7 @@ import { isEbook, isPresentation, isWord, isWorkbook } from './document-formats.
 import type { EbookImageManifest } from './ebook/ebook-images.js';
 import { prepareEbookPictures } from './ebook/ebook-assets.js';
 import { readEbookImageInputs } from './ebook/ebook-image-source.js';
-import { inspectOriginalImage } from './image/original-image.js';
+import { inspectOriginalImage, mayNeedBackground } from './image/original-image.js';
 import { attachmentMediaType } from './image/image-delivery.js';
 import { freezeEbookBody } from './ebook/ebook-body-storage.js';
 import { freezeEbookEvidence } from './ebook/ebook-evidence.js';
@@ -623,14 +623,28 @@ export class DocumentResources {
     const accepted = args.imageLimits?.mediaTypes;
     const target = args.imageOutput === 'attachment' ? attachmentMediaType(sourceType, accepted) : 'image/png';
     if (!target) throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'The attachment service accepts no supported image format.');
-    if (target === sourceType) {
+    const autoBackground = !!(args.modelRead && args.imageOutput === 'attachment'
+      && (finalized.evidenceKind === 'saved-preview' || finalized.evidenceKind === 'embedded-asset')
+      && mayNeedBackground(finalized.image, sourceType));
+    if (target === sourceType && !autoBackground) {
       if (args.imageOutput === 'attachment' || finalized.mimeType !== 'image/png' || finalized.evidenceKind !== 'embedded-asset') return finalized;
       const info = inspectOriginalImage(finalized.image, this.config, 'image/png');
       if (!info) fail('WORKER_PROTOCOL', 'Stored PNG has an invalid container.');
       if (info.frames === 1 && info.defaultIsFirstFrame === undefined && (info.orientation ?? 1) === 1) return finalized;
     }
-    const encoded = await this.service.encodeAttachmentImage(finalized.image, target, args.signal);
-    return { ...finalized, image: encoded.image, width: encoded.width, height: encoded.height, mimeType: target };
+    try {
+      const encoded = await this.service.encodeAttachmentImage(finalized.image, target, args.signal, autoBackground);
+      if (autoBackground && target === sourceType && encoded.image.length > (args.imageLimits?.maxImageBytes ?? Infinity)) return finalized;
+      return { ...finalized, image: encoded.image, width: encoded.width, height: encoded.height, mimeType: target,
+        ...(encoded.background && { label: { ...finalized.label, background: encoded.background } }) };
+    } catch (error) {
+      aborted(args.signal);
+      // A display-only enhancement can fall back to the verified original
+      // when the attachment service accepts it and no transcode is required.
+      if (autoBackground && target === sourceType && error instanceof DocumentError
+        && ['DOCUMENT_BACKEND_UNAVAILABLE', 'DOCUMENT_TOO_LARGE', 'DOCUMENT_RENDER_FAILED'].includes(error.code)) return finalized;
+      throw error;
+    }
   }
   async render(args: ServiceArgs): Promise<ResourceRenderResult> {
     const bound = await this.bind({ ...args, intent: 'image' });

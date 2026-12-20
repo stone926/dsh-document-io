@@ -27,7 +27,8 @@ function itemDescription(item: ImageReadItem, includeFormat: boolean, dpi?: numb
   if (label.range !== undefined) parts.push('range', escapeLine(label.range));
   const dimensions = `${image.width}x${image.height} px${dpi !== undefined ? ` at ${dpi} DPI` : ''}`;
   const location = locationUri ?? item.resourceUri;
-  return `(${parts.join(' ')}, ${label.evidence}, ${dimensions}; ${escapeLine(location)})`;
+  const background = label.background ? ' on ' + label.background + ' background' : '';
+  return `(${parts.join(' ')}, ${label.evidence}${background}, ${dimensions}; ${escapeLine(location)})`;
 }
 
 function unitTotalLabel(value: ImageReadResult): string {

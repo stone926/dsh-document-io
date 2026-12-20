@@ -23,16 +23,17 @@ export function inspectPngContainer(bytes: Buffer): (ImageContainer & { defaultI
 
   let orientation: number | undefined, hasPalette = false, sawDefault = false, endedDefault = false;
   let defaultBytes = 0, declaredFrames = 0, frameCount = 0, sequence = 0, frameHasData = false;
-  let defaultIsFirstFrame = false;
+  let defaultIsFirstFrame = false, alpha = color === 4 || color === 6;
   for (let at = header.next; at < bytes.length;) {
     const chunk = pngChunk(bytes, at);
     if (!chunk || !chunk.verified()) return;
     const { type, length, start, end, next } = chunk;
+    if (!sawDefault && type === 'tRNS') alpha = true;
     if (sawDefault && type !== 'IDAT') endedDefault = true;
     if (type === 'IEND') {
       if (length || !defaultBytes || next !== bytes.length ||
           (declaredFrames && (!frameHasData || frameCount !== declaredFrames))) return;
-      return { width, height, frames: declaredFrames || 1, orientation, ...(declaredFrames && { defaultIsFirstFrame }) };
+      return { width, height, frames: declaredFrames || 1, orientation, ...(!declaredFrames && alpha && { staticAlpha: true as const }), ...(declaredFrames && { defaultIsFirstFrame }) };
     }
     if (type === 'IDAT') {
       if (endedDefault || color === 3 && !hasPalette) return;

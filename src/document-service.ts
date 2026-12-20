@@ -489,8 +489,8 @@ export class DocumentService {
     return this.imageJob({ image, dependencies }, signal);
   }
   encodeAttachmentImage(image: Buffer | import('./image/overview.js').OverviewRequest,
-    targetMediaType: import('@deepseek-ai/dsh-attachment').ImageMediaType, signal?: AbortSignal) {
-    return this.imageJob(Buffer.isBuffer(image) ? { image, targetMediaType } : { overview: image, targetMediaType }, signal);
+    targetMediaType: import('@deepseek-ai/dsh-attachment').ImageMediaType, signal?: AbortSignal, autoBackground = false) {
+    return this.imageJob(Buffer.isBuffer(image) ? { image, targetMediaType, autoBackground } : { overview: image, targetMediaType }, signal);
   }
   async workbookInventory(source: Source, format: string, expectedHash: string, parserFingerprint?: string,
     signal?: AbortSignal, worksheetProbe?: import('./view/worksheet-reference.js').WorksheetProbe) {

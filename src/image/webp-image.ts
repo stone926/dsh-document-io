@@ -49,7 +49,7 @@ function validFrame(data: Buffer, start: number, end: number, canvas: ImageDimen
 export function inspectWebpContainer(data: Buffer): ImageContainer | undefined {
   if (data.length < 20 || data.readUInt32LE(4) + 8 !== data.length) return;
   let canvas: ImageDimensions | undefined, bitstream: ImageDimensions | undefined;
-  let animated = false, hasAnimationHeader = false, frames = 0, orientation: number | undefined;
+  let alpha = false, animated = false, hasAnimationHeader = false, frames = 0, orientation: number | undefined;
   for (let at = 12; at < data.length;) {
     const chunk = webpChunk(data, at, data.length);
     if (!chunk) return;
@@ -58,10 +58,12 @@ export function inspectWebpContainer(data: Buffer): ImageContainer | undefined {
       canvas = canvasSize(data, chunk.start + 4);
       if (canvas.width * canvas.height > 0xffff_ffff) return;
       animated = !!(data[chunk.start]! & 2);
+      alpha = !!(data[chunk.start]! & 16);
     } else if (chunk.type === 'VP8 ' || chunk.type === 'VP8L') {
       if (bitstream || animated) return;
       bitstream = bitstreamSize(data, chunk.type, chunk.start, chunk.length);
       if (!bitstream || canvas && !matchesSize(bitstream, canvas)) return;
+      if (chunk.type === 'VP8L' && (data[chunk.start + 4]! & 16)) alpha = true;
     } else if (chunk.type === 'ANIM') {
       if (!animated || hasAnimationHeader || chunk.length !== 6) return;
       hasAnimationHeader = true;
@@ -74,5 +76,5 @@ export function inspectWebpContainer(data: Buffer): ImageContainer | undefined {
     at = chunk.next;
   }
   const size = animated ? frames && canvas : bitstream;
-  if (size) return { ...size, frames: frames || 1, orientation };
+  if (size) return { ...size, frames: frames || 1, orientation, ...(!animated && alpha && { staticAlpha: true as const }) };
 }

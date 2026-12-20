@@ -15,6 +15,12 @@ const inspectors = {
   'image/webp': inspectWebpContainer,
 };
 
+/** Hint for model display only. The standalone file and its identity
+ * are independent of the background used by the viewing application. */
+export function mayNeedBackground(data: Buffer, mediaType: ImageMediaType) {
+  return mediaType !== 'image/jpeg' && inspectors[mediaType](data)?.staticAlpha === true;
+}
+
 export interface OriginalImageInfo {
   mediaType: ImageMediaType;
   width: number;
@@ -55,7 +61,7 @@ export function inspectOriginalImage(data: Buffer, limits: ImageLimits, declared
   if (data.length > maxBytes) throw sizeBudgetError('Source image exceeds its byte budget', data.length, maxBytes, { stage: 'inspect' });
   const image = inspectors[mediaType](data);
   if (!image) return;
-  const { width: sourceWidth, height: sourceHeight, orientation, ...facts } = image;
+  const { width: sourceWidth, height: sourceHeight, orientation, staticAlpha: _alpha, ...facts } = image;
   if (Math.max(sourceWidth, sourceHeight) > (limits.maxImageDimension ?? Infinity) ||
       sourceWidth > (limits.maxImagePixels ?? Infinity) / sourceHeight) {
     throw new DocumentError('DOCUMENT_TOO_LARGE', 'Source image dimensions exceed its pixel or dimension budget.', {

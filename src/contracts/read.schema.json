@@ -861,6 +861,14 @@
                   "range": {
                     "type": "string"
                   },
+                  "background": {
+                    "type": "string",
+                    "enum": [
+                      "white",
+                      "gray",
+                      "dark"
+                    ]
+                  },
                   "evidence": {
                     "type": "string",
                     "enum": [

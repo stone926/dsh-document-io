@@ -80,7 +80,7 @@ async function render(workerData: typeof imageInput) {
   if (workerData.targetMediaType) {
     const result = workerData.overview
       ? await composeOverview(workerData.overview, workerData.targetMediaType)
-      : await encodeAttachmentImage(Buffer.from(workerData.image), workerData.targetMediaType, workerData.config);
+      : await encodeAttachmentImage(Buffer.from(workerData.image), workerData.targetMediaType, workerData.config, workerData.autoBackground);
     parentPort!.postMessage({ ok: true, result });
     return;
   }

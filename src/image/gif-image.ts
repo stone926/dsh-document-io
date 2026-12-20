@@ -17,17 +17,18 @@ export function inspectGifContainer(data: Buffer): ImageContainer | undefined {
   if (data.length < 13) return;
   const width = data.readUInt16LE(6), height = data.readUInt16LE(8);
   if (!width || !height) return;
-  let frames = 0;
+  let frames = 0, alpha = false;
   for (let at = 13 + colorTableBytes(data[10]!); at < data.length;) {
     const marker = data[at++]!;
     if (marker === 0x3b) {
       const padding = data.length - at;
       if (frames && (!padding || (padding < 4 && data.length % 4 === 0 && data.subarray(at).every(byte => byte === 0)))) {
-        return { width, height, frames };
+        return { width, height, frames, ...(frames === 1 && alpha && { staticAlpha: true as const }) };
       }
       return;
     }
     if (marker === 0x21) {
+      if (data[at] === 0xf9 && data[at + 1] === 4 && (data[at + 2]! & 1)) alpha = true;
       at = skipSubBlocks(data, at + 1);
       if (at < 0) return;
       continue;

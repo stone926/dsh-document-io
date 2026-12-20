@@ -224,7 +224,10 @@ export interface ImageReadResult extends SourceChangeNotice {
   panels?: { resourceUri: string; caption: string }[];
   notes: ReadingNote[];
 }
+export type ImageBackground = 'white' | 'gray' | 'dark';
+
 export interface ImageLabel {
+  background?: ImageBackground;
   format: string;
   unitKind?: UnitKind;
   index?: number;

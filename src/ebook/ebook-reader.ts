@@ -115,9 +115,12 @@ export async function readEbook(
   }
 }
 
-export interface ImageRaster { image: Buffer; width: number; height: number; frames: number; orientation: number }
+export interface ImageRaster {
+  image: Buffer; width: number; height: number; frames: number; orientation: number;
+  background?: import('../resource-types.js').ImageBackground;
+}
 export type ImageRequest = { image: Buffer; dependencies: Record<string, Buffer>; targetMediaType?: undefined }
-  | { image: Buffer; targetMediaType: ImageMediaType }
+  | { image: Buffer; targetMediaType: ImageMediaType; autoBackground?: boolean }
   | { overview: OverviewRequest; targetMediaType: ImageMediaType };
 
 export async function runImageWorker(input: ImageRequest, config: DocumentConfig, signal?: AbortSignal): Promise<ImageRaster> {
