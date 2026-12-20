@@ -171,6 +171,12 @@ test('OMML represents delimiters, matrix cells, equation arrays and decorations'
     [element('acc', properties('acc', value('chr', '\u0305')) + slot('e', 'x')), raw`\overline{x}`],
     [element('bar', '<m:barPr/>' + slot('e', 'x')), raw`\underline{x}`],
     [element('groupChr', slot('e', 'x+y')), raw`\underbrace{x+y}`],
+    ...[['\u20d7', 'top', 'overrightarrow'], ['\u20d6', 'top', 'overleftarrow'], ['\u20e1', 'top', 'overleftrightarrow'],
+      ['\u20ef', 'bot', 'underrightarrow'], ['\u20ee', 'bot', 'underleftarrow'], ['↔', 'bot', 'underleftrightarrow']]
+      .map(([glyph, position, command]) => [
+        element('groupChr', properties('groupChr', value('chr', glyph) + value('pos', position)) + slot('e', 'AB')),
+        '\\' + command + '{AB}',
+      ]),
     [element('sPre', slot('sub', 'i') + slot('sup', 'j') + slot('e', 'x')), raw`{}_i^j{x}`],
     [element('limUpp', slot('e', 'lim') + slot('lim', 'n→∞')), raw`\overset{n\to\infty}{lim}`],
     [element('borderBox', slot('e', 'x')), raw`\boxed{x}`],

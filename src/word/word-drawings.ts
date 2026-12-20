@@ -1,3 +1,4 @@
+import { objectCaption } from '../office/object-caption.js';
 import { inkTransform } from '../office/ink.js';
 import { readConnector, type ShapeConnector, type ShapeNode } from '../office/shape-graph.js';
 import { A, child, get, xmlInteger } from '../pptx/pptx-xml.js';
@@ -110,7 +111,55 @@ function drawingDecoration(drawing: XmlNode, elements: readonly XmlNode[]): 'sou
   }
 }
 
+function pictureOwner(node: XmlNode, container: XmlNode) {
+  for (let parent = node.parent; parent && parent !== container; parent = parent.parent) {
+    if (parent.local === 'pic' || parent.ns === VML_NAMESPACE && VML_SHAPES.has(parent.local)) return parent;
+  }
+  return container;
+}
+
+function pictureDescriptions(element: XmlNode, elements: XmlNode[], images: XmlNode[]) {
+  const declarations = new Map<XmlNode, XmlNode[]>();
+  const owners = new Map<XmlNode, number>();
+  const scope = (node: XmlNode) => images.length === 1 ? element : pictureOwner(node, element);
+  for (const node of elements) {
+    if (!['docPr', 'cNvPr', 'imagedata'].includes(node.local) && !(node.ns === VML_NAMESPACE && VML_SHAPES.has(node.local))) continue;
+    const owner = node.ns === VML_NAMESPACE && VML_SHAPES.has(node.local) && images.length > 1 ? node : scope(node);
+    const sources = declarations.get(owner) ?? [];
+    sources.push(node);
+    declarations.set(owner, sources);
+  }
+  for (const image of images) {
+    const owner = scope(image);
+    owners.set(owner, (owners.get(owner) ?? 0) + 1);
+  }
+  return (image: XmlNode) => {
+    const owner = scope(image);
+    if (owners.get(owner) !== 1) return {};
+    const sources = declarations.get(owner) ?? [];
+    const first = (key: string) => {
+      const values = sources.map(node => attr(node, key)?.trim()).filter(Boolean);
+      return values.find(value => objectCaption(value)) ?? values[0];
+    };
+    const altText = first('descr') ?? first('alt'), title = first('title'), shapeName = first('name');
+    return { ...(altText && { altText }), ...(title && { title }), ...(shapeName && { shapeName }) };
+  };
+}
+
+// A blank spacer needs both layout and pixel evidence. Do not classify
+// larger backgrounds, linked shapes or compound graphics by size alone.
+function smallInlinePicture(elements: XmlNode[]) {
+  const extent = elements.find(n => n.local === 'extent' && n.parent?.local === 'inline' && WORD_DRAWING_NAMESPACES.has(n.ns));
+  if (!extent || !['cx', 'cy'].every(key => {
+    const n = Number(plainAttr(extent, key));
+    return Number.isSafeInteger(n) && n > 0 && n <= 12 * EMU_PER_POINT;
+  })) return false;
+  return !elements.some(node => carriesDrawingContent(node) || ['ln', 'effectLst', 'effectDag', 'txbxContent', 'contentPart',
+    'solidFill', 'gradFill', 'pattFill', 'grpSp', 'graphicFrame'].includes(node.local) || node.local === 'blip' && node.children.length > 0);
+}
+
 export interface ImageJob extends WordPictureTransform {
+  smallInline?: true;
   object: BuildObject; part: string;
   key: 'preview' | 'image';
   representation: BuildRepresentation; issue: BuildIssue;
@@ -211,7 +260,7 @@ export class WordDrawings implements DrawingReader {
   }
 
   private imageAsset(builder: WordGraphBuilder, object: BuildObject, element: XmlNode, key: 'preview' | 'image',
-    crops: ReadonlyMap<XmlNode, XmlNode[]>): void {
+    crops: ReadonlyMap<XmlNode, XmlNode[]>, smallInline = false): void {
     const info = builder.targetInfo(element), target = info.target;
     if (info.external || !target || info.relationshipStatus === 'missing') {
       builder.issue(object, 'IMAGE_EXTERNAL_OR_MISSING', 'Image relationship cannot provide safe local pixels; no external target was fetched.');
@@ -224,7 +273,7 @@ export class WordDrawings implements DrawingReader {
       return;
     }
     object.attributes[key] = null;
-    this.imageJobs.push({ object, part: target as string, key, ...transform, representation: builder.representation(object, undefined, {}),
+    this.imageJobs.push({ object, part: target as string, key, ...transform, ...(smallInline && { smallInline: true as const }), representation: builder.representation(object, undefined, {}),
       issue: builder.issue(object, 'STATIC_IMAGE_UNAVAILABLE', 'Saved image is not safely decodable by the static image backend.') });
   }
 
@@ -304,8 +353,8 @@ export class WordDrawings implements DrawingReader {
       return;
     }
     if (images.length) {
-      const altText = elements.filter(node => node.local === 'docPr' || node.local === 'cNvPr')
-        .map(node => attr(node, 'descr') || attr(node, 'title')).filter(Boolean).join(' ');
+      const details = pictureDescriptions(element, elements, images);
+      const smallInline = images.length === 1 && !hiddenDrawing && smallInlinePicture(elements) && !inkAlternate(element);
       for (const image of images) {
         let floating = false;
         for (let owner = image.parent; owner && owner !== element && !floating; owner = owner.parent) {
@@ -314,9 +363,9 @@ export class WordDrawings implements DrawingReader {
         }
         const pictureLayout = floating ? floatingLayout(builder, parent) : undefined;
         const object = builder.object(image, 'picture', story, builder.fieldParent(story, parent),
-          { ...builder.targetInfo(image), disposition, excludedFromDefault: drawCtx.excluded, ...(hiddenDrawing ? { hidden: true } : {}), altText, drawingLocator: builder.locator(element),
+          { ...builder.targetInfo(image), disposition, excludedFromDefault: drawCtx.excluded, ...(hiddenDrawing ? { hidden: true } : {}), ...details(image), drawingLocator: builder.locator(element),
             ...(pictureLayout ? { layout: pictureLayout } : {}) }, true);
-        this.imageAsset(builder, object, image, 'image', crops);
+        this.imageAsset(builder, object, image, 'image', crops, smallInline);
         const ink = images.length === 1 && !drawCtx.excluded && inkAlternate(element);
         if (ink) {
           const info = builder.targetInfo(ink);

@@ -146,7 +146,7 @@ test('worksheet drawing text uses package relationships, anchor ranges and saved
   assert.equal(lines[2], '  "工作\\nplan"');
   assert.match(lines[3], /^  "长+"…\[\+\d+ chars meta\/sheets\/1\/ir\.json\]$/u);
   assert.equal(lines[4], '[Drawing text 2 (absolute anchor)] "Absolute note"');
-  assert.equal(lines[5], '[Drawing images: 1 at A9]');
+  assert.equal(lines[5], '[image · A9]');
   assert.equal(lines[6], 'A1=44562');
   const selection = { sheet: 'Data', range: 'D7' };
   const { book: selected } = await readXlsxWorkbook(bytes, {}, selection);
@@ -482,7 +482,7 @@ test('workbooks emit conditional warnings, verify comment-only VML and empty dra
   assert.doesNotMatch(projected.lines[0], /legacyDrawing/);
   assert.doesNotMatch(projected.lines[0], /objects.*interpreted/);
   assert.match(projected.lines[0], /A1:D2/);
-  assert.ok(projected.lines.some(line => line.includes('[Drawing images: 1 at F8 ("Signature")')));
+  assert.ok(projected.lines.some(line => line.includes(' · F8 · name "Signature"]')));
   assert.ok(projected.lines.some(line => line.includes('…[+124 chars meta/sheets/1/cells/A1.json]')));
   assert.ok(projected.warnings.some(warning => warning.startsWith('Long cells')));
 

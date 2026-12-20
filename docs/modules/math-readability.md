@@ -24,6 +24,8 @@
 
 [word-mtef-reader.ts](../../src/word/word-mtef-reader.ts) 读取 MTEF v3 每条修饰记录的零终止字节。修饰符按记录顺序作用于字符，单钩箭头 14、15 分别用右、左上置鱼叉箭头表示。[word-mtef-v3.ts](../../src/word/word-mtef-v3.ts) 按已声明的文本字体读取 Times New Roman、Bookman Old Style、MingLiU、SimSun 及其 CP936 宋体名称对应的可打印 ASCII。符号字体的宽字符与对应字符表核对。[符号表](../../src/assets/symbol-maps.json) 依据 [MathType 字体编码](https://docs.wiris.com/using-mathtype-7/main-tutorials) 将 Euclid Symbol 和 Euclid Extra 分别关联到 Symbol 和 MT Extra。Marlett 的 0x62 和 0x72 字位按该字体的符号映射及字形轮廓表示为 ✓ 和 ✕。MT Extra 的并集和交集沿用对应运算符编码。模板 21–26 中的普通积分按保存的积分号数量和限位槽复原为单、双或三重积分。大型运算符模板 29–38 按选择器、限位槽与保存字形核对求和、乘积、余积、并集和交集，主体与限位可含多行堆叠。Equation Editor v3 产品标识为 1、单个顶层行或堆叠完整结束、数学内容非空且解析与渲染均无诊断时，四字节对齐载荷末尾的 1–3 个非全零字节记录为 `ignoredDwordSlackRange`，包含范围、摘要与预览。全零尾部记录为 `ignoredZeroTailRange`。v3 产品 1 的八字节记录仅含 FULL、END 和一个对齐字节时，数学内容标为 `empty-source`，对齐字节的范围单独保留。
 
+[OMML 转换](../../src/office/office-math-omml.ts) 按 `groupChr` 的符号与上下位置处理跨字符的左右箭头、双向箭头和大括号。[组合箭头](https://www.unicode.org/charts/PDF/U20D0.pdf) 作用于整个参数，例如 `\overrightarrow{BA}`。图片替代文字中的单字符旧式 `\rm` 标注仅在整段符合简单符号和上下标语法时转为可读符号。
+
 ## 字体绑定符号与字符恢复
 
 - `font/symbol-maps.ts` 对显式符号码及受支持的传统符号槽位查询锁定字表（Symbol、Wingdings、Webdings、Zapf Dingbats、Monotype Sorts 等）。内嵌字面的 Unicode `cmap` 使用准确码点，Windows 符号 `cmap` 使用适用的槽位约定。实际符号 `cmap` 确认历史字表中的槽位时，通用自定义 `post` 名称按槽位标签处理。内嵌字面的可靠映射与历史字表矛盾时，字表证据记录 `contradicted`。

@@ -232,6 +232,8 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
             const name = attr(tag, 'name')?.trim();
             const descr = attr(tag, 'descr')?.trim();
             if (name) picture.record.name = name;
+            const title = attr(tag, 'title')?.trim();
+            if (title) picture.record.title = title;
             if (descr) picture.record.description = descr;
           }
           if (enabled(tag, 'hidden')) picture.record.hidden = true;

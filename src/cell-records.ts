@@ -1,3 +1,4 @@
+import { cellPicture, worksheetImageMarker, type SheetImage } from './xlsx/worksheet-images.js';
 import { DocumentError } from './errors.js';
 import type { CellValue, WorkbookCell } from './grid-types.js';
 
@@ -151,10 +152,10 @@ export function hasStoredValue(cell: WorkbookCell | undefined): cell is Workbook
 
 export function worksheetCellRecord(ref: string, cell: WorkbookCell, max: number, path: string) {
   const parts: TokenPart[] = [cell.kind === 'missing' ? ref : `${ref}=`];
-  if (cell.richImage && (cell.kind === 'blank' || cell.kind === 'error' || cell.kind === 'missing' || !Object.hasOwn(cell, 'value'))) {
-    const imgLoc = cell.richImage.route ?? cell.richImage.target;
-    const altPart = cell.richImage.alt ? `; alt=${quoteCell(cell.richImage.alt)}` : '';
-    parts.push(`[image ${imgLoc}${altPart}]`);
+  const image = cellPicture(cell);
+  if (image) {
+    const marker = worksheetImageMarker(image, max - ref.length - 1);
+    parts.push(marker);
   } else if (cell.kind === 'formula') {
     const cached = cachedValue(cell.cached ?? { status: 'missing' }, cell.numberFormat);
     const current = cell.recalculated ? cachedValue(cell.recalculated, cell.numberFormat, true) : cached;
@@ -187,6 +188,7 @@ export function quotedTextRecord(prefix: string, value: string, max: number, pat
 
 export interface PortableWorksheetCell {
   text: string;
+  image?: SheetImage;
   formula?: string;
   cached?: string;
   hyperlink?: string;
@@ -221,6 +223,8 @@ export function worksheetCellPortable(cell: WorkbookCell | undefined): PortableW
   const target = cell.hyperlink?.target ?? cell.hyperlink?.location;
   const hyperlink = typeof target === 'string' ? target : undefined;
   const comments = cell.comments?.length ? cell.comments : undefined;
+  const image = cellPicture(cell);
+  if (image) return { text: worksheetImageMarker(image), image, ...(hyperlink && { hyperlink }), ...(comments && { comments }) };
   const fill = cell.fill && /^#[0-9a-f]{6}$/iu.test(cell.fill) ? cell.fill : undefined;
   if (cell.kind === 'formula') {
     const formula = cell.formula === undefined ? undefined : `=${cell.formula.replace(/^=/u, '')}`;

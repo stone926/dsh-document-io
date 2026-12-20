@@ -8,6 +8,8 @@ import { escapeHtml } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { tableHtml } from './resource-projection.js';
 import { canRenderTableAsMarkdown, escapePortableMarkdown, isMarkdownFenceClose, matchMarkdownFenceOpen, tableMarkdown } from './portable-text.js';
+import { CAPTION_SUFFIX } from './office/object-caption.js';
+import { displayRoute } from './resource-uri.js';
 import { REPEATED_FIGURE_MAPPING } from './pptx/pptx-repeated-figures.js';
 
 function portableTable(table: TableIR, format: 'markdown' | 'html') {
@@ -28,16 +30,19 @@ function imageFigureHtml(image: PortableImageAsset): string {
 }
 
 function imageMarkdown(image: PortableImageAsset): string {
-  return `![${image.label.replaceAll('[', '').replaceAll(']', '')}](${image.name})`;
+  const label = image.label.replace(/[\\`\[\]*_]/gu, token => '\\' + token);
+  return `![${label}](${image.name})`;
 }
 
 function imageMarkerPattern(image: PortableImageAsset): RegExp {
-  const figureRoute = image.route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const addresses = new Set([image.route, displayRoute(image.route, 'read_image')]);
+  const figureRoute = Array.from(addresses, route => route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
   const figureNumber = /^figures\/(\d+)\//u.exec(image.route)?.[1];
   const slideFigureNumber = /^slides\/\d+\/figures\/(\d+)\//u.exec(image.route)?.[1];
-  const patterns = [`\\[(?:figure|equation preview) ${figureRoute}\\]`];
+  const suffix = `(?:${CAPTION_SUFFIX})?`;
+  const patterns = [`\\[(?:figure|equation preview) (?:${figureRoute})${suffix}\\]`];
   if (figureNumber) patterns.push(`\\[(?:inline )?image ${figureNumber}(?:\\s+"[^"]*")?\\]`);
-  if (slideFigureNumber) patterns.push(`\\[(?:figure|equation preview) ${slideFigureNumber}\\]`);
+  if (slideFigureNumber) patterns.push(`\\[(?:figure|equation preview) ${slideFigureNumber}${suffix}\\]`);
   return new RegExp(`(?<!\\\\)(?:${patterns.join('|')})`, 'u');
 }
 
@@ -218,12 +223,11 @@ export async function portableResource(
     return body + tail;
   }
   if (raw?.sheets) {
-    const body = exportWorkbookPortable(raw as WorkbookIR, {
+    return exportWorkbookPortable(raw as WorkbookIR, {
       maxCellCharacters: owner.config.readMaxLineLength, selection: (raw as WorkbookIR).selection, maxRangeCells: owner.config.maxRangeCells,
       maxExportBytes: owner.config.maxArtifactBytes,
+      imageAssets: new Map(images.map(image => [image.route, image.name])),
     }, targetFormat);
-    const tail = images.map(image => targetFormat === 'html' ? `\n${imageFigureHtml(image)}` : `\n\n${imageMarkdown(image)}\n`).join('');
-    return body + tail;
   }
   const tables = new Map<number, PortableTable>();
   const tableBlocks = new Map((resource.blocks ?? []).filter(block => block.mapping?.startsWith('source-table-'))

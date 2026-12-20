@@ -312,8 +312,24 @@ test('Excel projects chartEx, SmartArt Mermaid, richData cell images, and direct
   assert.match(exportData.mainFiles[0].data.toString(), /Start,12\.5%\r\nGrowth,5%\r\nEnd,17\.5%\r\n/u);
   assert.match(text, /\[Diagram 1 C11:F15 \(process\) · layout order\]/u);
   assert.match(text, /```mermaid\nflowchart LR\n  n1\["Submit"\] -->\|"Approved"\| n2\["Publish"\]\n```/u);
-  assert.match(text, /A2=\[image sheets\/1\/figures\/1\/image\.png; alt="Company Badge"\]/u);
-  assert.match(text, /A9 \("Logo"\) \[sheets\/1\/figures\/2\]/u);
+  assert.match(text, /A2=\[image sheets\/1\/figures\/1 · alt "Company Badge"\]/u);
+  assert.match(text, /\[image sheets\/1\/figures\/2 · A9 · alt "Corp Logo"\]/u);
+  for (const format of ['markdown', 'html']) {
+    const output = async route => {
+      const result = await service.exportResource({ source, format: 'xlsx', exportFormat: format, include_assets: true,
+        resourceUri: reading.root + '/' + route + '/reading.txt' });
+      return result.mainFiles[0].data.toString('utf8');
+    };
+    const full = await output('sheets/1');
+    assert.match(full, /Corp Logo/);
+    assert.match(full, /Company Badge/);
+    assert.equal((full.match(/assets\/image-\d+\.png/gu) ?? []).length, 2, full);
+    assert.doesNotMatch(full, /#VALUE!|empty sheet|xl\/media/);
+    const selected = await output('sheets/1/ranges/A2:A2');
+    assert.match(selected, /Company Badge/);
+    assert.doesNotMatch(selected, /Corp Logo|Margin Bridge|Publish/);
+    assert.doesNotMatch(await output('sheets/1/ranges/B1:B1'), /Corp Logo|Company Badge|assets\//);
+  }
 
   // Direct lossless render of cell image and floating image WITHOUT OfficeKit!
   const badgeImg = await service.renderResource({

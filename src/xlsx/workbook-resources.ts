@@ -1,7 +1,7 @@
 import { buildIssuesLedger } from '../resource-issues.js';
 import type { WorkbookFormat } from '../document-formats.js';
 import type { DocumentConfig, DerivedArtifact, ParseMetadata } from '../service-types.js';
-import type { ResourceState, TextResource, BoundResource, ResourceAlert } from '../resource-types.js';
+import type { ResourceReference, ResourceState, TextResource, BoundResource, ResourceAlert } from '../resource-types.js';
 import type { WorkbookIR, Selection } from '../grid-types.js';
 import { jsonBytes, parseResourceUri } from '../resource-registry.js';
 import { projectWorkbook, workbookAudit } from '../grid.js';
@@ -27,7 +27,7 @@ import { parseWorkbookImagesManifest, WORKBOOK_IMAGES_MANIFEST, workbookImageArt
 import { imageExtension } from '../image/image-delivery.js';
 import type { ImageResource } from '../resource-types.js';
 import { workbookHiddenSummary } from './workbook-hidden.js';
-import { splitRouteBases, type ContentMode } from '../resource-uri.js';
+import { resourceUri, splitRouteBases, type ContentMode } from '../resource-uri.js';
 
 export async function publishWorkbookMediaImages(
   owner: Pick<DocumentResources, 'registry'>,
@@ -135,24 +135,41 @@ function workbookGrid(config: DocumentConfig, state: ResourceState, book: Workbo
       params: { details: grid.selectionDetails },
     });
   }
-  return grid;
+  const references: ResourceReference[] = grid.embeddedLines.map(item => ({
+    ...ref(item.uri, `Embedded ${item.format.toUpperCase()} document`, 'text'),
+    inline: item.inline,
+    lines: [lineRange(item.line)],
+  }));
+  // Media addresses belong to the source worksheet. A recalculation or
+  // hidden-content view has its own line numbers but uses the same asset.
+  const images = new Map<string, ResourceReference>();
+  for (const item of grid.imageLines) {
+    const prior = images.get(item.route);
+    if (prior) {
+      const previous = prior.lines!.at(-1)!;
+      if (item.line <= previous.end + 1) previous.end = Math.max(previous.end, item.line);
+      else prior.lines!.push(lineRange(item.line));
+      if (!item.inline) prior.inline = false;
+    } else {
+      const image = ref(resourceUri(state.alias ?? state.mount, item.route), item.label, 'image', item.line);
+      image.inline = item.inline;
+      images.set(item.route, image);
+      references.push(image);
+    }
+  }
+  return { ...grid, references };
 }
 
 export function projectWorkbookResources(
   config: DocumentConfig, state: ResourceState, book: WorkbookIR, prefix: string, alerts: ResourceAlert[],
   embeddedById?: ReadonlyMap<string, EmbeddedOfficeReference>,
 ) {
-  const { lines, index: { blocks }, coverage, sheets, unreadSheets, embeddedLines } =
+  const { lines, index: { blocks }, coverage, sheets, unreadSheets, references } =
     workbookGrid(config, state, book, prefix + 'reading.txt', alerts, {}, embeddedById);
   const sheetSpans = sheets.map(sheet => ({
     unit: sheet.index, startLine: sheet.startLine, endLine: sheet.endLine, label: sheet.name,
   }));
-  const embeddedReferences = embeddedLines.map(item => ({
-    ...ref(item.uri, `Embedded ${item.format.toUpperCase()} document`, 'text'),
-    inline: item.inline,
-    lines: [lineRange(item.line)],
-  }));
-  return { lines, blocks, coverage, sheets, unreadSheets, sheetSpans, embeddedReferences };
+  return { lines, blocks, coverage, sheets, unreadSheets, sheetSpans, references };
 }
 
 function assertWorkbookNames(state: ResourceState, names: string[]) {
@@ -232,7 +249,7 @@ export async function workbookContentResource(
       workbookSheets: grid.sheets,
       selection: `${leaf.selection ?? 'worksheet'} (${content})`,
       representation: leaf.representation,
-      references: [],
+      references: grid.references,
       alerts,
       ...(spans.length ? { units: { kind: 'sheet', total: book.sheets.length, spans } } : {}),
       processedUnits: 1,
@@ -283,7 +300,7 @@ export async function workbookContentResource(
     workbookSheets: grid.sheets,
     selection: `${state.format.toUpperCase()} workbook (${content})`,
     representation: recalc ? 'recalculated-worksheet-cell-records' : 'worksheet-cell-records',
-    references: [],
+    references: grid.references,
     alerts,
     ...(spans.length ? { units: { kind: 'sheet', total: mergedSheets.length, spans } } : {}),
     processedUnits: grid.sheets.length || 1,
@@ -339,16 +356,11 @@ function worksheetProjection(
   const grid = workbookGrid(owner.config, state, book, route, alerts, selection, embeddedById);
   const sheet = grid.sheets[0];
   if (!sheet) fail('RESOURCE_NOT_FOUND', 'The selected workbook object has no worksheet reading.');
-  const references = grid.embeddedLines.map(item => ({
-    ...ref(item.uri, `Embedded ${item.format.toUpperCase()} document`, 'text'),
-    inline: item.inline,
-    lines: [lineRange(item.line)],
-  }));
   return {
     type: 'text', lines: grid.lines, blocks: grid.index.blocks, workbookSheets: grid.sheets,
     ...(grid.unreadSheets.length ? { unreadSheets: grid.unreadSheets } : {}),
     selection: label(state.format, undefined, selection), coverage: grid.coverage,
-    representation: (book.recalculation ? 'recalculated-' : '') + 'worksheet-cell-records', references, alerts,
+    representation: (book.recalculation ? 'recalculated-' : '') + 'worksheet-cell-records', references: grid.references, alerts,
     units: { kind: 'sheet', total: book.sheets.length, spans: [
       { unit: sheet.index, label: sheet.name, startLine: sheet.startLine, endLine: sheet.endLine },
     ] }, processedUnits: 1, totalUnits: 1,

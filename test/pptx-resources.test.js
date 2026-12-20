@@ -108,7 +108,8 @@ test('progressive slides retain figure routes and exported images when the deck 
     `[repeated figures 1–2; same as slide 1 figures 1–2; see slides/${n}]`));
   for (const n of pages) {
     for (const id of n % 2 ? [3, 4, 5, 7] : [3, 4, 5]) {
-      assert.ok(lines.includes(`[figure slides/${n}/figures/${id}]`));
+      const caption = id === 3 ? ` · alt "Current point ${n}"` : '';
+      assert.ok(lines.includes(`[figure slides/${n}/figures/${id}${caption}]`));
     }
     assert.ok(!lines.includes(`[figure slides/${n}/figures/6]`));
     assert.ok(lines.includes('[video · original unavailable]'));

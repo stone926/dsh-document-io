@@ -395,6 +395,7 @@ export class PptxSlideReader {
     const record: PptxPicture = { self_ref: `#/pictures/${this.pictureCount++}`, label: 'picture', content_layer: 'body',
       prov: [pptxProvenance(slide.page, node.box)], sourceObject: locator,
       sourceOrdinal: slide.structure.pictures.length + 1, ...(description && { description }), ...(title && { title }),
+      ...(node.shapeName && { shapeName: node.shapeName }),
       ...(isPlainPicturePlacement(node) && { plainPlacement: true }) };
     this.pictures.add(node.element, slide.relationships, slide.part, record);
     slide.structure.pictures.push(record);

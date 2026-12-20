@@ -1,3 +1,4 @@
+import { CAPTION_SUFFIX } from '../office/object-caption.js';
 import { INLINE_TAG_SOURCE } from '../inline-markup.js';
 import { furniturePrefix } from '../pptx/pptx-furniture.js';
 import type { SearchField } from './find.js';
@@ -221,6 +222,12 @@ function extractRecordSegments(line: string, workbook: boolean): MappedText[] | 
       }
       if (line[i] === '[') {
         const bStart = i;
+        const media = captionInMarker(line, i);
+        if (media) {
+          pushCellString(segments, media.value, i, media.end, { cell, field: 'value', clipped: media.value.endsWith('…') });
+          i = media.end;
+          continue;
+        }
         const head = /^\[(comments?|link|saved|array|data-table|\+\d+ chars)\b\s*/u.exec(line.slice(i));
         if (!head) {
           const close = line.indexOf(']', i + 1);
@@ -258,9 +265,22 @@ const INLINE_TAG = new RegExp('^(?:' + INLINE_TAG_SOURCE + '|</?(?:span|b|i)>)',
 const LINE_PREFIX_MARKER = /^(?:\[continued\] |\[notes\] )/iu;
 const INLINE_WRAPPER_OPEN = /^\[(?:note|small|textbox|footnote \d+|endnote \d+|comment \d+(?: by [^\]\n:]+?)?(?: \([^\]\n:]+\))?):\s*/iu;
 const TITLE_NOTE = /^\[(?:footnote|endnote|comments?)\b(?:\\.|[^\]\\\n])*\]/iu;
+const MEDIA_WITH_CAPTION = new RegExp(
+  String.raw`^\[(?:image|inline image|floating image|glyph image|figure|equation preview|audio|video)\b[^\]\n"]*?(${CAPTION_SUFFIX})\]`, 'iu');
+
+function captionInMarker(line: string, at: number) {
+  const media = MEDIA_WITH_CAPTION.exec(line.slice(at));
+  if (!media) return;
+  const suffix = media[1]!;
+  const end = at + media[0].length;
+  const open = end - 1 - suffix.length + suffix.indexOf('"');
+  const caption = parseJsonStringAt(line, open);
+  if (caption && caption.end === end - 1) return { value: caption.value, open, end };
+}
+
 const STANDALONE_INLINE_MARKER = new RegExp(
   '^\\[(?:image|inline image|floating image|glyph image|figure|equation preview|equation unavailable|equation source|equation object'
-  + '|embedded|media|noteref|list number unresolved|blank|Nested table|field|hidden|revision|table|chart|diagram|drawing'
+  + '|embedded|media|audio|video|noteref|list number unresolved|blank|Nested table|field|hidden|revision|table|chart|diagram|drawing'
   + '|continued|notes|positioned equation|covered shape|animation|textbox continuation|comments? \\d+(?:–\\d+)?|(?:footnote|endnote|comment) · stories/)\\b[^\\]]*\\]',
   'iu',
 );
@@ -308,6 +328,19 @@ export function stripInlineMarkup(line: string, furniture?: unknown, title = fal
     }
     if (ch === '[') {
       const slice = line.slice(i);
+      const caption = captionInMarker(line, i);
+      if (caption) {
+        if (!title) {
+          let offset = caption.open + 1;
+          for (let k = 0; k < caption.value.length; k++) {
+            pushChar(caption.value[k]!, offset);
+            offset += line[offset] !== '\\' ? 1 : line[offset + 1] === 'u' ? 6 : 2;
+          }
+        }
+        i = caption.end;
+        stripped = true;
+        continue;
+      }
       const note = title && TITLE_NOTE.exec(slice);
       if (note) {
         i += note[0].length;

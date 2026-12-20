@@ -1,3 +1,4 @@
+import { pictureCaption } from '../office/object-caption.js';
 import { inkEvidence } from '../office/ink.js';
 import { diagramReading } from '../office/diagram-reading.js';
 import { wordObjectPath } from '../word/word-routes.js';
@@ -411,7 +412,12 @@ async function planImages(pkg: WordPackage, builder: WordGraphBuilder, drawings:
       job.representation.artifact = artifact;
       Object.assign(job.representation.provenance, plan.provenance, job.crop && { crop: job.crop }, job.fillRect && { fillRect: job.fillRect });
       if (plan.provenance.isVector || job.crop || job.fillRect) job.representation.origin = 'deterministic-transform';
-      if (job.key === 'image' && !attributes.excludedFromDefault) attributes.disposition = 'represented';
+      if (job.key === 'image' && !attributes.excludedFromDefault) {
+        const spacer = job.smallInline && plan.transparent && !job.crop && !job.fillRect
+          && !pictureCaption(attributes) && (!job.object.parentId || builder.byId.get(job.object.parentId)?.kind === 'paragraph');
+        attributes.disposition = spacer ? 'metadata' : 'represented';
+        if (spacer) attributes.drawingDecoration = 'transparent-placeholder';
+      }
       builder.dropped.add(job.issue);
       continue;
     }

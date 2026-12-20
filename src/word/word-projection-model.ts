@@ -1,3 +1,4 @@
+import { captionedMarker, pictureCaption } from '../office/object-caption.js';
 import { groupComments, noteName, storyAddress, textboxChainSuffix } from './word-story-reading.js';
 import { drawingLabelList, schematicReading } from './word-drawing-reading.js';
 import { pipeReadingCell } from '../table-records.js';
@@ -336,7 +337,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
   if (ctx.options.review && excluded(object) && object.kind === 'text' && typeof attr.text === 'string') {
     return [{ text: `[Excluded source${attr.fieldInstruction ? ' field instruction; not executed' : ''}: ${escapeWordText(attr.text)}]`, ids: [object.sourceId], generated: true }];
   }
-  if (attr.duplicatePreviewOf && !ctx.options.review) return [];
+  if ((attr.duplicatePreviewOf || attr.drawingDecoration === 'transparent-placeholder') && !ctx.options.review) return [];
   if (attr.diagramOwner && !attr.pictureText && !ctx.options.review && !ctx.portable) return [];
   if (typeof attr.storyRef === 'string') {
     const story = ctx.stories.get(attr.storyRef);
@@ -458,7 +459,8 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
       const formula = reasons.some(isFormulaIssue) || Array.isArray(attr.embeddedMath) && attr.embeddedMath.length > 0;
       return wrapFloating([previewMarker(object, ctx, reasons.length ? { message: reasons.join(' | '), formula } : undefined)]);
     }
-    if (attr.linkedPicture) return wrapFloating(marker(object, ctx, 'The linked picture has no stored pixels.', '[linked image unavailable]'));
+    if (attr.linkedPicture) return wrapFloating(marker(object, ctx, 'The linked picture has no stored pixels.',
+      captionedMarker('linked image unavailable', pictureCaption(attr), ctx.width)));
     if (reasons.length) return wrapFloating(marker(object, ctx, reasons.join(' | ')));
   }
   if (object.kind === 'equation' || object.kind === 'symbol') {

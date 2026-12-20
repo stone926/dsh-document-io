@@ -1,3 +1,4 @@
+import { captionedMarker, pictureCaption } from '../office/object-caption.js';
 import { INLINE_COMMENT_LIMIT } from './word-story-reading.js';
 import { displayRoute } from '../resource-uri.js';
 import { wordSourceOwner, wordEvidencePath } from '../word/word-routes.js';
@@ -470,7 +471,8 @@ export function marker(object: WordObject, ctx: Context, message: string, label?
   const uri = markerRef(ctx, object, route, `${object.kind} details`, 'data');
   ctx.requests.add(object.sourceId);
   const segment: Segment = {
-    text: label ?? `[${unresolvedKind(object, ctx)} · issues.txt]`,
+    text: label ?? captionedMarker(unresolvedKind(object, ctx) + ' · issues.txt',
+      object.kind === 'picture' ? pictureCaption(object.attributes) : undefined, ctx.width),
     ids: [object.sourceId],
     generated: true,
     resourceLink: { kind: 'unresolved', route, uri, title: escapeWordText(message) },
@@ -484,17 +486,18 @@ export function previewMarker(object: WordObject, ctx: Context, diagnostic?: { m
   const dataRoute = wordEvidencePath(object.route);
   const uri = markerRef(ctx, object, route, 'Saved source preview', 'image');
   const data = markerRef(ctx, object, dataRoute, 'Object details', 'data');
+  const caption = pictureCaption(object.attributes);
   const ink = object.attributes.ink;
   const strokes = record(ink) && typeof ink.traces === 'number' ? ' · ink ' + ink.traces + (ink.traces === 1 ? ' trace' : ' traces') : '';
   const notice = diagnostic ? diagnostic.formula ? '; formula conversion incomplete' : '; embedded object interpretation incomplete' : '';
   if (diagnostic) ctx.requests.add(object.sourceId);
   const floating = record(object.attributes.layout) && object.attributes.layout.kind === 'floating';
   const segment: Segment = {
-    text: `[${floating ? 'floating image' : 'image'} ${displayRoute(route, 'read_image')}${strokes}${notice}]`,
+    text: captionedMarker(`${floating ? 'floating image' : 'image'} ${displayRoute(route, 'read_image')}${strokes}${notice}`, caption, ctx.width),
     ids: [object.sourceId],
     generated: true,
     resourceLink: {
-      kind: 'preview', route, dataRoute, uri, data, title: `${object.kind} ${displayRoute(route, 'read_image')}`,
+      kind: 'preview', route, dataRoute, uri, data, title: caption?.text ?? `${object.kind} ${displayRoute(route, 'read_image')}`,
       ...(diagnostic ? { diagnostic: escapeWordText(diagnostic.message) } : {}),
     },
   };

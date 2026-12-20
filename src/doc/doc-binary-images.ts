@@ -109,7 +109,7 @@ export class BinaryImages {
       admission: 'accepted', sourceCoverage: 'accounted', correctness: 'not-independently-verified', artifact,
       provenance: { ...plan.provenance, ...locator, activation: 'none' } });
     object.representationIds.push(id);
-    Object.assign(object.attributes, { image: artifact, disposition: 'represented', description: props.strings.get(0x381) });
+    Object.assign(object.attributes, { image: artifact, disposition: 'represented', description: props.strings.get(0x381), shapeName: props.strings.get(0x380) });
     if (!crop && !object.attributes.originalField && !object.attributes.embeddedDocument && this.store.wmfFrame(key)
         && original.length >= 18 && original.length <= 65536) {
       const wmf = original.subarray(0, original.readUInt32LE(6) * 2);

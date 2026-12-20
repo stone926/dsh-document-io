@@ -1,3 +1,4 @@
+import { pngAlphaRows } from '../image/png-image.js';
 import { createHash } from 'node:crypto';
 import { DocumentError } from '../errors.js';
 import { inspectOriginalImage, type OriginalImageInfo } from '../image/original-image.js';
@@ -6,7 +7,7 @@ import { orientedStaticImageDimensions, planStaticImage, rasterImageProvenance, 
 import type { WordPictureTransform } from './word-types.js';
 
 export type WordImageLimits = StaticImageLimits;
-type WordImageReady = StaticImageReady & { original?: OriginalImageInfo };
+type WordImageReady = StaticImageReady & { original?: OriginalImageInfo; transparent?: true };
 export type WordImagePlan = Exclude<StaticImagePlan, StaticImageReady> | WordImageReady;
 
 export async function planWordImage(data: Buffer, limits: WordImageLimits, metafileRenderer: MetafileRendererOption, declaredMediaType?: string): Promise<WordImagePlan> {
@@ -20,7 +21,9 @@ export async function planWordImage(data: Buffer, limits: WordImageLimits, metaf
     const { mediaType, sourceWidth: width, sourceHeight: height } = original;
     const provenance = rasterImageProvenance(data, mediaType.slice('image/'.length).toUpperCase(), mediaType, width, height,
       createHash('sha256').update(data).digest('hex'), 'validated-container');
-    return { status: 'ready', backend: 'sharp', width, height, provenance, original, orientation: original.orientation, pages: original.frames };
+    const mask = mediaType === 'image/png' && data.length <= 131072 && width <= 64 && height <= 64 && pngAlphaRows(data, 4096);
+    return { status: 'ready', backend: 'sharp', width, height, provenance, original,
+      ...(mask && !mask.rows.some(Boolean) && { transparent: true as const }), orientation: original.orientation, pages: original.frames };
   }
   return planStaticImage(data, limits, { metafileRenderer });
 }

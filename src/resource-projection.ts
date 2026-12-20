@@ -1,3 +1,4 @@
+import { captionedMarker, pictureCaption } from './office/object-caption.js';
 import { presentationCoverage } from './office/object-coverage.js';
 import { resourceReport } from './resource-report.js';
 import { packageMediaResources, presentationMediaResources } from './media-resources.js';
@@ -742,7 +743,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
   if (isWorkbook(state.format)) {
     const workbook = projectWorkbookResources(owner.config, state, raw as WorkbookIR, prefix, alerts, embeddedById);
     ({ lines, blocks, coverage: workbookCoverage, sheets: workbookSheetFacts, unreadSheets: workbookUnreadSheets, sheetSpans } = workbook);
-    references.push(...workbook.embeddedReferences);
+    references.push(...workbook.references);
     if (!prefix) resources.push(...workbookFields(raw as WorkbookIR, owner.config));
   } else {
     const original = takeDecodedStructure(parsed.artifacts['view.txt']!, data => split(data.toString('utf8'))) as string[];
@@ -862,14 +863,17 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       } else if (pictureMatch && (presentation ? entry.label === 'picture' : /^\[(?:Figure|EquationPreview) /.test(first))) {
         const eqPreview = /^\[EquationPreview /.test(first);
         const tag = eqPreview ? 'equation preview' : 'figure';
-        const { id, imageRoute, reason } = publishFigure(Number(pictureMatch[1]), base, slide);
-        const text = imageRoute ? `[${tag} ${displayRoute(imageRoute, 'read_image')}]` : reason === EMBEDDED_IMAGE_RENDERER_UNAVAILABLE ? `[${tag}: Sharp unavailable]`
-          : `[${tag}: not extracted]`;
+        const index = Number(pictureMatch[1]);
+        const { id, imageRoute, reason } = publishFigure(index, base, slide);
+        const caption = pictureCaption(raw.pictures?.[index]);
+        const head = imageRoute ? `${tag} ${displayRoute(imageRoute, 'read_image')}`
+          : reason === EMBEDDED_IMAGE_RENDERER_UNAVAILABLE ? `${tag}: Sharp unavailable` : `${tag}: not extracted`;
+        const text = captionedMarker(head, caption, maxLineChars);
         if (!imageRoute && slide) entry.visualDetail = true;
         const compact = presentation && text.length > maxLineChars;
-        const marker = imageRoute ? `[${tag} ${id}]` : `[${tag} not read]`;
+        const marker = captionedMarker(imageRoute ? `${tag} ${id}` : `${tag} not read`, caption, maxLineChars);
         replacement.set(entry.startLine, { end: entry.endLine, lines: [compact ? marker : text], markerOffset: 0 });
-        if (imageRoute) bind({ ...ref(uri(imageRoute), `${eqPreview ? 'Equation preview' : 'Figure'} ${id} embedded-asset`, 'image'), inline: !compact }, entry.startLine);
+        if (imageRoute) bind({ ...ref(uri(imageRoute), caption?.text ?? `${eqPreview ? 'Equation preview' : 'Figure'} ${id} embedded-asset`, 'image'), inline: !compact }, entry.startLine);
         else bind({ label: `${eqPreview ? 'Equation preview' : 'Figure'} ${id}`, uri: null, kind: 'image', status: 'unavailable', reason: reason!, inline: true }, entry.startLine);
       }
     }

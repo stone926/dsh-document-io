@@ -1,0 +1,79 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import sharp from 'sharp';
+import { pictureCaption, captionedMarker, objectCaption } from '../dist/office/object-caption.js';
+import { stripInlineMarkup } from '../dist/view/search-projection.js';
+import { projectWord, projectWordResource, exportWordPortable } from '../dist/word/word-projector.js';
+import { R, build, objectsOf } from './word-docx-fixture.js';
+import { portableResource } from '../dist/portable-export.js';
+
+const wp = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+const pic = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
+const options = { uri: route => 'docio://test.docx/' + route, lineWidth: 200 };
+
+test('object captions reject technical labels, distinguish generated descriptions and preserve meaningful source notation', () => {
+  for (const name of ['图片 42','Picture 7','media1.mp4','rId762','Source image 42','Embedded object','图表 1','glow_mint.png',
+    '说明: C:\\Users\\user\\archive\\secret.png', 'https://invalid.test/a', 'KSO_WM_TAG_VERSION=1', 'id:789;FounderCES',
+    '背景图案\n\n描述已自动生成', 'See the source image', '文本框 1221', '#2044468584']) assert.equal(objectCaption(name), undefined, name);
+  assert.deepEqual(pictureCaption({ title: 'Map', description: 'Map of Europe' }), { kind: 'alt', text: 'Map of Europe' });
+  assert.deepEqual(pictureCaption({ description: 'North coast\nDescription automatically generated' }), { kind: 'auto alt', text: 'North coast' });
+  assert.deepEqual(pictureCaption({ shapeName: 'Revenue #234' }), { kind: 'name', text: 'Revenue #234' });
+  assert.equal(pictureCaption({ description: String.raw`m{\rm ∈}{N}^{{\rm *}}` }).text, 'm∈N^{*}');
+  const unsafe = String.raw`\unknown{x}{\rm y}`;
+  assert.equal(pictureCaption({ description: unsafe }).text, unsafe);
+});
+
+test('the same caption survives quote and bracket escaping, search offsets and asset substitution in both portable formats', async () => {
+  const caption = pictureCaption({ description: 'Scale [1] "Δt" <br> & #23' });
+  const head = 'figure slides/1/figures/1';
+  const text = captionedMarker(head, caption);
+  const visible = stripInlineMarkup(text);
+  assert.equal(visible.text, caption.text);
+  assert.equal(visible.map[visible.text.indexOf('Δ')], text.indexOf('Δ'));
+  assert.equal(stripInlineMarkup('before ' + text + ' after', undefined, true).text, 'before  after');
+  assert.equal(captionedMarker(head, caption, head.length + 2), '[' + head + ']');
+  const asset = { route: 'slides/1/figures/1/image.png', label: caption.text, name: 'assets/example.png', lines: [{ start: 2, end: 2 }] };
+  for (const format of ['markdown', 'html']) {
+    const result = await portableResource({}, {}, { lines: ['BEFORE', text, 'AFTER'] }, format, [asset]);
+    assert.equal((result.match(/assets\/example\.png/gu) ?? []).length, 1);
+    assert.ok(result.indexOf('BEFORE') < result.indexOf('assets/') && result.indexOf('assets/') < result.indexOf('AFTER'));
+    assert.doesNotMatch(result, /figures\/1|<br>/);
+    if (format === 'markdown') assert.ok(result.includes('Scale \\[1\\]'));
+  }
+});
+
+const drawing = (children, extra = '') => `<w:drawing><wp:inline xmlns:wp="${wp}" xmlns:pic="${pic}">
+  <wp:extent cx="38100" cy="38100"/><wp:docPr id="289902" name="图片 9" ${extra}/>
+  <a:graphic><a:graphicData uri="${pic}">${children}</a:graphicData></a:graphic></wp:inline></w:drawing>`;
+const picture = (id, attrs = '', extra = '') => `<pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="Picture ${id}" ${attrs}>${extra}</pic:cNvPr>
+  </pic:nvPicPr><pic:blipFill><a:blip r:embed="media"/></pic:blipFill></pic:pic>`;
+async function word(drawings, alpha = 1) {
+  const bytes = await sharp({ create: { width: 4, height: 4, channels: 4, background: { r: 70, g: 0, b: 100, alpha } } }).png().toBuffer();
+  return build(drawings.map(item => '<w:p><w:r><w:t>Hello</w:t>' + item + '<w:t>world</w:t></w:r></w:p>').join(''), {
+    rels: [['media', R + 'image', 'media/reused.png']], extra: { 'word/media/reused.png': bytes },
+  });
+}
+
+test('a grouped Word drawing uses each picture owner, preserving alternative text once per occurrence', async () => {
+  const graph = await word([drawing(picture(1, 'descr="Left"') + picture(2, 'descr="Right"'), 'descr="Shared"'),
+    drawing(picture(3, 'descr="Peak &amp; decline"'), 'descr="Peak &amp; decline"')]);
+  const lines = projectWord(graph, options).lines;
+  assert.equal(lines[0], 'Hello[image figures/1 · alt "Left"][image figures/2 · alt "Right"]world');
+  assert.equal(lines[1], 'Hello[image figures/3 · alt "Peak & decline"]world');
+  const exported = exportWordPortable(graph, 'reading.txt', options);
+  assert.match(exported.html, /alt="Peak &amp; decline"/);
+  assert.doesNotMatch(exported.markdown, /Shared|src-[0-9a-f]{16}/);
+});
+
+test('a tiny transparent inline spacer stays addressable, while descriptions, links and actual pixels keep their markers', async () => {
+  const blank = drawing(picture(1));
+  const graph = await word([blank, drawing(picture(2, 'descr="A point"')), drawing(picture(3, '', '<a:hlinkClick r:id="link"/>'))], 0);
+  const output = projectWord(graph, options);
+  assert.equal(output.lines[0], 'Helloworld');
+  assert.match(output.lines[1], /figures\/2 · alt "A point"/);
+  assert.match(output.lines[2], /figures\/3/);
+  assert.equal(objectsOf(graph, 'picture')[0].attributes.drawingDecoration, 'transparent-placeholder');
+  assert.equal(projectWordResource(graph, 'figures/1/image.png', options).type, 'image');
+  assert.match(projectWordResource(graph, 'all/reading.txt', options).lines[0], /figures\/1/);
+  assert.match(projectWord(await word([blank]), options).lines[0], /figures\/1/);
+});

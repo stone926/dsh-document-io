@@ -42,6 +42,7 @@ export interface WorksheetDrawingText extends WorksheetDrawingAnchor {
 }
 export interface WorksheetDrawingPicture extends WorksheetDrawingAnchor {
   name?: string;
+  title?: string;
   description?: string;
   target?: string;
   figureRoute?: string;
@@ -345,6 +346,7 @@ export interface GridOptions extends Partial<GridLimits> {
   selection?: Selection | null; tableId?: string; maxExportBytes?: number; maxLineChars?: number;
   content?: import('./resource-uri.js').ContentMode;
   cellPath?: (row: number, column: number) => string;
+  imageAssets?: ReadonlyMap<string, string>;
   workbookFormat?: 'xls' | 'xlsx'; route?: string;
   mermaidMaxNodes?: number;
   mermaidMaxEdges?: number;

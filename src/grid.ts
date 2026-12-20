@@ -1,5 +1,6 @@
 import type { ResourceAlert } from './resource-types.js';
-import { displayRoute } from './resource-uri.js';
+import { cellPicture, drawingPictures, portablePicture, worksheetImageLine, worksheetImageMarker, type WorksheetImageLine } from './xlsx/worksheet-images.js';
+import { objectCaption } from './office/object-caption.js';
 import { annotationLine, conditionalLines, formatOperator, pivotLines } from './xlsx/worksheet-annotations.js';
 import { portableDiagrams, worksheetDrawings } from './xlsx/worksheet-drawings.js';
 import { annotationPieces } from './resource-projection-utils.js';
@@ -449,6 +450,14 @@ function chartAlreadyInCells(chart: import('./grid-types.js').WorksheetDrawingCh
 
 type AppendRecord = (line: string, id?: string, locations?: GridLocation[]) => number;
 
+function drawingScope(sheet: WorksheetIR | undefined, selection: import('./grid-types.js').Selection, mode: GridOptions['content']) {
+  const hiddenMeta = sheetHiddenMeta(sheet);
+  const revealSelected = Boolean(selection.sheet && (selection.range || hiddenMeta.isHiddenSheet));
+  const keepObject = (hidden?: boolean) => mode === 'all'
+    || (mode === 'hidden' ? hiddenMeta.isHiddenSheet || Boolean(hidden) : revealSelected || !hidden);
+  return { hiddenMeta, revealSelected, keepObject };
+}
+
 function worksheetRecords(
   projected: ProjectedSheet,
   selection: import('./grid-types.js').Selection,
@@ -456,6 +465,7 @@ function worksheetRecords(
   options: GridLimits & GridOptions,
   prefix: string,
   append: AppendRecord,
+  imageLines: WorksheetImageLine[],
   omitSheetMarker = false,
 ) {
   const { sheet, box, index, name } = projected;
@@ -465,12 +475,8 @@ function worksheetRecords(
   const attributes = markerAttributes(projected, selection, auditPath);
   const range = box ? rangeName(box) : undefined;
   const contentMode = options.content ?? 'visible';
-  const hiddenMeta = sheetHiddenMeta(sheet);
-  const revealSelected = Boolean(selection.sheet && (selection.range || hiddenMeta.isHiddenSheet));
-  const keepObject = (hidden?: boolean) => contentMode === 'all'
-    || (contentMode === 'hidden' ? hiddenMeta.isHiddenSheet || Boolean(hidden) : revealSelected || !hidden);
-  const { drawings, relations, diagrams } = worksheetDrawings(sheet?.objects, options, keepObject);
-  const pictures = (sheet?.objects?.flatMap(item => item.drawing?.pictures ?? []) ?? []).filter(item => keepObject(item.hidden));
+  const { hiddenMeta, revealSelected, keepObject } = drawingScope(sheet, selection, contentMode);
+  const { drawings, relations, diagrams, pictures } = worksheetDrawings(sheet?.objects, options, keepObject);
   const charts = sheet?.objects?.flatMap(item => item.drawing?.charts ?? []) ?? [];
   const offerPreview = (item: WorksheetDrawingAnchor, line: number) => {
     if (sheet?.sourceChartSheet || item.hidden || item.anchor === 'absolute') return;
@@ -540,31 +546,21 @@ function worksheetRecords(
       }
     }
   }
-  if (pictures.length) {
-    const shown = pictures.slice(0, 8).map(picture => {
-      const loc = picture.range ?? (picture.anchor === 'absolute' ? 'absolute' : 'unanchored');
-      const base = picture.name && !/^Picture \d+$/iu.test(picture.name) ? `${loc} (${quoteCell(picture.name)})` : loc;
-      return picture.figureRoute ? `${base} [${displayRoute(picture.figureRoute, 'read_image')}]` : base;
-    });
-    const more = pictures.length > shown.length ? ` (+${pictures.length - shown.length} more)` : '';
-    const firstRange = pictures.find(picture => picture.range)?.range;
-    const count = pictures.length;
-    let summary = `[Drawing images: ${count} at ${shown.join(', ')}${more}]`;
-    if (summary.length > maxLine) {
-      const first = pictures[0]!.figureRoute;
-      summary = `[Drawing images: ${count}${first ? ' · ' + displayRoute(first, 'read_image') : ''}]`;
-      if (summary.length > maxLine) summary = `[Drawing images: ${count}]`;
-    }
-    if (summary.length <= maxLine) {
-      reading.endLine = trackAppend(summary, `sheet:${index}:drawing:images`,
-        [{ sheet: name, range: firstRange, coordinateSpace: 'worksheet-drawing-anchor' }]);
-      for (const item of pictures.slice(0, 8)) if (!item.figureRoute) offerPreview(item, reading.endLine);
-    }
+  let pictureIndex = 0;
+  for (const { image, sources } of drawingPictures(pictures)) {
+    const marker = worksheetImageMarker(image, maxLine);
+    const key = `sheet:${index}:drawing:${++pictureIndex}:${image.caption ? 'picture' : 'image'}`;
+    reading.endLine = trackAppend(marker, key, sources.map(picture => ({
+      sheet: name, range: picture.range, coordinateSpace: 'worksheet-drawing-anchor',
+    })));
+    const binding = worksheetImageLine(image, reading.endLine, marker);
+    if (binding) imageLines.push(binding);
+    else offerPreview(sources[0]!, reading.endLine);
   }
   for (const [chartIndex, chart] of charts.entries()) {
     if (!keepObject(chart.hidden)) continue;
     const anchor = sheet?.sourceChartSheet ? '' : chart.range ? ` ${chart.range}` : chart.anchor === 'absolute' ? ' (absolute anchor)' : '';
-    const titleText = chart.title ?? (chart.name && !/^Chart \d+$/iu.test(chart.name) ? chart.name : undefined);
+    const titleText = chart.title ?? objectCaption(chart.name);
     const titlePart = titleText ? ` ${quoteCell(titleText)}` : '';
     const hiddenPart = chart.hidden ? '; hidden' : '';
     const hasData = Boolean(chart.columns?.length && chart.rows?.length);
@@ -797,6 +793,11 @@ function worksheetRecords(
         reading.endLine = trackAppend(line);
         line = '';
       }
+      if (cell?.richImage) {
+        const image = cellPicture(cell);
+        const binding = image && worksheetImageLine(image, reading.endLine + 1, token);
+        if (binding) imageLines.push(binding);
+      }
       if (cell?.kind === 'formula') {
         reading.hasFormulas = true;
         const n = reading.endLine + 1;
@@ -854,7 +855,7 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
     }
     const number = lines.push(line);
     if (id) blocks.push({ blockId: id, startLine: number, endLine: number, locations,
-      ...((id.startsWith('workbook:') || /:(?:summary|drawing:images|merge|separator|chart-sheet)$/u.test(id)) && { generated: true }) });
+      ...((id.startsWith('workbook:') || /:(?:summary|drawing:\d+:image|merge|separator|chart-sheet)$/u.test(id)) && { generated: true }) });
     return number;
   };
   const explicitSheet = Boolean(selection.sheet);
@@ -891,6 +892,7 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
   }
   const contentMode = options.content ?? 'visible';
   const selectionDetails: string[] = [];
+  const imageLines: WorksheetImageLine[] = [];
   const embeddedLines: { sourceId: string; uri: string; format: string; line: number; inline: boolean }[] = [];
   for (const sheet of sheets) {
     if (!sheet.expanded) continue;
@@ -901,7 +903,7 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
       }
     }
     const { reading, cuts, followers, followerExample, drawingCuts, selectionDetails: details, embeddedLines: sheetEmbedded } = worksheetRecords(
-      sheet, selection, raw.sheets.length, config, prefix, append, explicitRange,
+      sheet, selection, raw.sheets.length, config, prefix, append, imageLines, explicitRange,
     );
     projected.push(reading);
     if (details.length) selectionDetails.push(...details);
@@ -926,7 +928,7 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
   if (followerCount) alerts.push({ code: 'GRID_MERGED_FOLLOWERS', severity: 'warning',
     message: `${followerCount} stored ${followerCount === 1 ? 'value' : 'values'} in merged non-anchor cells omitted from the reading`,
     params: { followers: followerCount, ...(example && { exampleRoute: example }) } });
-  return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', sheets: projected, unreadSheets, hasFormulas: projected.some(s => s.hasFormulas), embeddedLines,
+  return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', sheets: projected, unreadSheets, hasFormulas: projected.some(s => s.hasFormulas), embeddedLines, imageLines,
     ...(selectionDetails.length ? { selectionDetails: selectionDetails.join('; ') } : {}),
     index: { totalLines: lines.length, blocks },
     alerts, warnings: alerts.map(alert => alert.message), coverage: { ...raw.coverage, projection: 'worksheet-cell-records',
@@ -1144,7 +1146,7 @@ function formatSheetCommentsMarkdown(comments: readonly { cell: string; items: r
 
 export function exportWorkbookPortable(raw: WorkbookIR, options: GridOptions = {}, format: 'html' | 'markdown' = 'html'): string {
   const config = policy(options);
-  const { sheets } = workbookSheets(raw, { ...config, maxSelectedCells: Number.MAX_SAFE_INTEGER });
+  const { sheets, selection } = workbookSheets(raw, { ...config, maxSelectedCells: Number.MAX_SAFE_INTEGER });
   const html = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   const output: string[] = [];
   let bytes = 0;
@@ -1164,9 +1166,11 @@ export function exportWorkbookPortable(raw: WorkbookIR, options: GridOptions = {
     const outsideMerges = box ? sheet.merges.filter(merge => !contains(box, merge.firstRow, merge.firstCol) && intersect(box, merge)) : [];
     const columns = box ? box.lastCol - box.firstCol + 1 : 0;
     const usePipeTable = format === 'markdown' && !!box && !spans.length && !outsideMerges.length && columns <= 256;
-    const drawingView = worksheetDrawings(sheet.sheet?.objects, options);
-    const { drawings } = drawingView;
-    const charts = sheet.sheet?.objects?.flatMap(item => item.drawing?.charts ?? []) ?? [];
+    const { keepObject } = drawingScope(sheet.sheet, selection, options.content);
+    const drawingView = worksheetDrawings(sheet.sheet?.objects, options, keepObject);
+    const { drawings, pictures, diagrams, relations } = drawingView;
+    const charts = (sheet.sheet?.objects?.flatMap(item => item.drawing?.charts ?? []) ?? []).filter(chart => keepObject(chart.hidden));
+    const hasDrawings = pictures.length || drawings.length || diagrams.length || relations.length || charts.some(hasChartMatrix);
     if (format === 'markdown') {
       if (output.length) append('');
       append(`## ${escapeMdHeading(sheet.name)}`);
@@ -1201,15 +1205,19 @@ export function exportWorkbookPortable(raw: WorkbookIR, options: GridOptions = {
       for (const chart of charts) if (hasChartMatrix(chart)) {
         for (const line of portableChart(chart, format, chart.name, chart.range)) append(line);
       }
-      append('<table>');
     }
+    for (const { image } of drawingPictures(pictures)) {
+      append(portablePicture(image, options.imageAssets, format));
+      if (format === 'markdown') append('');
+    }
+    if (format === 'html' && box) append('<table>');
     if (usePipeTable && box) {
       for (let row = box.firstRow; row <= box.lastRow; row++) {
         const values: string[] = [];
         for (let col = box.firstCol; col <= box.lastCol; col++) {
           const coord = address(row, col);
           const portable = worksheetCellPortable(sheet.records.get(`${row}:${col}`)?.cell as WorkbookCell);
-          let value = portable.text;
+          let value = portable.image ? '' : portable.text;
           if (portable.hyperlink) {
             value = value ? `${value} (${portable.hyperlink})` : portable.hyperlink;
           }
@@ -1217,7 +1225,9 @@ export function exportWorkbookPortable(raw: WorkbookIR, options: GridOptions = {
             comments.push({ cell: coord, items: portable.comments });
             value = value ? `${value} [comment ${coord}]` : `[comment ${coord}]`;
           }
-          values.push(markdownTableCell(value));
+          const body = markdownTableCell(value);
+          const picture = portable.image && portablePicture(portable.image, options.imageAssets, 'markdown');
+          values.push([picture, body].filter(Boolean).join(' '));
         }
         append(markdownTableRow(values));
         if (row === box.firstRow) append(markdownTableSeparator(columns));
@@ -1239,7 +1249,7 @@ export function exportWorkbookPortable(raw: WorkbookIR, options: GridOptions = {
             ? ` rowspan="${Math.min(anchor.lastRow, box.lastRow) - row + 1}" colspan="${Math.min(anchor.lastCol, box.lastCol) - col + 1}"` : '')
             + (portable.formula ? ` data-formula="${escapeHtmlAttr(portable.formula)}"` : '')
             + (format === 'html' && portable.fill ? ` style="background-color:${escapeHtmlAttr(portable.fill)}"` : '');
-          let inner = html(portable.text);
+          let inner = portable.image ? portablePicture(portable.image, options.imageAssets, 'html') : html(portable.text);
           if (portable.hyperlink) {
             inner = safeHref(portable.hyperlink)
               ? `<a href="${escapeHtmlAttr(portable.hyperlink)}">${inner || html(portable.hyperlink)}</a>`
@@ -1254,13 +1264,13 @@ export function exportWorkbookPortable(raw: WorkbookIR, options: GridOptions = {
         append(`<tr>${cells.join('')}</tr>`);
       }
       if (format === 'markdown') append('</table>');
-    } else if (format === 'markdown') {
+    } else if (!hasDrawings && format === 'markdown') {
       append('*(empty sheet)*');
     }
     if (format === 'markdown') {
       formatSheetCommentsMarkdown(comments, append);
     } else {
-      append('</table>');
+      if (box) append('</table>');
       if (comments.length) {
         append('<aside class="sheet-comments"><h3>Comments</h3><ul>');
         for (const { cell, items } of comments) {

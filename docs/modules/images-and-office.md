@@ -12,6 +12,8 @@
 
 ## 图像交付与预算规则
 
+[图片说明](../../src/office/object-caption.ts) 在 Word、演示稿和工作表中提取可区分的标题、替代文字或名称，合并重复说明，识别默认编号名、文件路径、文件名与模板占位。阅读标记以 `alt`、`auto alt` 和 `name` 区分来源。短窗口优先保留资源地址。[搜索投影](../../src/view/search-projection.ts) 读取带引号的说明并映射到显示位置。图片所含的原始字符串随来源记录保存。
+
 - `read_image` 与 PNG 导出共享 [页选择](../../src/view/pages.ts)。已闭合区间在请求入口展开。末尾的 `N-` 以起始页和前面已选的页码传递，在 PDFium 获取物理页数、Word 获取布局页数或 Office 获取源幻灯片数后确定末页。OfficeKit 直绘部分后缀时复用调用前检查过的输入，返回图像的页号、顺序与总数逐项核验。
 
 - 虚拟图像叶统一使用 `image.png` 路由；模型查看受 `renderDpi`（`read_image` 的 `dpi` 可按次指定 24–600）、单图上限（`maxImageBytes`、`maxImagePixels`）及宿主附件服务 `imageLimits`（消息图数、消息总字节、单图限制）共同约束，任一项超限即原子拒绝。

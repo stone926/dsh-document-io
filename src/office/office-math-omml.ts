@@ -39,7 +39,12 @@ const DELIMITERS = new Map(Object.entries({
 }));
 const GROUP_CHARACTERS = new Map(Object.entries({
   '⏟:bot': 'underbrace', '⏞:top': 'overbrace', '︸:bot': 'underbrace', '︷:top': 'overbrace',
-  '→:top': 'overrightarrow', '←:top': 'overleftarrow',
+  // In groupChr the mark spans the entire argument. Reserve \vec for
+  // single accents and keep position explicit even for combining glyphs.
+  '→:top': 'overrightarrow', '←:top': 'overleftarrow', '↔:top': 'overleftrightarrow',
+  '\u20d7:top': 'overrightarrow', '\u20d6:top': 'overleftarrow', '\u20e1:top': 'overleftrightarrow',
+  '→:bot': 'underrightarrow', '←:bot': 'underleftarrow', '↔:bot': 'underleftrightarrow',
+  '\u20ef:bot': 'underrightarrow', '\u20ee:bot': 'underleftarrow',
 }));
 const RUN_SCRIPT = new Map<string, MathFontCommand>(Object.entries({
   script: 'mathcal', fraktur: 'mathfrak', 'double-struck': 'mathbb', 'sans-serif': 'mathsf', monospace: 'mathtt',

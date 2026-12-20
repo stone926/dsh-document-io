@@ -1,3 +1,4 @@
+import { pictureCaption } from '../office/object-caption.js';
 import type { LineBlock } from '../grid-types.js';
 import type { PptxBounds } from './pptx-types.js';
 import type { ExtractedStructure, PreparedPicture } from '../resource-types.js';
@@ -38,7 +39,7 @@ export function foldRepeatedFigures(entries: LineBlock[], raw: ExtractedStructur
     const key = JSON.stringify([asset.imageHash, asset.sourceImage?.sourceSha256, asset.sourceImage?.crop,
       asset.sourceImage?.fillRect, ...edges.map(Math.round)]);
     const current = { page: placement.page_no, ordinal: item.sourceOrdinal, picture: index };
-    const alt = JSON.stringify([item.title ?? '', item.description ?? '']);
+    const alt = JSON.stringify(pictureCaption(item, Infinity) ?? null);
     let group = groups.get(key);
     if (!group) {
       group = { first: current, pages: new Set(), alt, differentAlt: false };

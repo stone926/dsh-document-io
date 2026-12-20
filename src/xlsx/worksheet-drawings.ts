@@ -28,7 +28,8 @@ export function worksheetDrawings(objects: WorksheetObject[] = [], options: Grid
         label: `Diagram ${i + 1}${anchor}`, hidden: diagram.hidden });
       return { diagram, projection };
     });
-  return { drawings, relations, diagrams };
+  const pictures = objects.flatMap(item => item.drawing?.pictures ?? []).filter(item => keep(item.hidden));
+  return { drawings, relations, diagrams, pictures };
 }
 
 export function* portableDiagrams(view: ReturnType<typeof worksheetDrawings>, format: 'markdown' | 'html') {
