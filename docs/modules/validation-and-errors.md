@@ -35,3 +35,4 @@ PDF 行映射校验从物理行重放字符恢复、拼接、行内样式与折�
   - 宿主原生 `HarnessError` / `FS_*` → 原样透传
   - 其余异常 → `HostDocumentError('DOCUMENT_INTERNAL')`
 - [presentation/error.ts](../../src/presentation/error.ts) 将宿主错误投影为最多 600 个码点的单行消息。`escapeLine` 与 `truncateEscaped` 保持转义单元完整。主体后按恢复调用、重试建议、用户操作的优先顺序选取一条提示。[diagnostic-text.ts](../../src/diagnostic-text.ts) 为参数错误选择一份完整的 `Try read` 或 `Try export` JSON，过长时给出操作说明。图像请求指向插图文字资源时优先定位对应图片。导出残留提示的路径保存在 `residualPath`。
+- [office-image-recovery.ts](../../src/office/office-image-recovery.ts) 在幻灯片和工作簿的模型版面请求遇到后端不可用、超时、转换或渲染失败、页映射不可用或容器尾部无法验证时，给出当前源版本的 `read` 提示。幻灯片保留页选择，单个工作表区域保留 `range`，工作簿打印页对应原生工作簿入口。Word 布局失败指向同一版本的 `layout/recovery.txt`。共享渲染任务的各个请求分别生成恢复地址。

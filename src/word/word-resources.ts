@@ -34,6 +34,7 @@ import { hash, jsonBytes, parseResourceUri } from '../resource-registry.js';
 import { displayRoute, resourceUri } from '../resource-uri.js';
 import { DocumentError, aborted } from '../errors.js';
 import { resolvePages, type PageSelection } from '../view/pages.js';
+import { officeLayoutError } from '../office/office-errors.js';
 import { missingFontsAlert } from '../office/office-export.js';
 import { rm } from 'node:fs/promises';
 import { wordAccounting } from './word-export.js';
@@ -590,15 +591,18 @@ export class WordResources {
         delete current.failures.layout;
         return current;
       }, signal);
-    }, bound.args.signal).catch(async (caught:unknown)=>{
-      const error=caught as DocumentError;
-      const structured=!!caught&&typeof caught==='object';
-      if(!bound.args.signal?.aborted&&failureCode(caught,'')!=='FS_ABORTED'){
-        const recovery={file_path:this.registry.uri(bound.state.mount,'layout/recovery.txt')};
-        await this.registry.locked(bound.state.mount,current=>{current.failures.layout={unit:'document layout',code:failureCode(error,'DOCUMENT_RENDER_FAILED'),message:failureSentence(error,'Document layout rendering failed unexpectedly.'),stage:'render',committedUnits:0,recovery};}).catch(()=>{});
-        if(structured)error.details={...error.details,recovery};
-      }
-      throw caught;
+    }, bound.args.signal).catch(async (caught: unknown) => {
+      if (bound.args.signal?.aborted || failureCode(caught, '') === 'FS_ABORTED') throw caught;
+      const recovery = { file_path: this.pinnedUri(bound, 'layout/recovery.txt') };
+      const error = caught instanceof DocumentError ? officeLayoutError(caught, recovery) : caught;
+      await this.registry.locked(bound.state.mount, current => {
+        current.failures.layout = {
+          unit: 'document layout', code: failureCode(error, 'DOCUMENT_RENDER_FAILED'),
+          message: failureSentence(error, 'Document layout rendering failed unexpectedly.'),
+          stage: 'render', committedUnits: 0, recovery,
+        };
+      }).catch(() => {});
+      throw error;
     });
   }
   async layoutRecovery(bound: BoundResource): Promise<WordLeaf> {

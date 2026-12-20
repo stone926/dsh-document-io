@@ -59,6 +59,7 @@ import { worksheetRangeSegment } from './selection.js';
 import { IMAGE_RESOURCE_LEAF, isImageResourceRoute, resourceUri, splitRouteBases, storedImageRoute, VERSION_HISTORY_ROUTE, withContentBasis } from './resource-uri.js';
 import { readVersionHistory } from './version-list.js';
 import { ENTIRE_DOCUMENT, parsePageSelection, type PageSelection } from './view/pages.js';
+import { officeImageFailure } from './office/office-image-recovery.js';
 import { missingFontsAlert } from './office/office-export.js';
 import { distinctLeafAlerts } from './reading-facts.js';
 
@@ -698,10 +699,11 @@ export class DocumentResources {
     }
     const worksheetArea = isWorkbook(format) && args.pages === undefined && args.page === undefined;
     const batch = worksheetArea
-      ? await renderWorksheetView(this, bound, args, maxImages)
+      ? await renderWorksheetView(this, bound, args, maxImages).catch(error => officeImageFailure(error, bound, args))
       : format === 'pdf'
         ? await this.service.renderPdfPages({ ...bound.args, pages: resolveRequestedPages(), selection: undefined })
-        : await this.service.renderOfficePages({ ...bound.args, pages: resolveRequestedPages(), selection: undefined });
+        : await this.service.renderOfficePages({ ...bound.args, pages: resolveRequestedPages(), selection: undefined })
+          .catch(error => officeImageFailure(error, bound, args));
     let state = bound.state;
     if (worksheetArea && !state.workbook) {
       state = await ensureWorkbookInventory(this, bound, args.signal).catch(() => state);
@@ -944,7 +946,9 @@ export class DocumentResources {
     }
     if (isEbook(args.format)) fail('PAGE_TEXT_UNAVAILABLE', 'Ebooks have no fixed physical page numbers. Read an embedded image URI returned by the reading view.');
     const imageSelection = recipe?.selectionArgs ?? args.selection;
-    const parentImage = await this.service.render({ ...bound.args, page: recipe?.page ?? args.page, crop: recipe?.crop, selection: imageSelection?.sheet || imageSelection?.range ? imageSelection : undefined, imageLimits: undefined });
+    const renderArgs = { ...bound.args, page: recipe?.page ?? args.page, crop: recipe?.crop,
+      selection: imageSelection?.sheet || imageSelection?.range ? imageSelection : undefined, imageLimits: undefined };
+    const parentImage = await this.service.render(renderArgs).catch(error => officeImageFailure(error, bound, renderArgs));
     const rendered = recipe?.slideRegion ? await cropSlide(parentImage, recipe.slideRegion, this.config, args.signal) : parentImage;
     const base = rendered.selection?.sheet
       ? rendered.selection.range

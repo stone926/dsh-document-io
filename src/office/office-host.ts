@@ -51,7 +51,7 @@ export class OfficeHost {
     const provider = this.resolveProvider() as OfficeProvider | undefined;
     const details = { backend: 'dsh-office-kit', stage: stages[capability], reason: 'unavailable' };
     if (typeof provider?.[capability] !== 'function') throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE',
-      `The DSH Office Kit service with ${capability} support is unavailable. Tell the user or retry later if temporary; do not substitute system soffice, npx, or another converter.`, details);
+      `The DSH Office Kit service with ${capability} support is unavailable. Tell the user or retry later if temporary; do not substitute system soffice, npx, or another converter.`, { ...details, missingCapability: capability });
     const generation = provider.generation ?? await provider.getGeneration?.(signal ?? new AbortController().signal);
     aborted(signal);
     if (typeof generation !== 'string' || !generation) throw new DocumentError('DOCUMENT_BACKEND_UNAVAILABLE',

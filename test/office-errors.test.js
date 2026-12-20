@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OfficeKitError } from '@deepseek-ai/dsh-office-kit';
 import { DocumentError } from '../dist/errors.js';
+import { officeImageFailure } from '../dist/office/office-image-recovery.js';
 import { officeError } from '../dist/office/office-errors.js';
 
 const known = [
@@ -121,4 +122,32 @@ test('only bounded numeric structured exit codes cross the Office error boundary
   for (const exitCode of ['7 C:/private', NaN, 1.5, Infinity, -2147483649, 4294967296]) {
     assert.equal(officeError({ code: 'failed', exitCode }, 'dsh-office-kit', 'normalize').details.backendExitCode, undefined);
   }
+});
+
+test('layout recovery is scoped to a public revision and preserves the original failure for other waiters', () => {
+  const state = { format: 'ppt', alias: 'sample.ppt', mount: 'r_' + 'a'.repeat(24) };
+  const bound = { state, version: 7 };
+  const args = { modelRead: true, pages: { prefix: [1, 2], from: 5 } };
+  const cause = new DocumentError('DOCUMENT_CORRUPT', 'incorrect CFB FAT metadata sector markers', {
+    stage: 'inspect', backend: 'legacy-container', reason: 'legacy-container-padding-unproven',
+  });
+  assert.throws(() => officeImageFailure(cause, bound, args), error => {
+    assert.notEqual(error, cause);
+    assert.equal(error.cause, cause);
+    assert.equal(error.code, cause.code);
+    assert.equal(error.reason, cause.reason);
+    assert.equal(error.stage, cause.stage);
+    assert.match(error.message, /layout copy.*CFB FAT/);
+    assert.deepEqual(error.details.recovery, { file_path: 'docio://sample.ppt/versions/7', pages: '1-2,5-' });
+    return true;
+  });
+  assert.equal(cause.details.recovery, undefined);
+  const pass = (error, context = bound, selection = args) =>
+    assert.throws(() => officeImageFailure(error, context, selection), actual => actual === error);
+  pass(cause, { ...bound, state: { ...state, alias: undefined } });
+  pass(cause, bound, { ...args, modelRead: undefined });
+  pass(cause, bound, { ...args, signal: AbortSignal.abort() });
+  pass(new DocumentError('DOCUMENT_CORRUPT', 'Invalid data'));
+  pass(new DocumentError('DOCUMENT_RENDER_FAILED', 'Already handled', { recovery: null }));
+  pass(new DocumentError('DOCUMENT_SOURCE_CHANGED', 'Source changed'));
 });

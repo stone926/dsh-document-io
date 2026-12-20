@@ -7,7 +7,7 @@ import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { errorSchema } from '../dist/contracts.js';
 import { resolveSource } from '../dist/host/source.js';
 import { OfficeHost } from '../dist/office/office-host.js';
-import { hostHarness, makePdf } from './host-document-fixture.js';
+import { hostHarness, makePdf, makePptx, makeXlsx } from './host-document-fixture.js';
 
 const createHost = (t, options = {}) => hostHarness(t, { sessionId: 'session-child', prefix: 'dsh-fast-path-', ...options });
 
@@ -187,4 +187,29 @@ test('one-byte auth fast path avoids redundant snapshots on warm reads while enf
   assert.equal(snapshotCalls, 0);
   assert.deepEqual(readRanges, [{ offset: 0, length: 1 }]);
   assert.ok(archived.value.lines.some(line => line.text.includes('Alpha section one')));
+});
+
+test('Office layout errors offer one executable native read pinned to the failed image selection', async t => {
+  const h = await createHost(t);
+  await writeFile(join(h.directory, 'deck.pptx'), makePptx([{ text: 'First' }, { text: 'Unselected' }, { text: 'Last' }]));
+  await writeFile(join(h.directory, 'book.xlsx'), makeXlsx());
+  async function recover(args, expected) {
+    const failed = await h.call('read_image', args);
+    assert.equal(failed.error?.info.code, 'DOCUMENT_BACKEND_UNAVAILABLE');
+    const prefix = 'Office Kit layout is unavailable. Try read ';
+    assert.ok(failed.error.message.startsWith(prefix), failed.error.message);
+    const next = JSON.parse(failed.error.message.slice(prefix.length));
+    assert.deepEqual(next, expected);
+    const result = await h.call('read', next);
+    assert.ok(!result.isError, result.error?.message);
+    return result.value.lines.map(line => line.text).join('\n');
+  }
+  const pages = { file_path: 'docio://deck.pptx/versions/1', pages: '1,3' };
+  const slides = await recover({ file_path: 'deck.pptx', pages: '1,3' }, pages);
+  assert.match(slides, /First[\s\S]*Last/);
+  assert.doesNotMatch(slides, /Unselected/);
+  assert.match(await recover({ file_path: pages.file_path + '/slides/3' }, { ...pages, pages: '3' }), /Last/);
+  const sheet = { file_path: 'docio://book.xlsx/versions/1', range: 'Sheet1!A1:B1' };
+  assert.match(await recover({ file_path: 'book.xlsx', range: sheet.range }, sheet), /A1\*4/);
+  assert.match(await recover({ file_path: sheet.file_path + '/sheets/1/ranges/A1:B1' }, sheet), /A1\*4/);
 });

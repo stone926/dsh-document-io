@@ -78,6 +78,22 @@ const messageFor: Record<string, string> = {
     + 'transient. Its diagnostics are withheld because they can contain paths or document text.',
 };
 
+// Once a concrete alternative is available, the surface needs only the
+// underlying cause. Preserve specific backend diagnostics and the original
+// exception without changing errors held by other consumers of a shared job.
+export function officeLayoutError(error: DocumentError, recovery: Record<string, string>): DocumentError {
+  let message = error.message;
+  if (error.reason === 'legacy-container-padding-unproven') message = `Cannot prepare the layout copy (${message})`;
+  else if (message === messageFor.timeout) message = 'Office layout timed out.';
+  else if (message === messageFor.failed) message = 'Office layout failed.';
+  else if (message === messageFor.unavailable || error.details.missingCapability) message = 'Office Kit layout is unavailable.';
+  const result = new DocumentError(error.code, message, {
+    ...error.details, stage: error.stage, retryable: error.retryable, recovery,
+  });
+  Object.defineProperty(result, 'cause', { value: error, configurable: true, writable: true });
+  return result;
+}
+
 const TRANSIENT_IO = new Set(['EBUSY', 'EAGAIN', 'EMFILE', 'ENFILE', 'ETIMEDOUT']);
 const STORAGE_IO = new Set(['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EROFS', 'EIO']);
 
