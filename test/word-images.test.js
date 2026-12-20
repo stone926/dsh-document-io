@@ -5,7 +5,7 @@ import { registerHooks } from 'node:module';
 import sharp from 'sharp';
 import { planWordImage } from '../dist/word/word-images.js';
 import { windowsMetafileBackend } from '../dist/office/office-gdiplus.js';
-import { placeableWmf } from '../dist/office/office-metafile.js';
+import { placeableWmf, validateEmf } from '../dist/office/office-metafile.js';
 import { rasterWordPreview } from '../dist/word/word-preview.js';
 import { bitmap24, blueEmf, redWmf, standardWmf as std } from './office-image-fixtures.js';
 import { buildLimits } from './word-docx-fixture.js';
@@ -223,6 +223,29 @@ test('EMF 记录数量、边界及设备 escape 在调用原生渲染前核对',
     const modified = Buffer.from(bytes);
     corrupt(modified);
     assert.equal((await plan(modified)).status, 'unavailable');
+  }
+});
+
+test('a zero redundant EMF EOF length is repaired for rendering after unambiguous record validation', async () => {
+  const bytes = blueEmf();
+  bytes.writeUInt32LE(0, bytes.length - 4);
+  const sha = digest(bytes);
+  const fail = message => { throw new Error(message); };
+  assert.throws(() => validateEmf(bytes, fail), /end record/);
+  for (const backend of new Set(['metafile-svg', expectedMetafileBackend])) {
+    const ready = await plan(bytes, { maxImageDimension: 120 }, backend);
+    assert.equal(ready.status, 'ready');
+    assert.deepEqual(ready.provenance.previewRepair, { field: 'EMR_EOF.SizeLast', offset: bytes.length - 4, original: 0, value: 20 });
+    assert.equal(ready.provenance.sourceSha256, sha);
+    const png = await rasterWordPreview(bytes, { ...ready, maxImageDimension: 120, maxImagePixels: 14400, maxImageBytes: 1024 ** 2 });
+    const pixel = await sharp(png).extract({ left: 60, top: 36, width: 1, height: 1 }).ensureAlpha().raw().toBuffer();
+    assert.deepEqual([...pixel], [0, 0, 255, 255]);
+    assert.equal(digest(bytes), sha);
+  }
+  for (const [position, value] of [[-4, 21], [-8, 7], [-12, 2], [-16, 16], [-20, 19], [52, 3], [108, 105]]) {
+    const bad = Buffer.from(bytes);
+    bad.writeUInt32LE(value, position < 0 ? bad.length + position : position);
+    assert.equal((await plan(bad)).status, 'unavailable');
   }
 });
 

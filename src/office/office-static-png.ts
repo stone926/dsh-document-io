@@ -2,7 +2,7 @@ import type { Sharp, SharpOptions } from 'sharp';
 import { DocumentError, aborted, memoryFailure } from '../errors.js';
 import { decodeBitmap } from './office-bitmap.js';
 import type { MetafileFontReport } from './office-gdi-fonts.js';
-import { placeableWmf, WindowsMetafileRenderer } from './office-metafile.js';
+import { emfPreviewData, placeableWmf, WindowsMetafileRenderer } from './office-metafile.js';
 import { rasterizeMetafileSvg } from './office-metafile-svg.js';
 import type { StaticImageReady } from './office-static-image.js';
 import { requireSharp } from '../image/sharp-runtime.js';
@@ -23,6 +23,7 @@ export async function staticImageInput(data: Buffer, plan: StaticImageReady, max
   aborted(signal);
   const options: SharpOptions = { limitInputPixels: maxPixels, failOn: 'warning', pages: 1, animated: false };
   const load = () => requireSharp({ stage: 'render' }, signal);
+  const metafile = () => (plan.provenance.previewRepair ? emfPreviewData(data) : data).subarray(0, plan.metafileEnd);
   try {
     if (plan.backend === 'bmp') {
       const sharp = load();
@@ -30,8 +31,7 @@ export async function staticImageInput(data: Buffer, plan: StaticImageReady, max
       return { open: () => sharp(pixels, { ...options, raw: { width, height, channels: 4 } }).timeout({ seconds: 15 }) };
     }
     if (plan.backend === 'windows-gdiplus') {
-      const source = data.subarray(0, plan.metafileEnd);
-      const input = () => plan.wmfBounds ? placeableWmf(source, plan.wmfBounds) : source;
+      const input = () => plan.wmfBounds ? placeableWmf(metafile(), plan.wmfBounds) : metafile();
       const maxNativeBytes = 5 * plan.width * plan.height + 256 * 1024;
       const backend = renderer ?? new WindowsMetafileRenderer(signal);
       let png: Buffer;
@@ -42,7 +42,7 @@ export async function staticImageInput(data: Buffer, plan: StaticImageReady, max
       return { open: () => load()(png, options).timeout({ seconds: 15 }), nativePng: png, fontReport };
     }
     if (plan.backend === 'metafile-svg') {
-      const source = data.subarray(0, plan.metafileEnd);
+      const source = metafile();
       const maxNativeBytes = 5 * plan.width * plan.height + 256 * 1024;
       const { png, fontReport } = await rasterizeMetafileSvg(source, plan.width, plan.height, maxNativeBytes, {
         bounds: plan.wmfBounds,

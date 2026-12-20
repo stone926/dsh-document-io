@@ -74,6 +74,20 @@ export function validatePlaceableWmf(data: Buffer, fail: (message: string) => ne
   return visitWmf(data, 22, fail, visit).end;
 }
 
+// Some path writers leave the redundant SizeLast word zero. The only
+// candidate we can reconstruct is the exact 20-byte, palette-free EOF at
+// the declared file end. The resulting preview copy still needs the full
+// record walk, including the count, escape checks and exact EOF boundary.
+export function emfPreviewData(data: Buffer): Buffer {
+  const end = data.length;
+  if (end < 108 || end > 16 * 1024 * 1024 || data.readUInt32LE(0) !== 1 || data.readUInt32LE(40) !== 0x464d4520
+    || data.readUInt32LE(48) !== end || data.readUInt32LE(end - 20) !== 14 || data.readUInt32LE(end - 16) !== 20
+    || data.readUInt32LE(end - 12) !== 0 || ![0, 16].includes(data.readUInt32LE(end - 8)) || data.readUInt32LE(end - 4)) return data;
+  const copy = Buffer.from(data);
+  copy.writeUInt32LE(20, end - 4);
+  return copy;
+}
+
 export function validateEmf(data: Buffer, fail: (message: string) => never): number {
   if (data.length < 108) return fail('EMF header is truncated.');
   const header = data.readUInt32LE(4), end = data.readUInt32LE(48), count = data.readUInt32LE(52);
