@@ -1,4 +1,5 @@
 import { captionedMarker, pictureCaption } from '../office/object-caption.js';
+import { WORD_COLOR_SOURCE } from '../inline-markup.js';
 import { INLINE_COMMENT_LIMIT } from './word-story-reading.js';
 import { displayRoute } from '../resource-uri.js';
 import { wordSourceOwner, wordEvidencePath } from '../word/word-routes.js';
@@ -228,7 +229,7 @@ export const RESERVED_START = new RegExp(
   + '|note|small|code|continued|equation|field|list|unresolved|hidden|revision|cell background)\\b|\\s*#{1,6}\\s)', 'iu',
 );
 
-const INLINE_WORD_LOOKALIKE = /<(?=(?:\/?(?:u|s|mark)\b|\/span\b|span\s+data-(?:emphasis|color)\b)[^>\n]*>)|\[(?=(?:image|floating image|schematic|\/?textbox|footnote|endnote|comment|field|equation|table|cell background|merge continuation|list number unresolved|hidden|revision)\b[^\]\n]*\])/giu;
+const INLINE_WORD_LOOKALIKE = new RegExp(String.raw`<(?=(?:\/?(?:u|s|mark)\b|\/span\b|span\s+data-(?:emphasis|color)\b)[^>\n]*>)|\[(?=(?:image|floating image|drawing|schematic|\/?textbox|footnote|endnote|comment|field|equation|table|cell background|merge continuation|list number unresolved|hidden|revision)\b[^\]\n]*\])|${WORD_COLOR_SOURCE}`, 'giu');
 
 export function wordInlineEscapeOffsets(text: string, preserveLeadingBracket: boolean): number[] {
   if (!text.includes('<') && !text.includes('[')) return [];

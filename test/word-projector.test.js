@@ -1,4 +1,5 @@
 import { wordObjectImageRoute } from '../dist/word/word-image-routes.js';
+import { projectLineForSearch } from '../dist/view/search-projection.js';
 import { wordEvidencePath, wordStoryPath, wordObjectPath } from '../dist/word/word-routes.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -1632,6 +1633,48 @@ test('reading escapes marker lookalikes across adjacent runs and inside table ce
   assert.equal(out.lines[0], 'Text \\<u>word\\</u> \\[image example]');
   assert.equal(out.lines[2], '| Table \\[image example] | Value |');
   assert.match(out.html, /Text &lt;u&gt;word&lt;\/u&gt; \[image example\]/);
+});
+
+test('a shared foreground is stated once per table while the cell spans and exports retain their sources', () => {
+  const g = fixture();
+  object(g, 'table', 'table', null, {}, 'body/tables/1');
+  for (const [i, value] of ['序号', '格式', '1', '居中'].entries()) {
+    const parent = 'cell' + i;
+    object(g, parent, 'cell', 'table', { row: 1 + Math.floor(i / 2), column: 1 + i % 2 });
+    text(g, 'run' + i, parent, value, { style: { color: 'FF0000' } });
+  }
+  const opts = { ...options, lineWidth: 64 };
+  const out = projectWord(g, opts);
+  assert.deepEqual(out.lines, ['[table 2x2 · red text]', '| 序号 | 格式 |', '| --- | --- |', '| 1 | 居中 |']);
+  assert.deepEqual(projectWordResource(g, 'tables/1/reading.txt', opts).lines, out.lines);
+  const span = out.sourceMap.spans.find(s => s.sourceId === 'run3' && !s.generated && s.precision === 'unicode-scalar');
+  assert.equal(out.lines[span.startLine - 1].slice(span.startChar, span.endChar), '居中');
+  for (const exportText of [out.markdown, out.html]) assert.match(exportText, /color:#FF0000/);
+  g.objects.find(o => o.sourceId === 'run2').attributes.style.color = '0000FF';
+  const mixed = projectWord(g, options).lines.join('\n');
+  assert.match(mixed, /data-color="#0000FF">1<\/span>/);
+  assert.match(mixed, /data-color="#FF0000">居中<\/span>/);
+  assert.doesNotMatch(mixed, /red text/);
+});
+
+test('Word color prefixes follow line breaks, preserve scalar offsets and never hide literal bracketed text', () => {
+  const g = fixture();
+  object(g, 'p', 'paragraph');
+  const label = '关注报告格式及质量。注意文字（图中所示）和标点，正确。';
+  text(g, 'r', 'p', label, { style: { color: 'FF0000' } });
+  object(g, 'q', 'paragraph');
+  text(g, 'r1', 'q', '[re');
+  text(g, 'r2', 'q', 'd] literal [color #007BB8] text');
+  const out = projectWord(g, { ...options, lineWidth: 26 });
+  const lines = out.lines.filter(s => s.startsWith('[red] '));
+  assert.ok(lines.length >= 3);
+  assert.equal(lines.map(s => projectLineForSearch(s, 'docx').joinText).join(''), label);
+  assert.ok(lines.every(s => !/^\[red\] [。），]|（$/u.test(s)), JSON.stringify(lines));
+  assert.equal(out.sourceMap.spans.filter(s => s.sourceId === 'r' && !s.generated && s.precision === 'unicode-scalar')
+    .map(s => out.lines[s.startLine - 1].slice(s.startChar, s.endChar)).join(''), label);
+  const literal = projectWord(g, options).lines.at(-1);
+  assert.equal(projectLineForSearch(literal, 'doc').joinText, '[red] literal [color #007BB8] text');
+  assert.equal(projectLineForSearch('[red] literal', 'pptx').joinText, '[red] literal');
 });
 
 test('Word table continuations retain grouped column labels and the merged value covering a later row', () => {

@@ -10,7 +10,7 @@ import { wordObjectPath } from './word-routes.js';
 export function diagramCaption(text: string) {
   const source = text.replace(/<(sub|sup)>([^<>]*)<\/\1>/gu,
     (_, tag: string, content: string) => (tag === 'sub' ? '_{' : '^{') + content + '}');
-  return source.split('\n').map(line => stripInlineMarkup(line).text.replace(/^#{1,6}\s+/u, '').trim()).join('\n');
+  return source.split('\n').map(line => stripInlineMarkup(line, undefined, false, 'word').text.replace(/^#{1,6}\s+/u, '').trim()).join('\n');
 }
 
 function compact(text: string) {

@@ -582,7 +582,7 @@ function collectIndexBodyStats(ctx: Context, body?: Flow, headinglessLines?: num
         spans.push({ startLine: span.startLine, endLine: span.endLine, route: span.route, ...classified });
       }
     }
-    return { totalLines: body.lines.length, headings, spans, lead: unitTitle(body.lines, 1, body.lines.length).text };
+    return { totalLines: body.lines.length, headings, spans, lead: unitTitle(body.lines, 1, body.lines.length, undefined, 'word').text };
   }
 
   // Stream root blocks one by one so large documents do not materialize the entire body AST or full lines[] in RAM.
@@ -593,7 +593,7 @@ function collectIndexBodyStats(ctx: Context, body?: Flow, headinglessLines?: num
     const baseLine = flow.lineCount;
     const blocks = projectWordBlocks([id], ctx);
     renderWordBlocksToFlow(blocks, ctx, flow);
-    if (!lead) lead = unitTitle(flow.lines, 1, flow.lines.length).text;
+    if (!lead) lead = unitTitle(flow.lines, 1, flow.lines.length, undefined, 'word').text;
     if (headinglessLines !== undefined && lead) break;
     for (const block of flow.blocks) {
       if (block.heading || block.label === 'title' || block.label === 'section_header') {
@@ -647,7 +647,7 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
     const buckets = headings.map((heading, i) => ({
       startLine: heading.startLine,
       endLine: i + 1 < headings.length ? headings[i + 1]!.startLine - 1 : totalLines,
-      headingText: stripInlineMarkup(heading.text, undefined, true).text.replace(/^#{1,6}\s+/u, '').trim() || heading.text,
+      headingText: stripInlineMarkup(heading.text, undefined, true, 'word').text.replace(/^#{1,6}\s+/u, '').trim() || heading.text,
       tables: new Set<string>(),
       figures: new Set<string>(),
       equations: new Set<string>(),

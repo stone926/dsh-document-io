@@ -1,3 +1,4 @@
+import { colorLabel } from '../inline-markup.js';
 import { formulaPieces } from '../office/formula-wrapping.js';
 import { wordEvidencePath } from '../word/word-routes.js';
 import displayWidth from 'string-width';
@@ -14,7 +15,7 @@ import {
   type WordProjectedDocument, type WordProjectedTable,
 } from './word-projection-core.js';
 import { escapeWordSourceSegments, projectWordTable } from './word-projection-model.js';
-import { paintsWordWhitespace, scriptSegments } from './word-inline-styles.js';
+import { paintsWordWhitespace, scriptSegments, uniformTextColor, withoutColor } from './word-inline-styles.js';
 import { wordTableContinuation } from './word-table-continuation.js';
 import type { WordObject } from './word-types.js';
 
@@ -73,12 +74,13 @@ function emitRecordTable(table: WordProjectedTable, ctx: Context, flow: Flow, ur
   const anchors = new Map<string, SourceCell>();
   const continuations: SourceCell[] = [];
   const merges: Rectangle[] = [];
+  const color = !ctx.portable && uniformTextColor(cells.map(cell => cell.parts));
   let rows = 0, columns = 0;
   for (const cell of cells) {
     const { row, col, rowSpan, colSpan } = cell;
     if (![row, col, rowSpan, colSpan].every(integer) || col + colSpan - 1 > 256) return false;
     if (cell.hasNestedTable) return false;
-    const parts = cell.parts.slice();
+    const parts = color ? cell.parts.filter(withoutColor) : cell.parts.slice();
     const text = parts.map(part => resolveSegmentText(part, ctx, uri)).join('');
     const area = { firstRow: row, lastRow: row + rowSpan - 1, firstCol: col, lastCol: col + colSpan - 1 };
     const source: SourceCell = {
@@ -126,7 +128,7 @@ function emitRecordTable(table: WordProjectedTable, ctx: Context, flow: Flow, ur
     throw error;
   }
   const startLine = flow.lineCount + 1;
-  const tableMarker = `[table ${rows}x${columns}]`;
+  const tableMarker = `[table ${rows}x${columns}${color ? ' · ' + colorLabel(color, true) : ''}]`;
   appendLine(flow, tableMarker, ctx);
   flow.generated.push({ startLine, endLine: startLine, reason: 'table dimensions' });
   let previousTextRow = 0;
@@ -305,17 +307,48 @@ export function renderWordTableFlow(table: WordProjectedTable, ctx: Context, flo
   if (!flow.mapOnly) flow.blocks.push({ blockId: object.sourceId, startLine, endLine: flow.lineCount, label: object.route, mapping: 'source-table-row-records', locations: [{ table: object.route, coordinateSpace: 'word-source-grid' }] });
 }
 
-function* wordTokens(text: string, math: boolean, width: number) {
+const words = new Intl.Segmenter('zh', { granularity: 'word' });
+const opening = /[（【《〈「『“‘(\[]$/u;
+const closing = /^[，。；：？！、）】》〉」』”’.,;:!?)\]]/u;
+
+function* proseTokens(text: string, canWrap: boolean) {
+  let pending = '';
+  for (const token of text.split(/(\n|[^\S\n]+|docio:\/\/[^\s]+|\\[<\[]|[\p{L}\p{N}_./:+%=-]+)/u)) {
+    if (!token) continue;
+    if (!canWrap) { yield token; continue; }
+    if (pending && (token === '\n' || !opening.test(pending) && !closing.test(token))) {
+      yield pending;
+      pending = '';
+    }
+    if (token === '\n') yield token;
+    else if (token.length > 4 && /\p{Script=Han}/u.test(token) && !token.includes('://')) {
+      let first = true;
+      for (const word of words.segment(token)) {
+        if (!first) { yield pending; pending = ''; }
+        pending += word.segment;
+        first = false;
+      }
+    } else pending += token;
+  }
+  if (pending) yield pending;
+}
+
+function* wordTokens(text: string, math: boolean, width: number, remaining: number) {
   const parts = math ? formulaPieces(text, width) : [{ text, math: false }];
+  const canWrap = text.length * 2 > remaining;
   for (const piece of parts) {
     if (piece.math) yield piece.text;
-    else for (const token of piece.text.split(/(\n|[^\S\n]+|docio:\/\/[^\s]+|\\[<\[]|[\p{L}\p{N}_./:+%=-]+)/u)) if (token) yield token;
+    else yield* proseTokens(piece.text, canWrap);
   }
 }
 
 function appendSegments(flow: Flow, input: Segment[], ctx: Context, uri?: UriResolver) {
   if (!input.length) return;
+  const parts = scriptSegments(ctx.portable ? input : escapeWordSourceSegments(input));
+  const color = !ctx.portable && uniformTextColor([parts]);
+  const prefix = color ? '[' + colorLabel(color) + '] ' : '';
   let line = '', width = 0, scalar = 0;
+  let marked = false;
   let inlineMarker: Segment['inlineMarker'];
   let blankDecorationDepth = 0, decoratedBlank = false;
   const pending: { ids: string[]; start: number; end: number; generated?: boolean }[] = [];
@@ -340,9 +373,10 @@ function appendSegments(flow: Flow, input: Segment[], ctx: Context, uri?: UriRes
         }
       }
     }
-    line = ''; width = 0; scalar = 0; pending.length = 0; decoratedBlank = false;
+    line = ''; width = 0; scalar = 0; pending.length = 0; decoratedBlank = false; marked = false;
   };
-  for (const segment of scriptSegments(ctx.portable ? input : escapeWordSourceSegments(input))) {
+  for (const segment of parts) {
+    if (color && !withoutColor(segment)) continue;
     if (segment.tableBlock) {
       if (line || pending.length) flush();
       const startLine = flow.lineCount + 1;
@@ -360,10 +394,11 @@ function appendSegments(flow: Flow, input: Segment[], ctx: Context, uri?: UriRes
     inlineMarker = segment.inlineMarker;
     const segmentText = resolveSegmentText(segment, ctx, uri);
     const tokens = segment.generated || inlineMarker ? segmentText.split(/(\n)/).filter(Boolean)
-      : wordTokens(segmentText, !!segment.math, ctx.width);
+      : wordTokens(segmentText, !!segment.math, ctx.width, ctx.width - width - (marked ? 0 : prefix.length));
     for (const token of tokens) {
       if (token === '\n') { flush(); continue; }
-      if (!inlineMarker && line && (width + displayWidth(token) > ctx.width || line.length + token.length > ctx.width)) {
+      const reserve = marked || segment.structural ? 0 : prefix.length;
+      if (!inlineMarker && line && (width + reserve + displayWidth(token) > ctx.width || line.length + reserve + token.length > ctx.width)) {
         flush();
       }
       if (flow.referenceLines) {
@@ -385,6 +420,13 @@ function appendSegments(flow: Flow, input: Segment[], ctx: Context, uri?: UriRes
         const size = displayWidth(grapheme);
         if (!atomic && (size > ctx.width || grapheme.length > ctx.width)) fail('A Word grapheme exceeds the line width or UTF-16 budget.', true);
         if (!atomic && (width + size > ctx.width || line.length + grapheme.length > ctx.width)) flush();
+        if (prefix && !marked && !segment.structural && /\S/u.test(grapheme)) {
+          pending.push({ ids: segment.ids, start: scalar, end: scalar + prefix.length, generated: true });
+          line += prefix;
+          width += prefix.length;
+          scalar += prefix.length;
+          marked = true;
+        }
         const start = scalar;
         line += grapheme; width += size; scalar += Array.from(grapheme).length;
         if (blankDecorationDepth > 0 && !segment.generated && !/\S/u.test(grapheme)) decoratedBlank = true;

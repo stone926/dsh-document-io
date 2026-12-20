@@ -14,6 +14,29 @@ export function wordSegmentVisible(part: Segment): boolean {
     || Boolean(part.text && part.decorations?.some(paintsWordWhitespace));
 }
 
+// Decide from the generated boundaries, never from the text of a run.
+// Whitespace and structural prefixes do not establish a foreground color.
+export function uniformTextColor(groups: Iterable<readonly Segment[]>) {
+  let value: string | undefined;
+  for (const group of groups) {
+    let active: string | undefined;
+    for (const part of group) {
+      const tag = part.decorationTag;
+      if (tag) {
+        if (tag.kind === 'color') active = tag.closing ? undefined : tag.style;
+        continue;
+      }
+      if (part.resourceLink || part.tableBlock || part.diagram || part.inlineMarker) return;
+      if (part.structural || !part.text.trim()) continue;
+      if (!active || value && value !== active || part.generated && !part.scriptGroup) return;
+      value = active;
+    }
+  }
+  return value;
+}
+
+export const withoutColor = (part: Segment) => part.decorationTag?.kind !== 'color';
+
 function decorationBoundary(decoration: Decoration, closing: boolean, ids: string[], preserveWhitespace: boolean): Segment {
   const tag = decoration.kind === 'underline' ? 'u'
     : decoration.kind === 'strike' ? 's'

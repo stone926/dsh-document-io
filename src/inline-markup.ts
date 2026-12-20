@@ -1,7 +1,18 @@
-// Reading syntax shared by PDF projection, portable Markdown and search.
+// Reading syntax shared by document projection, portable Markdown and search.
 // Only the generated color declaration is admitted as an inline CSS style.
-export const PDF_RED_LINE = '[red] ';
 export const CONTINUATION_PREFIX = '[continued] ';
+
+// Only exact RGB primaries get short names. Other shades retain the
+// original value, including distinctions used in review and answer keys.
+const colors = new Map([['#FF0000', 'red'], ['#0000FF', 'blue'], ['#00FF00', 'lime'],
+  ['#008000', 'green'], ['#00FFFF', 'cyan'], ['#FFFF00', 'yellow'], ['#FF00FF', 'magenta']]);
+export function colorLabel(value: string, table = false) {
+  const name = colors.get(value);
+  if (table) return name ? name + ' text' : 'text ' + value;
+  return name ?? 'color ' + value;
+}
+export const RED_LINE = '[' + colorLabel('#FF0000') + '] ';
+export const WORD_COLOR_SOURCE = String.raw`\[(?:${[...colors.values()].join('|')}|color #[a-f0-9]{6})\]`;
 
 export const PDF_STYLE_TOKENS = {
   underDot: ['<span data-emphasis="underDot">', '</span>'],
