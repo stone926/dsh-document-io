@@ -195,11 +195,7 @@ test('boilerplate extraction warnings receive stable codes, counts and units', (
     assert.deepEqual(alert.params, params, message);
     assert.ok(warningFamilyCodes().includes(code), code);
   }
-  assert.equal(gridCoverageAlert('Normalization stored style-only blank cell records outside the extent.').code,
-    'NORMALIZED_STYLE_BLANKS');
-  const follower = gridCoverageAlert('Stored merged follower content remains in cell audit; 4 stored values are omitted from the reading.');
-  assert.equal(follower.code, 'GRID_MERGED_FOLLOWERS');
-  assert.deepEqual(follower.params, { followers: 4 });
+  assert.equal(gridCoverageAlert('Long cells have explicitly marked previews.').code, 'GRID_CELL_PREVIEWS');
   assert.equal(gridCoverageAlert('Another grid sentence.').code, 'GRID_COVERAGE');
   assert.ok(warningFamilyCodes().includes('GRID_COVERAGE'));
 });

@@ -13,7 +13,6 @@ import type { DocumentResources } from '../document-resources.js';
 import { prepareEmbeddedOfficeReferences, type EmbeddedOfficeReference } from '../office/embedded-office-resources.js';
 import { worksheetSelections, workbookWarnings } from './xlsx-projections.js';
 import { readWorkbookEvidence, storeWorkbookEvidence, type SharedSheetFiles } from './workbook-evidence.js';
-import { gridCoverageAlert } from '../reading-semantics.js';
 import { takeDecodedStructure } from '../decoded-structure.js';
 import { lineRange } from '../reading-facts.js';
 import { followsDocumentAlias } from '../resource-binding.js';
@@ -109,7 +108,7 @@ function workbookGrid(config: DocumentConfig, state: ResourceState, book: Workbo
     maxRangeCells: config.maxRangeCells, maxAuditBytes: config.maxArtifactBytes,
     workbookFormat: state.format === 'xlsx' ? 'xlsx' : 'xls', route,
     ...(embeddedById?.size ? { embeddedDocuments: embeddedById } : {}) });
-  alerts.push(...grid.warnings.map(gridCoverageAlert));
+  alerts.push(...grid.alerts);
   if (grid.hasFormulas) {
     const converted = book.valueOrigin === 'normalized-file';
     alerts.push({

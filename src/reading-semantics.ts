@@ -149,12 +149,7 @@ const EXTRACTION_WARNING_FAMILIES: readonly WarningFamily[] = [
 ];
 
 const GRID_WARNING_FAMILIES: readonly WarningFamily[] = [
-  { code: 'NORMALIZED_STYLE_BLANKS', pattern: /^Normalization stored style-only blank cell records/ },
-  { code: 'GRID_MERGED_FOLLOWERS', pattern: /^Stored merged follower content remains in cell audit; (\d+) stored values/,
-    counts: ['followers'] },
   { code: 'GRID_CELL_PREVIEWS', pattern: /^Long cells have explicitly marked previews/ },
-  { code: 'GRID_DRAWING_PREVIEWS', pattern: /^Long drawing paragraphs have explicitly marked previews/ },
-  { code: 'GRID_CELL_BUDGET', pattern: /^The selected cell budget retained the leading stored records/ },
 ];
 
 function familyParams(family: WarningFamily, match: RegExpExecArray): AlertParams | undefined {

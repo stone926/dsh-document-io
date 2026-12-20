@@ -52,6 +52,10 @@ export function worksheetAuditRoute(index: number, range?: string, prefix = ''):
   return worksheetDirectory(index, range, prefix + 'meta/') + 'report.json';
 }
 
+export function worksheetCellRoute(index: number, address: string, prefix = ''): string {
+  return `${prefix}meta/sheets/${index}/cells/${address}.json`;
+}
+
 export function worksheetChartRoute(index: number, chart: number, range?: string, prefix = ''): string {
   return worksheetDirectory(index, range, prefix) + 'charts/' + chart;
 }

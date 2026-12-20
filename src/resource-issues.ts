@@ -1,3 +1,4 @@
+import { isResourceRoute } from './resource-uri.js';
 import { mergeRanges } from './reading-facts.js';
 import { formatIntervals, intervalsOf } from './view/intervals.js';
 import { sheetReference } from './view/worksheet-reference.js';
@@ -6,7 +7,7 @@ import type { AlertImpact, ResourceAlert } from './resource-types.js';
 
 export function impactBucket(alert: ResourceAlert): AlertImpact {
   if (alert.impact) return alert.impact;
-  if (['PPTX_COMPAT_NORMALIZED', 'NORMALIZED_STYLE_BLANKS', 'COVERAGE_LAYERS'].includes(alert.code)) return 'none';
+  if (['PPTX_COMPAT_NORMALIZED', 'COVERAGE_LAYERS'].includes(alert.code)) return 'none';
   if (alert.severity === 'error') return 'blocking';
   if (alert.severity === 'warning') return 'degraded';
   return 'none';
@@ -67,10 +68,12 @@ export function buildIssuesLedger(alerts: readonly ResourceAlert[], prefix = '',
     const first = group[0]!;
     const pages = [...new Set(group.flatMap(a => a.unit && ['page', 'slide'].includes(a.unit.kind) ? [a.unit.index] : []))];
     const ranges = mergeRanges(group.flatMap(item => item.lines ?? []));
+    const example = first.params?.exampleRoute;
     const where = pages.length ? 'pages="' + formatIntervals(intervalsOf(pages.sort((a, b) => a - b))) + '"'
       : first.unit?.kind === 'sheet' ? prefix + 'sheets/' + first.unit.index
       : first.unit?.kind === 'section' ? 'sections/' + first.unit.index
       : ranges.length ? 'lines="' + formatIntervals(ranges) + '"'
+      : typeof example === 'string' && isResourceRoute(example) ? 'example ' + example
       : 'scope unverified';
     const occurrences = group.reduce((sum, a) => sum + (a.count ?? 1), 0);
     const count = group.length > 1 ? ` ×${group.length}` : '';

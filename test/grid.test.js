@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { buildIssuesLedger } from '../dist/resource-issues.js';
 import { projectWorkbook, projectTable, exportDelimited, exportWorkbookPortable, workbookAudit, parseAddress, parseRange } from '../dist/grid.js';
 import { tableCellRecord, worksheetCellRecord } from '../dist/cell-records.js';
 import { mergeRecalculatedWorkbook } from '../dist/xlsx/workbook-results.js';
@@ -461,7 +462,9 @@ test('workbook merge followers remain audit evidence without becoming anchor tex
   const raw = book([cell('A1', 'number', '10'), cell('B1', 'number', '1')], { merges: [{ range: 'A1:B1' }] });
   const reading = projectWorkbook(raw);
   assert.equal(reading.lines.at(-1), 'A1:B1=10');
-  assert.match(reading.warnings.join('\n'), /Stored merged follower content remains in cell audit/);
+  const follower = reading.alerts.find(a => a.code === 'GRID_MERGED_FOLLOWERS');
+  assert.deepEqual(follower.params, { followers: 1, exampleRoute: 'meta/sheets/1/cells/B1.json' });
+  assert.match(buildIssuesLedger(reading.alerts).lines[1], /example meta\/sheets\/1\/cells\/B1\.json/);
   const csv = exportDelimited(raw);
   assert.equal(csv.bytes.toString(), '10,\r\n');
   assert.equal(csv.metadata.cells[1].value, '1');
@@ -576,4 +579,18 @@ test('random table jumps keep grouped column tiers and omit unrelated first data
   const inline = { lines: ['Title', '[table]', ...grouped.lines],
     blocks: [{ mapping: 'source-table-records', startLine: 2, endLine: 6, tableWindow: grouped.tableWindow }] };
   assert.deepEqual(readingContext(inline, 6).lines.map(row => row.number), [2, 3, 4]);
+});
+
+test('style-only blank extents are informational while a merged non-anchor value remains traceable', () => {
+  const cells = [cell('A1', 'number', '3'), cell('B1', 'string', 'stored')];
+  const sheet = { trimmedStyleOnlyBlankCells: 8, contentRange: 'A1:B1', storedRange: 'A1:Z10', merges: [{ range: 'A1:B1' }] };
+  const { alerts } = projectWorkbook(book(cells, sheet));
+  const info = alerts.find(alert => alert.code === 'GRID_STYLE_BLANKS');
+  assert.equal(info.severity, 'info');
+  assert.match(info.message, /A1:Z10 -> A1:B1/u);
+  const { lines, counts } = buildIssuesLedger(alerts);
+  assert.equal(counts.none, 1);
+  assert.equal(counts.degraded, 1);
+  assert.equal(lines.some(line => line.includes('GRID_STYLE_BLANKS')), false);
+  assert.match(lines[1], /GRID_MERGED_FOLLOWERS \(example meta\/sheets\/1\/cells\/B1\.json\)/u);
 });

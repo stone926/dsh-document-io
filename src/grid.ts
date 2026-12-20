@@ -1,3 +1,4 @@
+import type { ResourceAlert } from './resource-types.js';
 import { displayRoute } from './resource-uri.js';
 import { annotationLine, conditionalLines, pivotLines } from './xlsx/worksheet-annotations.js';
 import { diagramPointText } from './office/ooxml-diagrams.js';
@@ -14,7 +15,7 @@ import { renderDiagramMermaid } from './mermaid-projection.js';
 import { chartDetailLines } from './office/chart-analysis.js';
 import { chartLookupValue, formatOoxmlChartSummary, parseChartFormulaRange } from './office/ooxml-charts.js';
 import { worksheetRangeSegment } from './selection.js';
-import { RECALCULATED_WORKBOOK, worksheetAuditRoute, worksheetChartRoute, worksheetDataRoute } from './xlsx/workbook-routes.js';
+import { RECALCULATED_WORKBOOK, worksheetAuditRoute, worksheetCellRoute, worksheetChartRoute, worksheetDataRoute } from './xlsx/workbook-routes.js';
 import { isColHidden, rowHiddenKind, sheetHiddenMeta, type SheetHiddenMeta } from './xlsx/workbook-hidden.js';
 
 interface GridRecord { row: number; col: number; cell: WorkbookCell | TableCell; text?: string }
@@ -459,6 +460,7 @@ function worksheetRecords(
   omitSheetMarker = false,
 ) {
   const { sheet, box, index, name } = projected;
+  let followerExample: string | undefined;
   const dataPath = worksheetDataRoute(index, selection.range, prefix);
   const auditPath = worksheetAuditRoute(index, selection.range, prefix);
   const attributes = markerAttributes(projected, selection, auditPath);
@@ -752,7 +754,7 @@ function worksheetRecords(
   };
   if (!box) {
     finalizeEmpty();
-    return { reading, cuts: 0, followers: 0, drawingCuts, selectionDetails, embeddedLines };
+    return { reading, cuts: 0, followers: 0, followerExample, drawingCuts, selectionDetails, embeddedLines };
   }
   const byRow = new Map<number, Set<number>>();
   const anchors = new Map<string, GridMerge>();
@@ -831,7 +833,10 @@ function worksheetRecords(
       const merge = anchors.get(key);
       let cell = projected.records.get(key)?.cell as WorkbookCell | undefined;
       if (!merge && sweep.covers(col)) {
-        if (hasStoredValue(cell)) followers++;
+        if (hasStoredValue(cell)) {
+          followers++;
+          followerExample ??= worksheetCellRoute(index, address(row, col), prefix);
+        }
         if (!cell?.comments?.length) continue;
         cell = { address: cell.address, kind: 'missing', comments: cell.comments };
       }
@@ -844,7 +849,7 @@ function worksheetRecords(
           values++;
           if (cell.kind === 'string') strings++;
         }
-        const path = `${prefix}meta/sheets/${index}/cells/${addr}.json`;
+        const path = worksheetCellRoute(index, addr, prefix);
         const record = worksheetCellRecord(ref, cell, maxCell, path);
         cuts += Number(record.cut);
         token = record.text;
@@ -895,14 +900,15 @@ function worksheetRecords(
   flushHiddenRun();
   finalizeEmpty();
   reading.merges.sort((a, b) => a.firstRow - b.firstRow || a.lastRow - b.lastRow);
-  return { reading, cuts, followers, drawingCuts, selectionDetails, embeddedLines };
+  return { reading, cuts, followers, followerExample, drawingCuts, selectionDetails, embeddedLines };
 }
 
 export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
   const config = policy(options);
   const { sheets, selection, deferred, trimmed } = workbookSheets(raw, config);
   const lines: string[] = [], blocks: LineBlock[] = [];
-  const warnings: string[] = [];
+  const alerts: ResourceAlert[] = [];
+  let example: string | undefined;
   const projected: WorksheetReading[] = [];
   const route = options.route ?? 'reading.txt';
   const prefix = raw.recalculation ? RECALCULATED_WORKBOOK : '';
@@ -941,12 +947,14 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
     append(inventory(), 'workbook:inventory');
   }
   if (deferred.length) {
-    warnings.push(`The selected cell budget retained the leading stored records of ${deferred.map(quoteCell).join(', ')}; their remaining stored rows are deferred to the canonical selection.`);
+    alerts.push({ code: 'GRID_CELL_BUDGET', severity: 'warning',
+      message: `The selected cell budget retained the leading stored records of ${deferred.map(quoteCell).join(', ')}; their remaining stored rows are deferred to the canonical selection.` });
   }
   if (trimmed.length) {
     const details = trimmed.slice(0, 8).map(item => `${quoteCell(item.name)}: ${item.count} record(s)`
       + ` ${item.storedRange ?? 'unknown'} -> ${item.contentRange ?? 'unknown'}`);
-    warnings.push(`The workbook contains style-only blank cell records outside the content extent; they are excluded from the grid extent: ${details.join('; ')}.`);
+    alerts.push({ code: 'GRID_STYLE_BLANKS', severity: 'info',
+      message: `Style-only blank cells outside the content extent: ${details.join('; ')}.` });
   }
   const contentMode = options.content ?? 'visible';
   const selectionDetails: string[] = [];
@@ -959,7 +967,7 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
         continue;
       }
     }
-    const { reading, cuts, followers, drawingCuts, selectionDetails: details, embeddedLines: sheetEmbedded } = worksheetRecords(
+    const { reading, cuts, followers, followerExample, drawingCuts, selectionDetails: details, embeddedLines: sheetEmbedded } = worksheetRecords(
       sheet, selection, raw.sheets.length, config, prefix, append, explicitRange,
     );
     projected.push(reading);
@@ -967,6 +975,7 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
     if (sheetEmbedded.length) embeddedLines.push(...sheetEmbedded);
     cutCount += cuts;
     followerCount += followers;
+    example ??= followerExample;
     drawingCutCount += drawingCuts;
     for (const run of reading.rows) {
       blocks.push({ blockId: `sheet:${sheet.index}:rows:${run.firstRow}`, startLine: run.startLine,
@@ -977,13 +986,17 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
   if (contentMode === 'hidden' && !lines.length) {
     append(explicitSheet ? '(No hidden content on this worksheet)' : '(No hidden content in this document)');
   }
-  if (cutCount) warnings.push('Long cells have explicitly marked previews. Full values and comments are available in the cell JSON resources.');
-  if (drawingCutCount) warnings.push('Long drawing paragraphs have explicitly marked previews. Full text is available in the worksheet JSON resources.');
-  if (followerCount) warnings.push(`Stored merged follower content remains in cell audit; ${followerCount} stored values are omitted from the reading.`);
+  if (cutCount) alerts.push({ code: 'GRID_CELL_PREVIEWS', severity: 'warning',
+    message: 'Long cells have explicitly marked previews. Full values and comments are available in the cell JSON resources.' });
+  if (drawingCutCount) alerts.push({ code: 'GRID_DRAWING_PREVIEWS', severity: 'warning',
+    message: 'Long drawing paragraphs have explicitly marked previews. Full text is available in the worksheet JSON resources.' });
+  if (followerCount) alerts.push({ code: 'GRID_MERGED_FOLLOWERS', severity: 'warning',
+    message: `${followerCount} stored ${followerCount === 1 ? 'value' : 'values'} in merged non-anchor cells omitted from the reading`,
+    params: { followers: followerCount, ...(example && { exampleRoute: example }) } });
   return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', sheets: projected, unreadSheets, hasFormulas: projected.some(s => s.hasFormulas), embeddedLines,
     ...(selectionDetails.length ? { selectionDetails: selectionDetails.join('; ') } : {}),
     index: { totalLines: lines.length, blocks },
-    warnings, coverage: { ...raw.coverage, projection: 'worksheet-cell-records',
+    alerts, warnings: alerts.map(alert => alert.message), coverage: { ...raw.coverage, projection: 'worksheet-cell-records',
       displayEscaping: true, ...(deferred.length ? { selectedCellBudget: 'leading-records-retained; remaining stored rows deferred' } : {}),
       ...(trimmed.length ? { normalizedExtent: 'trailing style-only blank records excluded from the content extent' } : {}),
       missingCells: 'implicit-blank-unless-annotated', cacheFreshness: 'unverified',
