@@ -1,11 +1,8 @@
 import type { ShapeGraph, ShapeNode } from './shape-graph.js';
-import { quoted } from './shape-labels.js';
+import { packed, quoted } from './shape-labels.js';
 import { keyRanges } from './shape-legend.js';
+import { midX, midY, placed, type Placed } from './shape-layout.js';
 
-type Placed = ShapeNode & { box: NonNullable<ShapeNode['box']> };
-const placed = (n: ShapeNode): n is Placed => !!n.box && n.box[2] > n.box[0] && n.box[3] > n.box[1] && !n.hidden;
-const midX = (n: Placed) => (n.box[0] + n.box[2]) / 2;
-const midY = (n: Placed) => (n.box[1] + n.box[3]) / 2;
 const ellipsis = (n: ShapeNode) => /^(?:…+|\.{3,}|⋯+)$/u.test(n.text?.trim() ?? '');
 
 interface RowIndex {
@@ -22,7 +19,7 @@ export function captionedRows(graph: ShapeGraph, board: RowIndex, nearby: ShapeN
   if (rows.length !== 2 || keys.size !== nodes.length || graph.unresolved.length
     || new Set(graph.nodes.map(n => n.id)).size !== graph.nodes.length
     || graph.edges.some(e => e.inferred || e.hidden || e.labelShape !== undefined
-      || !keys.has(e.fromShape) || !keys.has(e.toShape)) || !nodes.every(placed)) return;
+      || !keys.has(e.fromShape) || !keys.has(e.toShape)) || !nodes.every(placed) || nodes.some(n => n.hidden)) return;
   const top = rows[0]!.map(i => nodes[i]!), bottom = rows[1]!.map(i => nodes[i]!);
   if (top.length < 4 || bottom.length < 2 || top.some(n => n.text || !n.group)) return;
   const first = top[0]!, geometry = first.geometry;
@@ -44,7 +41,7 @@ export function captionedRows(graph: ShapeGraph, board: RowIndex, nearby: ShapeN
     groups.set(n.group!, list);
   }
   if (groups.size < 2 || groups.size > 12 || bottom.some(n => n.group && groups.has(n.group))) return;
-  const free = nearby.filter(placed).filter(n => n.text && !n.title && !n.range && !n.figure && !n.overlay && !n.text.includes('`'));
+  const free = nearby.filter(placed).filter(n => n.text && !n.title && !n.hidden && !n.range && !n.figure && !n.overlay && !n.text.includes('`'));
   const captions = free.filter(n => !ellipsis(n) && n.box[3] <= first.box[1] + .15 * h && n.box[3] >= first.box[1] - h);
   if (captions.length !== groups.size || !captions[0]?.group || captions.some(n => n.group !== captions[0]!.group)) return;
   if (nodes.some(n => n.group === captions[0]!.group)) return;
@@ -65,7 +62,8 @@ export function captionedRows(graph: ShapeGraph, board: RowIndex, nearby: ShapeN
       if (sep.length) { lines.push(sep[0]!.text!); loose.push(sep[0]!); }
     }
     const omitted = members.filter(n => !bound(n));
-    lines.push(ranges(members) + ' · ' + above[0]!.text! + (omitted.length ? ' · unconnected ' + ranges(omitted) : ''));
+    const caption = ranges(members) + ' · ' + above[0]!.text!;
+    packed(lines, '', omitted.length ? [caption, 'unconnected ' + ranges(omitted)] : [caption], width);
     loose.push(above[0]!);
     prev = z;
   }
@@ -79,7 +77,7 @@ export function captionedRows(graph: ShapeGraph, board: RowIndex, nearby: ShapeN
   const side = free.filter(n => n.box[0] >= last.box[2] && n.box[0] - last.box[2] <= w * 1.5
     && Math.abs(midY(n) - midY(last)) < .35 * h && n.group === captions[0]!.group);
   if (side.length === 1) { loose.push(side[0]!); description.push('right ' + quoted(side[0]!.text!)); }
-  lines.push(description.join(' · '));
+  packed(lines, '', description, width);
   if (lines.some(line => line.length > width)) return;
   return { keys, lines, loose };
 }

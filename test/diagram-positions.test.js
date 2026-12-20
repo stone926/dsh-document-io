@@ -93,6 +93,9 @@ test('two rows share group captions, endpoint keys and a precise inventory of pa
   assert.match(detail, /r1c5 -- r2c1–r2c2, r2c4–r2c5/);
   assert.match(detail, /\[Dashed lines at r2c3\]\ngreen · r1c1 ×2, r1c2\norange · r1c4, r1c5/);
   assert.doesNotMatch(detail, /Independent text|100\d|200\d|mermaid/);
+  const narrow = relationLines(g, { slide: 7, width: 54 });
+  assert.match(narrow.join('\n'), /labels above/);
+  assert.ok(narrow.every(line => line.length <= 54));
   g.edges.at(-1).relation = '<-';
   assert.doesNotMatch(read(g), /Dashed lines at/);
   assert.match(read(g), /r2c3 -> \[dashed\] r1c5/);
@@ -116,7 +119,54 @@ test('ambiguous row headings, hidden nodes and narrow views decline positional g
     assert.match(read(g), /group A/);
     assert.doesNotMatch(slideConnections(g, 7, 120)[0].text, /labels above/);
   }
-  assert.doesNotMatch(slideConnections(twoRows(), 7, 45)[0].text, /labels above/);
+  assert.doesNotMatch(slideConnections(twoRows(), 7, 26)[0].text, /labels above/);
+});
+
+function rectangularPaths() {
+  const rectangle = (i, x, y) => ({ ...node(i, undefined, null, x, y, 'rect'), fill: 'blue', border: 'black' });
+  const row = Array.from({ length: 5 }, (_, i) => rectangle(200 + i, 40 + i * 12, 35));
+  const network = Array.from({ length: 6 }, (_, i) => rectangle(901 + i, 40 + i % 3 * 34, i < 3 ? 70 : 98));
+  const labels = [node(12, '数组：', null, 33, 19, 'rect'), node(13, '链：', null, 33, 54, 'rect')];
+  const link = (a, b) => edge(a, b, { stroke: 'green', tail: 'triangle' });
+  return shapeGraph([...row, ...network.reverse(), ...labels],
+    [edge(902, 901, { stroke: 'green', head: 'triangle' }), link(902, 903), link(903), link(null, 904),
+      link(906, 905), link(904, 906), edge(null, null, { segment: [100, 10, 200, 10] })]);
+}
+
+test('anonymous boxes retain positions and the two missing endpoints break the path', () => {
+  const g = rectangularPaths();
+  const [entry, extra] = slideConnections(g, 3, 64);
+  assert.equal(entry.text, relationLines(g, { width: 64, slide: 3 }).join('\n'));
+  assert.equal(extra, undefined);
+  assert.equal(entry.complete, false);
+  assert.deepEqual(entry.diagramMembers, [901, 902, 903, 904, 905, 906, 12, 13]);
+  assert.match(entry.text, /^数组： \[5 adjacent blue rectangles\]\n链： \[6 blue rectangles\]\n```text/);
+  assert.match(entry.text, /\[n1\] +\[n2\] +\[n3\]\n *\[n4\] +\[n5\] +\[n6\]/);
+  assert.match(entry.text, /\[Arrows · green · \? = unknown endpoint\]\nn1 → n2 → n3 → \?\n\? → n4 → n6 → n5/);
+  assert.match(entry.text, /Unbound · horizontal line/);
+  assert.doesNotMatch(entry.text, /n3 → n4|90\d|shape-|Independent text/);
+  assert.ok(entry.text.split('\n').every(line => line.length <= 64));
+  g.nodes[1].box = box(49, 36);
+  assert.doesNotMatch(read(g), /adjacent/);
+  assert.match(read(g), /n1 → n2 → n3/);
+});
+
+test('a cycle, competing target, parallel edge, unresolved reference or inconsistent style keeps per-edge readings', () => {
+  for (const change of [
+    g => { g.edges.push({ ...g.edges[1] }); },
+    g => { g.unresolved.shift(); g.edges.push({ ...g.edges[1], fromShape: 903, toShape: 901 }); },
+    g => { g.edges[0].stroke = 'blue'; },
+    g => { g.edges[0].inferred = true; },
+    g => { g.edges[0].label = 'weight'; },
+    g => { g.unresolved[0].end = { id: 99 }; },
+    g => { g.edges[1].toShape = 905; },
+    g => { g.nodes[6].box = g.nodes[7].box; },
+    g => { g.nodes[6].range = 'A1'; },
+  ]) {
+    const g = rectangularPaths();
+    change(g);
+    assert.doesNotMatch(read(g), /\[Arrows|adjacent/);
+  }
 });
 
 test('a field of free labels keeps multiplicity and vertical order without turning them into link weights', () => {

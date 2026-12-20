@@ -2,6 +2,7 @@ import { gridComponent } from './shape-grid.js';
 import { nearbyText, nodeLayout } from './shape-layout.js';
 import { shapePanels } from './shape-panels.js';
 import { captionedRows } from './shape-row-captions.js';
+import { boxPaths } from './shape-box-paths.js';
 import { shapeLegend } from './shape-legend.js';
 import { counted, detailMarker, packed, quoted } from './shape-labels.js';
 import { renderConnectionsMermaid, type ExplicitGraphEdge } from '../mermaid-projection.js';
@@ -189,6 +190,8 @@ function callouts(graph: ShapeGraph, index: Index) {
 
 function positioned(graph: ShapeGraph, index: Index, nearby: ShapeNode[], width: number) {
   if (graph.nodes.length <= 256 && index.connected.length >= 6 && !index.connected.some(n => n.hidden)) {
+    const paths = boxPaths(graph, index.connected, index.other, width, index.colors);
+    if (paths) return paths;
     const captioned = captionedRows(graph, orderedNodes(graph, index), nearby, width);
     if (captioned) return captioned;
   }
@@ -215,6 +218,7 @@ export function diagramKeys(graph: ShapeGraph, width: number, slide: number) {
 export function relationLines(graph: ShapeGraph, { width = 2000, slide }: ReadingOptions = {}): string[] {
   const { index, lines, flow, nearby, layout, keys, callout } = plan(graph, width, slide);
   if (layout) lines.push(...layout.lines);
+  const traced = layout && 'paths' in layout;
   if (flow) {
     if (graph.edges[0]!.inferred) lines.push('[' + inferredHeading + ']');
     lines.push(...flow.lines);
@@ -224,11 +228,11 @@ export function relationLines(graph: ShapeGraph, { width = 2000, slide }: Readin
       shapeLegend(lines, graph, index.nodes, grid.keys, width, false);
       connectedLines(lines, grid.edges, endpointName(index, keys), width, index.colors);
     }
-  } else {
+  } else if (!traced) {
     if (!callout) shapeLegend(lines, graph, index.nodes, keys, width, false);
     connectedLines(lines, graph.edges, endpointName(index, keys), width, index.colors, callout ? 'Callouts' : undefined);
   }
-  partialLines(lines, graph.unresolved, endpointName(index, keys), width, index.colors);
+  if (!traced) partialLines(lines, graph.unresolved, endpointName(index, keys), width, index.colors);
 
   const included = new Set<ShapeNode>(flow?.included ?? layout?.loose);
   const independent = nearby.filter(node => !included.has(node) && (node.text?.trim() || node.range));
@@ -288,8 +292,9 @@ export function slideConnections(graph: ShapeGraph, page: number, width: number)
   if (!chart && graph.edges.length * 2 >= index.connected.length) {
     const layout = positioned(graph, index, nearbyText(index.connected, index.other), width);
     if (layout && fitsInline(layout.lines, width)) {
-      return [{ text: layout.lines.join('\n'), diagram: 'connections',
-        diagramMembers: [...layout.keys.keys(), ...layout.loose.map(n => n.id)] }, note];
+      const traced = 'paths' in layout;
+      return [{ text: layout.lines.join('\n'), diagram: 'connections', complete: traced && !graph.unresolved.length,
+        diagramMembers: [...layout.keys.keys(), ...layout.loose.map(n => n.id)] }, ...(traced ? [] : [note])];
     }
   }
   return [note];

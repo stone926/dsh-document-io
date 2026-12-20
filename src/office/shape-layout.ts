@@ -4,10 +4,10 @@ import type { ShapeNode } from './shape-graph.js';
 import type { OfficeBox } from './office-reading-order.js';
 
 const pt = 12700;
-type Placed = ShapeNode & { box: OfficeBox };
-const x = (n: Placed) => (n.box[0] + n.box[2]) / 2;
-const y = (n: Placed) => (n.box[1] + n.box[3]) / 2;
-function placed(n: ShapeNode): n is Placed {
+export type Placed = ShapeNode & { box: OfficeBox };
+export const midX = (n: Placed) => (n.box[0] + n.box[2]) / 2;
+export const midY = (n: Placed) => (n.box[1] + n.box[3]) / 2;
+export function placed(n: ShapeNode): n is Placed {
   return !!n.box && n.box[2] > n.box[0] && n.box[3] > n.box[1];
 }
 
@@ -27,7 +27,7 @@ export function nearbyText(bound: ShapeNode[], independent: ShapeNode[]) {
     if (!placed(n) || !boxes.length) return n.text.length <= 16 && !n.box;
     const short = n.text.length <= 7;
     const reach = (short ? 40 : 16) * pt;
-    return n.box[2] >= left - reach && n.box[0] <= right + reach && n.box[3] >= top - 7 * pt && (n.box[1] <= bottom + 7 * pt || y(n) <= bottom + (n.geometry === 'pic' ? 24 : 16) * pt)
+    return n.box[2] >= left - reach && n.box[0] <= right + reach && n.box[3] >= top - 7 * pt && (n.box[1] <= bottom + 7 * pt || midY(n) <= bottom + (n.geometry === 'pic' ? 24 : 16) * pt)
       && n.box[2] - n.box[0] <= Math.max(110 * pt, (right - left) * .72)
       && n.box[3] - n.box[1] <= 70 * pt;
   });
@@ -85,12 +85,12 @@ export function nodeLayout(members: ShapeNode[], nearby: ShapeNode[], other: Sha
   const loose = nearby.filter(placed).filter(n => n.text && /^[\p{L}\d+…−-]{1,6}$/u.test(n.text) && !n.hidden);
   if (loose.length < 5 || loose.length + members.length > 100) return;
   const peers = other.length > 256 ? [] : other.filter(placed).filter(n => !n.hidden && !n.text && !n.range && members.some(m =>
-    m.geometry === n.geometry && (m.group === n.group || Math.abs(x(m) - x(n)) <= 25 * pt && Math.abs(y(m) - y(n)) <= 50 * pt)
+    m.geometry === n.geometry && (m.group === n.group || Math.abs(midX(m) - midX(n)) <= 25 * pt && Math.abs(midY(m) - midY(n)) <= 50 * pt)
     && Math.abs((n.box[3] - n.box[1]) - (m.box[3] - m.box[1])) <= 3 * pt
     && Math.abs((n.box[2] - n.box[0]) - (m.box[2] - m.box[0])) <= 3 * pt));
   const keys = new Map<number, string>();
   const active = new Set(members);
-  const labels = [...members, ...loose, ...peers].map(n => ({ x: x(n), y: y(n), n }));
+  const labels = [...members, ...loose, ...peers].map(n => ({ x: midX(n), y: midY(n), n }));
   const rows = bands(labels, 6 * pt).map(row => row.map(({ x, y, n }) => {
     if (!active.has(n)) return { x, y, text: n.text ? quoted(n.text) : '○' };
     const key = 'n' + (keys.size + 1);

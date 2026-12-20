@@ -84,9 +84,10 @@ export function columnSlots(rows: number, cells: ReadonlyMap<string, TableRecord
     const { text } = cell;
     if (!text) { empty ||= row; blanks++; continue; }
     if (text.length > 24 || /[\s\[\]`<>$"\\]/u.test(text) || tableVisibleText(text) !== text) return;
-    if (/^[\p{L}_][\p{L}\p{N}_]*\([^()]*\)$/u.test(text)) calls++;
+    const call = /^[\p{L}_][\p{L}\p{N}_]*\([\p{L}\p{N}_,.…+−-]*\)$/u.test(text);
+    if (call) calls++;
     flush(row - 1);
-    parts.push('r' + row + ' ' + quoteCell(text));
+    parts.push('r' + row + ' ' + (call ? text : quoteCell(text)));
   }
   if (!blanks && calls !== rows) return;
   flush(rows);
