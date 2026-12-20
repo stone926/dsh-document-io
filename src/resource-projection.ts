@@ -12,7 +12,7 @@ import type {
 } from './resource-types.js';
 import type { WorkbookIR, TableIR, LineBlock, WorksheetReading } from './grid-types.js';
 import { projectTable } from './grid.js';
-import { tableCellText } from './table-semantics.js';
+import { tableHtml } from './portable-text.js';
 import { extractionAccounting } from './reading-semantics.js';
 import {
   foldUnitSpans, lineRange, mergeRanges, rebaseOverParts, singleUnit, type CopiedLines, type LineExtent,
@@ -32,7 +32,7 @@ import { materializeEbookBody } from './ebook/ebook-body-storage.js';
 import { materializeEbookEvidence } from './ebook/ebook-evidence.js';
 import type { EvidenceWindow } from './ebook/ebook-evidence-store.js';
 import {
-  alert, escapeHtml, fail, label, linesByteLength, readingExtractionAlerts, ref, safeLines, split,
+  alert, fail, label, linesByteLength, readingExtractionAlerts, ref, safeLines, split,
 } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { projectWorkbookResources, takeWorkbookStructure } from './xlsx/workbook-resources.js';
@@ -983,29 +983,6 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     for (const entry of resources) { entry[0] = prefix + entry[0]; if (entry[1].type === 'text') entry[1].representation = `recalculated-${entry[1].representation}`; }
   }
   return { view, resources, metadata, slideObjects, compatibilityAudit, embeddedRecords };
-}
-
-export function tableHtml(table: TableIR, tables: TableIR[] = (table as TableIR & { nestedTableData?: TableIR[] }).nestedTableData ?? [], active = new Set<string>()): string {
-  if (table.self_ref && active.has(table.self_ref)) fail('INVALID_OUTPUT', 'Nested table evidence contains a cycle.');
-  const next = new Set(active); if (table.self_ref) next.add(table.self_ref);
-  const data = table.data ?? table;
-  const rows = [];
-  for (let r = 0; r < (data.num_rows ?? 0); r++) {
-    const cells = (data.table_cells ?? []).filter(cell => cell.start_row_offset_idx === r).sort((a, b) => (a.start_col_offset_idx ?? 0) - (b.start_col_offset_idx ?? 0));
-    rows.push(`<tr>${cells.map(cell => {
-      const parts = (cell as typeof cell & { contentParts?: ({ text: string } | { table: string })[] }).contentParts;
-      const content = parts ? parts.map(part => {
-        if ('text' in part) return escapeHtml(part.text);
-        const child = tables.find(value => value.self_ref === part.table);
-        if (!child) fail('INVALID_OUTPUT', 'Nested table evidence is missing its referenced child.');
-        return tableHtml(child, tables, next);
-      }).join('') : escapeHtml(tableCellText(cell));
-      const tag = cell.headerScope ? 'th' : 'td';
-      const scope = cell.headerScope && cell.headerScope !== 'auto' ? ` scope="${escapeHtml(cell.headerScope)}"` : '';
-      return `<${tag}${scope} rowspan="${cell.row_span}" colspan="${cell.col_span}">${content}</${tag}>`;
-    }).join('')}</tr>`);
-  }
-  return `<table>\n${rows.join('\n')}\n</table>\n`;
 }
 
 export function projectSlideReading(owner: Pick<DocumentResources, 'config' | 'registry'>, state: ResourceState,

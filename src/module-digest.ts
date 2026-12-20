@@ -12,7 +12,7 @@ const imageContainers = [
   'image/media-containers',
 ];
 const images = [...imageContainers, 'image/sharp-{installation,runtime}', 'package-identity'];
-const readingRoutes = ['resource-uri', 'xlsx/workbook-routes'];
+const readingRoutes = ['inline-markup', 'resource-uri', 'xlsx/workbook-routes'];
 const officeGrid = [
   ...readingRoutes, 'resource-projection-utils', 'grid', 'merge-sweep', 'cell-records', 'table-semantics', 'table-records',
   'xlsx/{workbook-hidden,worksheet-annotations,worksheet-drawings,worksheet-images,worksheet-reveal}',

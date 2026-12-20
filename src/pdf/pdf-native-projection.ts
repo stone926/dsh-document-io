@@ -45,7 +45,8 @@ type TableMapping = PdfTableRow & FontEvidence & {
   coordinateOrigin: 'TOPLEFT'; unit: 'pdf-point'; bboxScope: 'source-table-row';
   transformationScope?: 'source-table-cells';
 };
-export type PdfLineMapping = SourceMapping | TableMapping
+type TableContinuation = Pick<TableMapping, 'page' | 'origin' | 'mapping' | 'rules' | 'contentLayer' | 'coordinateOrigin' | 'unit' | 'bboxScope' | 'bbox'>;
+export type PdfLineMapping = SourceMapping | TableMapping | TableContinuation
   | ({ page: number; origin: 'generated'; reason: 'column-marker' } & ColumnMarker)
   | { page: number; origin: 'generated'; reason: GeneratedReason; contentLayer?: string; repeatedPage?: PdfLayout['repeatedPage'] }
   | { page: number; origin: 'generated'; reason: 'figure-text-start'; figure: number; composite?: true; labelSourceRange?: PdfOffsetRange; bbox: PdfiumBox; coordinateOrigin: 'TOPLEFT'; unit: 'pdf-point' }
@@ -233,12 +234,13 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
         if (puaMappings) rules.push('font-pua-decode');
         if (unmappedPuaMarkers) rules.push('font-pua-marker');
         if (glyphEvidence) rules.push('font-glyph-evidence');
-        yield [renderPdfTableRow(row, sourceLines, projectCell), {
-          page, origin: 'source', mapping: 'physical-page-only', rules, contentLayer: 'body',
-          coordinateOrigin: 'TOPLEFT', unit: 'pdf-point', bboxScope: 'source-table-row', ...row,
-          ...(puaMappings && { puaMappings }), ...(unmappedPuaMarkers && { unmappedPuaMarkers }),
-          ...(glyphEvidence && { glyphReadings: glyphEvidence }), ...(rules.length > 1 && { transformationScope: 'source-table-cells' }),
-        }];
+        for (const part of projectPdfLineText(renderPdfTableRow(row, sourceLines, projectCell), policy, false)) {
+          const at: TableContinuation = { page, origin: 'source', mapping: 'physical-page-only', rules: rules.concat(part.rules),
+            contentLayer: 'body', coordinateOrigin: 'TOPLEFT', unit: 'pdf-point', bboxScope: 'source-table-row', bbox: row.bbox };
+          yield [part.value, part.continued ? at : { ...at, ...row,
+            ...(puaMappings && { puaMappings }), ...(unmappedPuaMarkers && { unmappedPuaMarkers }),
+            ...(glyphEvidence && { glyphReadings: glyphEvidence }), ...(rules.length > 1 && { transformationScope: 'source-table-cells' as const }) }];
+        }
       }
       ordinal += tableRange[1] - sourceLine - 1;
       continue;

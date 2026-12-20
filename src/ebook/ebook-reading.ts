@@ -1,3 +1,4 @@
+import { CONTINUATION_PREFIX as CONTINUED } from '../inline-markup.js';
 import type { TableReadingAtom } from '../grid-types.js';
 import type { RubyLineSpan } from '../resource-types.js';
 
@@ -27,7 +28,6 @@ const INLINE_RESERVED = /\[(?=(?:note:|\/note\]|small:|figure |image \d|glyph im
 export function escapeEbookInline(text: string) {
   return text.replace(INLINE_RESERVED, '\\[').replace(/<(\/?(?:em|i)>)/giu, '\\<$1');
 }
-const CONTINUED = '[continued] ';
 export const EBOOK_ATOMIC_LINE_LIMIT = 16_384;
 export const EBOOK_READING_LINE_LIMIT = EBOOK_ATOMIC_LINE_LIMIT + CONTINUED.length + 1;
 

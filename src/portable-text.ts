@@ -1,5 +1,5 @@
 import { INLINE_TAG_SOURCE } from './inline-markup.js';
-import { escapeHtml } from './resource-projection-utils.js';
+import { escapeHtml, fail } from './resource-projection-utils.js';
 import type { TableIR } from './grid-types.js';
 import { markdownTableCell, markdownTableRow, markdownTableSeparator, tableCellText, tableHeaderLayout } from './table-semantics.js';
 
@@ -78,6 +78,31 @@ export function escapePortableMarkdown(value: unknown): string {
     out.push(escapePortableMarkdownLine(line));
   }
   return out.join('\n');
+}
+
+const cellHtml = (text: string) => escapeHtml(text).replace(/\r\n?|\n/gu, '<br>');
+
+export function tableHtml(table: TableIR, tables: TableIR[] = (table as TableIR & { nestedTableData?: TableIR[] }).nestedTableData ?? [], active = new Set<string>()): string {
+  if (table.self_ref && active.has(table.self_ref)) fail('INVALID_OUTPUT', 'Nested table evidence contains a cycle.');
+  const next = new Set(active); if (table.self_ref) next.add(table.self_ref);
+  const data = table.data ?? table;
+  const rows = [];
+  for (let r = 0; r < (data.num_rows ?? 0); r++) {
+    const cells = (data.table_cells ?? []).filter(cell => cell.start_row_offset_idx === r).sort((a, b) => (a.start_col_offset_idx ?? 0) - (b.start_col_offset_idx ?? 0));
+    rows.push(`<tr>${cells.map(cell => {
+      const parts = (cell as typeof cell & { contentParts?: ({ text: string } | { table: string })[] }).contentParts;
+      const content = parts ? parts.map(part => {
+        if ('text' in part) return cellHtml(part.text);
+        const child = tables.find(value => value.self_ref === part.table);
+        if (!child) fail('INVALID_OUTPUT', 'Nested table evidence is missing its referenced child.');
+        return tableHtml(child, tables, next);
+      }).join('') : cellHtml(tableCellText(cell));
+      const tag = cell.headerScope ? 'th' : 'td';
+      const scope = cell.headerScope && cell.headerScope !== 'auto' ? ` scope="${escapeHtml(cell.headerScope)}"` : '';
+      return `<${tag}${scope} rowspan="${cell.row_span}" colspan="${cell.col_span}">${content}</${tag}>`;
+    }).join('')}</tr>`);
+  }
+  return `<table>\n${rows.join('\n')}\n</table>\n`;
 }
 
 export function canRenderTableAsMarkdown(table: TableIR): boolean {

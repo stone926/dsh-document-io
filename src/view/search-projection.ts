@@ -1,5 +1,5 @@
 import { CAPTION_SUFFIX } from '../office/object-caption.js';
-import { INLINE_TAG_SOURCE } from '../inline-markup.js';
+import { INLINE_TAG_SOURCE, PDF_RED_LINE } from '../inline-markup.js';
 import { furniturePrefix } from '../pptx/pptx-furniture.js';
 import type { SearchField } from './find.js';
 import type { RubyLineSpan } from '../resource-types.js';
@@ -285,7 +285,7 @@ const STANDALONE_INLINE_MARKER = new RegExp(
   'iu',
 );
 
-export function stripInlineMarkup(line: string, furniture?: unknown, title = false): { text: string; map?: number[]; stripped: boolean } {
+export function stripInlineMarkup(line: string, furniture?: unknown, title = false, pdf = false): { text: string; map?: number[]; stripped: boolean } {
   if (!/[<[\\]/u.test(line)) {
     return { text: line, stripped: false };
   }
@@ -295,7 +295,7 @@ export function stripInlineMarkup(line: string, furniture?: unknown, title = fal
   let stripped = false;
   let wrapperDepth = 0;
   const marker = furniturePrefix(furniture);
-  const leading = marker && line.startsWith(marker) ? marker : LINE_PREFIX_MARKER.exec(line)?.[0];
+  const leading = marker && line.startsWith(marker) ? marker : pdf && line.startsWith(PDF_RED_LINE) ? PDF_RED_LINE : LINE_PREFIX_MARKER.exec(line)?.[0];
   if (leading) {
     i = leading.length;
     stripped = true;
@@ -452,7 +452,7 @@ export function projectLineForSearch(
     const cells = pipeCellSegments(line);
     if (cells) return { joinable: false, variants: cells };
   }
-  const cleaned = stripInlineMarkup(line, furniture);
+  const cleaned = stripInlineMarkup(line, furniture, false, format === 'pdf');
   const primary: MappedText = cleaned.stripped
     ? { text: cleaned.text, map: cleaned.map, kind: 'exact' }
     : { text: line, kind: 'exact' };

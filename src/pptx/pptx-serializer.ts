@@ -1,3 +1,4 @@
+import { CONTINUATION_PREFIX } from '../inline-markup.js';
 import type { SlideProse } from '../grid-types.js';
 import { formulaBreaks } from '../office/formula-wrapping.js';
 import { spatialReading } from './pptx-spatial-reading.js';
@@ -9,7 +10,6 @@ import type { PptxBounds, PptxItem, PptxPage, PptxText } from './pptx-types.js';
 
 const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|floating image|glyph image|figure|3D model preview|repeated figures?|media|textbox|labels|drawing|\d+ drawings|chart|diagram|brace layout|column|row|right|connections|embedded|header|footer|date|equation|comment|footnote|endnote|notes?|small|code|continued|no extracted text|visual-only|covered shape|positioned equation)\b/gim;
 const LINE_PREFIX_RESERVE = 22;
-const CONTINUATION_PREFIX = '[continued] ';
 const MAX_LIST_INDENT = 12;
 
 interface LineLocation {

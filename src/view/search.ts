@@ -1,3 +1,4 @@
+import { CONTINUATION_PREFIX } from '../inline-markup.js';
 import { cellMatchKey, type CellMatch, type CellLocation } from './cell-matches.js';
 import { documentField } from '../document-fields.js';
 import { sheetReference } from './worksheet-reference.js';
@@ -138,18 +139,19 @@ function canJoinNext(
   if (/^\s*#{1,6}\s/u.test(nextRaw)) return false;
   const a = projA.block, b = projB.block;
   if (a || b) {
-    if (a === b) return !a?.mapping?.startsWith('source-table-');
+    if (a === b) return !a?.mapping?.startsWith('source-table-') || generatedContinuation(frozen, lineB);
     if (isPresentation(frozen.source.format)) {
       return canJoinPresentationBlocks(a, b, frozen.lines[lineA - 1] ?? '', nextRaw,
         normalized && (frozen.recoveryMode ?? currentRecoveryMode()) === 'heuristic');
     }
     return false;
   }
-  return !isEbook(frozen.source.format) || nextRaw.startsWith('[continued] ');
+  return !isEbook(frozen.source.format) || nextRaw.startsWith(CONTINUATION_PREFIX);
 }
 
 function generatedContinuation(frozen: FrozenReading, line: number) {
-  return isPresentation(frozen.source.format) && frozen.lines[line - 1]?.startsWith('[continued] ') === true;
+  return (isPresentation(frozen.source.format) || frozen.source.format === 'pdf')
+    && frozen.lines[line - 1]?.startsWith(CONTINUATION_PREFIX) === true;
 }
 
 function regexLines(frozen: FrozenReading, start: number, last: number, get: (n: number) => SearchLine,

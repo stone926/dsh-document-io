@@ -1,3 +1,4 @@
+import { CONTINUATION_PREFIX } from './inline-markup.js';
 import { formulaBreaks } from './office/formula-wrapping.js';
 import type { TextResource, PublishedResource, ResourceReference, ResourceAlert } from './resource-types.js';
 import type { Selection, LineBlock } from './grid-types.js';
@@ -34,9 +35,9 @@ const uriInText = /docio:\/\/\S{0,2048}/g;
 
 export function* linePieces(line: string, max: number, continued = false) {
   let start = 0;
-  let prefix = continued ? '[continued] ' : '';
+  let prefix = continued ? CONTINUATION_PREFIX : '';
   const mathBreak = line.length + prefix.length > max && line.includes('$')
-    ? formulaBreaks(line, max - '[continued] '.length) : undefined;
+    ? formulaBreaks(line, max - CONTINUATION_PREFIX.length) : undefined;
   while (prefix.length + line.length - start > max) {
     let end = start + max - prefix.length;
     if (mathBreak) end = mathBreak(start, end);
@@ -45,7 +46,7 @@ export function* linePieces(line: string, max: number, continued = false) {
     if (end <= start) fail('TOO_LARGE', 'The configured line budget cannot hold a complete Unicode character.');
     yield { start, end, prefix };
     start = end;
-    prefix = '[continued] ';
+    prefix = CONTINUATION_PREFIX;
   }
   yield { start, end: line.length, prefix };
 }
@@ -54,7 +55,7 @@ export function* linePieces(line: string, max: number, continued = false) {
 // Prefer a clause boundary, then whitespace, before splitting a long token.
 export function* annotationPieces(text: string, width: number) {
   let start = 0;
-  const continuation = width > 24 ? '[continued] ' : '';
+  const continuation = width > 24 ? CONTINUATION_PREFIX : '';
   while (start < text.length) {
     let prefix = start ? continuation : '';
     if (prefix && text.length - start <= width && text.length - start + prefix.length > width) prefix = '';

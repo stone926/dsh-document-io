@@ -26,7 +26,7 @@
 
 - `pages` 通过 `view/intervals.ts` 与 `view/pages.ts` 解析和归并页码。PDF 和演示稿内容提取对 `1-` 使用整篇资源。部分选区以 `N-` 结尾且源页数未知时，从选中的起始页取得页数，再按选区提取。PNG 导出在图像管线中解析末页。
 
-[PDF 文本导出](../../src/pdf/pdf-resources.ts) 根据来源映射中的生成原因，将图形说明里的页图路径换成导出资产路径或省略说明。原文中的路径按原值保留。[pdf-portable-text.ts](../../src/pdf/pdf-portable-text.ts) 从源行和 `inlineStyles` 重放行内标记。重放结果与阅读行相符时，HTML 生成对应样式，含着重号的 Markdown 行使用相同的 HTML 表达。其他行按目标格式转义。PDF 与 Word 共用 [text-emphasis.ts](../../src/text-emphasis.ts) 的着重样式和位置。
+[PDF 文本导出](../../src/pdf/pdf-resources.ts) 根据来源映射中的生成原因，将图形说明里的页图路径换成导出资产路径或省略说明。原文中的路径按原值保留。[pdf-portable-text.ts](../../src/pdf/pdf-portable-text.ts) 按映射识别续行，拼回同一原生行、图内行或表格行。源文本、图内标签、文字顺序及样式可重建阅读行时，HTML 按记录的范围还原样式，Markdown 按同样的方式输出着重号和红字。其余文本按目标格式转义。[表格导出](../../src/pdf/pdf-portable-table.ts)核对单元格读值和跨度，复用[通用 HTML 表格](../../src/portable-text.ts)在两种格式中表达合并单元格和格内换行。右侧旁注按原行位置标记。PDF 与 Word 共用 [text-emphasis.ts](../../src/text-emphasis.ts) 的着重样式和位置。
 
 [导出工具](../../src/host/export-tool.ts) 与阅读工具共用会话中的页图交付记录。导出结果按来源、版本、页码或幻灯片号以及默认渲染分辨率筛选需查看的图片，合并后按插件与附件服务中较小的单次图片数上限生成参数。导出范围内的内容告警保留在结果中。证据清单记录源告警，页图交付状态只进入本次工具的 `notes`。
 

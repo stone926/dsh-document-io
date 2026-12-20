@@ -193,7 +193,9 @@ function readGrid(grid: RuledGrid, characters: readonly PdfiumCharacter[], sourc
       if (row.aside.box[2] <= bbox[2] || row.aside.box[2] - bbox[2] < row.aside.box[3] - row.aside.box[1]) return;
       projected.aside = row.aside;
     }
-    if (renderPdfTableRow(projected, sourceLines, project).length > width) return;
+    // The line budget controls presentation. Keep even very wide rows
+    // available as one set of cells and bound the expansion per row.
+    if (renderPdfTableRow(projected, sourceLines, project).length > width * 256) return;
     result.push(projected);
     emptyRowsBefore = 0;
   }
@@ -233,27 +235,35 @@ export function pdfTableCellCovers(cells: PdfTableCells, line: number, start: nu
   return cells.some(cell => cell.some(([sourceLine, from, to]) => sourceLine === line && from <= start && start + length <= to));
 }
 
-export function renderPdfTableRow({ cells, cellSpans, cellLineContinuations, aside }: TableRowText, lines: readonly string[],
-  project?: ProjectCellText): string {
-  const values: string[] = [];
+export function pdfTableValues({ cells, cellSpans, cellLineContinuations }: TableRowText, lines: readonly string[], project?: ProjectCellText) {
+  const values = [];
   for (const [index, parts] of cells.entries()) {
     const span = cellSpans?.[index];
     if (span === null) continue;
     const [rows, columns] = span ?? [1, 1];
-    const marks = [...(rows > 1 ? [`rowspan=${rows}`] : []), ...(columns > 1 ? [`colspan=${columns}`] : [])];
     const joined = cellLineContinuations?.[index];
     let continuation = 0;
-    const value = parts.map((span, part) => {
+    const segments = parts.map((span, part) => {
       const [line, start, end] = span;
       const continues = joined?.[continuation] === part;
       if (continues) continuation++;
-      const prefix = part > 0 && !continues ? '<br>' : '';
       const raw = lines[line - 1]!.slice(start, end);
-      return prefix + escapePdfControls(escapePdfInlineSource(expandPdfTabs(project ? project(raw, span) : raw)
-        .replaceAll('\\', '\\\\').replaceAll('|', '\\|').replaceAll('<br>', '&lt;br&gt;')));
-    }).join('').replace(/^\[(?:rowspan=[1-9]\d*(?: colspan=[1-9]\d*)?|colspan=[1-9]\d*)\]/u, '\\$&');
-    values.push(marks.length ? `[${marks.join(' ')}]${value ? ` ${value}` : ''}` : value);
+      return { newLine: part > 0 && !continues, text: expandPdfTabs(project ? project(raw, span) : raw) };
+    });
+    values.push({ index, rows, columns, segments });
   }
+  return values;
+}
+
+export function renderPdfTableRow(source: TableRowText, lines: readonly string[], project?: ProjectCellText): string {
+  const { aside } = source;
+  const values = pdfTableValues(source, lines, project).map(({ rows, columns, segments }) => {
+    const marks = [...(rows > 1 ? [`rowspan=${rows}`] : []), ...(columns > 1 ? [`colspan=${columns}`] : [])];
+    const value = segments.map(({ newLine, text }) => (newLine ? '<br>' : '') + escapePdfControls(escapePdfInlineSource(
+      text.replaceAll('\\', '\\\\').replaceAll('|', '\\|').replaceAll('<br>', '&lt;br&gt;'))))
+      .join('').replace(/^\[(?:rowspan=[1-9]\d*(?: colspan=[1-9]\d*)?|colspan=[1-9]\d*)\]/u, '\\$&');
+    return marks.length ? `[${marks.join(' ')}]${value ? ` ${value}` : ''}` : value;
+  });
   const row = `| ${values.join(' | ')} |`;
   if (!aside) return row;
   const [line, start, end] = aside.span;

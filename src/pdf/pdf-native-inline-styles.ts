@@ -1,4 +1,4 @@
-import { PDF_STYLE_TOKENS as styleTokens, RESERVED_PDF_INLINE as reservedInlineSource } from '../inline-markup.js';
+import { PDF_RED_LINE, PDF_STYLE_TOKENS as styleTokens, RESERVED_PDF_INLINE as reservedInlineSource } from '../inline-markup.js';
 import { emphasisCss } from '../text-emphasis.js';
 import { parenthesisStyles, validParentheses, type MathFences } from './pdf-native-math-fences.js';
 import type { FencePair } from './pdfium-engine-compound.js';
@@ -383,7 +383,8 @@ export function renderPdfInlineStyles(rawLine: string, styles: readonly PdfInlin
       markers.set(start, '[' + kind + ']');
       continue;
     }
-    const [open, close] = (encodeHtml ? htmlTokens : styleTokens)[kind];
+    const [open, close] = !encodeHtml && kind === 'red' && start === 0 && end === rawLine.length
+      ? [PDF_RED_LINE, ''] as const : (encodeHtml ? htmlTokens : styleTokens)[kind];
     const opening = opens.get(start);
     if (opening) opening.push(open);
     else opens.set(start, [open]);

@@ -1,3 +1,4 @@
+import { CONTINUATION_PREFIX as PORTABLE_CONTINUATION_PREFIX } from './inline-markup.js';
 import type { ResourceState, TextResource, ResourceReference, ExtractedStructure } from './resource-types.js';
 import type { WorkbookIR, TableIR } from './grid-types.js';
 import { parseResourceUri } from './resource-registry.js';
@@ -6,8 +7,7 @@ import { exportWorkbookPortable } from './grid.js';
 import { readEbookRaw } from './ebook/ebook-evidence.js';
 import { escapeHtml } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
-import { tableHtml } from './resource-projection.js';
-import { canRenderTableAsMarkdown, escapePortableMarkdown, isMarkdownFenceClose, matchMarkdownFenceOpen, tableMarkdown } from './portable-text.js';
+import { tableHtml, canRenderTableAsMarkdown, escapePortableMarkdown, isMarkdownFenceClose, matchMarkdownFenceOpen, tableMarkdown } from './portable-text.js';
 import { CAPTION_SUFFIX } from './office/object-caption.js';
 import { displayRoute } from './resource-uri.js';
 import { REPEATED_FIGURE_MAPPING } from './pptx/pptx-repeated-figures.js';
@@ -51,7 +51,6 @@ interface PortableTable {
   markup: string;
 }
 
-const PORTABLE_CONTINUATION_PREFIX = '[continued] ';
 
 type PortableEntry =
   | { kind: 'table'; markup: string }

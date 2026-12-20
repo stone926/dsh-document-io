@@ -1,3 +1,4 @@
+import { CONTINUATION_PREFIX } from '../inline-markup.js';
 import { DEFAULT_CONFIG, MIN_LINE_WIDTH } from '../config.js';
 import { DocumentError } from '../errors.js';
 import type { DocumentConfig } from '../service-types.js';
@@ -37,7 +38,7 @@ export function pdfProjectionPolicy(config: PdfNativeConfig) {
   }
   return { lineWidth, maxLineChars,
     pdfGlyphRunMin: config.pdfGlyphRunMin ?? PDF_DEFAULT_GLYPH_RUN_MIN,
-    counting: 'utf16-code-units', continuationPrefix: '[continued] ' } as const;
+    counting: 'utf16-code-units', continuationPrefix: CONTINUATION_PREFIX } as const;
 }
 
 export type PdfProjectionPolicy = ReturnType<typeof pdfProjectionPolicy>;
