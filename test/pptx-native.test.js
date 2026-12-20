@@ -112,6 +112,17 @@ async function parse(source, output, config, selection) {
     document: JSON.parse(files['document.json']), index: JSON.parse(files['line-index.json']) };
 }
 
+test('PowerPoint marks a distinct whole paragraph and escapes authored colors separately from slide metadata', async t => {
+  const blue = text => `<a:r><a:rPr><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></a:rPr><a:t>${text}</a:t></a:r>`;
+  const rows = paragraph('[blue] literal') + paragraph('B. two') + '<a:p>' + blue('C. ') + blue('three') + '</a:p>'
+    + '<a:p>' + blue('D.') + '<a:r><a:t> four</a:t></a:r></a:p>';
+  const { dir, source } = await workspace(t, slideFixture({ selectedContent: textShape(31, rows, [5000, 25000, 860000, 300000]) }));
+  const { view } = await parse(source, join(dir, 'colored'), DEFAULTS, { start: 2 });
+  assert.match(view, /\\\[blue\] literal/u);
+  assert.match(view, /\[blue\] C\. three/u);
+  assert.doesNotMatch(view, /\[blue\] D\./u);
+});
+
 test('PPTX orders blank-separated placeholder paragraphs around sibling tables with matching fallback evidence', async t => {
   const mc = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
   const first = 'First heading', second = 'Second heading';

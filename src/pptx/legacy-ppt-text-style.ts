@@ -19,6 +19,7 @@ export interface PptTextRunEvidence {
   fonts: PptFontRefs;
   fontFace?: number;
   baseline?: number;
+  rgb?: string;
   pp9rt?: number;
 }
 
@@ -87,13 +88,18 @@ function character(bytes: Buffer, offset: number) {
     at += 2;
   }
   if (mask & 0x00020000) at += 2;
-  if (mask & 0x00040000) at += 4;
+  let rgb: string | undefined;
+  if (mask & 0x00040000) {
+    if (at + 4 > bytes.length) return;
+    if (bytes[at + 3] === 0xfe) rgb = '#' + bytes.toString('hex', at, at + 3).toUpperCase();
+    at += 4;
+  }
   if (mask & 0x00080000) {
     if (at + 2 > bytes.length) return;
     baseline = bytes.readInt16LE(at);
     at += 2;
   }
-  if (at <= bytes.length) return { next: at, fonts, fontFace, baseline, pp9rt };
+  if (at <= bytes.length) return { next: at, fonts, fontFace, baseline, pp9rt, rgb };
 }
 
 export function readPptMasterLevels(bytes: Buffer, textType: number) {
@@ -137,11 +143,11 @@ export function readPptTextRuns(
     const recordStart = at;
     const cf = character(bytes, at + 4);
     if (!cf || !count) return;
-    const { fonts, fontFace, baseline, pp9rt } = cf;
+    const { fonts, fontFace, baseline, pp9rt, rgb } = cf;
     at = cf.next;
     const end = Math.min(textLength, start + count);
     if (start < end) runs.push({ start, end, recordOffset: streamOffset + recordStart, recordBytes: at - recordStart, fonts,
-      ...(pp9rt && { pp9rt }), ...(baseline && { baseline }), ...(fontFace !== undefined && { fontFace }) });
+      ...(pp9rt && { pp9rt }), ...(baseline && { baseline }), ...(fontFace !== undefined && { fontFace }), ...(rgb && { rgb }) });
     start += count;
   }
   if (at === bytes.length) return runs;

@@ -87,7 +87,7 @@ export function inlineFormula(text: string, delimiter: '$' | '$$' = '$'): string
   text = uniformFormulaWeight(mathTextOperators(text));
   if (!MATH_GAP_LABEL.test(text)) {
     text = inlineFormulaCases(text)
-      .replace(/(?<!\\)\\(sin|cos|tan|log|ln|angle|alpha|beta|gamma|delta|mu|rho|theta)\{\}(?=[a-zA-Z])/gu, '\\$1 ')
+      .replace(/(?<!\\)\\(sin|cos|tan|log|ln|angle|alpha|beta|gamma|delta|Delta|mu|rho|theta)\{\}(?=[a-zA-Z])/gu, '\\$1 ')
       .replace(/([,，])\\(?:hspace\{[1-3]bp\}|mspace\{[1-6]mu\}) *(?=[a-zA-Z\d]|\\(?:forall|exists)\b)/gu, '$1 ');
   }
   const original = delimiter + text + delimiter;

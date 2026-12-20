@@ -4,6 +4,7 @@ import { formulaBreaks } from '../office/formula-wrapping.js';
 import { alignedColumnRow } from './pptx-aligned-columns.js';
 import { spatialReading } from './pptx-spatial-reading.js';
 import { shapeParagraphs } from '../office/shape-labels.js';
+import { accentReading } from '../office/office-row-colors.js';
 import { objectCaption } from '../office/object-caption.js';
 import { escapeLine } from '../line-escape.js';
 import { SCRIPT_READING_TOKENS } from './pptx-text.js';
@@ -89,6 +90,9 @@ function itemEntry(item: PptxItem): ViewEntry | undefined {
   if (item.label === 'list_item') {
     const depth = Math.max(0, Math.min(MAX_LIST_INDENT, (item.depth ?? 1) - 1));
     text = '  '.repeat(depth) + escapeMultiline(item.marker || '-') + ' ' + text;
+  }
+  if (item.content_layer === 'body' && !block.alignedColumns && !item.positionedOverText && !item.partlyOccluded) {
+    text = accentReading(text, item.readingText ? undefined : item.accentColors);
   }
   if (item.content_layer === 'hidden') {
     const tag = item.hiddenReason === 'occluded' ? 'occluded shape'

@@ -1,9 +1,9 @@
 import { CAPTION_SUFFIX } from '../office/object-caption.js';
-import { INLINE_TAG_SOURCE, RED_LINE, WORD_COLOR_SOURCE } from '../inline-markup.js';
+import { INLINE_TAG_SOURCE, RED_LINE, TEXT_COLOR_SOURCE } from '../inline-markup.js';
 import { furniturePrefix } from '../pptx/pptx-furniture.js';
 import type { SearchField } from './find.js';
 import type { RubyLineSpan } from '../resource-types.js';
-import { isWord, isWorkbook } from '../document-formats.js';
+import { isPresentation, isWord, isWorkbook } from '../document-formats.js';
 import { codePointLength } from '../presentation/escape.js';
 
 const CJK = new RegExp(['Han', 'Hiragana', 'Katakana', 'Hangul', 'Bopomofo']
@@ -263,7 +263,7 @@ function extractRecordSegments(line: string, workbook: boolean): MappedText[] | 
 
 const INLINE_TAG = new RegExp('^(?:' + INLINE_TAG_SOURCE + '|</?(?:span|b)>)', 'iu');
 const LINE_PREFIX_MARKER = /^(?:\[continued\] |\[notes\] )/iu;
-const WORD_COLOR = new RegExp('^' + WORD_COLOR_SOURCE + ' ', 'iu');
+const TEXT_COLOR = new RegExp('^' + TEXT_COLOR_SOURCE + ' ', 'iu');
 const INLINE_WRAPPER_OPEN = /^\[(?:note|small|textbox|footnote \d+|endnote \d+|comment \d+(?: by [^\]\n:]+?)?(?: \([^\]\n:]+\))?):\s*/iu;
 const TITLE_NOTE = /^\[(?:footnote|endnote|comments?)\b(?:\\.|[^\]\\\n])*\]/iu;
 const MEDIA_WITH_CAPTION = new RegExp(
@@ -286,7 +286,7 @@ const STANDALONE_INLINE_MARKER = new RegExp(
   'iu',
 );
 
-export function stripInlineMarkup(line: string, furniture?: unknown, title = false, style?: 'pdf' | 'word'): { text: string; map?: number[]; stripped: boolean } {
+export function stripInlineMarkup(line: string, furniture?: unknown, title = false, style?: 'pdf' | 'word' | 'slide'): { text: string; map?: number[]; stripped: boolean } {
   if (!/[<[\\]/u.test(line)) {
     return { text: line, stripped: false };
   }
@@ -329,7 +329,7 @@ export function stripInlineMarkup(line: string, furniture?: unknown, title = fal
     }
     if (ch === '[') {
       const slice = line.slice(i);
-      const color = style === 'word' && WORD_COLOR.exec(slice);
+      const color = (style === 'word' || style === 'slide' && !i) && TEXT_COLOR.exec(slice);
       if (color) {
         i += color[0].length;
         stripped = true;
@@ -459,7 +459,7 @@ export function projectLineForSearch(
     const cells = pipeCellSegments(line);
     if (cells) return { joinable: false, variants: cells };
   }
-  const cleaned = stripInlineMarkup(line, furniture, false, isWord(format) ? 'word' : format === 'pdf' ? 'pdf' : undefined);
+  const cleaned = stripInlineMarkup(line, furniture, false, isWord(format) ? 'word' : isPresentation(format) ? 'slide' : format === 'pdf' ? 'pdf' : undefined);
   const primary: MappedText = cleaned.stripped
     ? { text: cleaned.text, map: cleaned.map, kind: 'exact' }
     : { text: line, kind: 'exact' };

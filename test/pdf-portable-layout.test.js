@@ -61,7 +61,8 @@ test('line-wide color is expressed once, while literal labels and PDF continuati
   assert.equal(projectLineForSearch(colored, 'pdf').variants[0].text, text);
   assert.equal(projectLineForSearch(colored, 'docx').variants[0].text, text);
   assert.equal(projectLineForSearch('\\' + colored, 'docx').variants[0].text, colored);
-  assert.equal(projectLineForSearch(colored, 'pptx').variants[0].text, colored);
+  assert.equal(projectLineForSearch(colored, 'pptx').variants[0].text, text);
+  assert.equal(projectLineForSearch('\\' + colored, 'pptx').variants[0].text, colored);
   assert.equal(renderPdfInlineStyles('[red] label', []).text, '\\[red] label');
   assert.equal(renderPdfInlineStyles('abc', [{ ...style, end: 1 }]).text, '<span style="color:red">a</span>bc');
   const raw = '[continued] literal';

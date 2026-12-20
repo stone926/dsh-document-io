@@ -75,3 +75,56 @@ test('only complete rows are eligible in a vertically cropped picture', () => {
     assert.equal(emfParagraphs(b, 'original', crop), undefined);
   }
 });
+
+const font = (index, height) => {
+  const r = record(82, 332, index, -height);
+  r.write('Arial', 40, 'utf16le');
+  return r;
+};
+const select = i => record(37, 12, i);
+const stroke = points => [record(38, 28, 3, 0, 2), select(3),
+  ...points.map(([x, y], i) => record(i ? 54 : 27, 16, x, y)), select(1)];
+const head = () => [record(9, 16, 400, 600), record(22, 12, 24), font(1, 50), font(2, 32), select(1)];
+
+test('solid bounds reconstruct nested fractions only on a unique line, with signed scripts measured once', () => {
+  const rows = [...head(), label(10, 220, 'P'), label(30, 220, '='), label(60, 126, '1'),
+    label(60, 181, '2'), label(80, 156, 'x'), label(70, 260, 'b'), label(124, 220, '='),
+    label(144, 220, '2'), select(2), label(164, 202, '－'), label(184, 203, '3'), select(1)];
+  const inner = stroke([[60, 136], [80, 136]]), outer = stroke([[55, 200], [105, 200]]);
+  const data = emf(...rows, ...outer, ...inner);
+  const result = emfParagraphs(data);
+  assert.equal(result.text, '$P=\\frac{\\frac{1}{2}x}{b}=2^{-3}$');
+  assert.equal(result.rules.length, 2);
+  assert.equal(result.illustrated, true);
+  for (const bad of [emf(...rows, ...inner, ...outer, ...outer), emf(...rows, ...inner, ...stroke([[55, 200], [105, 203]])),
+    emf(...rows, ...inner, ...outer, label(111, 212, 'c')), emf(...rows, ...inner, record(27, 16, 55, 200), record(54, 16, 105, 200))]) {
+    assert.equal(emfParagraphs(bad), undefined);
+  }
+});
+
+test('a root requires both the rising leg and an overbar spanning the enclosed fraction', () => {
+  const rows = [...head(), label(0, 200, 'I'), label(20, 200, '='), label(105, 165, 'm'),
+    label(105, 225, 'k'), ...stroke([[105, 178], [125, 178]])];
+  const root = stroke([[40, 179], [49, 173], [80, 246], [104, 124]]);
+  const bar = stroke([[104, 124], [125, 124]]);
+  assert.equal(emfParagraphs(emf(...rows, ...root, ...bar)).text, '$I=\\sqrt{\\frac{m}{k}}$');
+  assert.equal(emfParagraphs(emf(...rows, ...root)), undefined);
+  assert.equal(emfParagraphs(emf(...rows, ...bar)), undefined);
+});
+
+test('an illustration on the right keeps its source image and uses only disjoint prose labels', () => {
+  const parts = [...head(), label(2, 100, '甲', 4), label(22, 100, 'ρ', 4), select(2), label(42, 105, '2', 4)];
+  for (const r of parts.filter(p => p.readUInt32LE(0) === 84)) { r.writeInt32LE(400, 64); r.writeInt32LE(600, 68); }
+  const out = emfParagraphs(emf(...parts, record(81, 80, 250, 20, 320, 160)));
+  assert.equal(out.text, '甲ρ<sub>2</sub>');
+  assert.equal(out.illustrated, true);
+  assert.equal(emfParagraphs(emf(...parts, record(81, 80, 40, 50, 350, 200))), undefined);
+});
+
+test('an EMF text color belongs to a complete line and respects save and restore', () => {
+  const data = emf(...head(), label(2, 100, '甲'), record(33, 8), record(24, 12, 0xff0000),
+    label(2, 180, '乙'), record(34, 12, -1), label(2, 260, '丙'));
+  const out = emfParagraphs(data);
+  assert.equal(out.text, '甲\n乙\n丙');
+  assert.deepEqual(out.accentColors, [undefined, '#0000FF', undefined]);
+});

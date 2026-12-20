@@ -79,6 +79,7 @@ export interface PptxText {
   hiddenReason?: PptxHiddenReason;
   shapeName?: string;
   readingText?: string;
+  accentColors?: (string | undefined)[];
   alignedColumns?: import('../grid-types.js').AlignedColumns;
   positionedOverText?: string;
   media?: Omit<import('../office/object-caption.js').CaptionedMedia, 'unavailable'> & {

@@ -12,7 +12,7 @@ export function colorLabel(value: string, table = false) {
   return name ?? 'color ' + value;
 }
 export const RED_LINE = '[' + colorLabel('#FF0000') + '] ';
-export const WORD_COLOR_SOURCE = String.raw`\[(?:${[...colors.values()].join('|')}|color #[a-f0-9]{6})\]`;
+export const TEXT_COLOR_SOURCE = String.raw`\[(?:${[...colors.values()].join('|')}|color #[a-f0-9]{6})\]`;
 
 export const PDF_STYLE_TOKENS = {
   underDot: ['<span data-emphasis="underDot">', '</span>'],

@@ -1,4 +1,5 @@
 import { scriptText } from '../office/office-scripts.js';
+import { rowAccents, uniformRgb } from '../office/office-row-colors.js';
 import { A, P, R, child, children, descendants, get, isNamespace, isXml, qattr, xmlInteger } from './pptx-xml.js';
 import { canonicalSymbolFont, isPuaCode, symbolMarker, type SymbolEvidence } from '../font/symbol-maps.js';
 import { TITLE_TYPES, matchingPlaceholder, placeholderOf, placeholderType } from './pptx-placeholders.js';
@@ -197,6 +198,7 @@ function listMarker(styles: DrawingTextStyles, paragraph: XmlNode): Marker {
 }
 
 export interface PptxParagraph {
+  accent?: string;
   alignedColumns?: import('../grid-types.js').AlignedColumns;
   number: number;
   element: XmlNode;
@@ -205,6 +207,20 @@ export interface PptxParagraph {
   marker?: string;
   depth?: number;
   bulletSymbols?: SymbolEvidence[];
+}
+
+function paragraphColor(paragraph: XmlNode) {
+  const colors: string[] = [];
+  for (const run of paragraph.children) {
+    if (isXml(run, A, 'pPr') || isXml(run, A, 'endParaRPr')) continue;
+    if (!isXml(run, A, 'r') && !isXml(run, A, 'fld')) return;
+    if (!textNodes(run).trim()) continue;
+    const props = child(run, A, 'rPr'), fill = child(props, A, 'solidFill');
+    const color = child(fill, A, 'srgbClr'), rgb = get(color, 'val');
+    if (!rgb || !/^[\da-f]{6}$/iu.test(rgb) || fill!.children.length !== 1 || color!.children.length || child(props, A, 'noFill')) return;
+    colors.push('#' + rgb.toUpperCase());
+  }
+  return uniformRgb(colors);
 }
 
 export function shapeParagraphs(
@@ -244,6 +260,10 @@ export function shapeParagraphs(
     result.push({ ...record, marker: label, depth: openLists.length, ...(bulletSymbols && { bulletSymbols }) });
   }
   alignParagraphs(result, element => paragraphText(element, '\n', slideNumber, resolveHyperlink, true));
+  if (result.length > 1) {
+    const colors = rowAccents(result.map(row => !row.alignedColumns ? paragraphColor(row.element) : undefined), result.map(row => row.depth));
+    colors.forEach((color, i) => { if (color) result[i]!.accent = color; });
+  }
   return result;
 }
 

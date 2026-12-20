@@ -179,7 +179,8 @@ export function isPlainPicturePlacement(node: PptxShapeNode): boolean {
   }
   return isPlainRectangle(node) && !child(node.element, P, 'style') && !child(properties, A, 'ln')
     && !child(fill, A, 'tile') && plainImageBlip(child(fill, A, 'blip'))
-    && !child(nonvisual, P, 'nvPr')?.children.length && !child(info, A, 'hlinkClick') && !child(info, A, 'hlinkHover');
+    && !child(nonvisual, P, 'nvPr')?.children.some(n => !isXml(n, P, 'custDataLst') || n.children.some(tag => !isXml(tag, P, 'tags')))
+    && !child(info, A, 'hlinkClick') && !child(info, A, 'hlinkHover');
 }
 
 export function isOpaqueCover(node: PptxShapeNode, opaquePicture: (element: XmlNode) => boolean): boolean {

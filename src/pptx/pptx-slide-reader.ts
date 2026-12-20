@@ -63,7 +63,7 @@ const OPTIONAL_COMMENT_NAMES = new Set(['cm', 'comment', 'reply']);
 const AUTHOR_NAMES = new Set(['cmAuthor', 'author']);
 type Grid = NonNullable<ReturnType<typeof detectShapeGrid>>;
 
-type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'diagram' | 'diagramMembers' | 'visualDetail' | 'xmlFragment' | 'formulaColumnRows' | 'media' | 'alignedColumns'>>;
+type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'diagram' | 'diagramMembers' | 'visualDetail' | 'xmlFragment' | 'formulaColumnRows' | 'media' | 'alignedColumns' | 'accentColors'>>;
 
 interface Block extends PositionedReading {
   box: PptxBox | null;
@@ -368,7 +368,7 @@ export class PptxSlideReader {
         }));
       } else if (title && !paragraph.isList) heading.push(paragraph);
       else if (paragraph.isList) items.push(this.text(slide, 'list_item', paragraph.text, node.box, source, 'body',
-        { marker: paragraph.marker, depth: paragraph.depth }));
+        { marker: paragraph.marker, depth: paragraph.depth, ...(paragraph.accent && { accentColors: [paragraph.accent] }) }));
       else {
         const formulaColumnRows = node.gridTrusted ? paragraphFormulaColumn(paragraph.element) : undefined;
         const emuPerEm = node.gridTrusted && paragraphs.length === 1 && !paragraph.text.includes('\n')
@@ -376,6 +376,7 @@ export class PptxSlideReader {
         const prose = node.shapeId > 0 && !formulaColumnRows && !/^\s*\$.*\$\s*$/su.test(paragraph.text)
           ? { shape: node.shapeId, paragraph: paragraph.number, ...(emuPerEm && { emuPerEm }) } : undefined;
         items.push(this.text(slide, 'paragraph', paragraph.text, node.box, source, 'body', {
+          ...(paragraph.accent && { accentColors: [paragraph.accent] }),
           ...(formulaColumnRows && { formulaColumnRows }),
           ...(paragraph.alignedColumns ? { alignedColumns: paragraph.alignedColumns } : prose && { prose }),
         }));
@@ -656,7 +657,8 @@ export class PptxSlideReader {
             const text = this.text(slide, 'paragraph', value, node.box, picture.sourceObject + (saved ? '/latex' : '/emf'));
             if (saved) text.prov[0]!.savedFormula = { part: saved.part, picture: picture.self_ref, cropped: saved.cropped };
             if (emf) text.prov[0]!.metafileText = { picture: picture.self_ref, part: emf.part, crop: emf.crop,
-              textOffsets: emf.textOffsets, equations: emf.equations, illustrated: emf.illustrated };
+              textOffsets: emf.textOffsets, equations: emf.equations, rules: emf.rules, illustrated: emf.illustrated };
+            if (emf?.accentColors) text.accentColors = emf.accentColors;
             if (emf?.illustrated) block.items = [text, picture];
             else {
               picture.equationPreview = 'complete';

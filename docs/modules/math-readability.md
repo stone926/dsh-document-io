@@ -7,7 +7,12 @@
 | LaTeX 可读性整理与共享 OMML 转换 | [office-math-latex.ts](../../src/office/office-math-latex.ts)、[office-math-latex-tokens.ts](../../src/office/office-math-latex-tokens.ts)、[office-math-latex-normalize.ts](../../src/office/office-math-latex-normalize.ts)、[office-math-omml.ts](../../src/office/office-math-omml.ts)、[office-math-omml-properties.ts](../../src/office/office-math-omml-properties.ts) | [office-math.test.js](../../test/office-math.test.js) |
 | 电子书 MathML 主分支、上下标、矩阵、定界与修饰 | [ebook-mathml.ts](../../src/ebook/ebook-mathml.ts)、[office-math-marks.ts](../../src/office/office-math-marks.ts)、[office-math-gaps.ts](../../src/office/office-math-gaps.ts) | [ebook-mathml.test.js](../../test/ebook-mathml.test.js) |
 | Word / PPTX 公式解码（OMML / EQ / MTEF / AxMath） | [word-omml.ts](../../src/word/word-omml.ts)、[word-omml-text.ts](../../src/word/word-omml-text.ts)、[word-eq.ts](../../src/word/word-eq.ts)、[word-mtef.ts](../../src/word/word-mtef.ts)、[word-mtef-reader.ts](../../src/word/word-mtef-reader.ts)、[word-mtef-render.ts](../../src/word/word-mtef-render.ts)、[word-axmath.ts](../../src/word/word-axmath.ts)、[pptx-ole-math.ts](../../src/pptx/pptx-ole-math.ts) | [word-omml.test.js](../../test/word-omml.test.js)、[word-embedded-math.test.js](../../test/word-embedded-math.test.js) |
+| 图中公式、上下标与分数线 | [office-emf-reading.ts](../../src/office/office-emf-reading.ts)、[office-emf-math.ts](../../src/office/office-emf-math.ts)、[office-emf-fractions.ts](../../src/office/office-emf-fractions.ts) | [office-emf-reading.test.js](../../test/office-emf-reading.test.js) |
 | 字体绑定符号与字符恢复 | [symbol-maps.ts](../../src/font/symbol-maps.ts)、[font-pua.ts](../../src/font/font-pua.ts)、[font-cmap.ts](../../src/font/font-cmap.ts)、[font-glyph-names.ts](../../src/font/font-glyph-names.ts)、[font-pua-policy.ts](../../src/font/font-pua-policy.ts)、[recovery-policy.ts](../../src/recovery-policy.ts)、[assets/symbol-maps.json](../../src/assets/symbol-maps.json) | [pdf-native-service.test.js](../../test/pdf-native-service.test.js)、[font-pua.test.js](../../test/font-pua.test.js) |
+
+## 以基线定位的图内算式
+
+演示稿中的 EMF 文字按绘制顺序保留字距、基线和字号。紧邻字母或数字的小字号偏移文字组成上下标。分数线从实线笔绘制的水平线段中提取，线段两侧的操作数分别共用基线，并以线段为中心。短线优先归并，内层分式整体参与外层分子或分母的定位。根号的末段与覆盖分式的上横线相接。行内位置由周围唯一相邻的正文基线确定。通过笔画定位的算式随附图像地址，来源中保存文字与线段记录的偏移。
 
 ## 公式转换管线与版本标识
 

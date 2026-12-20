@@ -1,10 +1,12 @@
 import { scriptText } from './office-scripts.js';
+import { rowAccents, uniformRgb } from './office-row-colors.js';
 import { inlineFormula } from './formula-reading.js';
 import { groupMath } from './office-emf-math.js';
 import { emfRecords, emfText, plusObjects, type EmfRecord } from './office-emf-records.js';
 import type { OfficeBox } from './office-reading-order.js';
 import type { OfficeImageCrop } from './office-image-crop.js';
 import { separateIllustration, textFrame } from './office-emf-frame.js';
+import { emfStroke, measuredParagraphs } from './office-emf-fractions.js';
 
 type Equation = NonNullable<ReturnType<typeof groupMath>>;
 export interface EmfReading {
@@ -12,6 +14,8 @@ export interface EmfReading {
   equations: Equation[];
   textOffsets: number[];
   illustrated?: true;
+  rules?: number[];
+  accentColors?: (string | undefined)[];
 }
 export interface EmfWord {
   x: number;
@@ -21,6 +25,7 @@ export interface EmfWord {
   value: string;
   pos: number;
   underline?: boolean;
+  color?: string;
 }
 
 const state = new Set([9, 10, 13, 14, 18, 20, 22, 24, 25, 30, 33, 34, 37, 38, 39, 40, 48, 75, 82, 98]);
@@ -54,14 +59,22 @@ function word(data: Buffer, record: EmfRecord): EmfWord | undefined {
 // occupies a script slot. Keep its own source offset for the evidence.
 function scriptRows(words: EmfWord[]) {
   const merged: EmfWord[] = [];
-  for (const item of words) {
+  for (let i = 0; i < words.length; i++) {
+    let item = words[i]!;
     const base = merged.at(-1);
+    const next = words[i + 1];
+    if (base && next && item.height < base.height && item.height === next.height && /^[+＋−－-]$/u.test(item.value)
+      && /^\d+$/u.test(next.value) && Math.abs(next.y - item.y) <= .1 * item.height && Math.abs(next.x - item.right) <= .1 * item.height) {
+      item = { ...item, color: uniformRgb([item.color, next.color]), y: next.y, right: next.right, value: item.value + next.value };
+      i++;
+    }
     if (base && item.height <= base.height * .8 && item.height >= base.height * .5
-      && /^[a-zA-Z\d]+$/u.test(item.value) && /[\da-zA-Z]$/u.test(base.value)
+      && /^(?:[a-zA-Z\d]+|[+＋−－-]\d+)$/u.test(item.value) && /[\da-zA-Z\p{Script=Greek}]$/u.test(base.value)
       && Math.abs(item.x - base.right) <= .12 * base.height && Math.abs(item.y - base.y) >= base.height * .075
       && Math.abs(item.y - base.y) < base.height * .55) {
       const tag = item.y > base.y ? 'sub' : 'sup';
-      merged[merged.length - 1] = { ...base, right: item.right, value: base.value + scriptText(item.value, tag) };
+      merged[merged.length - 1] = { ...base, color: uniformRgb([base.color, item.color]), right: item.right,
+        value: base.value + scriptText(item.value, tag) };
     } else merged.push(item);
   }
   return merged;
@@ -72,11 +85,15 @@ function joined(words: EmfWord[], equations: Equation[], width: number, frame: N
   const spaces = new Set<number>();
   for (const word of scriptRows(words)) {
     if (!word.value.trim() && !word.underline) { spaces.add(word.y); continue; }
-    const row = rows.get(word.y) ?? [];
+    const y = [...rows].find(([baseline, r]) => Math.abs(baseline - word.y) < .06 * word.height
+      && Math.abs(r[0]!.height - word.height) <= word.height * .1)?.[0] ?? word.y;
+    const row = rows.get(y) ?? [];
     row.push(word);
-    rows.set(word.y, row);
+    rows.set(y, row);
+    if (rows.size > 64) return;
   }
-  if (rows.size > 64) return;
+  const sorted = [...rows].sort(([a], [b]) => a - b);
+  if (sorted.some(([y, items], i) => i && y - sorted[i - 1]![0] < items[0]!.height * .55)) return;
   // A formula can be much taller than the prose. Require one actual
   // text baseline in its frame, then check the horizontal fit as well.
   for (const { bounds: [x, top, right, bottom], formula, offset } of equations) {
@@ -87,7 +104,7 @@ function joined(words: EmfWord[], equations: Equation[], width: number, frame: N
     if (!rows.has(y)) rows.set(y, []);
     rows.get(y)!.push({ value: inlineFormula(formula), x, right, y, height: bottom - top, pos: offset });
   }
-  const lines: string[] = [];
+  const lines: string[] = [], colors: (string | undefined)[] = [];
   let total = 0, filled = false;
   for (const [y, row] of [...rows].sort(([a], [b]) => a - b)) {
     row.sort((a, b) => a.x - b.x);
@@ -104,15 +121,21 @@ function joined(words: EmfWord[], equations: Equation[], width: number, frame: N
       last = item;
     }
     const line = chunks.join('').trim().replace(/ +(?=[，。！？；、])/gu, '');
-    const closing = /\p{Script=Han}$/u.test(lines.at(-1) ?? '') && /^\$[^$]+\$[。．.]$/u.test(line);
-    if ((filled || closing) && row[0]!.x < .18 * width && !/^[（(][A-Za-z\dⅰ-ⅹ]+[）)]|^[①-⑳]/u.test(line)
-      && !/[。！？；：]$/u.test(lines.at(-1)!)) lines[lines.length - 1] += line;
-    else if (line) lines.push(line);
+    const afterWord = /\p{Script=Han}$/u.test(lines.at(-1) ?? '');
+    const closing = afterWord && (/^\$[^$]+\$[。．.]$/u.test(line)
+      || frame.illustrated && /^\p{Script=Han}/u.test(line) && row[0]!.x >= .04 * width);
+    const color = uniformRgb(row.map(item => item.color));
+    if ((filled || closing) && row[0]!.x < .18 * width && !/^[（(][A-Za-z\dⅰ-ⅹ]+[）)]|^[①-⑳]|^[A-Z][.．、]/u.test(line)
+      && !/[。！？；：]$/u.test(lines.at(-1)!)) {
+      lines[lines.length - 1] += line;
+      colors[colors.length - 1] = uniformRgb([colors.at(-1), color]);
+    } else if (line) { lines.push(line); colors.push(color); }
     const margin = frame.rightMargin(y, last!.height);
     filled = last!.right >= margin * .87 && !line.includes('    ');
     if ((total += line.length) > 8192) return;
   }
-  if (lines.length) return lines.join('\n');
+  const accentColors = rowAccents(colors);
+  if (lines.length) return { text: lines.join('\n'), ...(accentColors.some(Boolean) && { accentColors }) };
 }
 
 // Copied document paragraphs use the EMF text plane, punctuated by
@@ -124,8 +147,10 @@ export function emfParagraphs(data: Buffer, source: 'original' | 'normalized' = 
   const illustration = separateIllustration(records);
   const count = illustration?.until ?? records.length;
   const equations: Equation[] = [], words: EmfWord[] = [];
-  const stack: boolean[] = [];
+  const strokes = [];
+  const stack: { baseline: boolean; color?: string }[] = [];
   let baseline = false, width = 0, height = 0;
+  let color: string | undefined;
   let frame: ReturnType<typeof textFrame>;
   for (let i = 0; i < count; i++) {
     const record = records[i]!, { raw, type } = record;
@@ -150,12 +175,18 @@ export function emfParagraphs(data: Buffer, source: 'original' | 'normalized' = 
       if (!frame || !baseline || words.length >= 1024) return;
       const part = word(data, record);
       if (!part) return;
+      part.color = color;
       if (part.value.trim()) {
         const visibility = frame.clip(box(raw, 8));
         if (visibility === 'partial') return;
         if (visibility === 'outside') continue;
       } else if (crop && frame.clip(box(raw, 8)) === 'outside') continue;
       words.push(part);
+    } else if (type === 27) {
+      const stroke = emfStroke(records, i);
+      if (!stroke || crop) return;
+      strokes.push(stroke);
+      i += stroke.points.length - 1;
     } else if (type === 76 && raw.length === 100 && !raw.readUInt32LE(92) && !raw.readUInt32LE(96)) {
       const rop = raw.readUInt32LE(40);
       if (rop === 0xaa0029) continue; // destination copy
@@ -175,13 +206,21 @@ export function emfParagraphs(data: Buffer, source: 'original' | 'normalized' = 
       height = raw.readInt32LE(12);
       frame = textFrame(width, height, crop, illustration);
     } else if (type === 22) baseline = raw.length >= 12 && raw.readUInt32LE(8) === 24;
-    else if (type === 33) stack.push(baseline);
+    else if (type === 24) {
+      color = raw.length === 12 && (raw[11] === 0 || raw[11] === 2) ? '#' + raw.toString('hex', 8, 11).toUpperCase() : undefined;
+    } else if (type === 33) stack.push({ baseline, color });
     else if (type === 34) {
       if (raw.length < 12 || raw.readInt32LE(8) !== -1 || !stack.length) return;
-      baseline = stack.pop()!;
+      ({ baseline, color } = stack.pop()!);
     }
   }
-  if (!frame || stack.length || !words.length || !equations.length && !frame.illustrated) return;
-  const text = joined(words, equations, width, frame);
-  if (text) return { text, equations, textOffsets: words.map(w => w.pos), ...(frame.illustrated && { illustrated: true }) };
+  if (!frame || stack.length || !words.length) return;
+  if (strokes.length) {
+    if (equations.length || frame.illustrated) return;
+    const layout = measuredParagraphs(scriptRows(words), strokes);
+    if (layout) return { ...layout, equations, textOffsets: words.map(w => w.pos), illustrated: true };
+    return;
+  }
+  const value = joined(words, equations, width, frame);
+  if (value) return { ...value, equations, textOffsets: words.map(w => w.pos), ...(frame.illustrated && { illustrated: true }) };
 }

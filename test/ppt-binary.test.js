@@ -258,6 +258,22 @@ test('PPT numbers use consecutive run groups, including empty groups and wrap ar
   for (let len = 0; len < 18; len++) assert.equal(pptNumbering(scheme(3).subarray(0, len), 0, runs), undefined);
 });
 
+test('PPT color indexes distinguish explicit sRGB runs from scheme references in a paragraph group', () => {
+  const text = 'A\rB\rC\rD', data = Buffer.alloc(10 + 4 * 12);
+  data.writeUInt32LE(text.length + 1);
+  for (const [i, rgb] of [0x030000ff, 0xff0000ff, 0xfeff0000, 0xfe000000].entries()) {
+    const pos = 10 + i * 12;
+    data.writeUInt32LE(2, pos);
+    data.writeUInt32LE(0x40000, pos + 4);
+    data.writeUInt32LE(rgb, pos + 8);
+  }
+  const runs = readPptTextRuns(data, text.length, 100, () => true);
+  assert.deepEqual(runs.map(t => t.rgb), [undefined, undefined, '#0000FF', '#000000']);
+  const rows = binaryParagraphs({ record: { offset: 0 }, runs, textType: 1, text }, new Map());
+  assert.deepEqual(rows.map(t => t.accentColors), [undefined, undefined, ['#0000FF'], undefined]);
+  assert.equal(readPptTextRuns(data.subarray(0, -1), text.length, 100, () => true), undefined);
+});
+
 test('PPT bullet font and explicit numbering override generic list labels without interpreting ordinary letters', () => {
   const runs = [{ start: 0, end: 3, fonts: {} }];
   const body = { text: 'a\rb', storage: 'TextCharsAtom', record: { offset: 100 }, textType: 1, runs };

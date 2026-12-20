@@ -1,4 +1,5 @@
 import { scriptText } from '../office/office-scripts.js';
+import { rowAccents, uniformRgb } from '../office/office-row-colors.js';
 import { GDI_CHARSET_SYMBOL } from '../font/font-charset.js';
 import { canonicalSymbolFont, decodeSymbol, isPuaCode, UNKNOWN_SYMBOL } from '../font/symbol-maps.js';
 import { decodeOriginalPptSymbol, originalPptSymbolFont, originalPptTextBytes,
@@ -8,6 +9,7 @@ import type { MasterLevels } from './ppt-binary-directory.js';
 import type { PptxText } from './pptx-types.js';
 
 export interface ParagraphReading extends Pick<PptxText, 'label' | 'text' | 'depth' | 'marker'> {
+  accentColors?: string[];
   range: ReturnType<typeof originalPptTextBytes>;
   raw?: string;
   unresolved?: number;
@@ -25,6 +27,7 @@ function bulletMark(code: number | undefined, font: PptFontEvidence | undefined)
 export function binaryParagraphs(body: PptTextBodyEvidence, fonts: ReadonlyMap<number, PptFontEvidence>,
   master?: MasterLevels, numbering?: ReturnType<typeof shapeNumbering>) {
   const rows: ParagraphReading[] = [];
+  const colors: (string | undefined)[] = [];
   const levels = master?.get(body.textType);
   const paragraphs = body.paragraphs ?? [], runs = body.runs ?? [];
   let pf = 0, cf = 0, offset = 0;
@@ -43,6 +46,7 @@ export function binaryParagraphs(body: PptTextBodyEvidence, fonts: ReadonlyMap<n
     const fontIndex = style?.bulletFont ?? base?.bulletFont ?? root?.bulletFont;
     const marker = number?.label ?? (bullet ? bulletMark(code, fontIndex === undefined ? undefined : fonts.get(fontIndex)) : undefined);
     let text = '', unresolved = 0;
+    const rgb: (string | undefined)[] = [];
     for (let at = start; at < end;) {
       while (cf < runs.length && runs[cf]!.end <= at) cf++;
       const run = runs[cf], stop = run ? Math.min(run.end, end) : end;
@@ -57,15 +61,18 @@ export function binaryParagraphs(body: PptTextBodyEvidence, fonts: ReadonlyMap<n
           value += mapped ?? UNKNOWN_SYMBOL;
         } else value += character === '\u000b' ? '\n' : character;
       }
+      if (value.trim()) rgb.push(run?.rgb);
       if (run?.baseline && value.trim()) {
         value = scriptText(value, run.baseline > 0 ? 'sup' : 'sub');
       } else value = scriptText(value);
       text += value;
       at = stop;
     }
+    colors.push(!title && !text.includes('\n') ? uniformRgb(rgb) : undefined);
     rows.push({ text, label: title ? 'title' : bullet ? 'list_item' : 'paragraph',
       ...(bullet && { marker, depth: level + 1 }), ...(number && { numbering: number.record }), ...(unresolved && { unresolved }),
       ...(original !== text && { raw: original }), range: originalPptTextBytes(body, start, end) });
   }
+  rowAccents(colors, rows.map(row => row.depth)).forEach((color, i) => { if (color) rows[i]!.accentColors = [color]; });
   return rows;
 }
