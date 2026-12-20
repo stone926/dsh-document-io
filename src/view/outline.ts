@@ -1,3 +1,4 @@
+import { formulaCaption } from '../office/formula-reading.js';
 import { stripInlineMarkup } from './search-projection.js';
 import { isEbook, isWord } from '../document-formats.js';
 import type { ReadingLine } from '../read-window-types.js';
@@ -11,7 +12,7 @@ const UNIT_MARKER = /^\[(?:page|slide|section|sheet)(?=\s|\]|:)/iu;
 const PLACEHOLDER_SECTION_LABEL = /^(?:未知|无标题|unknown|untitled|section\s+\d+|chapter\s+\d+|cover|title\s*page)$/iu;
 const ENTRY_CHARACTERS = 160;
 
-export function unitTitle(lines: readonly string[], start: number, end: number, heading?: (line: number) => boolean, style?: 'pdf' | 'word') {
+export function unitTitle(lines: readonly string[], start: number, end: number, heading?: (line: number) => boolean, style?: 'pdf' | 'word' | 'slide') {
   let first = { text: '', line: 0 };
   let fragment = first, fence = '';
   for (let n = start; n <= Math.min(lines.length, end); n++) {
@@ -82,9 +83,10 @@ export function createOutline(frozen: FrozenReading, options?: { allowImageGuida
       const description = extra ? ` — ${extra}` : '';
       if (span && paged) {
         const marker = UNIT_MARKER.test(text) ? text : '[' + frozen.units!.kind + ' ' + span.unit + ']';
-        const title = unitTitle(frozen.lines, number, Math.min(last, span.endLine), heading, frozen.source.format === 'pdf' ? 'pdf' : undefined);
+        const title = unitTitle(frozen.lines, number, Math.min(last, span.endLine), heading, frozen.source.format === 'pdf' ? 'pdf' : frozen.units?.kind === 'slide' ? 'slide' : undefined);
         titleLine = title.line;
-        const label = title.text ? leadingExcerpt(title.text, ENTRY_CHARACTERS)
+        const excerpt = frozen.units?.kind === 'slide' && title.text.includes('$') ? formulaCaption : leadingExcerpt;
+        const label = title.text ? excerpt(title.text, ENTRY_CHARACTERS)
           : allowImageGuidance ? `read_image(pages="${span.unit}")` : '[visual-only page]';
         yield { number, text: marker + ' ' + label + description };
         continue;

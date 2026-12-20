@@ -1,4 +1,5 @@
 import { captionedMarker, pictureCaption } from '../office/object-caption.js';
+import { inkLabel } from '../office/ink.js';
 import { TEXT_COLOR_SOURCE } from '../inline-markup.js';
 import { INLINE_COMMENT_LIMIT } from './word-story-reading.js';
 import { displayRoute } from '../resource-uri.js';
@@ -495,7 +496,7 @@ export function previewMarker(object: WordObject, ctx: Context, diagnostic?: { m
   const data = markerRef(ctx, object, dataRoute, 'Object details', 'data');
   const caption = pictureCaption(object.attributes);
   const ink = object.attributes.ink;
-  const strokes = record(ink) && typeof ink.traces === 'number' ? ' · ink ' + ink.traces + (ink.traces === 1 ? ' trace' : ' traces') : '';
+  const strokes = record(ink) && typeof ink.traces === 'number' ? ' · ' + inkLabel(ink.traces) : '';
   const notice = diagnostic ? diagnostic.formula ? '; formula conversion incomplete' : '; embedded object interpretation incomplete' : '';
   if (diagnostic) ctx.requests.add(object.sourceId);
   const floating = record(object.attributes.layout) && object.attributes.layout.kind === 'floating';

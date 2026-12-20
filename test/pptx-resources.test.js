@@ -97,6 +97,69 @@ function pictureGrid({ first, second, last = 'B', value = '', id = 20, height = 
 const blipCell = offsets => ({ picture: `<a:blipFill><a:blip r:embed="image"/><a:stretch><a:fillRect ${offsets}/></a:stretch></a:blipFill>` });
 const cropGrid = { first: blipCell('r="-100000" b="-100000"'), second: blipCell('r="-100%" t="-100%"') };
 
+async function inkDeck({ rotate, differentId, customType } = {}) {
+  const bytes = unzipSync(file());
+  const p14 = 'http://schemas.microsoft.com/office/powerpoint/2010/main';
+  const stroke = (id, y) => {
+    const area = bounds(190500, y, 381000, 190500);
+    return `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:p14="${p14}">
+      <mc:Choice Requires="p14"><p:contentPart r:id="pad">
+      <p14:nvContentPartPr><p14:cNvPr id="${differentId ? id + 1 : id}"/></p14:nvContentPartPr>
+      <p14:xfrm>${area}</p14:xfrm></p:contentPart></mc:Choice>
+      <mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id="${id}" name="Ink ${id}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+        <p:blipFill><a:blip r:embed="pen"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+        <p:spPr><a:xfrm${rotate ? ' rot="900000"' : ''}>${area}</a:xfrm></p:spPr>
+      </p:pic></mc:Fallback></mc:AlternateContent>`;
+  };
+  bytes['[Content_Types].xml'] = strToU8(Buffer.from(bytes['[Content_Types].xml']).toString().replace('</Types>',
+    `<Override PartName="/ppt/ink/page.xml" ContentType="${customType ?? 'application/inkml+xml'}"/></Types>`));
+  const base = picture(2, 0).replace(bounds(100, 0, 100, 100), bounds(0, 0, 952500, 952500));
+  bytes['ppt/slides/first.xml'] = strToU8(slide(base + stroke(3, 190500) + stroke(4, 571500)));
+  bytes['ppt/slides/_rels/first.xml.rels'] = strToU8(rels(['image', 'image', '../media/picture.png'],
+    ['pen', 'image', '../media/pen.png'], ['pad', 'customXml', '../ink/page.xml']));
+  bytes['ppt/ink/page.xml'] = strToU8(`<ink xmlns="http://www.w3.org/2003/InkML"><definitions><brush xml:id="highlight">
+    <brushProperty name="color" value="#FFDD00"/><brushProperty name="rasterOp" value="maskPen"/>
+    </brush></definitions><trace brushRef="#highlight">0 0, 20 0</trace></ink>`);
+  bytes['ppt/media/picture.png'] = await sharp({ create: { width: 100, height: 100, channels: 3, background: '#aaccee' } }).png().toBuffer();
+  bytes['ppt/media/pen.png'] = await sharp({ create: { width: 40, height: 20, channels: 4, background: 'black' } }).png().toBuffer();
+  return Buffer.from(zipSync(bytes));
+}
+
+test('a checked ink layer projects one image while retaining all source appearances and mask pen coverage', async t => {
+  const { app, args } = await service(t, await inkDeck());
+  const page = await app.readResource({ ...args, page: 1 });
+  assert.deepEqual(page.lines.map(l => l.text), ['[Slide 1]', '[figure slides/1/figures/4 · 2 ink strokes]']);
+  const path = page.root + '/slides/1/figures/';
+  assert.deepEqual(page.references.filter(r => r.kind === 'image').map(r => r.uri), [path + '4/image.png']);
+  const load = async n => (await app.renderResource({ ...args, resourceUri: path + n + '/image.png', imageOutput: 'attachment' })).image;
+  const layer = await app.renderResource({ ...args, resourceUri: path + '4/image.png', imageOutput: 'attachment' });
+  assert.equal(layer.label.evidence, 'ink composite');
+  const original = await load(2);
+  assert.deepEqual(await load(3), original);
+  assert.equal((await sharp(original).metadata()).width, 40);
+  const rgba = await sharp(layer.image).ensureAlpha().raw().toBuffer();
+  for (const [y, blue] of [[20, 238], [60, 0], [100, 238], [140, 0]]) {
+    const start = 4 * (y * 200 + 70);
+    assert.deepEqual([...rgba.subarray(start, start + 4)], [170, 204, blue, 255]);
+  }
+  const all = await app.readResource({ ...args, limit: 60 });
+  assert.equal(all.lines.filter(l => l.text.includes('slides/1/figures')).length, 1);
+  const md = await app.exportResource({ ...args, pages: '1', exportFormat: 'markdown', include_assets: true });
+  assert.equal(md.assetFiles.length, 1);
+  const text = md.mainFiles.find(file => file.name === md.main).data.toString();
+  assert.match(text, /!\[Figure 4 · 2 ink strokes\]/u);
+  assert.doesNotMatch(text, /slides\/1\/figures/u);
+});
+
+test('ink folding requires verified shapes, unambiguous geometry and a published layer', async t => {
+  for (const opts of [{ differentId: true }, { customType: 'application/xml' }, { rotate: true }, { budget: true }]) {
+    const { app, args } = await service(t, await inkDeck(opts), opts.budget ? { maxImageBytes: 512 } : {});
+    const page = await app.readResource({ ...args, page: 1 });
+    assert.equal(page.lines.filter(l => l.text.includes('slides/1/figures')).length, 3);
+    assert.equal(page.lines.filter(l => l.text.includes('ink stroke')).length, opts.rotate || opts.budget ? 2 : 0);
+  }
+});
+
 async function tableDeck(t, body) {
   const bytes = unzipSync(file());
   bytes['ppt/slides/first.xml'] = strToU8(slide(body));
@@ -208,8 +271,8 @@ test('progressive slides retain figure routes and exported images when the deck 
   const { app, args } = await service(t, deckBytes);
   const deck = await app.readResource({ ...args, limit: 100 });
   const lines = deck.lines.map(line => line.text);
-  assert.deepEqual(lines.filter(line => line.includes('[repeated')), pages.slice(1).map(n =>
-    `[repeated figures 1–2; same as slide 1 figures 1–2; see slides/${n}]`));
+  assert.deepEqual(lines.filter(line => line.includes('[repeated')), pages.slice(1).map(() =>
+    '[repeated figures 1–2 · see slides/1]'));
   for (const n of pages) {
     for (const id of n % 2 ? [3, 4, 5, 7] : [3, 4, 5]) {
       const caption = id === 3 ? ` · alt "Current point ${n}"` : '';
@@ -234,7 +297,7 @@ test('progressive slides retain figure routes and exported images when the deck 
   const exported = await app.exportResource({ ...args, exportFormat: 'html', pages: '1-', include_assets: true });
   assert.equal(exported.assetRecords.filter(asset => asset.status === 'available').length, 39);
   assert.equal(exported.mainFiles[0].data.toString().match(/<img /gu)?.length, 39);
-  const narrow = await service(t, deckBytes, { readMaxLineLength: 48 });
+  const narrow = await service(t, deckBytes, { readMaxLineLength: 32 });
   const narrowView = await narrow.app.readResource({ ...narrow.args, limit: 100 });
   assert.ok(narrowView.lines.some(line => line.text === '[figure slides/5/figures/1]'));
   assert.ok(narrowView.lines.every(line => !line.text.includes('[repeated')));

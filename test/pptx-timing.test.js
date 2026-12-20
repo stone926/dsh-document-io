@@ -87,7 +87,25 @@ test('animation names only visible group content and separates brace orientation
   timingSubjects(timing, slide, structure(...['Overview', 'Hidden'].map((text, i) => ({
     text, sourceObject: 'slide9#shape-' + (4201 + i), content_layer: 'body',
   }))));
-  assert.deepEqual([...timingLines(timing)], ['group "Overview" · barn in (out horizontal)', 'left brace (left) · wipe in (up)']);
+  assert.deepEqual([...timingLines(timing)], ['group "Overview" · barn in (horizontal, outward)', 'left brace (left) · wipe in (up)']);
+});
+
+test('ink cues use the painted region and count disjoint strokes only', () => {
+  const slide = page([{ order: 1, id: 13, kind: 'grpSp', bounds: [72, 35, 90, 52] },
+    { order: 2, id: 14, kind: 'pic', parent: 1, bounds: [72, 35, 90, 36] },
+    { order: 3, id: 15, kind: 'pic', parent: 1, bounds: [72, 37, 90, 52] },
+    { order: 4, id: 16, kind: 'pic', bounds: [70, 77, 90, 89] }]);
+  slide.size = { width: 100, height: 100 };
+  const pictures = [14, 15, 16].map((id, i) => ({
+    sourceObject: 'slide9#shape-' + id, sourceOrdinal: i + 1, content_layer: 'body', ink: { traces: i + 1 },
+  }));
+  const nodes = [13, 16, 14].map((id, i) => ({ ordinal: i + 1, kind: 'animEffect', effect: 'fade', target: String(id) }));
+  const timing = { nodes };
+  timingSubjects(timing, slide, { ...structure(), pictures });
+  assert.match(timingMarker(timing, 9), /3 targets/u);
+  assert.deepEqual([...timingLines(timing)], ['3 ink strokes (right) · fade', '3 ink strokes (bottom right) · fade',
+    'horizontal ink stroke (right) · fade']);
+  assert.match(timingMarker({ ...timing, nodes: nodes.slice(0, 2) }, 9), /6 ink strokes \(right\)/u);
 });
 
 test('repeated media actions and triggers share one named address per target', () => {

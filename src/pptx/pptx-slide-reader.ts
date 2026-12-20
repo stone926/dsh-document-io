@@ -32,6 +32,7 @@ import { isEquationProgram, type PptxOleMath } from './pptx-ole-math.js';
 import { hiddenSlide, PptxPackage, pptxRelationshipKind } from './pptx-package.js';
 import { paragraphSections, type ParagraphFallback } from './pptx-paragraph-order.js';
 import { pictureLatex } from './pptx-latex-pictures.js';
+import { slideInk } from './pptx-ink.js';
 import { PptxPictures } from './pptx-pictures.js';
 import { orderSlideBlocks, positionMath, type PositionedReading } from './pptx-positioned-math.js';
 import { leafPptxShapes, originalPptOleEvidence, originalPptOleMathText, positionOriginalPptOle, similarPptxObjectBounds,
@@ -88,6 +89,7 @@ interface Slide {
   links: Map<XmlNode, string>;
   structure: PptxStructure;
   diagramSubjects?: Map<number, DiagramSubjects>;
+  sourcePictures?: Map<PptxShapeNode, PptxPicture>;
   media: ReadonlyMap<string, { item: MediaPart; ordinal: number }>;
 }
 
@@ -416,6 +418,7 @@ export class PptxSlideReader {
         && this.pkg.archive.has(model.part)) record.modelPreview = model.part;
     this.pictures.add(node.element, slide.relationships, slide.part, record);
     slide.structure.pictures.push(record);
+    if (!shapeLink && !media) slide.sourcePictures?.set(node, record);
     this.layers.add('body');
     const items: PptxItem[] = media ? [] : [record];
     if (media) {
@@ -949,9 +952,22 @@ export class PptxSlideReader {
       const timing = slideTiming(root, shapes);
       if (timing?.effects) slide.diagramSubjects = new Map();
       record.inventory = slideInventory(shapes, record.size, relationships.values(), target => this.pkg.archive.has(target),
-        element => this.compatibility.modelPreview(element));
+        element => this.compatibility.modelPreview(element) ?? qattr(this.compatibility.inkSource(element), R, 'id'));
+      if (firstRelationship(relationships, 'customXml')) slide.sourcePictures = new Map();
       const recovered = original?.ole?.length ? await this.originalOleBlocks(slide, root, shapes, original, originalPairing) : [];
       this.appendOrdered(slide, positionMath([...(await this.blocks(slide, shapes, true)), ...recovered]), items, true);
+      if (slide.sourcePictures?.size) {
+        const plans = await slideInk(this.pkg, shapes, relationships, slide.sourcePictures, el => this.compatibility.inkSource(el));
+        for (const { layer, placements, box } of plans) {
+          const sourceOrdinal = structure.pictures.length + 1;
+          const picture: PptxPicture = { self_ref: `#/pictures/${this.pictureCount}`, label: 'picture', content_layer: 'body',
+            sourceObject: `${slide.part}#ink-${sourceOrdinal}`, sourceOrdinal, prov: [pptxProvenance(page, box)], inkLayer: layer };
+          if (this.pictures.addLayer(slide.part, picture, placements)) {
+            this.pictureCount++;
+            structure.pictures.push(picture);
+          }
+        }
+      }
       inspectSlideLayout(record, shapes, structure.tables, structure.texts, {
         colors: diagramColors(theme?.colors, root, layout?.root, master?.root),
       });

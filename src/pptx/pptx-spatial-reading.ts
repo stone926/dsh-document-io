@@ -18,7 +18,7 @@ function cellsOf(items: readonly PptxItem[]) {
   for (const item of items) {
     const box = item.prov[0]?.bbox;
     if (item.content_layer !== 'body' || !box || box.l >= box.r || box.t >= box.b) continue;
-    const picture = item.label === 'picture' && !item.equationPreview && !item.modelPreview;
+    const picture = item.label === 'picture' && !item.equationPreview && !item.modelPreview && !item.ink;
     if (!picture && item.label !== 'paragraph') continue;
     const source = !picture && item.sourceObject?.replace(/\/paragraph-\d+$/u, '');
     const sibling = source && byShape.get(source);

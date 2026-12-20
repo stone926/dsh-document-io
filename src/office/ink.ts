@@ -1,7 +1,12 @@
 import { eachNode, plainAttr, type XmlNode } from '../word/word-xml.js';
-import { A, child } from '../pptx/pptx-xml.js';
+import { A, P14, child } from '../pptx/pptx-xml.js';
 
 export const INKML = 'http://www.w3.org/2003/InkML';
+
+export function inkLabel(traces: number) {
+  return `${traces} ink ${traces === 1 ? 'stroke' : 'strokes'}`;
+}
+export const INK_SUFFIX = String.raw` · \d+ ink strokes?`;
 
 function properties(node: XmlNode | undefined, keys: string[]) {
   if (!node) return;
@@ -12,7 +17,7 @@ function properties(node: XmlNode | undefined, keys: string[]) {
 }
 
 export function inkTransform(node: XmlNode) {
-  const transform = node.children.find(n => n.local === 'xfrm' && (n.ns === node.ns || n.ns === A));
+  const transform = node.children.find(n => n.local === 'xfrm' && (n.ns === node.ns || n.ns === A || n.ns === P14));
   if (!transform) return;
   return {
     ...properties(transform, ['rot', 'flipH', 'flipV']), units: 'EMU',

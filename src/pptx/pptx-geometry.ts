@@ -177,7 +177,8 @@ export function isPlainPicturePlacement(node: PptxShapeNode): boolean {
       || child(groupInfo, A, 'hlinkClick') || child(groupInfo, A, 'hlinkHover') || child(group, P, 'nvPr')?.children.length
       || child(parent, P, 'grpSpPr')?.children.some(property => !isXml(property, A, 'xfrm'))) return false;
   }
-  return isPlainRectangle(node) && !child(node.element, P, 'style') && !child(properties, A, 'ln')
+  const line = child(properties, A, 'ln');
+  return isPlainRectangle(node) && !child(node.element, P, 'style') && (!line || line.children.length === 1 && !!child(line, A, 'noFill'))
     && !child(fill, A, 'tile') && plainImageBlip(child(fill, A, 'blip'))
     && !child(nonvisual, P, 'nvPr')?.children.some(n => !isXml(n, P, 'custDataLst') || n.children.some(tag => !isXml(tag, P, 'tags')))
     && !child(info, A, 'hlinkClick') && !child(info, A, 'hlinkHover');

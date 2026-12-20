@@ -1,4 +1,6 @@
 import { displayRoute } from './resource-uri.js';
+import { formulaCaption } from './office/formula-reading.js';
+import { standaloneSlidePictureCounts } from './pptx/pptx-resource-identity.js';
 import { headingStarts } from './reading-navigation.js';
 import { unitTitle } from './view/outline.js';
 import { workbookHiddenSummary } from './xlsx/workbook-hidden.js';
@@ -316,19 +318,14 @@ export function buildPresentationIndex(
     list.push(item);
     embeddedBySlide.set(item.page, list);
   }
-  const figureCounts = new Map<number, number>();
-  for (const picture of raw.pictures ?? []) {
-    for (const page of new Set(picture.prov?.map(p => p.page_no))) {
-      if (page) figureCounts.set(page, (figureCounts.get(page) ?? 0) + 1);
-    }
-  }
+  const figureCounts = standaloneSlidePictureCounts(raw, view.blocks);
   const headings = headingStarts(view);
   const emitSlideEntry = (slide: number) => {
     const span = spansBySlide.get(slide);
     const pageRecord = pages[String(slide)] as { hidden?: boolean; timing?: { effects: number } } | undefined;
     const blocks = blocksBySlide.get(slide) ?? [];
-    const rawTitle = span && unitTitle(view.lines, span.startLine, span.endLine, n => headings.has(n)).text;
-    const title = rawTitle ? `: ${quote(rawTitle, 80)}` : '';
+    const rawTitle = span && unitTitle(view.lines, span.startLine, span.endLine, n => headings.has(n), 'slide').text;
+    const title = rawTitle ? `: ${quote(rawTitle.includes('$') ? formulaCaption(rawTitle) : rawTitle, 80)}` : '';
     const hidden = pageRecord?.hidden ? ' [HIDDEN]' : '';
     const lineSpan = span ? `lines ${span.startLine}-${span.endLine}` : 'unread';
     const extras: string[] = [];

@@ -11,6 +11,7 @@ import { escapeHtml } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { tableHtml, canRenderTableAsMarkdown, escapePortableMarkdown, isMarkdownFenceClose, matchMarkdownFenceOpen, tableMarkdown } from './portable-text.js';
 import { scriptHtml } from './office/office-scripts.js';
+import { INK_SUFFIX } from './office/ink.js';
 import { CAPTION_SUFFIX } from './office/object-caption.js';
 import { displayRoute } from './resource-uri.js';
 import { REPEATED_FIGURE_MAPPING } from './pptx/pptx-repeated-figures.js';
@@ -68,7 +69,7 @@ function imageMarkerPattern(image: PortableImageAsset): RegExp {
   const figureRoute = Array.from(addresses, route => route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
   const figureNumber = /^figures\/(\d+)\//u.exec(image.route)?.[1];
   const slideFigureNumber = /^slides\/\d+\/figures\/(\d+)\//u.exec(image.route)?.[1];
-  const suffix = `(?:${CAPTION_SUFFIX})?`;
+  const suffix = `(?:${INK_SUFFIX})?(?:${CAPTION_SUFFIX})?`;
   const patterns = [`\\[(?:figure|3D model preview|equation preview) (?:${figureRoute})${suffix}\\]`];
   if (figureNumber) patterns.push(`\\[(?:inline )?image ${figureNumber}(?:\\s+"[^"]*")?\\]`);
   if (slideFigureNumber) patterns.push(`\\[(?:figure|3D model preview|equation preview) ${slideFigureNumber}${suffix}\\]`);

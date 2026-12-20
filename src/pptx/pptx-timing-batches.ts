@@ -12,6 +12,7 @@ interface Actions {
 }
 interface Descriptions {
   network?: SlideTiming['network'];
+  ink?: (members: ReadonlySet<string>) => string | undefined;
   subject: (id: string, node: TimingNode) => string;
   action: (node: TimingNode) => string;
   modifiers: (node: TimingNode) => string[];
@@ -109,6 +110,8 @@ export function actionGroups(format: Descriptions) {
       common = part;
     }
     if (!common) return;
+    const ink = members.size === targets.length && format.ink?.(members);
+    if (ink) return { ...common, click, targets: [ink] };
     const graph = format.network;
     if (graph && members.size === targets.length && members.size === graph.members.length && graph.members.every(id => members.has(id))) {
       const summary = `all ${graph.nodes} connected nodes and ${members.size - graph.nodes} links`;

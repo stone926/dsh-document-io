@@ -128,6 +128,7 @@ export interface ImageVariant {
 }
 export interface ImageResource {
   tablePreview?: true;
+  inkComposite?: true;
   slideRegion?: import('./pptx/pptx-region.js').SlideRegion;
   type: 'image'; page?: number; crop?: Crop; renderFingerprint?: string; selection: string;
   selectionArgs?: Selection; evidenceKind?: string; artifact?: string; imageHash?: string;
@@ -166,6 +167,8 @@ export interface ExtractedObject {
   media?: import('./pptx/pptx-types.js').PptxText['media'];
   prov?: Provenance[]; self_ref?: string; sourceObject?: string; description?: string; title?: string; shapeName?: string;
   modelPreview?: string;
+  ink?: import('./pptx/pptx-ink.js').SlideInk;
+  inkLayer?: import('./pptx/pptx-ink.js').InkLayer;
   plainPlacement?: true; sourceOrdinal?: number; equationPreview?: 'complete' | 'partial' | 'text';
 }
 export interface ExtractedTable extends TableIR, PptxTableLayers {
@@ -237,7 +240,7 @@ export interface ImageLabel {
   sheet?: string;
   range?: string;
   evidence: 'source schematic (simplified styles)' | 'source schematic (partial labels, simplified styles)'
-    | 'rendered page' | 'isolated drawing' | 'isolated drawing (saved VML alternate)' | 'embedded image' | 'saved preview' | 'page crop' | 'worksheet range' | 'printed page' | 'overview';
+    | 'rendered page' | 'isolated drawing' | 'isolated drawing (saved VML alternate)' | 'embedded image' | 'ink composite' | 'saved preview' | 'page crop' | 'worksheet range' | 'printed page' | 'overview';
 }
 export type {
   ExportAssetRecord,

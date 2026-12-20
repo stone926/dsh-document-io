@@ -1,4 +1,5 @@
 import { bindDiagramTiming } from './pptx-timing-graphs.js';
+import { inkSubjects } from './pptx-timing-ink.js';
 import { relativePosition } from '../office/office-reading-order.js';
 import type { OoxmlDiagramOutline } from '../office/ooxml-diagrams.js';
 import type { XmlNode } from '../word/word-xml.js';
@@ -156,13 +157,20 @@ export function timingSubjects(timing: SlideTiming, page: PptxPage, structure: P
     if (!subject.label) subject.label = formulaCaption(text, 80);
     else if (!subject.label.endsWith('…')) subject.label = formulaCaption(subject.label + ' …', 80);
   }
+  const ink = new Map<number, number>();
   for (const item of structure.pictures) {
+    if (item.ink && item.content_layer === 'body') {
+      const key = sourceKey(item.sourceObject);
+      const order = key && orders.get(key);
+      if (order) ink.set(order, item.ink.traces);
+    }
     const subject = locate(item.sourceObject);
     if (!subject || subject.mediaRoute || subject.label || item.content_layer !== 'body') continue;
     subject.name = objectCaption(item.title, item.description, item.shapeName);
     subject.kind = item.equationPreview ? 'equation' : 'picture';
-    if (!item.equationPreview && item.sourceOrdinal) subject.resource = 'figure ' + item.sourceOrdinal;
+    if (!item.equationPreview && !item.ink && item.sourceOrdinal) subject.resource = 'figure ' + item.sourceOrdinal;
   }
+  if (ink.size) inkSubjects(shapes, subjects, ink);
   for (const item of structure.tables) {
     const subject = locate(item.sourceObject);
     if (!subject) continue;

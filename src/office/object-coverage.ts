@@ -68,14 +68,14 @@ export function visibility(shape: Pick<PptxShapeNode, 'box'>, size: PptxPage['si
 }
 
 export function slideInventory(shapes: PptxShapeNode[], size: PptxPage['size'], relations: Iterable<Relationship>,
-  exists: (part: string) => boolean, modelPreview?: (element: XmlNode) => string | undefined): SlideInventory {
+  exists: (part: string) => boolean, alternateSource?: (element: XmlNode) => string | undefined): SlideInventory {
   const used = new Set<string>();
   const instances: ShapeEvidence[] = [];
   const visit = (items: readonly PptxShapeNode[], parent?: number) => {
     for (const shape of items) {
       const refs = new Set<string>();
       if (!shape.isGroup) referenceIds(shape.element, refs);
-      const source = modelPreview?.(shape.element);
+      const source = alternateSource?.(shape.element);
       if (source) refs.add(source);
       for (const id of refs) used.add(id);
       const order = instances.length + 1;

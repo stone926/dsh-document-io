@@ -1,5 +1,5 @@
 import { tableImageResolver } from './pptx-region.js';
-import type { TableCell } from '../grid-types.js';
+import type { TableCell, LineBlock } from '../grid-types.js';
 import type { ExtractedObject, ExtractedStructure, ExtractedTable } from '../resource-types.js';
 import { IMAGE_RESOURCE_LEAF } from '../resource-uri.js';
 
@@ -106,7 +106,7 @@ export class SlideObjects {
   }
 }
 
-export function standaloneSlidePictureCount(raw: ExtractedStructure, page?: number): number {
+export function standaloneSlidePictureCounts(raw: ExtractedStructure, blocks?: LineBlock[]) {
   const tablePictures = new Set<string>();
   for (const text of raw.texts ?? []) if (text.media?.previewPicture) tablePictures.add(text.media.previewPicture);
   for (const table of raw.tables ?? []) {
@@ -123,9 +123,25 @@ export function standaloneSlidePictureCount(raw: ExtractedStructure, page?: numb
       }
     }
   }
-  return (raw.pictures ?? []).filter(item => (page === undefined || item.prov?.some(prov => prov.page_no === page))
-    && !tablePictures.has(item.self_ref ?? '')
-    && (!item.equationPreview || item.equationPreview === 'partial')).length;
+  const counts = new Map<number, number>();
+  const active = new Set<string>();
+  if (raw.pictures?.some(p => p.inkLayer)) {
+    for (const block of blocks ?? []) if (block.label === 'picture' && block.blockId) active.add(block.blockId);
+  }
+  for (const picture of raw.pictures ?? []) {
+    if (tablePictures.has(picture.self_ref ?? '') || picture.equationPreview && picture.equationPreview !== 'partial') continue;
+    for (const page of new Set(picture.prov?.map(prov => prov.page_no))) {
+      if (!page) continue;
+      let increment = 1;
+      if (picture.inkLayer) {
+        const id = `slide:${page}:pictures:${picture.sourceOrdinal}`;
+        if (!active.has(id)) continue;
+        increment -= picture.inkLayer.members.length;
+      }
+      counts.set(page, (counts.get(page) ?? 0) + increment);
+    }
+  }
+  return counts;
 }
 
 export function sourceSlideRecord(raw: ExtractedStructure, objects: SlideObjects, page: number) {

@@ -3,6 +3,16 @@ import assert from 'node:assert/strict';
 import sharp from 'sharp';
 import { pictureCaption, captionedMarker, objectCaption } from '../dist/office/object-caption.js';
 import { stripInlineMarkup } from '../dist/view/search-projection.js';
+import { unitTitle } from '../dist/view/outline.js';
+
+test('repeated slide images are navigation hints, and authored bracketed text stays searchable', () => {
+  const marker = '[repeated figures 1–2 · see slides/2]';
+  const lines = ['[Slide 11]', marker, '[red] Tracing a graph'];
+  assert.deepEqual(unitTitle(lines, 1, lines.length, undefined, 'slide'), { line: 3, text: 'Tracing a graph' });
+  assert.equal(stripInlineMarkup(marker, undefined, false, 'slide').text, '');
+  assert.equal(stripInlineMarkup('\\' + marker, undefined, false, 'slide').text, marker);
+  assert.equal(stripInlineMarkup(marker, undefined, false, 'pdf').text, marker);
+});
 import { projectWord, projectWordResource, exportWordPortable } from '../dist/word/word-projector.js';
 import { R, build, objectsOf } from './word-docx-fixture.js';
 import { portableResource } from '../dist/portable-export.js';

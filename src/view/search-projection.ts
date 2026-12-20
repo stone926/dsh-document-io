@@ -361,7 +361,7 @@ export function stripInlineMarkup(line: string, furniture?: unknown, title = fal
         stripped = true;
         continue;
       }
-      const marker = STANDALONE_INLINE_MARKER.exec(slice);
+      const marker = (style === 'slide' && !i && /^\[repeated figures? \d[^\]\n]*\]/iu.exec(slice)) || STANDALONE_INLINE_MARKER.exec(slice);
       if (marker) {
         const after = i + marker[0].length;
         if (out.length > 0 && !/\s$/u.test(out) && after < line.length && !/^\s/u.test(line[after]!)) {

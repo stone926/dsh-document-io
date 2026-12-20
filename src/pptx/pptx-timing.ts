@@ -48,6 +48,7 @@ export interface SlideTiming {
 }
 
 export interface TimingSubject {
+  ink?: { traces: number; start: number; end: number };
   name?: string;
   label?: string;
   resource?: string;

@@ -1,4 +1,5 @@
 import { actionGroups, simultaneousLines, type Group } from './pptx-timing-batches.js';
+import { sharedInk } from './pptx-timing-ink.js';
 import { detailMarker } from '../office/shape-labels.js';
 import { formulaCaption } from '../office/formula-reading.js';
 import { objectCaption } from '../office/object-caption.js';
@@ -45,7 +46,11 @@ function effect(node: TimingNode) {
   const transition = node.transition === 'in' || node.transition === 'out' ? node.transition : '';
   const name = filter ? words(node.effect!) : actions.get(node.kind) ?? 'action';
   const options = /^(.+)\(([^()]*)\)$/u.exec(name);
-  if (options && transition) return options[1] + ' ' + transition + ' (' + options[2] + ')';
+  if (options && transition) {
+    const direction = /^(in|out) (horizontal|vertical)$/u.exec(options[2]!);
+    const detail = direction ? direction[2] + ', ' + direction[1] + 'ward' : options[2];
+    return options[1] + ' ' + transition + ' (' + detail + ')';
+  }
   return [name.replace(/\(([^()]*)\)$/u, ' $1'), transition].filter(Boolean).join(' ');
 }
 
@@ -62,17 +67,19 @@ function objectKey(id: string, node?: TimingNode) {
 }
 
 export function timingMarker(timing: SlideTiming, page: number, width = Infinity) {
-  const kinds = new Set<string>(), targets = new Set<string>();
+  const kinds = new Set<string>(), targets = new Set<string>(), strokes = new Set<string>();
   for (const n of timing.nodes) {
     if (groups.has(n.kind)) continue;
     const meta = n.target ? metadata(timing, n.target) : undefined;
     if (n.target && !n.unresolved && !meta?.unresolved && !meta?.hidden && (!n.diagramPart || partLabel(meta, n.diagramPart))) {
       targets.add(objectKey(n.target, n));
+      if (meta?.ink && !n.diagramPart && !n.paragraphs) strokes.add(n.target);
     }
     if (!['set', 'anim', 'media', 'audio', 'video'].includes(n.kind)) kinds.add(effect(n));
   }
   const summary = [...kinds].join(', ');
-  const details = [summary.length <= 48 && summary, targets.size > 1 && targets.size + ' targets']
+  const ink = targets.size === strokes.size && sharedInk(timing, strokes);
+  const details = [summary.length <= 48 && summary, ink || targets.size > 1 && targets.size + ' targets']
     .filter((value): value is string => !!value);
   return detailMarker('animation', `slides/${page}/timing.txt`, details, width);
 }
@@ -119,7 +126,7 @@ function subjectTitle(meta: TimingSubject | undefined, node?: TimingNode) {
   const route = meta?.mediaRoute ?? node?.mediaRoute;
   if (meta?.kind === 'group' && meta.label) return 'group ' + quoted(meta.label);
   if (label || route) return join([label && quoted(label), route]);
-  if (meta?.position && / (?:brace|bracket)$/u.test(meta.kind ?? '')) return meta.kind + ' (' + meta.position + ')';
+  if (meta?.position && (meta.ink || / (?:brace|bracket)$/u.test(meta.kind ?? ''))) return meta.kind + ' (' + meta.position + ')';
   return [meta?.position, meta?.kind || 'object'].filter(Boolean).join(' ');
 }
 
@@ -243,6 +250,7 @@ function* timingEntries(timing: SlideTiming): Generator<string | ClickStep> {
   const { together, simultaneous, sharedActions } = actionGroups({
     subject, action, modifiers: current => modifiers(current, subject, names), key: objectKey, network: timing.network,
     category: current => current.presetClass && classes.get(current.presetClass),
+    ink: members => sharedInk(timing, members),
     isGroup: current => groups.has(current.kind),
   });
   const common = sharedActions(roots);

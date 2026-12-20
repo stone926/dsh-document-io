@@ -103,6 +103,8 @@ export interface PptxPicture {
   plainPlacement?: true;
   sourceImage?: Record<string, unknown>;
   modelPreview?: string;
+  ink?: import('./pptx-ink.js').SlideInk;
+  inkLayer?: import('./pptx-ink.js').InkLayer;
   equationPreview?: 'complete' | 'partial' | 'text';
   hiddenReason?: PptxHiddenReason;
   shapeName?: string;

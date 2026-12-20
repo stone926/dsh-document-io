@@ -9,7 +9,7 @@ export const REPEATED_FIGURE_MAPPING = 'repeated-slide-figures';
 interface Occurrence { page: number; ordinal: number; picture: number }
 interface FigureGroup { first: Occurrence; pages: Set<number>; alt: string; differentAlt: boolean }
 interface Candidate { current: Occurrence; group: FigureGroup }
-export type FigureViewBlock = LineBlock & { repeatedFigures?: { pictures: number[]; marker: string } };
+export type FigureViewBlock = LineBlock & { inkSource?: { source: number; folded: boolean }; repeatedFigures?: { pictures: number[]; marker: string; first: number } };
 
 function ordinalList(values: number[]): string {
   const result: string[] = [];
@@ -30,7 +30,7 @@ export function foldRepeatedFigures(entries: LineBlock[], raw: ExtractedStructur
     const match = !entry.spatialPrefix && entry.label === 'picture' && PICTURE_REF.exec(entry.blockId ?? '');
     if (!match) continue;
     const index = Number(match[1]), item = raw.pictures?.[index], asset = prepared.get(index);
-    if (!item?.plainPlacement || item.equationPreview || item.modelPreview || !item.sourceOrdinal || asset?.evidenceKind !== 'embedded-asset' || !asset.imageHash) continue;
+    if (!item?.plainPlacement || item.equationPreview || item.modelPreview || item.ink || !item.sourceOrdinal || asset?.evidenceKind !== 'embedded-asset' || !asset.imageHash) continue;
     const placement = item.prov?.[0], box = placement?.bbox as PptxBounds | undefined;
     if (!box || !placement?.page_no || box.coord_origin !== 'TOPLEFT') continue;
     const edges = [box.l, box.t, box.r, box.b];
@@ -55,15 +55,17 @@ export function foldRepeatedFigures(entries: LineBlock[], raw: ExtractedStructur
   let pending: { entry: LineBlock; candidate: Candidate }[] = [];
   const flush = () => {
     if (!pending.length) return;
-    const { entry: firstEntry, candidate: { current, group } } = pending[0]!;
+    const { entry: firstEntry, candidate: { group } } = pending[0]!;
     const noun = pending.length === 1 ? 'figure' : 'figures';
-    const here = ordinalList(pending.map(({ candidate }) => candidate.current.ordinal));
-    const there = ordinalList(pending.map(({ candidate }) => candidate.group.first.ordinal));
-    const marker = `[repeated ${noun} ${here}; same as slide ${group.first.page} ${noun} ${there}; see slides/${current.page}]`;
+    const pairs = pending.map(item => item.candidate).sort((a, b) => a.current.ordinal - b.current.ordinal);
+    const here = ordinalList(pairs.map(pair => pair.current.ordinal));
+    const there = ordinalList(pairs.map(pair => pair.group.first.ordinal));
+    const target = 'slides/' + group.first.page + (here !== there ? ' ' + noun + ' ' + there : '');
+    const marker = `[repeated ${noun} ${here} · see ${target}]`;
     if (marker.length <= maxLineChars) {
       result.push({ ...firstEntry, endLine: pending.at(-1)!.entry.endLine, generated: true, mapping: REPEATED_FIGURE_MAPPING,
         mergedBlockIds: pending.map(({ entry }) => entry.blockId!), locations: pending.flatMap(({ entry }) => entry.locations ?? []),
-        repeatedFigures: { pictures: pending.map(({ candidate }) => candidate.current.picture), marker } });
+        repeatedFigures: { pictures: pending.map(({ candidate }) => candidate.current.picture), marker, first: group.first.page } });
     } else {
       for (const { entry } of pending) result.push(entry);
     }

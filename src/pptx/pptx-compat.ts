@@ -1,5 +1,5 @@
 import type { OmmlConversion, OmmlDiagnostic } from '../office/office-math-omml.js';
-import { A, A14, C, DGM, M, MC, P, R, child, children, descendants, get, isNamespace, isXml, qattr } from './pptx-xml.js';
+import { A, A14, C, DGM, M, MC, P, P14, R, child, children, descendants, get, isNamespace, isXml, qattr } from './pptx-xml.js';
 import { appendNode, attached, cloneNode, createNode, replaceNode, xmlText } from './pptx-compat-tree.js';
 import { embeddedOleRelationship, fallbackImagesAvailable, markOleObjects, oleDisplayMode, oleFrames, replaceOlePictures,
   textlessOleObjects, wordOleRelationship } from './pptx-compat-objects.js';
@@ -49,24 +49,32 @@ function emptyMathSource(math: XmlNode): boolean {
 
 const MODEL3D = 'http://schemas.microsoft.com/office/drawing/2017/model3d';
 
-// The saved picture represents the model only when both alternate branches
-// describe the same slide shape. A picture name alone is not evidence.
-function modelPreview(alternate: XmlNode, previews: WeakMap<XmlNode, string>) {
+type PreviewSource = { model?: string; ink?: XmlNode };
+
+// Both alternate branches must describe the same shape. Keep the
+// content reference before removing the unsupported branch.
+function previewSource(alternate: XmlNode, previews: WeakMap<XmlNode, PreviewSource>) {
   const choices = children(alternate, MC, 'Choice');
   const fallback = child(alternate, MC, 'Fallback');
   if (choices.length !== 1 || choices[0]!.children.length !== 1 || fallback?.children.length !== 1) return;
-  const frame = child(choices[0], P, 'graphicFrame'), picture = child(fallback, P, 'pic');
-  if (!frame || !picture) return;
-  const id = get(child(child(frame, P, 'nvGraphicFramePr'), P, 'cNvPr'), 'id');
-  if (!id || id !== get(child(child(picture, P, 'nvPicPr'), P, 'cNvPr'), 'id')) return;
+  const picture = child(fallback, P, 'pic');
+  const id = get(child(child(picture, P, 'nvPicPr'), P, 'cNvPr'), 'id');
+  if (!picture || !id) return;
+  const ink = child(choices[0], P, 'contentPart');
+  if (ink && id === get(child(child(ink, P14, 'nvContentPartPr'), P14, 'cNvPr'), 'id')) {
+    previews.set(picture, { ink });
+    return;
+  }
+  const frame = child(choices[0], P, 'graphicFrame');
+  if (!frame || id !== get(child(child(frame, P, 'nvGraphicFramePr'), P, 'cNvPr'), 'id')) return;
   const data = child(child(frame, A, 'graphic'), A, 'graphicData');
   const part = qattr(child(data, MODEL3D, 'model3d'), R, 'embed');
-  if (get(data, 'uri') === MODEL3D && part) previews.set(picture, part);
+  if (get(data, 'uri') === MODEL3D && part) previews.set(picture, { model: part });
 }
 
-function pruneChoices(root: XmlNode, previews: WeakMap<XmlNode, string>): void {
+function pruneChoices(root: XmlNode, previews: WeakMap<XmlNode, PreviewSource>): void {
   for (const alternate of [...descendants(root, MC, 'AlternateContent')]) {
-    modelPreview(alternate, previews);
+    previewSource(alternate, previews);
     let selected = false;
     for (const choice of children(alternate, MC, 'Choice')) {
       const requires = (get(choice, 'Requires') ?? '').trim().split(/\s+/).filter(Boolean);
@@ -138,7 +146,7 @@ export class PptxCompatibility {
   readonly audit: PptxCompatibilityAudit = {};
   private readonly equationObjects = new WeakMap<XmlNode, { sourceId: string; text: string; complete: boolean }>();
   private readonly embeddedObjects = new WeakMap<XmlNode, PptxEmbeddedBinding>();
-  private readonly modelPreviews = new WeakMap<XmlNode, string>();
+  private readonly previews = new WeakMap<XmlNode, PreviewSource>();
   private readonly tableFallbacks = new WeakMap<XmlNode, XmlNode>();
   private readonly paragraphFallbacks = new WeakMap<XmlNode, ParagraphFallback>();
   private readonly recoveredEquationSources = new Set<string>();
@@ -174,7 +182,8 @@ export class PptxCompatibility {
     });
   }
   embeddedObject(anchor: XmlNode) { return this.embeddedObjects.get(anchor); }
-  modelPreview(shape: XmlNode) { return this.modelPreviews.get(shape); }
+  modelPreview(shape: XmlNode) { return this.previews.get(shape)?.model; }
+  inkSource(shape: XmlNode) { return this.previews.get(shape)?.ink; }
   tableFallback(shape: XmlNode) { return this.tableFallbacks.get(shape); }
   paragraphFallback(shape: XmlNode) { return this.paragraphFallbacks.get(shape); }
 
@@ -182,7 +191,7 @@ export class PptxCompatibility {
     const priorBranches = this.alternateCount;
     const { part } = context;
     const frames = oleFrames(root);
-    pruneChoices(root, this.modelPreviews);
+    pruneChoices(root, this.previews);
     const objects = textlessOleObjects(frames, root);
     this.alternateCount += await replaceOlePictures(inventory ? objects.filter(entry => entry.wrapped) : objects, root, imageAvailable);
 

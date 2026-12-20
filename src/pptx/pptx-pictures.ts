@@ -17,6 +17,8 @@ import { inspectOriginalImage, type OriginalImageInfo } from '../image/original-
 import { EMBEDDED_IMAGE_RENDERER_UNAVAILABLE, PICTURE_ASSET_HEADER_BYTES, PICTURE_ASSETS, PICTURE_MANIFEST, isStaticPng } from '../image/picture-resources.js';
 import { indexedPngTop } from '../image/png-top.js';
 import { pngAlphaRows, pngChunk } from '../image/png-image.js';
+import { inkImage } from './pptx-ink-image.js';
+import type { InkPlacement } from './pptx-ink.js';
 import type { PptxPicture } from './pptx-types.js';
 import { A, P, R, child, get, qattr, relativeRectangle } from './pptx-xml.js';
 import type { DocumentConfig } from '../service-types.js';
@@ -64,7 +66,7 @@ async function pptxPicturePng(bytes: Buffer, plan: StaticImageReady, crop: PptxC
 
 interface PictureGeometry { crop?: PptxCrop; fillRect?: PptxCrop }
 interface Source extends PictureGeometry { owner: string; object: string; page?: number; relationship?: string; part?: string }
-interface Appearance { optional?: true; pictureIndex: number; source: Source; reason?: string }
+interface Appearance { layer?: InkPlacement[]; optional?: true; pictureIndex: number; source: Source; reason?: string }
 interface Dimensions { mimeType: OriginalImageInfo['mediaType']; width: number; height: number }
 interface Output extends Dimensions { artifact: string }
 type Picture = { output: Dimensions; bytes: Buffer; evidence: Record<string, unknown> };
@@ -106,12 +108,18 @@ class PicturePayload {
   private file?: FileHandle;
   private chunks: Buffer[] = [];
   private bytes = 0;
+  private position = 0;
+  private readonly stored = new WeakMap<Output, { start: number; size: number }>();
 
-  constructor(private readonly path: string) {}
+  constructor(private readonly path: string, private readonly readable: boolean) {}
 
-  add(bytes: Buffer): Promise<void> | undefined {
+  add(bytes: Buffer, output: Output): Promise<void> | undefined {
     const header = Buffer.allocUnsafe(PICTURE_ASSET_HEADER_BYTES);
     header.writeUInt32LE(bytes.length);
+    if (this.readable) {
+      this.stored.set(output, { start: this.position + header.length, size: bytes.length });
+      this.position += header.length + bytes.length;
+    }
     this.chunks.push(header, bytes);
     this.bytes += header.length + bytes.length;
     if (this.bytes >= ASSET_BUFFER_BYTES) return this.flush();
@@ -122,8 +130,17 @@ class PicturePayload {
     const bytes = Buffer.concat(this.chunks, this.bytes);
     this.chunks = [];
     this.bytes = 0;
-    this.file ??= await open(this.path, 'wx', 0o600);
+    this.file ??= await open(this.path, this.readable ? 'wx+' : 'wx', 0o600);
     await this.file.writeFile(bytes);
+  }
+
+  async load(output?: Output) {
+    const range = output && this.stored.get(output);
+    if (!range || !output) return;
+    await this.flush();
+    const bytes = Buffer.allocUnsafe(range.size);
+    const read = await this.file!.read(bytes, 0, range.size, range.start);
+    if (read.bytesRead === range.size) return { ...output, bytes };
   }
 
   async close(): Promise<void> { await this.file?.close(); }
@@ -133,6 +150,7 @@ export class PptxPictures {
   private readonly metafileReadings = new Map<string, EmfReading | undefined>();
   private readonly textSources = new WeakMap<PptxPicture, { part: string; crop?: OfficeImageCrop }>();
   private readonly entries: Appearance[] = [];
+  private readonly layerInputs = new Set<number>();
   private readonly compatibility = new Map<string, Promise<boolean>>();
   private readonly opacity = new Map<string, boolean>();
   private opacityBytes = 0;
@@ -305,6 +323,14 @@ export class PptxPictures {
     if (result) return { part, crop, ...result };
   }
 
+  addLayer(owner: string, picture: PptxPicture, layer: InkPlacement[]) {
+    const pictureIndex = this.entries.length;
+    if (pictureIndex >= this.maxPictures || layer.some(p => !this.entries[p.pictureIndex])) return false;
+    for (const p of layer) this.layerInputs.add(p.pictureIndex);
+    this.entries.push({ pictureIndex, optional: true, layer, source: { owner, object: picture.sourceObject, page: picture.prov[0]?.page_no } });
+    return true;
+  }
+
   addBinary(owner: string, picture: PptxPicture, part?: string, crop?: OfficeImageCrop): void {
     const pictureIndex = this.entries.length;
     if (pictureIndex >= this.maxPictures) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Presentation picture inventory exceeds its object budget.', { stage: 'parse' });
@@ -373,7 +399,7 @@ export class PptxPictures {
 
   async write(outputDir: string, maxBytes: number): Promise<string | undefined> {
     if (!this.entries.length) return;
-    const payload = new PicturePayload(join(outputDir, PICTURE_ASSETS));
+    const payload = new PicturePayload(join(outputDir, PICTURE_ASSETS), !!this.layerInputs.size);
     try {
       await this.writeInventory(outputDir, maxBytes, payload);
       return PICTURE_MANIFEST;
@@ -394,7 +420,8 @@ export class PptxPictures {
       manifestSize += extra;
       return true;
     };
-    // Alternate table pictures may use the remaining bytes after the
+    const inputs = new Map<number, Output>();
+    // Table previews and ink layers use the remaining bytes after the
     // primary slide content. The manifest and the length-prefixed payload
     // share that order. pictureIndex remains the original source position.
     const ordered = this.entries.some(e => e.optional)
@@ -406,31 +433,44 @@ export class PptxPictures {
       const failed = ({ reason, evidence }: Extract<Result, { reason: string }>) => {
         if (!store(pictureIndex, { pictureIndex, reason, sourceImage: savedEvidence(evidence) })) store(pictureIndex, { pictureIndex, reason });
       };
+      const remember = (output: Output, evidence: Record<string, unknown>) => {
+        if (this.layerInputs.has(pictureIndex) && evidence.frameCount === undefined) inputs.set(pictureIndex, output);
+      };
       const saved = (result: Result) => {
         if ('reason' in result) failed(result);
-        else store(pictureIndex, { pictureIndex, evidenceKind: 'embedded-asset', ...result.output, sourceImage: savedEvidence(result.evidence) });
+        else if (store(pictureIndex, { pictureIndex, evidenceKind: 'embedded-asset', ...result.output, sourceImage: savedEvidence(result.evidence) })) {
+          remember(result.output, result.evidence);
+        }
       };
-      if (entry.reason || !part) { failed({ reason: entry.reason ?? UNAVAILABLE }); continue; }
-      const frame = this.archive.wmfFrame?.(part);
-      const key = (hash: string) => `${hash}:${source.crop?.join(',') ?? ''}:${source.fillRect?.join(',') ?? ''}${frame ? ':' + JSON.stringify(frame) : ''}`;
-      const known = hashes.get(part);
-      let result = known ? results.get(key(known)) : undefined;
-      if (result) { saved(result); continue; }
-      const size = this.archive.size(part);
-      if (!size || size > this.sourceLimit) { failed({ reason: size ? 'embedded-image-byte-budget' : INVALID, evidence: { sourceBytes: size } }); continue; }
-      let data: Buffer;
-      try { data = this.archive.readSync(part, this.sourceLimit); }
-      catch (error) { failed({ reason: readError(error, this.signal), evidence: { sourceBytes: size } }); continue; }
-      const hash = known ?? digest(data);
-      hashes.set(part, hash);
-      const cacheKey = key(hash);
-      result = results.get(cacheKey);
-      if (result) { saved(result); continue; }
-      const picture = await this.prepare(data, hash, source);
+      let picture: Awaited<ReturnType<PptxPictures['prepare']>>, result: Result | undefined;
+      let cacheKey: string, data: Buffer | undefined, hash: string | undefined;
+      if (entry.layer) {
+        const merged = await inkImage(entry.layer, id => payload.load(inputs.get(id)), this.limits, this.signal);
+        if (!merged) { failed({ reason: UNAVAILABLE }); continue; }
+        picture = merged;
+        cacheKey = 'ink-' + pictureIndex;
+      } else {
+        if (entry.reason || !part) { failed({ reason: entry.reason ?? UNAVAILABLE }); continue; }
+        const frame = this.archive.wmfFrame?.(part);
+        const key = (hash: string) => `${hash}:${source.crop?.join(',') ?? ''}:${source.fillRect?.join(',') ?? ''}${frame ? ':' + JSON.stringify(frame) : ''}`;
+        const known = hashes.get(part);
+        result = known ? results.get(key(known)) : undefined;
+        if (result) { saved(result); continue; }
+        const size = this.archive.size(part);
+        if (!size || size > this.sourceLimit) { failed({ reason: size ? 'embedded-image-byte-budget' : INVALID, evidence: { sourceBytes: size } }); continue; }
+        try { data = this.archive.readSync(part, this.sourceLimit); }
+        catch (error) { failed({ reason: readError(error, this.signal), evidence: { sourceBytes: size } }); continue; }
+        hash = known ?? digest(data);
+        hashes.set(part, hash);
+        cacheKey = key(hash);
+        result = results.get(cacheKey);
+        if (result) { saved(result); continue; }
+        picture = await this.prepare(data, hash, source);
+      }
       if ('reason' in picture) result = picture;
       else {
         const { bytes, evidence } = picture;
-        const imageHash = bytes === data ? hash : digest(bytes);
+        const imageHash = bytes === data && hash ? hash : digest(bytes);
         const previous = outputs.get(imageHash);
         const extension = imageExtension(picture.output.mimeType);
         const output = previous ?? { artifact: `picture-${String(pictureIndex).padStart(5, '0')}.${extension}`, ...picture.output };
@@ -438,11 +478,12 @@ export class PptxPictures {
         const additional = previous ? 0 : bytes.length;
         if (store(pictureIndex, { pictureIndex, evidenceKind: 'embedded-asset', ...output, sourceImage: savedEvidence(evidence) }, additional)) {
           if (!previous) {
-            const written = payload.add(bytes);
+            const written = payload.add(bytes, output);
             if (written) await written;
             outputs.set(imageHash, output);
             assetBytes += additional;
           }
+          remember(output, evidence);
           results.set(cacheKey, { output, evidence });
           continue;
         }
