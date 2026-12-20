@@ -112,7 +112,7 @@ export function positionMath<T extends PositionedReading>(blocks: readonly T[]):
       let end = 0, projected = '';
       for (const [index, gap] of gaps.entries()) {
         const entry = entries[index]!;
-        projected += prose.text.slice(end, gap.index!) + ' ' + entry.formula!.text + ' ';
+        projected += prose.text.slice(end, gap.index!) + ' ' + (entry.formula!.readingText ?? entry.formula!.text) + ' ';
         end = gap.index! + gap[0].length;
         if (entry.formula!.previewText) prose.previewText = true;
         consumed.add(entry);
@@ -166,8 +166,8 @@ export function orderSlideBlocks<T extends SlideBlock>(blocks: T[]): T[] {
           const scale = Math.min(height(a), height(b));
           // A short left label and a centered display equation can have
           // a wider gutter than two inline fragments.
-          const label = !line[end - 1]!.formula && line[end]!.formula && a[2] - a[0] <= 2 * scale
-            && b[2] - b[0] >= 3 * scale && Math.abs(centerY(line[end - 1]!) - centerY(line[end]!)) <= scale / 6;
+          const label = !line[end - 1]!.formula && line[end]!.formula && a[2] - a[0] <= 2.5 * height(a)
+            && b[2] - b[0] >= 2.5 * scale && Math.abs(centerY(line[end - 1]!) - centerY(line[end]!)) <= scale / 6;
           if (gap > scale * (label ? 2.5 : 0.5) || -gap * 2 >= Math.min(a[2] - a[0], b[2] - b[0])) break;
           end++;
         }
@@ -176,6 +176,14 @@ export function orderSlideBlocks<T extends SlideBlock>(blocks: T[]): T[] {
           if (row.some(item => item.formula) && row.some(item => !item.formula)) {
             groups.set(row[0]!, row);
             for (const item of row.slice(1)) absorbed.add(item);
+            // Keep all shape identities. The view joins only the same
+            // consecutive, fully visible row after suppression and ordering.
+            const members = row.map(item => item.items![0]! as PptxText);
+            if (members.length <= 6 && members.every(item => !item.visualDetail && !item.previewText)
+              && members.reduce((size, item) => size + item.text.length, 0) <= 600) {
+              const source = members[0]!.prov?.[0];
+              if (source) source.formulaLine = members.map(item => item.self_ref);
+            }
           }
         }
         start = end;

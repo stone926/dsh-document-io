@@ -1,4 +1,5 @@
 import type { SlideProse } from '../grid-types.js';
+import { formulaBreaks } from '../office/formula-wrapping.js';
 import { spatialReading } from './pptx-spatial-reading.js';
 import { objectCaption } from '../office/object-caption.js';
 import { escapeLine } from '../line-escape.js';
@@ -166,7 +167,7 @@ export function* slideView(record: PptxPage, items: readonly PptxItem[], suppres
     copies.push(item);
     furniture.set(key, copies);
   }
-  for (const { item, prefix, joined } of spatialReading(record, visible)) {
+  for (const { item, prefix, joined, separator } of spatialReading(record, visible)) {
     const entry = itemEntry(item);
     if (!entry) continue;
     const key = furnitureKey(item);
@@ -176,7 +177,11 @@ export function* slideView(record: PptxPage, items: readonly PptxItem[], suppres
       const parts = (joined ?? copies!).map(row => itemEntry(row)!);
       entry.block.mergedBlockIds = parts.slice(1).map(row => row.block.blockId);
       entry.block.locations = parts.flatMap(row => row.block.locations);
-      if (joined) entry.text = parts.map(row => row.text).join('');
+      if (joined) {
+        delete entry.block.prose;
+        entry.text = parts.map((row, i) => !i || !separator || /[，。！？：；、]$/u.test(parts[i - 1]!.text)
+          ? row.text : separator + row.text).join('');
+      }
     }
     if (prefix) {
       delete entry.block.prose;
@@ -211,11 +216,13 @@ export function* viewLines(text: string, maxLineChars: number): IterableIterator
       yield original;
       continue;
     }
+    const equation = original.includes('$') ? formulaBreaks(original, maxLineChars - continued.length) : undefined;
     const atoms = original.matchAll(SCRIPT_READING_TOKENS);
     let atom = atoms.next().value;
     for (let start = 0; start < original.length;) {
       let prefix = start ? continued : '';
-      let end = Math.min(start + chunkUnits, original.length);
+      let end = Math.min(start + (equation ? maxLineChars - prefix.length : chunkUnits), original.length);
+      if (equation) end = equation(start, end);
       while (atom && atom.index! + atom[0].length <= end) atom = atoms.next().value;
       if (atom && atom.index! >= start && atom.index! < end && atom[0].length <= maxLineChars) {
         if (atom.index! > start) end = atom.index!;

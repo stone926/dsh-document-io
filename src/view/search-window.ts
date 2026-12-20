@@ -5,7 +5,10 @@ export const MAX_JOIN_LINES = 16;
 type Regex = Extract<Operation, { kind: 'regex' }>;
 export interface Span { start: number; end: number }
 
-export function joinPair(left: string, right: string, dropTrailingHyphen: boolean) {
+export function joinPair(left: string, right: string, dropTrailingHyphen: boolean, continued = false) {
+  // A generated continuation in a single source block is a lossless
+  // split. Spaces on either side of it are already part of the source.
+  if (continued && !dropTrailingHyphen) return { separator: '', leftTrimmed: left, rightTrimmed: right };
   let leftTrimmed = left.trimEnd();
   if (dropTrailingHyphen) leftTrimmed = leftTrimmed.slice(0, -1);
   const rightTrimmed = right.trimStart();
@@ -60,6 +63,7 @@ export interface JoinLine {
   text: string;
   soft?: boolean;
   layoutText?: string;
+  continued?: boolean;
 }
 
 // A match on a slice is also a match on the larger subject unless it depends
@@ -91,14 +95,14 @@ export function acrossRegex(regex: Regex, rows: JoinLine[]): Span[] | undefined 
 function joinedSubject(regex: Regex, rows: JoinLine[], layout: boolean) {
   const parts = rows.map((row, index) => {
     const text = layout ? row.layoutText ?? row.text : row.text;
-    const left = index && layout ? text.trimStart() : text;
+    const left = index && layout && !row.continued ? text.trimStart() : text;
     const trim = text.length - left.length;
     let body = left;
     let separator = '';
     if (index + 1 < rows.length) {
       if (layout) {
         const next = rows[index + 1]!;
-        const pair = joinPair(left, next.layoutText ?? next.text, row.soft ?? left.trimEnd().endsWith('\u00ad'));
+        const pair = joinPair(left, next.layoutText ?? next.text, row.soft ?? left.trimEnd().endsWith('\u00ad'), next.continued);
         body = pair.leftTrimmed;
         separator = pair.separator;
       } else separator = '\n';

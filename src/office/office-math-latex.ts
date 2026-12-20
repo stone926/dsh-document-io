@@ -1,7 +1,7 @@
 import { isPuaCode, symbolMarker } from '../font/symbol-maps.js';
 import { normalizeLatexWithTables } from './office-math-latex-normalize.js';
 import type { LatexReadability } from './office-math-latex-normalize.js';
-import { buildKnownCommands, buildSymbolTerminators, isScriptAtom, MATH_FUNCTIONS, WHITE_SPACE } from './office-math-latex-tokens.js';
+import { buildKnownCommands, buildSymbolTerminators, isScriptAtom, MATH_FUNCTIONS, tokenize, WHITE_SPACE } from './office-math-latex-tokens.js';
 
 export { MATH_FUNCTIONS } from './office-math-latex-tokens.js';
 export type { LatexReadability } from './office-math-latex-normalize.js';
@@ -32,6 +32,8 @@ const asciiMathOperators = new Map<string, string>([
 
 const symbolTerminators = buildSymbolTerminators(mathSymbols.values());
 const knownCommands = buildKnownCommands(symbolTerminators);
+
+export function formulaTokens(text: string) { return tokenize(text, knownCommands); }
 
 export function latexSymbolCommand(scalar: string): string | undefined {
   return mathSymbols.get(scalar);

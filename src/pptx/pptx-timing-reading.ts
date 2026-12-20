@@ -1,4 +1,5 @@
-import { objectCaption, shortCaption } from '../office/object-caption.js';
+import { formulaCaption } from '../office/formula-reading.js';
+import { objectCaption } from '../office/object-caption.js';
 import type { SlideTiming, TimingNode, TimingSubject, Trigger } from './pptx-timing.js';
 
 const groups = new Set(['par', 'seq', 'excl']);
@@ -92,8 +93,8 @@ function timingTree(timing: SlideTiming) {
 }
 
 function quoted(value: string) {
-  const text = shortCaption(clean(value), 80);
-  if (/^\$[^$]+\$$/u.test(text)) return text;
+  const text = formulaCaption(clean(value));
+  if (/^\$[^$]+\$(?: …)?$/u.test(text)) return text.replace(/\$ …$/u, '$…');
   return text.includes('"') ? '“' + text + '”' : '"' + text + '"';
 }
 
@@ -144,6 +145,7 @@ function repeatedMedia(timing: SlideTiming) {
 }
 
 function subjectNames(timing: SlideTiming, media: Map<string, string>) {
+  const positions = new Map<string, string>();
   const aliases = new Map<string, string>(), distinct = new Map<string, Set<string>>();
   const remember = (id: string, node?: TimingNode) => {
     const key = objectKey(id, node);
@@ -152,6 +154,7 @@ function subjectNames(timing: SlideTiming, media: Map<string, string>) {
     if (meta?.unresolved || meta?.hidden || !node && !meta) return;
     const text = !node?.paragraphs && !node?.diagramPart && media.get(id) || subjectTitle(meta, node);
     aliases.set(key, text);
+    if (meta?.position) positions.set(key, meta.position);
     if (text === 'unresolved diagram element') return;
     const same = distinct.get(text) ?? new Set<string>();
     same.add(key);
@@ -160,8 +163,9 @@ function subjectNames(timing: SlideTiming, media: Map<string, string>) {
   for (const node of timing.nodes) if (node.target) remember(node.target, node);
   for (const node of timing.nodes) for (const c of node.conditions ?? []) if (c.shape) remember(c.shape);
   for (const [text, ids] of distinct) if (ids.size > 1) {
+    const unique = [...ids].every(id => positions.has(id)) && new Set([...ids].map(id => positions.get(id))).size === ids.size;
     let i = 0;
-    for (const id of ids) aliases.set(id, text + ' (object ' + ++i + ')');
+    for (const id of ids) aliases.set(id, text + ' (' + (unique ? positions.get(id) : 'object ' + ++i) + ')');
   }
   return (id: string | undefined, node?: TimingNode) => {
     if (!id) return node?.mediaRoute ?? '';

@@ -411,6 +411,25 @@ test('PPT/PPTX search uses frozen recovery mode for adjacent boxes, with consecu
   assert.deepEqual(spans('跨行检索'), []);
 });
 
+test('lossless slide continuations preserve literal and normalized regex search across a fraction', () => {
+  const lines = ['（1） $\\frac{x}{y}=', '[continued] \\lim_{n\\to\\infty} ', '[continued] n^2$'];
+  const reading = leaf(lines, { format: 'ppt', searchContext: { blocks: [
+    { startLine: 1, endLine: 3, label: 'paragraph', contentLayer: 'body' },
+  ] } });
+  const hits = (pattern, regex) => [...createSearch(reading, pattern,
+    regex && parseFilter({ find: { regex, normalize: true } }, 10))(1)].filter(Boolean);
+  const [first] = hits('y}=\\lim');
+  assert.deepEqual([first.number, first.endNumber, first.text.slice(first.position, first.position + first.length)], [1, 2, 'y}=\\lim']);
+  assert.deepEqual(hits('y}= \\lim'), []);
+  assert.equal(hits('infty} n^2')[0].endNumber, 3);
+  assert.deepEqual(hits('infty}n^2'), []);
+  const [second] = hits('', 'y\\}=\\\\lim');
+  assert.deepEqual([second.number, second.endNumber], [1, 2]);
+  assert.equal(second.text.slice(second.position, second.position + second.length), 'y}=\n[continued] \\lim');
+  reading.headingStarts.add(2);
+  assert.deepEqual(hits('y}=\\lim'), []);
+});
+
 test('heuristic slide search rejects competing structural breaks and incompatible geometry', () => {
   const cases = [
     (b, r) => { r.lines[0] += '。'; },

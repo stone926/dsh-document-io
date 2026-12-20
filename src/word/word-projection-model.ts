@@ -1,3 +1,4 @@
+import { inlineFormula } from '../office/formula-reading.js';
 import { formulaGaps } from '../office/office-math-gaps.js';
 import { captionedMarker, pictureCaption } from '../office/object-caption.js';
 import { groupComments, noteName, storyAddress, textboxChainSuffix } from './word-story-reading.js';
@@ -372,7 +373,8 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     const style = record(attr.style) ? attr.style : {};
     const script = wordRunScript(style), decorations = wordRunDecorations(style, Boolean(ctx.portable));
     const mathDelimiter = math && !script ? attr.display === true ? '$$' : '$' : undefined;
-    if (mathDelimiter) text = `${mathDelimiter}${text}${mathDelimiter}`;
+    if (mathDelimiter) text = admitted.sourceCoverage === 'partial' ? mathDelimiter + text + mathDelimiter
+      : inlineFormula(text, mathDelimiter);
     if (ctx.options.review && excluded(object)) text = `[Excluded source: ${text}]`;
     const result: Segment[] = [];
     if (!sourceText || displayText) result.push({

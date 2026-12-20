@@ -1,7 +1,7 @@
 import { braceGroups, pictureGroups, type SpatialCell } from './pptx-spatial-groups.js';
 import type { PptxItem, PptxPage, PptxText } from './pptx-types.js';
 
-interface Entry { item: PptxItem; prefix?: string; joined?: PptxItem[] }
+interface Entry { item: PptxItem; prefix?: string; joined?: PptxItem[]; separator?: string }
 
 function isLabel(item: PptxItem): item is PptxText {
   return item.label === 'paragraph' && !item.marker && !item.generated && !item.readingText
@@ -47,7 +47,22 @@ function labelEntries(cell: SpatialCell, depth: number): Entry[] {
 
 // Work on the reading projection only. The original shape text, paragraphs,
 // ordinals and bounds remain available to timing, search and exports.
-export function spatialReading(page: PptxPage, items: readonly PptxItem[]): Entry[] {
+export function* spatialReading(page: PptxPage, items: readonly PptxItem[]): Generator<Entry> {
+  const entries = layout(page, items);
+  for (let i = 0; i < entries.length; i++) {
+    const current = entries[i]!;
+    const ids = current.item.prov[0]?.formulaLine;
+    if (ids && ids.length > 1 && ids.every((id, j) => {
+      const member = entries[i + j];
+      return member && !member.joined && !member.prefix && member.item.self_ref === id;
+    })) {
+      yield { item: current.item, joined: entries.slice(i, i + ids.length).map(row => row.item), separator: ' ' };
+      i += ids.length - 1;
+    } else yield current;
+  }
+}
+
+function layout(page: PptxPage, items: readonly PptxItem[]): Entry[] {
   const original = () => items.map(item => ({ item }));
   if (page.shapeGraph || items.length > 512
       || !page.layoutBraces?.length && items.filter(item => item.label === 'picture').length < 4) return original();

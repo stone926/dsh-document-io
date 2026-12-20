@@ -1,3 +1,4 @@
+import { formulaPieces } from '../office/formula-wrapping.js';
 import { wordEvidencePath } from '../word/word-routes.js';
 import displayWidth from 'string-width';
 import { DocumentError } from '../errors.js';
@@ -304,6 +305,14 @@ export function renderWordTableFlow(table: WordProjectedTable, ctx: Context, flo
   if (!flow.mapOnly) flow.blocks.push({ blockId: object.sourceId, startLine, endLine: flow.lineCount, label: object.route, mapping: 'source-table-row-records', locations: [{ table: object.route, coordinateSpace: 'word-source-grid' }] });
 }
 
+function* wordTokens(text: string, math: boolean, width: number) {
+  const parts = math ? formulaPieces(text, width) : [{ text, math: false }];
+  for (const piece of parts) {
+    if (piece.math) yield piece.text;
+    else for (const token of piece.text.split(/(\n|[^\S\n]+|docio:\/\/[^\s]+|\\[<\[]|[\p{L}\p{N}_./:+%=-]+)/u)) if (token) yield token;
+  }
+}
+
 function appendSegments(flow: Flow, input: Segment[], ctx: Context, uri?: UriResolver) {
   if (!input.length) return;
   let line = '', width = 0, scalar = 0;
@@ -350,9 +359,8 @@ function appendSegments(flow: Flow, input: Segment[], ctx: Context, uri?: UriRes
         || line.length + segment.inlineMarker.text.length > ctx.width)) flush();
     inlineMarker = segment.inlineMarker;
     const segmentText = resolveSegmentText(segment, ctx, uri);
-    const tokens = (segment.generated || inlineMarker
-      ? segmentText.split(/(\n)/) : segmentText.split(/(\n|[^\S\n]+|docio:\/\/[^\s]+|\\[<\[]|[\p{L}\p{N}_./:+%=-]+)/u))
-      .filter(Boolean);
+    const tokens = segment.generated || inlineMarker ? segmentText.split(/(\n)/).filter(Boolean)
+      : wordTokens(segmentText, !!segment.math, ctx.width);
     for (const token of tokens) {
       if (token === '\n') { flush(); continue; }
       if (!inlineMarker && line && (width + displayWidth(token) > ctx.width || line.length + token.length > ctx.width)) {

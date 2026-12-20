@@ -5,9 +5,11 @@ import type { DrawingFontFace } from './pptx-fonts.js';
 import { levelOf } from './pptx-text-styles.js';
 import type { DrawingTextStyles } from './pptx-text-styles.js';
 import type { XmlNode } from '../word/word-xml.js';
+import { delimitedFormula } from '../office/formula-reading.js';
 import { FURNITURE_ROLES } from './pptx-furniture.js';
 
 const DATE_FIELDS = /^(?:datetime|datetime(?:[1-9]|1[0-3]))$/;
+
 const readingText = new WeakMap<XmlNode, string>();
 
 export function setDrawingTextReading(node: XmlNode, text: string): void {
@@ -96,7 +98,7 @@ export function paragraphText(
 
   for (const run of paragraph.children) {
     if (isXml(run, A, 'br')) { flushLink(); append(lineBreak); continue; }
-    if (isParagraphFormula(run)) { flushLink(); flush(); output.push(textNodes(run)); continue; }
+    if (isParagraphFormula(run)) { flushLink(); flush(); output.push(delimitedFormula(textNodes(run))); continue; }
     const field = isXml(run, A, 'fld');
     if (!field && !isXml(run, A, 'r')) { flushLink(); if (tag) flush(); continue; }
     const rPr = child(run, A, 'rPr');

@@ -1,3 +1,4 @@
+import { formulaBreaks } from './office/formula-wrapping.js';
 import type { TextResource, PublishedResource, ResourceReference, ResourceAlert } from './resource-types.js';
 import type { Selection, LineBlock } from './grid-types.js';
 import type { DocumentErrorOptions } from './errors.js';
@@ -34,8 +35,11 @@ const uriInText = /docio:\/\/\S{0,2048}/g;
 export function* linePieces(line: string, max: number, continued = false) {
   let start = 0;
   let prefix = continued ? '[continued] ' : '';
+  const mathBreak = line.length + prefix.length > max && line.includes('$')
+    ? formulaBreaks(line, max - '[continued] '.length) : undefined;
   while (prefix.length + line.length - start > max) {
     let end = start + max - prefix.length;
+    if (mathBreak) end = mathBreak(start, end);
     if (end <= start) fail('TOO_LARGE', 'The configured line budget cannot hold a reading view.');
     if (/^[\uDC00-\uDFFF]$/.test(line[end]!)) end--;
     if (end <= start) fail('TOO_LARGE', 'The configured line budget cannot hold a complete Unicode character.');

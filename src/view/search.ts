@@ -148,6 +148,10 @@ function canJoinNext(
   return !isEbook(frozen.source.format) || nextRaw.startsWith('[continued] ');
 }
 
+function generatedContinuation(frozen: FrozenReading, line: number) {
+  return isPresentation(frozen.source.format) && frozen.lines[line - 1]?.startsWith('[continued] ') === true;
+}
+
 function regexLines(frozen: FrozenReading, start: number, last: number, get: (n: number) => SearchLine,
   regex: Extract<ViewPlan['operation'], { kind: 'regex' }>): SearchHit | undefined {
   const lines: JoinLine[] = [];
@@ -156,14 +160,16 @@ function regexLines(frozen: FrozenReading, start: number, last: number, get: (n:
     if (!line.joinable || (n > start && !canJoinNext(frozen, n - 1, n, get(n - 1), line, regex.normalize))) break;
     const primary = line.variants.find(v => v.kind === 'exact' && !v.clipped);
     if (!primary) break;
-    lines.push({ text: primary.text, soft: line.endsWithSoftHyphen, layoutText: line.joinText });
+    lines.push({ text: primary.text, soft: line.endsWithSoftHyphen, layoutText: line.joinText,
+      continued: n > start && generatedContinuation(frozen, n) });
   }
   const hit = acrossRegex(regex, lines);
   if (!hit) return undefined;
   const number = start + hit.length - 1;
   const text = frozen.lines.slice(start - 1, number).join('\n');
-  const position = codePointLength(text.slice(0, hit[0]!.start));
-  const end = text.length - frozen.lines[number - 1]!.length + hit.at(-1)!.end;
+  const originalOffset = (n: number, offset: number) => get(n).variants.find(v => v.kind === 'exact' && !v.clipped)?.map?.[offset] ?? offset;
+  const position = codePointLength(text.slice(0, originalOffset(start, hit[0]!.start)));
+  const end = text.length - frozen.lines[number - 1]!.length + originalOffset(number, hit.at(-1)!.end);
   return { number: start, endNumber: number, kind: 'exact', text, position, length: codePointLength(text.slice(0, end)) - position };
 }
 
@@ -194,7 +200,8 @@ function matchAcrossLines(
       break;
     }
     const dropHyphen = Boolean(currentProj.endsWithSoftHyphen);
-    const { separator, leftTrimmed, rightTrimmed } = joinPair(joined, nextProj.joinText, dropHyphen);
+    const { separator, leftTrimmed, rightTrimmed } = joinPair(joined, nextProj.joinText, dropHyphen,
+      generatedContinuation(frozen, nextLine));
     if (!leftTrimmed || !rightTrimmed) break;
     const previous = lineRanges[lineRanges.length - 1]!;
     previous.end = leftTrimmed.length;
@@ -244,13 +251,14 @@ function matchAcrossLines(
   for (const range of matchedLines) {
     const original = frozen.lines[range.line - 1]!;
     const prefix = range.line > startNumber ? /^\[continued\] /u.exec(original)?.[0].length ?? 0 : 0;
-    if (display) display += ' ';
+    if (display && !generatedContinuation(frozen, range.line)) display += ' ';
     if (range === last) {
       const localEnd = hit.end - range.start + range.trim;
       const offset = getProjection(range.line).joinMap?.[localEnd] ?? localEnd;
       displayEnd = display.length + Math.max(0, offset - prefix);
     }
-    display += original.slice(prefix).trimEnd();
+    const body = original.slice(prefix);
+    display += range !== last && generatedContinuation(frozen, range.line + 1) ? body : body.trimEnd();
   }
   const displayStart = first.joinMap?.[hit.start] ?? hit.start;
   const kind: SearchMatchKind = matchedLines.slice(0, -1).some(range => range.dehyphenated) ? 'dehyphenated'

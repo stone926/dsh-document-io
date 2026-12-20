@@ -12,6 +12,7 @@ import { binaryConnections, binaryShapes, binaryTables } from './ppt-binary-shap
 import { shapeNumbering } from './ppt-binary-numbering.js';
 import { binaryParagraphs } from './ppt-binary-text.js';
 import { pictureCaption } from '../office/object-caption.js';
+import { delimitedFormula } from '../office/formula-reading.js';
 import { mediaMarker } from './pptx-media.js';
 import { binaryTiming } from './ppt-binary-timing.js';
 import { originalPptOleMathText } from './pptx-ppt-source-ole.js';
@@ -164,7 +165,9 @@ export class BinarySlideReader {
         if (object?.preview) previewPicture = preview.self_ref;
         else items.push(preview);
       }
+      const projected = object?.text && object.equation && !object.partial && delimitedFormula(object.text);
       if (object?.text && placement) items.push(addText({ text: object.text, label: object.equation ? 'paragraph' : 'object_marker',
+        ...(projected && projected !== object.text && { readingText: projected }),
         generated: !object.equation, content_layer: layer, sourceObject: placement.sourceId,
         prov: previewPicture ? [{ ...prov[0]!, previewPicture, method: object.method }] : prov,
         ...(previewPicture && { previewText: true as const }),

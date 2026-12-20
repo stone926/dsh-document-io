@@ -2,7 +2,8 @@ import { relativePosition } from '../office/office-reading-order.js';
 import type { OoxmlDiagramOutline } from '../office/ooxml-diagrams.js';
 import type { XmlNode } from '../word/word-xml.js';
 import { descendants, DGM, get, xmlInteger } from './pptx-xml.js';
-import { objectCaption, shortCaption } from '../office/object-caption.js';
+import { formulaCaption } from '../office/formula-reading.js';
+import { objectCaption } from '../office/object-caption.js';
 import type { SlideTiming, TimingSubject } from './pptx-timing.js';
 import type { PptxPage, PptxStructure } from './pptx-types.js';
 
@@ -18,9 +19,9 @@ export function diagramSubjects(outline: OoxmlDiagramOutline, root?: XmlNode): D
   const labels = new Map<string, string | null>();
   for (const point of outline.points) {
     if (!point.id) continue;
-    labels.set(point.id, labels.has(point.id) ? null : shortCaption(point.text, 80));
+    labels.set(point.id, labels.has(point.id) ? null : formulaCaption(point.text, 80));
   }
-  const caption = shortCaption(outline.points.slice(0, 3).map(p => shortCaption(p.text, 80)).join(' / ')
+  const caption = formulaCaption(outline.points.slice(0, 3).map(p => formulaCaption(p.text, 80)).join(' / ')
     + (outline.points.length > 3 ? ' …' : ''), 80);
   if (outline.truncated || outline.uncertainOrder) return { caption, parts };
   if (root && outline.source !== 'drawing-fallback') {
@@ -36,7 +37,7 @@ export function diagramSubjects(outline: OoxmlDiagramOutline, root?: XmlNode): D
     for (const [id, rows] of groups) {
       rows.sort((a, b) => a.order - b.order);
       if (rows.some((row, i) => !row.text || row.order < 0 || i && rows[i - 1]!.order === row.order)) continue;
-      parts[id] = shortCaption(rows.map(row => row.text).join(' / '), 80);
+      parts[id] = formulaCaption(rows.map(row => row.text).join(' / '), 80);
     }
   }
   for (const [id, label] of labels) if (label && !parts[id]) parts[id] = label;
@@ -115,7 +116,7 @@ export function timingSubjects(timing: SlideTiming, page: PptxPage, structure: P
         const owner = subjects[String(group.id)];
         if (owner?.kind === 'group' && !owner.hidden && !owner.unresolved) {
           const captions = groups.get(owner) ?? new Set();
-          if (captions.size < 4) captions.add(shortCaption((item.readingText ?? item.text).replace(/\s+/gu, ' ').trim(), 80));
+          if (captions.size < 4) captions.add(formulaCaption((item.readingText ?? item.text).replace(/\s+/gu, ' ').trim(), 80));
           groups.set(owner, captions);
         }
         if (!group.parent || group.parent >= index) break;
@@ -138,10 +139,10 @@ export function timingSubjects(timing: SlideTiming, page: PptxPage, structure: P
     if (paragraph && sections.has(paragraph[1]!)) {
       const number = Number(paragraph[2]);
       const byNumber = subject.paragraphs ??= {};
-      byNumber[number] = Object.hasOwn(byNumber, number) ? '' : shortCaption(text, 80);
+      byNumber[number] = Object.hasOwn(byNumber, number) ? '' : formulaCaption(text, 80);
     }
-    if (!subject.label) subject.label = shortCaption(text, 80);
-    else if (!subject.label.endsWith('…')) subject.label = shortCaption(subject.label + ' …', 80);
+    if (!subject.label) subject.label = formulaCaption(text, 80);
+    else if (!subject.label.endsWith('…')) subject.label = formulaCaption(subject.label + ' …', 80);
   }
   for (const item of structure.pictures) {
     const subject = locate(item.sourceObject);
@@ -156,8 +157,9 @@ export function timingSubjects(timing: SlideTiming, page: PptxPage, structure: P
     subject.label = item.chart?.title || undefined;
   }
   for (const [subject, captions] of groups) {
-    const names = [...captions].filter(Boolean);
-    if (names.length) subject.label ??= shortCaption(names.slice(0, 3).join(' / ') + (names.length > 3 ? ' …' : ''), 80);
+    const names = [...captions].filter(name => name && !(/^\$[^$]+\$$/u.test(name)
+      && [...captions].some(other => other !== name && other.includes(name))));
+    if (names.length) subject.label ??= formulaCaption(names.slice(0, 3).join(' / ') + (names.length > 3 ? ' …' : ''), 80);
   }
   timing.subjects = subjects;
 }

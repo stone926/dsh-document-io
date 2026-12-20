@@ -36,6 +36,7 @@ export interface PptxBounds {
 }
 
 export interface PptxProvenance {
+  formulaLine?: string[];
   page_no: number;
   bbox?: PptxBounds;
   [key: string]: unknown;
