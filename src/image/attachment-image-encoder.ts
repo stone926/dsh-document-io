@@ -16,6 +16,8 @@ async function chooseBackground(pipeline: Sharp): Promise<ImageBackground | unde
     const { data, info } = await preview.toBuffer({ resolveWithObject: true });
     if (info.channels !== 4) return;
     let visible = 0, lights = 0, darks = 0, transparent = false;
+    let exposed = 0, brightEdges = 0, darkEdges = 0;
+    const stride = info.width * 4;
     for (let i = 0; i < data.length; i += 4) {
       const alpha = data[i + 3]!;
       if (alpha !== 255) transparent = true;
@@ -24,9 +26,20 @@ async function chooseBackground(pipeline: Sharp): Promise<ImageBackground | unde
       visible += alpha;
       if (luma > 195) lights += alpha;
       if (luma < 72) darks += alpha;
+      // Only the side facing transparency needs contrast with our matte.
+      // A large filled node can otherwise hide the weight of thin arrows.
+      const x = i % stride;
+      const edge = alpha - Math.min(alpha,
+        x ? data[i - 1]! : alpha, x + 4 < stride ? data[i + 7]! : alpha,
+        i >= stride ? data[i - stride + 3]! : alpha, i + stride < data.length ? data[i + stride + 3]! : alpha);
+      exposed += edge;
+      if (luma > 195) brightEdges += edge;
+      if (luma < 72) darkEdges += edge;
     }
     if (!transparent) return;
-    if (lights > visible * 0.15) return darks > visible * 0.15 ? 'gray' : 'dark';
+    const edges = exposed > 0;
+    const weight = edges ? exposed : visible;
+    if ((edges ? brightEdges : lights) > weight * .15) return (edges ? darkEdges : darks) > weight * .15 ? 'gray' : 'dark';
     return 'white';
   } finally { preview.destroy(); }
 }

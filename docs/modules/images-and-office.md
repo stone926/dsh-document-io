@@ -26,7 +26,7 @@
 - [worksheet-range-input.ts](../../src/xlsx/worksheet-range-input.ts) 按工作簿来源格式和选区校验名称、序号、可见性与原件摘要。XLS 使用 [biff-visibility.ts](../../src/xlsx/biff-visibility.ts) 在原格式副本上修改选中表和相关行列的可见性位，保留 BIFF 记录偏移和缓存值。XLSX 使用 [worksheet-reveal.ts](../../src/xlsx/worksheet-reveal.ts) 按工作表关系处理隐藏行列和筛选。两者均记录渲染输入和实际渲染副本的摘要。
 - 内嵌 PNG、JPEG、WebP 与 GIF 按原始容器和实际 MIME 识别。裁剪、方向调整与转码按需加载 Sharp。图像导出使用原始资产或指定格式的渲染结果。
 - [PDF 位图提取](../../src/pdf/pdfium-figure.ts)按源像素尺寸解码，页面呈现使用裁剪和叠放后的画面。提取器按页对象、尺寸和编码字节唯一匹配图像流，[蒙版解码](../../src/pdf/pdf-native-raster-mask.ts)为同像素网格的 1 位或 8 位灰度软蒙版恢复直通透明度，受原图流和蒙版字节预算约束。具有 [Matte 声明](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf#page=356)的 8 位 DeviceRGB 与 DeviceGray 图像按各分量的底色和透明度反解原色，输出到 PNG 的 RGB 通道。
-- `read_image` 交付单帧内嵌图与保存预览时检查透明通道。附件编码线程根据边长至多 192 像素的采样图，按不透明度加权统计明暗像素，为透明区域选择白、灰或深色背景。`label.background` 与图片说明记录实际使用的底色。动画、存储资产和导出使用各自的源图或渲染路径。
+- `read_image` 交付单帧内嵌图与保存预览时检查透明通道。附件编码线程根据边长至多 192 像素的采样图，按相邻像素的不透明度差统计透明边缘处的明暗笔画，透明度均匀时按可见像素加权，为透明区域选择白、灰或深色背景。`label.background` 与图片说明记录实际使用的底色。动画、存储资产和导出使用各自的源图或渲染路径。
 
 ## PDF 页图与图元渲染
 
