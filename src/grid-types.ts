@@ -321,6 +321,7 @@ export type SlideDetail = { field: 'relations'; inlineRows: number } | { field: 
 export interface LineBlock {
   slideDetail?: SlideDetail;
   slideDiagram?: 'inline' | 'label';
+  previewLabelOffset?: number;
   alignedColumns?: AlignedColumns;
   spatialPrefix?: string;
   tableWindow?: TableWindow;

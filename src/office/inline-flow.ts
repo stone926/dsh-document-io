@@ -42,7 +42,7 @@ export function inlineTagBreaks(text: string, width: number) {
 
 // Keep the saved characters, including spaces: a continuation is joined
 // without inserting another space. Short highlighted phrases stay intact.
-export function* inlineFlow(text: string, width: number, initial = ''): Generator<string> {
+export function* inlineFlow(text: string, width: number, initial = '', kind?: 'labels'): Generator<string> {
   if (initial.length + text.length <= width) { yield initial + text; return; }
   const continuation = width > CONTINUATION_PREFIX.length + 2 ? CONTINUATION_PREFIX : '';
   const room = width - continuation.length;
@@ -55,7 +55,7 @@ export function* inlineFlow(text: string, width: number, initial = ''): Generato
     if (formula) end = formula(start, end);
     if (!formula && end - start >= 2 && end < text.length &&
         (/[（【《〈「『“‘(]/u.test(text[end - 1]!) || /[，。；：？！、）】》〉」』”’]/u.test(text[end]!))) end--;
-    if (!formula) end = wordBoundary(text, start, end);
+    if (!formula) end = kind === 'labels' ? labelBreak(text, start, end) : wordBoundary(text, start, end);
     while (mark && mark.index! + mark[0].length <= end) mark = marks.next().value;
     if (mark && mark.index! > start && mark.index! < end && mark[0].length <= room) end = mark.index!;
     end = tagBreak(start, end);
@@ -68,4 +68,18 @@ export function* inlineFlow(text: string, width: number, initial = ''): Generato
     yield prefix + text.slice(start, end);
     start = end;
   }
+}
+
+function labelBreak(text: string, start: number, end: number) {
+  if (end >= text.length || end <= start + 1) return end;
+  const part = text.slice(start, end);
+  const separator = Math.max(part.lastIndexOf(' · '), part.lastIndexOf(' │ '));
+  if (separator >= 0 && separator + 3 >= part.length / 3) return start + separator + 3;
+  const space = part.lastIndexOf(' ');
+  if (space > 0 && part.slice(0, space).trim().replace(/^\[labels\]$/u, '') && !/\s/u.test(text[end]!)) return start + space + 1;
+  return wordBoundary(text, start, end);
+}
+
+export function previewLabelLines(labels: readonly string[], width: number) {
+  return labels.flatMap((row, index) => [...inlineFlow((index ? '  ' : '[labels] ') + row, width, '', 'labels')]);
 }

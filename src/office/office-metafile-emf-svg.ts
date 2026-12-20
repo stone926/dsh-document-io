@@ -1,3 +1,4 @@
+import { emfTransform } from './office-metafile-transform.js';
 import type { FontCatalog } from '../font/font-catalog.js';
 import { GDI_CHARSET_DEFAULT } from '../font/font-charset.js';
 import type { MetafileFontReport } from './office-gdi-fonts.js';
@@ -331,23 +332,8 @@ export async function emfToSvg(
         stack.length = saved - 1;
       }
       if (restored) Object.assign(state, restored);
-    } else if (type === 35 && size >= 32) {
-      state.transform = {
-        a: data.readFloatLE(pos + 8), b: data.readFloatLE(pos + 12),
-        c: data.readFloatLE(pos + 16), d: data.readFloatLE(pos + 20),
-        e: data.readFloatLE(pos + 24), f: data.readFloatLE(pos + 28),
-      };
-    } else if (type === 36 && size >= 36) {
-      const m: SvgTransform = {
-        a: data.readFloatLE(pos + 8), b: data.readFloatLE(pos + 12),
-        c: data.readFloatLE(pos + 16), d: data.readFloatLE(pos + 20),
-        e: data.readFloatLE(pos + 24), f: data.readFloatLE(pos + 28),
-      };
-      const mode = data.readUInt32LE(pos + 32);
-      if (mode === 1) state.transform = { ...IDENTITY_TRANSFORM };
-      else if (mode === 2) state.transform = multiplyTransform(m, state.transform);
-      else if (mode === 3) state.transform = multiplyTransform(state.transform, m);
-      else if (mode === 4) state.transform = m;
+    } else if (type === 35 || type === 36) {
+      state.transform = emfTransform(state.transform, data.subarray(pos, pos + size)) ?? state.transform;
     } else if (type === 37 && size >= 12) {
       const ih = data.readUInt32LE(pos + 8);
       if (ih >= 0x80000000) {

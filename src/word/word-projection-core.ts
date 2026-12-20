@@ -1,4 +1,5 @@
-import { captionedMarker, pictureCaption } from '../office/object-caption.js';
+import { captionedMarker, pictureCaption, previewLabel } from '../office/object-caption.js';
+import { previewLabelLines } from '../office/inline-flow.js';
 import { inkLabel } from '../office/ink.js';
 import { TEXT_COLOR_SOURCE } from '../inline-markup.js';
 import { INLINE_COMMENT_LIMIT } from './word-story-reading.js';
@@ -31,7 +32,7 @@ export type UriResolver = (route: string) => string;
 export type ResourceLink =
   | { kind: 'story'; route: string; uri: string; title: string }
   | { kind: 'unresolved'; route: string; uri: string; title: string }
-  | { kind: 'preview'; route: string; dataRoute: string; uri: string; data: string; title: string; diagnostic?: string };
+  | { kind: 'preview'; route: string; dataRoute: string; uri: string; data: string; title: string; diagnostic?: string; saved?: string };
 
 export interface Decoration {
   kind: 'underline' | 'emphasis' | 'strike' | 'highlight' | 'color' | 'bold' | 'italic';
@@ -490,28 +491,41 @@ export function marker(object: WordObject, ctx: Context, message: string, label?
   return [segment];
 }
 
-export function previewMarker(object: WordObject, ctx: Context, diagnostic?: { message: string; formula: boolean }): Segment {
+export function previewSegments(object: WordObject, ctx: Context, diagnostic?: { message: string; formula: boolean }): Segment[] {
   const route = wordObjectImageRoute(object);
   const dataRoute = wordEvidencePath(object.route);
   const uri = markerRef(ctx, object, route, 'Saved source preview', 'image');
   const data = markerRef(ctx, object, dataRoute, 'Object details', 'data');
-  const caption = pictureCaption(object.attributes);
+  const labels = object.attributes.previewLabels;
+  const rows = record(labels) && Array.isArray(labels.lines) && labels.lines.every(s => typeof s === 'string')
+    ? labels.lines as string[] : [];
+  const caption = pictureCaption(object.attributes) ?? (rows.length ? { kind: 'labels' as const, text: rows.join(' / ') } : undefined);
   const ink = object.attributes.ink;
   const strokes = record(ink) && typeof ink.traces === 'number' ? ' · ' + inkLabel(ink.traces) : '';
-  const notice = diagnostic ? diagnostic.formula ? '; formula conversion incomplete' : '; embedded object interpretation incomplete' : '';
+  const saved = diagnostic?.formula ? undefined : previewLabel(object.attributes.previewName);
+  const notice = diagnostic?.formula ? '; formula conversion incomplete' : saved ? ' · ' + saved : (diagnostic ? '; embedded object interpretation incomplete' : '');
   if (diagnostic) ctx.requests.add(object.sourceId);
   const floating = record(object.attributes.layout) && object.attributes.layout.kind === 'floating';
+  const head = `${floating ? 'floating image' : 'image'} ${displayRoute(route, 'read_image')}${strokes}`;
+  let name = head + notice;
+  if (!ctx.portable && saved && name.length + 2 > ctx.width) {
+    const short = name.replace(/ preview$/u, '');
+    name = short.length + 2 <= ctx.width ? short : head;
+  }
+  const separate = !ctx.portable && caption?.kind === 'labels' && captionedMarker(name, caption).length > ctx.width;
   const segment: Segment = {
-    text: captionedMarker(`${floating ? 'floating image' : 'image'} ${displayRoute(route, 'read_image')}${strokes}${notice}`, caption, ctx.width),
+    text: captionedMarker(name, separate ? undefined : caption, ctx.portable && saved ? Infinity : ctx.width),
     ids: [object.sourceId],
     generated: true,
     resourceLink: {
-      kind: 'preview', route, dataRoute, uri, data, title: caption?.text ?? `${object.kind} ${displayRoute(route, 'read_image')}`,
-      ...(diagnostic ? { diagnostic: escapeWordText(diagnostic.message) } : {}),
+      kind: 'preview', route, dataRoute, uri, data, title: caption?.text ?? saved ?? `${object.kind} ${displayRoute(route, 'read_image')}`,
+      ...(saved ? { saved } : diagnostic ? { diagnostic: escapeWordText(diagnostic.message) } : {}),
     },
   };
   ctx.resourceMarkers.set(route, segment);
-  return segment;
+  if (!separate) return [segment];
+  const detail = previewLabelLines(rows, ctx.width).join('\n');
+  return [segment, { ids: segment.ids, text: '\n' + detail + '\n', generated: true }];
 }
 
 export function resolveLink(link: ResourceLink, uri?: UriResolver) {

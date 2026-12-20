@@ -1,5 +1,6 @@
 import { framedOfficeArtWmf } from '../office/office-metafile-blip.js';
 import { emfParagraphs, type EmfReading } from '../office/office-emf-reading.js';
+import { drawingLabels, labelSource } from '../office/office-preview-labels.js';
 import { MAX_EMF_READING } from '../office/office-emf-records.js';
 import type { BinaryPictures } from '../office/binary-art.js';
 import { createHash } from 'node:crypto';
@@ -147,6 +148,7 @@ class PicturePayload {
 }
 
 export class PptxPictures {
+  private readonly drawingReadings = new Map<string, ReturnType<typeof drawingLabels>>();
   private readonly metafileReadings = new Map<string, EmfReading | undefined>();
   private readonly textSources = new WeakMap<PptxPicture, { part: string; crop?: OfficeImageCrop }>();
   private readonly entries: Appearance[] = [];
@@ -300,23 +302,39 @@ export class PptxPictures {
     const source = { owner, object: picture.sourceObject, page: picture.prov[0]?.page_no, relationship, part, ...(crop && { crop }), ...(fillRect && { fillRect }) };
     const reason = relation?.external || link && !embed ? 'embedded-image-external' : !part ? UNAVAILABLE
       : crop === null ? 'embedded-image-crop-invalid' : fillRect === null ? 'embedded-image-fill-invalid' : undefined;
-    if (picture.plainPlacement && !link && part && !reason && !fillRect && /\.emf$/iu.test(part)) {
+    if (picture.plainPlacement && !link && part && !reason && !fillRect && /\.(?:emf|wmf)$/iu.test(part)) {
       this.textSources.set(picture, { part, crop: crop ?? undefined });
     }
     this.entries.push({ pictureIndex, source, reason });
   }
 
+  private metafileBytes(part: string) {
+    const size = this.archive.size(part);
+    if (!size || size > Math.min(this.sourceLimit, MAX_EMF_READING)) return;
+    try { return this.archive.readSync(part, size); }
+    catch (error) { readError(error, this.signal); return; }
+  }
+
+  drawingLabels(picture: PptxPicture) {
+    const source = this.textSources.get(picture);
+    if (!picture.previewName || !labelSource(picture.previewName) || !source || source.crop) return;
+    const { part } = source;
+    if (!this.drawingReadings.has(part)) {
+      const data = this.metafileBytes(part);
+      this.drawingReadings.set(part, data && drawingLabels(data));
+    }
+    const labels = this.drawingReadings.get(part);
+    if (labels) return { part, ...labels };
+  }
+
   metafileText(picture: PptxPicture, normalized: boolean) {
     const source = this.textSources.get(picture);
-    if (!source) return;
+    if (!source || !/\.emf$/iu.test(source.part)) return;
     const { part, crop } = source;
     const key = JSON.stringify([part, crop, normalized]);
     if (!this.metafileReadings.has(key)) {
-      const size = this.archive.size(part);
-      if (!size || size > Math.min(this.sourceLimit, MAX_EMF_READING)) return;
-      let data: Buffer;
-      try { data = this.archive.readSync(part, size); }
-      catch (error) { readError(error, this.signal); return; }
+      const data = this.metafileBytes(part);
+      if (!data) return;
       this.metafileReadings.set(key, emfParagraphs(data, normalized ? 'normalized' : 'original', crop));
     }
     const result = this.metafileReadings.get(key);

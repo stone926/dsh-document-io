@@ -63,6 +63,7 @@ DSH 网页端通过 [client/index.ts](../src/client/index.ts) 注册 `read` 的�
 - **后端指纹**：[module-digest.ts](../src/module-digest.ts) 按解析或渲染后端选择 Worker 入口与开发构建模块，计算实现摘要。各后端将摘要与对应的映射资源、依赖或处理参数组合为指纹。
 - **格式与路由**：[document-formats.ts](../src/document-formats.ts) 统一格式判定；[resource-uri.ts](../src/resource-uri.ts) 统一 `docio://` 路由解析、默认叶与阅读层、`meta/` 证据层的语法。[resource-report.ts](../src/resource-report.ts) 组合源摘要、覆盖、问题及格式专属记录。[resource-index.ts](../src/resource-index.ts) 与 [outline.ts](../src/view/outline.ts) 共用物理页和幻灯片的标题提取。
 - **字体与符号**：`font/font-sfnt.ts`（SFNT/TTC/WOFF/WOFF2 解析）、`font/font-charset.ts`（字符集与跨区域别名）、`font/font-catalog.ts`（跨平台系统/用户字体索引）、`font/font-theme.ts`（DrawingML 主题字体）、`font/symbol-maps.ts`（锁定符号编码表）、`font/font-pua.ts` 与 `font/font-pua-policy.ts`（嵌入字面、名义映射与候选消歧）。`recovery-policy.ts` 记录请求的恢复模式与决策性质。阅读配方将模式绑定到具体文档版本，搜索、续读与阅读导出使用该版本的投影。
+- **嵌入绘图**　Word 和 PowerPoint 从[程序标识](../src/office/object-caption.ts)取预览名称。已绑定的完整图可附带[图中标签](../src/office/office-preview-labels.ts)，文字从图元坐标恢复。搜索和导出沿用这一组标签，预览图和对象记录仍可分别定位。
 - **幻灯片中的图文与着色**　[矢量图文字](../src/office/office-emf-reading.ts)按裁剪框与基线定位图内段落、插图和算式。[着色行](../src/office/office-row-colors.ts)按同一文本框中的列表层级或图中的段落区分常规配色和局部着色。
 - **表格与阅读语义**：[文字高亮](../src/office/office-highlights.ts)、[续行](../src/office/inline-flow.ts)、`table-semantics.ts`、`reading-semantics.ts`、`grid.ts`、`cell-records.ts`、`table-records.ts`、`merge-sweep.ts`。
 - **图像容器与编码**：`image/sharp-runtime.ts`、`image/original-image.ts`、`image/image-delivery.ts`、`office/office-static-image.ts`、`office/office-bitmap.ts`、`office/office-gdiplus.ts`、`office/office-metafile-svg.ts`。

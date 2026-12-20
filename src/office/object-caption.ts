@@ -57,6 +57,27 @@ export function shortCaption(text: string, max: number) {
   return text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/u, '').trimEnd() + '…';
 }
 
+// These names describe the owner of a saved preview. The raw OLE
+// program and version remain source metadata, including for unknown types.
+const previewPrograms = {
+  'visio.drawing': 'Visio', 'chemdraw.document': 'ChemDraw', 'chemwindow.document': 'ChemWindow',
+  'word.picture': 'Word drawing', pbrush: 'Paint', msphotoed: 'Photo Editor',
+  ms_clipart_gallery: 'clip art', 'photoshop.image': 'Photoshop',
+} as const;
+export type PreviewName = typeof previewPrograms[keyof typeof previewPrograms];
+const previewNames = new Map<string, PreviewName>(Object.entries(previewPrograms));
+const knownNames = new Set<string>(previewNames.values());
+
+export function previewName(program: unknown) {
+  return typeof program === 'string' && program.length <= 96
+    ? previewNames.get(program.trim().toLowerCase().replace(/(?:\.\d+)+$/u, '')) : undefined;
+}
+
+export const PREVIEW_SUFFIX = ' · (?:' + [...knownNames].join('|') + ') preview';
+export function previewLabel(name: unknown) {
+  return typeof name === 'string' && knownNames.has(name) ? name + ' preview' : undefined;
+}
+
 export interface PictureCaption {
   kind: 'alt' | 'auto alt' | 'name' | 'labels';
   text: string;

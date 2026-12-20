@@ -311,7 +311,7 @@ export class PptxCompatibility {
       if (!attached(anchor, root)) continue;
       const sourceId = `${context.part}:oleObject:${entry.ordinal}`;
       const embedded = embeddedOleRelationship(entry.object);
-      if (embedded) this.embeddedObjects.set(anchor, { sourceId, relationshipId: embedded, program: entry.program,
+      if (embedded) this.embeddedObjects.set(anchor, { sourceId, relationshipId: embedded, program: entry.program, ...(mode === 'icon' && { icon: true }),
         equation: entry.math?.equation === true || isEquationProgram(entry.program), formulaFragment: entry.math?.formulaFragment });
       if (!entry.disposition && !entry.math && !mode) continue;
       const relationshipId = qattr(entry.object, R, 'id');

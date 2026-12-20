@@ -17,6 +17,7 @@ import type { DocumentConfig } from '../service-types.js';
 import type { XlsxRelationship } from '../xlsx/xlsx-opc.js';
 import type { XlsxZip } from '../xlsx/xlsx-zip.js';
 
+const NO_READING = 'payload has no supported Office document or XML fragment';
 const MANIFEST_OVERHEAD = Buffer.byteLength(JSON.stringify({ documents: [] }));
 
 type Payload = DetectedEmbeddedPayload;
@@ -62,7 +63,7 @@ export class PptxOleDocuments {
   }
 
   async read(binding: PptxEmbeddedBinding, relationships: ReadonlyMap<string, XlsxRelationship>, page: number,
-    sourceObject: string, warnings: Set<string>, nameHint?: EmbeddedOfficeNameOccurrence, hostTitle?: string): Promise<EmbeddedReading | undefined> {
+    sourceObject: string, warnings: Set<string>, nameHint?: EmbeddedOfficeNameOccurrence, hostTitle?: string, namedPreview = false): Promise<EmbeddedReading | undefined> {
     if (binding.formulaFragment) return binding.formulaFragment;
     if (binding.equation) return;
     const { relationshipId, sourceId } = binding;
@@ -72,19 +73,23 @@ export class PptxOleDocuments {
     if (!relatedPart) return;
     return this.probe(relatedPart, pkg.archive.size(relatedPart), {
       page, sourceId, sourceObject, relationshipId, relatedPart, ...(hostTitle ? { hostTitle } : {}),
-    }, warnings, () => pkg.archive.readSync(relatedPart, this.limits.maxInputBytes), nameHint);
+    }, warnings, () => pkg.archive.readSync(relatedPart, this.limits.maxInputBytes), nameHint, false, namedPreview);
   }
 
   readOriginal({ data, sourceId, relationshipId, relatedPart }: OriginalOleDocument, page: number, sourceObject: string,
-    warnings: Set<string>): Promise<EmbeddedReading | undefined> {
+    warnings: Set<string>, namedPreview = false): Promise<EmbeddedReading | undefined> {
     return this.probe(`original:${relationshipId}`, data.length, { page, sourceId, sourceObject, relationshipId, relatedPart },
-      warnings, () => data, undefined, true);
+      warnings, () => data, undefined, true, namedPreview);
   }
 
   private async probe(key: string, size: number | undefined, placement: Placement, warnings: Set<string>,
-    bytes: () => Buffer, nameHint?: EmbeddedOfficeNameOccurrence, original = false): Promise<EmbeddedReading | undefined> {
+    bytes: () => Buffer, nameHint?: EmbeddedOfficeNameOccurrence, original = false, namedPreview = false): Promise<EmbeddedReading | undefined> {
     const { page, sourceId, relatedPart } = placement;
-    const unavailable = (reason: string) => warnings.add(`PPTX_EMBEDDED_DOCUMENT_UNAVAILABLE: slide ${page} ${sourceId} (${reason}).`);
+    const unavailable = (reason: string) => {
+      // The saved preview at this occurrence already describes the boundary.
+      // Budget and decoding failures still belong to the reader's warnings.
+      if (!namedPreview || reason !== NO_READING) warnings.add(`PPTX_EMBEDDED_DOCUMENT_UNAVAILABLE: slide ${page} ${sourceId} (${reason}).`);
+    };
     const overallLimit = () => warnings.add('PPTX_EMBEDDED_DOCUMENT_LIMIT: embedded Office extraction reached the presentation budget.');
     const chartResult = () => {
       const result = this.chartSummaries.get(key);
@@ -142,9 +147,8 @@ export class PptxOleDocuments {
           packageSha256: hash('sha256', raw, 'hex') };
         return { fragment, relatedPart };
       }
-      const reason = 'payload has no supported Office document or XML fragment';
-      this.parts.set(key, { unavailable: reason });
-      unavailable(reason);
+      this.parts.set(key, { unavailable: NO_READING });
+      unavailable(NO_READING);
       return;
     }
 

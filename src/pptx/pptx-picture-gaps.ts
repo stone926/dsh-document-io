@@ -71,7 +71,7 @@ export function bindPictureGaps(page: PptxPage, structure: PptxStructure, leaves
     const pair = pairs.get(prose.shape), node = nodes.get(prose.shape);
     if (!pair || !node?.gridTrusted || literalParagraph(node, row)?.count !== 1) continue;
     const image = pictures.get(pair.picture.id);
-    if (!image?.plainPlacement || !image.sourceOrdinal || image.content_layer !== 'body' || image.equationPreview
+    if (!image?.plainPlacement || !image.sourceOrdinal || image.content_layer !== 'body' || image.previewName || image.equationPreview
       || image.ink || image.inkLayer || image.modelPreview) continue;
     const gaps = Array.from(text.matchAll(/(?<=\S) {4,}(?=\S)/gu));
     if (gaps.length !== 1) continue;

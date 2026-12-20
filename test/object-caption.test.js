@@ -1,9 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
-import { pictureCaption, captionedMarker, objectCaption } from '../dist/office/object-caption.js';
+import { pictureCaption, captionedMarker, objectCaption, previewName, previewLabel } from '../dist/office/object-caption.js';
 import { stripInlineMarkup } from '../dist/view/search-projection.js';
 import { unitTitle } from '../dist/view/outline.js';
+
+test('only known program names can identify a saved preview', () => {
+  assert.equal(previewLabel(previewName(' Visio.Drawing.11 ')), 'Visio preview');
+  assert.equal(previewLabel(previewName('CHEMDRAW.Document.6.0')), 'ChemDraw preview');
+  assert.equal(previewName('ChemWindow.Document'), 'ChemWindow');
+  for (const value of [undefined, 12, 'constructor', 'Visio.Drawing.11.test', 'Word.Picture.2\nxxx', 'other.119']) {
+    assert.equal(previewName(value), undefined);
+    assert.equal(previewLabel(value), undefined);
+  }
+});
 
 test('repeated slide images are navigation hints, and authored bracketed text stays searchable', () => {
   const marker = '[repeated figures 1–2 · see slides/2]';

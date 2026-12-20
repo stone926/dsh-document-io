@@ -164,6 +164,8 @@ export interface BoundResource {
   state: ResourceState; source: Source; args: ServiceArgs; version: number; useStableAlias?: true; refreshed?: true;
 }
 export interface ExtractedObject {
+  previewName?: import('./pptx/pptx-types.js').PptxPicture['previewName'];
+  previewLabels?: import('./pptx/pptx-types.js').PptxPicture['previewLabels'];
   media?: import('./pptx/pptx-types.js').PptxText['media'];
   prov?: Provenance[]; self_ref?: string; sourceObject?: string; description?: string; title?: string; shapeName?: string;
   modelPreview?: string;

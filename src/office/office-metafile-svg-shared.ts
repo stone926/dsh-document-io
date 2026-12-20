@@ -36,32 +36,8 @@ export interface SvgFont {
   canonicalSymbol?: string;
 }
 
-export interface SvgTransform {
-  a: number;
-  b: number;
-  c: number;
-  d: number;
-  e: number;
-  f: number;
-}
-
-export const IDENTITY_TRANSFORM: SvgTransform = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
-
-export function multiplyTransform(left: SvgTransform, right: SvgTransform): SvgTransform {
-  return {
-    a: left.a * right.a + left.b * right.c,
-    b: left.a * right.b + left.b * right.d,
-    c: left.c * right.a + left.d * right.c,
-    d: left.c * right.b + left.d * right.d,
-    e: left.e * right.a + left.f * right.c + right.e,
-    f: left.e * right.b + left.f * right.d + right.f,
-  };
-}
-
-export function isIdentityTransform(t: SvgTransform): boolean {
-  return Math.abs(t.a - 1) < 1e-6 && Math.abs(t.b) < 1e-6 && Math.abs(t.c) < 1e-6
-    && Math.abs(t.d - 1) < 1e-6 && Math.abs(t.e) < 1e-6 && Math.abs(t.f) < 1e-6;
-}
+export { IDENTITY_TRANSFORM, isIdentityTransform, multiplyTransform, type SvgTransform } from './office-metafile-transform.js';
+import { isIdentityTransform, type SvgTransform } from './office-metafile-transform.js';
 
 export function formatNum(value: number): string {
   if (!Number.isFinite(value)) return '0';

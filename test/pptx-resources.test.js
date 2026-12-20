@@ -13,6 +13,7 @@ import { hostHarness } from './host-document-fixture.js';
 import { memorySource } from './core-facts-fixtures.js';
 import { workspaceTemporary } from './workspace-temporary.js';
 import { frame, namedOlePackage, object } from './pptx-ole-fixture.js';
+import { fieldDiagram } from './office-image-fixtures.js';
 import { mathTypeOle } from './embedded-equation-fixture.js';
 import { docx } from './word-docx-fixture.js';
 import { fixtureWorkbook } from '../scripts/fixture-workbook.mjs';
@@ -149,6 +150,31 @@ test('a checked ink layer projects one image while retaining all source appearan
   const text = md.mainFiles.find(file => file.name === md.main).data.toString();
   assert.match(text, /!\[Figure 4 · 2 ink strokes\]/u);
   assert.doesNotMatch(text, /slides\/1\/figures/u);
+});
+
+test('saved Visio labels follow only the full placement and survive export beside its own image', async t => {
+  const parts = unzipSync(file());
+  const drawing = object('diagram', 'Visio.Drawing.11', { saved: true }).replace('Saved preview', 'Picture 10');
+  const cropped = drawing.replace('id="99"', 'id="100"').replace('</p:blipFill>', '<a:srcRect t="40000"/></p:blipFill>');
+  parts['ppt/slides/first.xml'] = strToU8(slide(frame(10, drawing) + frame(20, cropped)));
+  parts['ppt/slides/_rels/first.xml.rels'] = strToU8(rels(['image', 'image', '../media/fields.emf'],
+    ['diagram', 'oleObject', '../embeddings/diagram.bin']));
+  parts['ppt/media/fields.emf'] = fieldDiagram();
+  parts['ppt/embeddings/diagram.bin'] = strToU8('unrecognized payload');
+  const { app, args } = await service(t, Buffer.from(zipSync(parts)));
+  const page = await app.readResource({ ...args, page: 1 });
+  const text = page.lines.map(l => l.text).join('\n');
+  assert.match(text, /\[figure slides\/1\/figures\/1 · Visio preview\]\n\[labels\] 6 │ 5 │ 6\n  甲 │ 乙 │ 丙/u);
+  assert.match(text, /\[figure slides\/1\/figures\/2 · Visio preview\]/u);
+  assert.equal(text.match(/\[labels\]/gu)?.length, 1);
+  assert.doesNotMatch(text, /Visio\.Drawing|PPTX_EMBEDDED_DOCUMENT_UNAVAILABLE/u);
+  for (const exportFormat of ['markdown', 'html']) {
+    const result = await app.exportResource({ ...args, pages: '1', exportFormat, include_assets: true });
+    const source = result.mainFiles[0].data.toString();
+    assert.match(source, exportFormat === 'markdown' ? /!\[Figure 1 · Visio preview\]/u : /<img /u);
+    assert.match(source, /甲 │ 乙 │ 丙/u);
+    if (exportFormat === 'markdown') assert.match(source, /6 │ 5 │ 6  \n/u);
+  }
 });
 
 test('ink folding requires verified shapes, unambiguous geometry and a published layer', async t => {

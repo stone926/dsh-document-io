@@ -94,6 +94,8 @@ export interface PptxText {
 }
 
 export interface PptxPicture {
+  previewName?: import('../office/object-caption.js').PreviewName;
+  previewLabels?: { part: string; lines: string[]; textOffsets: number[]; strokeOffsets?: number[] };
   self_ref: string;
   label: 'picture';
   content_layer: 'body' | 'hidden';

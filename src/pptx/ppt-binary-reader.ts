@@ -13,7 +13,8 @@ import { placeOutlines } from './pptx-outlines.js';
 import { binaryConnections, binaryOutline, binaryShapes, binaryTables } from './ppt-binary-shapes.js';
 import { shapeNumbering } from './ppt-binary-numbering.js';
 import { binaryParagraphs } from './ppt-binary-text.js';
-import { pictureCaption } from '../office/object-caption.js';
+import { pictureCaption, previewName } from '../office/object-caption.js';
+import { drawingLabels, labelSource } from '../office/office-preview-labels.js';
 import { standaloneFormula } from '../office/formula-reading.js';
 import { mediaMarker } from '../office/object-caption.js';
 import { binaryTiming } from './ppt-binary-timing.js';
@@ -61,7 +62,7 @@ export class BinarySlideReader {
       audit.status = math.status;
       audit.evidence = math.evidence;
       if (!text && previewPart) {
-        const bytes = this.directory.figures.equationMetafile(previewPart);
+        const bytes = this.directory.figures.smallMetafile(previewPart);
         const formula = bytes && wmfMathType(bytes);
         if (formula) {
           audit.preview = { ...formula, part: previewPart };
@@ -86,7 +87,7 @@ export class BinarySlideReader {
     }
     const child = await this.embedded.readOriginal({
       data, program, sourceId, relatedPart, relationshipId: 'object-' + entry.id,
-    }, page, sourceId, this.warnings);
+    }, page, sourceId, this.warnings, !!previewPart && !!previewName(program));
     if (child?.document) return { text: '[embedded ' + child.document.format.toUpperCase() + ' document]', embedded: true };
     if (child?.unsupportedChart) return { text: '[chart · '
       + [child.chartTitle, ...child.seriesLabels ?? [], 'data unavailable'].filter(Boolean).join(' · ') + ']', partial: true };
@@ -161,7 +162,14 @@ export class BinarySlideReader {
       } else if (picture && (!object?.equation || object.partial || object.preview)) {
         const preview: PptxPicture = { self_ref: '#/pictures/' + this.pictures++, label: 'picture', content_layer: layer,
           sourceObject: source, prov, sourceOrdinal: structure.pictures.length + 1, description: props.strings.get(0x381),
+          ...(!object && placement && sourceImage && { previewName: previewName(placement.program) }),
           shapeName: props.strings.get(0x380), ...(object?.equation && { equationPreview: object.preview ? 'text' as const : 'partial' as const }) };
+        if (sourceImage && !crop && !shape.hidden && !props.values.get(4) && !(shape.flags & 0xc0)
+          && preview.previewName && labelSource(preview.previewName)) {
+          const bytes = directory.figures.smallMetafile(sourceImage);
+          const labels = bytes && drawingLabels(bytes);
+          if (labels) preview.previewLabels = { part: sourceImage, ...labels };
+        }
         structure.pictures.push(preview);
         this.assets.addBinary(part, preview, sourceImage, crop ?? undefined);
         if (object?.preview) previewPicture = preview.self_ref;

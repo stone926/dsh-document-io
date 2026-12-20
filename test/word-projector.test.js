@@ -791,6 +791,8 @@ test('only durable verified image artifact recipes become available previews', (
   const preview = projectWordResource(graph, wordObjectImageRoute(image), options);
   assert.equal(preview.type, 'image'); assert.equal(preview.metadata.width, 20);
   assert.match(projectWord(graph, options).lines.join('\n'), /\[image figures\/picture\/image\.png\]/);
+  image.attributes.previewName = 'ChemDraw';
+  assert.match(projectWord(graph, options).lines.join('\n'), /\[image figures\/picture\/image\.png · ChemDraw preview\]/);
 });
 test('accepted diagnostic candidate cannot become the reading representation', () => {
   const graph = fixture(), node = equation(graph, 'e', null, 'BAD_CANDIDATE');

@@ -1,3 +1,6 @@
+import { previewName } from '../office/object-caption.js';
+import { drawingLabels, labelSource } from '../office/office-preview-labels.js';
+import { MAX_EMF_READING } from '../office/office-emf-records.js';
 import { wordEmbeddedDocument } from './word-embedded-info.js';
 import { DEFAULT_CONFIG } from '../config.js';
 import { detectEmbeddedDocumentPayload, isStandaloneBiffChart } from '../office/embedded-document-payload.js';
@@ -43,6 +46,19 @@ export async function materializeObjectMath(builder: WordGraphBuilder, drawings:
   const decoded = new Map<string, { item: EmbeddedResult; bytes?: number; sha256?: string; docInfo?: WordEmbeddedDocumentInfo }>();
   const docBudgetBytes = Math.min(DEFAULT_CONFIG.maxInputBytes, 32 * 1024 * 1024);
   const preview = savedEquations(pkg, builder, drawings.imageJobs);
+  const labels = new Map<string, ReturnType<typeof drawingLabels>>();
+  function readLabels(part: string) {
+    const size = pkg.partMap.get(part)?.bytes;
+    if (!size || size > MAX_EMF_READING) return;
+    if (!labels.has(part)) {
+      try { labels.set(part, drawingLabels(pkg.bytesSync(part))); }
+      catch (error) {
+        if (!(error instanceof DocumentError) || error.code !== 'DOCUMENT_CORRUPT') throw error;
+        labels.set(part, undefined);
+      }
+    }
+    return labels.get(part);
+  }
   for (const job of drawings.embeddedJobs) {
     const attributes = job.object.attributes;
     const all: Attributes[] = [], math: Attributes[] = [], other: Attributes[] = [], sources: Attributes[] = [], formulas: string[] = [];
@@ -110,6 +126,15 @@ export async function materializeObjectMath(builder: WordGraphBuilder, drawings:
     }
     attributes.embeddedMath = math;
     if (other.length) attributes.embeddedObjects = other;
+    if (job.preview && !job.evidence[0]?.record.icon && !detectedDoc && !math.length
+      && other.length === 1 && other[0]!.code === 'EMBEDDED_OBJECT_UNINTERPRETED') {
+      const kind = previewName(other[0]!.resolvedProgId ?? other[0]!.progId);
+      if (kind) attributes.previewName = kind;
+      if (kind && labelSource(kind) && attributes.preview && builder.origin !== 'normalized') {
+        const reading = readLabels(job.preview.part);
+        if (reading) attributes.previewLabels = { ...reading, part: job.preview.part };
+      }
+    }
     if (sources.length) attributes.embeddedSources = sources;
     if (detectedDoc) attributes.embeddedDocument = detectedDoc;
     if (!all.some(result => 'text' in result)) {

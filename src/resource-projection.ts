@@ -1,5 +1,5 @@
-import { inlineFlow } from './office/inline-flow.js';
-import { captionedMarker, pictureCaption } from './office/object-caption.js';
+import { inlineFlow, previewLabelLines } from './office/inline-flow.js';
+import { captionedMarker, pictureCaption, previewLabel } from './office/object-caption.js';
 import { presentationCoverage } from './office/object-coverage.js';
 import { resourceReport } from './resource-report.js';
 import { packageMediaResources, presentationMediaResources } from './media-resources.js';
@@ -261,6 +261,7 @@ interface PairedEmbeddedPreview {
 export interface LineReplacement {
   inlineText?: LineBlock;
   availableFigure?: true;
+  previewLabelOffset?: number;
   end: number;
   lines: string[];
   markerOffset: number;
@@ -560,6 +561,7 @@ function rebuildProjectedLines(params: {
       ...(sourceBlock?.mergedBlockIds?.length ? { mergedBlockIds: sourceBlock.mergedBlockIds } : {}),
       ...(sourceBlock?.prose && { prose: sourceBlock.prose }),
       ...(sourceBlock?.slideDiagram && { slideDiagram: sourceBlock.slideDiagram }),
+      ...(replacementBlock?.previewLabelOffset && { previewLabelOffset: replacementBlock.previewLabelOffset }),
       ...(sourceBlock?.slideDetail && { slideDetail: sourceBlock.slideDetail }),
       ...(sourceBlock?.alignedColumns && { alignedColumns: sourceBlock.alignedColumns }),
       locations: sourceBlock?.locations ?? [],
@@ -809,8 +811,8 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       return { id, imageRoute, metaRoute, reason };
     };
     const bound: BoundReference[] = [];
-    const bind = (reference: ResourceReference, sourceLine: number) => {
-      bound.push({ reference, sourceLine, offset: replacement.get(sourceLine)!.lines.length - 1 });
+    const bind = (reference: ResourceReference, sourceLine: number, offset = replacement.get(sourceLine)!.lines.length - 1) => {
+      bound.push({ reference, sourceLine, offset });
       references.push(reference);
     };
     const { pairedPreviewByEmbedded, absorbedPreviewLines } = presentation && embeddedById.size > 0
@@ -895,7 +897,8 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         const index = Number(pictureMatch[1]);
         const picture = raw.pictures?.[index], model = picture?.modelPreview;
         const ink = picture?.inkLayer ?? picture?.ink;
-        const suffix = ink ? ' · ' + inkLabel(ink.traces) : '';
+        const preview = previewLabel(picture?.previewName);
+        const suffix = ink ? ' · ' + inkLabel(ink.traces) : preview ? ' · ' + preview : '';
         const tag = eqPreview ? 'equation preview' : model ? '3D model preview' : 'figure';
         const { id, imageRoute, reason } = publishFigure(index, base, slide);
         const caption = pictureCaption(picture);
@@ -906,13 +909,18 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         if (!imageRoute && slide) entry.visualDetail = true;
         const compact = presentation && text.length > maxLineChars;
         const short = imageRoute ? `${tag} ${id}` : `${tag} not read`;
-        const marker = captionedMarker(short.length + suffix.length + 2 <= maxLineChars ? short + suffix : short, caption, maxLineChars);
+        const withSuffix = short.length + suffix.length + 2 <= maxLineChars;
+        const marker = captionedMarker(withSuffix ? short + suffix : short, caption, maxLineChars);
         const intro = entry.spatialPrefix?.startsWith('[') && (!prefix || compact)
           ? [...inlineFlow(entry.spatialPrefix.trimEnd(), maxLineChars)] : [];
-        replacement.set(entry.startLine, { end: entry.endLine, lines: [...intro, compact ? marker : text], markerOffset: intro.length,
+        if (compact && preview && !withSuffix) intro.push(...inlineFlow('[' + preview + ']', maxLineChars));
+        const labels = picture?.previewLabels?.lines ?? [];
+        const detail = previewLabelLines(labels, maxLineChars);
+        replacement.set(entry.startLine, { end: entry.endLine, lines: [...intro, compact ? marker : text, ...detail], markerOffset: intro.length,
+          ...(detail.length && { previewLabelOffset: intro.length + 1 }),
           ...(imageRoute && !compact && { availableFigure: true }) });
-        if (imageRoute) bind({ ...ref(uri(imageRoute), caption?.text ?? `${eqPreview ? 'Equation preview' : model ? '3D model preview' : 'Figure'} ${id}${suffix}`, 'image'), inline: !compact }, entry.startLine);
-        else bind({ label: `${eqPreview ? 'Equation preview' : 'Figure'} ${id}`, uri: null, kind: 'image', status: 'unavailable', reason: reason!, inline: true }, entry.startLine);
+        if (imageRoute) bind({ ...ref(uri(imageRoute), caption?.text ?? `${eqPreview ? 'Equation preview' : model ? '3D model preview' : 'Figure'} ${id}${suffix}`, 'image'), inline: !compact }, entry.startLine, intro.length);
+        else bind({ label: `${eqPreview ? 'Equation preview' : 'Figure'} ${id}`, uri: null, kind: 'image', status: 'unavailable', reason: reason!, inline: true }, entry.startLine, intro.length);
       }
     }
     // A complete equation replaces its poster in the text, but the poster

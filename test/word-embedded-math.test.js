@@ -5,13 +5,13 @@ import sharp from 'sharp';
 import { withRecoveryMode } from '../dist/recovery-policy.js';
 import { parseAxmathContents } from '../dist/word/word-axmath.js';
 import { readEmbeddedObject } from '../dist/word/word-embedded-object.js';
-import { projectWord, projectWordResource } from '../dist/word/word-projector.js';
+import { projectWord, projectWordResource, exportWordPortable } from '../dist/word/word-projector.js';
 import { parseMtef } from '../dist/word/word-mtef.js';
 import { axChar, axmath, embeddedStream, mathTypeOle } from './embedded-equation-fixture.js';
 import { build, issueCodes, objectsOf, R } from './word-docx-fixture.js';
 import { placeableWmf } from '../dist/office/office-metafile.js';
 import { wmfMathType, wmfPictureFormula } from '../dist/office/office-wmf-reading.js';
-import { standardWmf } from './office-image-fixtures.js';
+import { standardWmf, fieldDiagram } from './office-image-fixtures.js';
 
 const digest = data => createHash('sha256').update(data).digest('hex');
 const bytes = (...values) => Buffer.from(values);
@@ -325,6 +325,32 @@ test('oversized embedded equations retain verified source evidence and a size di
   assert.equal(object.attributes.embeddedMath[0].code, 'MTEF_BUDGET_EXCEEDED');
   assert.equal(object.attributes.embeddedSources[0].sha256, digest(payload));
   assert.equal(object.attributes.embeddedSources[0].bytes, payload.length);
+});
+
+test('Word exposes verified drawing labels only at the matching full preview', async () => {
+  const picture = (id, crop = '', mode = '') =>
+    `<x:p><x:r><x:object><v:shape id="full" type="#_x0000_t75"><v:imagedata r:id="saved" ${crop}/></v:shape>
+    <o:OLEObject ShapeID="${id}" ProgID="Visio.Drawing.11" Type="Embed" r:id="drawing" ${mode}/></x:object></x:r></x:p>`;
+  const graph = await build(picture('full') + picture('other') + picture('full', 'croptop="1000f"')
+    + picture('full', '', 'DrawAspect="Icon"'), {
+    extra: { 'word/a.emf': fieldDiagram(), 'word/a.bin': embeddedStream('Contents', Buffer.from('drawing')) },
+    rels: [['saved', R + 'image', 'a.emf', false], ['drawing', R + 'oleObject', 'a.bin', false]],
+  });
+  const { lines } = projectWord(graph, { uri: r => 'docio://fixture/' + r });
+  assert.match(lines[0], /Visio preview · labels "6 │ 5 │ 6 \/ 甲 │ 乙 │ 丙"/u);
+  for (const row of lines.slice(1)) assert.doesNotMatch(row, /Visio|甲/u);
+  const options = { uri: r => 'docio://fixture/' + r, lineWidth: 32 };
+  const narrow = projectWord(graph, options);
+  assert.match(narrow.lines.join('\n'), /\[image figures\/1 · Visio\]\n\[labels\] 6 │ 5 │ 6\n  甲 │ 乙 │ 丙/u);
+  const exported = exportWordPortable(graph, 'reading.txt', options);
+  for (const format of ['markdown', 'html', 'text']) {
+    assert.match(exported[format], /甲 │ 乙 │ 丙/u);
+    assert.ok(exported[format].includes('Visio preview'));
+    assert.equal(exported[format].split('docio://fixture/meta/objects/body/objects/1/record.json').length, 2);
+    if (format !== 'text') assert.equal(exported[format].match(/Unresolved content/gu)?.length, 3);
+  }
+  assert.equal(objectsOf(graph, 'object')[0].attributes.previewLabels?.textOffsets.length, 6);
+  assert.ok(issueCodes(graph).has('EMBEDDED_OBJECT_UNINTERPRETED'));
 });
 
 test('embedded OLE diagnostics resolve ChemDraw CLSID when OOXML ProgID is Unknown', async () => {

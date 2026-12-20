@@ -14,6 +14,7 @@ import { extractTtcFace, inspectFontBuffer, parseCmap, sfntTableBuffers, validat
 import { rasterizeWindowsMetafileWithFonts, windowsMetafileBackend } from '../dist/office/office-gdiplus.js';
 import { inspectMetafileFonts } from '../dist/office/office-metafile-inspect.js';
 import { displayWmf } from '../dist/office/office-wmf-charset.js';
+import { drawingLabels } from '../dist/office/office-preview-labels.js';
 import { rasterizeMetafileSvg, renderMetafileToSvg } from '../dist/office/office-metafile-svg.js';
 import { SvgFontResolver } from '../dist/office/office-metafile-svg-shared.js';
 import { nativePdfRasterHealth, renderNativePdfPage } from '../dist/pdf/pdfium-raster.js';
@@ -90,6 +91,8 @@ test('WMF single-glyph text uses the drawing system charset only with consistent
     return wmfRecord(0x0521, raw);
   }
   const drawing = ({ system = 134, step = 160, extra = [], charset = 0 } = {}) => buildPlaceableWmf([
+    wmfRecord(0x103, Buffer.from([8, 0])), wmfRecord(0x20c, Buffer.from([0x90, 1, 0xb0, 4])),
+    wmfRecord(0x12e, Buffer.from([24, 0])),
     wmfCreateFont(Buffer.from('Times New Roman'), -160, charset), wmfRecord(0x012d, Buffer.alloc(2)),
     packet(40, [82]), packet(140, [58]), packet(200, [0xb4, 0xfa]), packet(200 + step, [0xb1, 0xed]),
     packet(200 + step * 2, [0xcc, 0xfe]), packet(200 + step * 3, [0xbb, 0xf9]), ...extra,
@@ -100,6 +103,9 @@ test('WMF single-glyph text uses the drawing system charset only with consistent
   assert.deepEqual(source, original);
   assert.equal(inspectMetafileFonts(copy).usedFonts[0].charset, 134);
   assert.equal(inspectMetafileFonts(source).usedFonts[0].charset, 0);
+  assert.deepEqual(drawingLabels(source).lines, ['R:代表烃基']);
+  const illustrated = drawing({ extra: [wmfRecord(0x214, Buffer.alloc(4)), wmfRecord(0x213, Buffer.from([1, 0, 0, 0]))] });
+  assert.equal(drawingLabels(illustrated), undefined, 'an arbitrary formula beside strokes is not readable as a sentence');
   const { svg } = await renderMetafileToSvg(copy, 600, 200);
   assert.match(svg, /代.*表.*烃.*基/u);
   for (const options of [{ system: 0 }, { system: 128 }, { step: 95 }, { charset: 2 },
@@ -107,6 +113,35 @@ test('WMF single-glyph text uses the drawing system charset only with consistent
     { extra: [wmfExtTextOut(920, 200, Buffer.from('Text'))] }]) {
     const input = drawing(options);
     assert.equal(displayWmf(input), input);
+    assert.equal(drawingLabels(input), undefined);
+  }
+});
+
+test('an isolated arrow sign requires one triangular head per shaft and complete coverage of the drawing', () => {
+  const words = (type, ...values) => {
+    const b = Buffer.alloc(values.length * 2);
+    values.forEach((v, i) => b.writeUInt16LE(v, i * 2));
+    return wmfRecord(type, b);
+  };
+  const stroke = (x, y, u, v) => [words(0x214, y, x), words(0x213, v, u)];
+  const line = y => stroke(60, y, 570, y);
+  const tip = (y, x = 570) => words(0x324, 3, x, y, 520, y, 500, y - 23);
+  const arrow = (...geometry) => buildPlaceableWmf([
+    words(0x103, 8), words(0x20c, 480, 640), words(0x12e, 24),
+    wmfCreateFont(Buffer.from('SimSun'), -100, 134), words(0x12d, 0),
+    words(0x521, 2, 0xdfb4, 120, 160), words(0x521, 2, 0xafbb, 120, 260),
+    words(0x521, 2, 0xc1bc, 120, 360), ...geometry,
+  ], 640, 480);
+  const top = [...line(200), tip(200)];
+  const bottom = [...line(260), words(0x324, 3, 60, 260, 110, 260, 130, 280)];
+  const delta = [...stroke(255, 410, 375, 410), ...stroke(375, 410, 315, 310), ...stroke(315, 310, 255, 410)];
+  assert.deepEqual(drawingLabels(arrow(...top)).lines, ['催化剂', '→']);
+  const complete = drawingLabels(arrow(...bottom, ...top, ...delta));
+  assert.deepEqual(complete.lines, ['催化剂', '⇌', '△']);
+  assert.equal(complete.strokeOffsets.length, 12);
+  for (const other of [[...line(200), tip(200, 561)], [...top, ...line(260)], [...top, ...bottom, ...delta.slice(2)],
+    [...top, ...bottom, ...delta, ...stroke(0, 0, 1, 1)], [...top, ...line(260), tip(260)]]) {
+    assert.deepEqual(drawingLabels(arrow(...other)).lines, ['催化剂']);
   }
 });
 

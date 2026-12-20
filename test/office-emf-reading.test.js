@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { placeableWmf } from '../dist/office/office-metafile.js';
 import { emfParagraphs } from '../dist/office/office-emf-reading.js';
-import { emf, emfRecord as record, standardWmf } from './office-image-fixtures.js';
+import { drawingLabels } from '../dist/office/office-preview-labels.js';
+import { drawingEmf, fieldDiagram, emfLabel as label, emf, emfRecord as record, standardWmf } from './office-image-fixtures.js';
 
 const mtef = Buffer.concat([Buffer.from([5, 1, 0, 6, 0]), Buffer.from('DSMT6\0\0'),
   Buffer.from([1, 0, 2, 0, 131, 120, 0, 0, 0])]);
@@ -28,18 +29,6 @@ function draw(id, dx = 0, width = 48) {
   b.writeFloatLE(48, 32);
   b.writeUInt32LE(3, 36);
   for (const [i, v] of [30 + dx, 5, 58, 5, 30, 35].entries()) b.writeFloatLE(v, 40 + i * 4);
-  return b;
-}
-function label(x, y, ch, flags = 0) {
-  const b = record(84, 84, x, y - 16, x + 18, y + 3);
-  b.writeUInt32LE(x, 36);
-  b.writeUInt32LE(y, 40);
-  b.writeUInt32LE(1, 44);
-  b.writeUInt32LE(76, 48);
-  b.writeUInt32LE(flags, 52);
-  b.writeUInt32LE(80, 72);
-  b.writeUInt16LE(ch.charCodeAt(0), 76);
-  b.writeUInt32LE(20, 80);
   return b;
 }
 function scene({ ref = 7, delta, width, corrupt, text = 'x', x = 6, extra = [], line = [] } = {}) {
@@ -82,6 +71,29 @@ const font = (index, height) => {
   return r;
 };
 const select = i => record(37, 12, i);
+test('positioned preview labels follow physical rows, group baselines and the selected GDI origin', () => {
+  const buffer = fieldDiagram();
+  const { lines, textOffsets } = drawingLabels(buffer);
+  assert.deepEqual(lines, ['6 │ 5 │ 6', '甲 │ 乙 │ 丙']);
+  assert.equal(textOffsets.length, 6);
+  for (const offset of textOffsets) assert.equal(buffer.readUInt32LE(offset), 84);
+  const group = [record(70, 40, 28, 0x43494447, 2, 0, 0, 100, 100, 0),
+    label(20, 32, 'f'), label(45, 32, '='), label(60, 32, 'x'), font(2, 12), select(2),
+    label(73, 39, '1'), select(1), record(70, 20, 8, 0x43494447, 3)];
+  const current = [record(22, 12, 25), record(27, 16, 100, 70), label(0, 0, 'Y')];
+  assert.deepEqual(drawingLabels(drawingEmf(...group, ...current)).lines, ['f=x_{1} · Y']);
+  const overlapped = label(100, 70, 'Y');
+  overlapped.writeUInt32LE(76, 72);
+  for (const extra of [
+    [overlapped], [record(30, 24, 0, 69, 200, 95), label(100, 70, 'Y')],
+    [record(22, 12, 25), label(100, 70, 'Y')], [record(35, 32), label(100, 70, 'Y')],
+    [record(30, 24, 0, 0, 70, 80), label(100, 70, 'Y')], [label(100, 70, 'Y', 16)],
+    [label(100, 70, 'Y'), label(100, 70, 'Y')], [record(75, 16), label(100, 70, 'Y')],
+    [record(34, 12, -1), label(100, 70, 'Y')], [label(100, 70, '[')],
+  ]) assert.equal(drawingLabels(drawingEmf(...group, ...extra)), undefined);
+  assert.equal(drawingLabels(drawingEmf(label(10, 30, '3'), label(100, 60, '4'))), undefined);
+  assert.equal(drawingLabels(buffer.subarray(0, -1)), undefined);
+});
 const stroke = points => [record(38, 28, 3, 0, 2), select(3),
   ...points.map(([x, y], i) => record(i ? 54 : 27, 16, x, y)), select(1)];
 const head = () => [record(9, 16, 400, 600), record(22, 12, 24), font(1, 50), font(2, 32), select(1)];

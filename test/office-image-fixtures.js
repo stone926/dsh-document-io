@@ -35,6 +35,33 @@ export function emf(...parts) {
   return bytes;
 }
 
+export function emfLabel(x, y, ch, flags = 0) {
+  const b = emfRecord(84, 84, x, y - 16, x + 18, y + 3);
+  b.writeUInt32LE(x, 36);
+  b.writeUInt32LE(y, 40);
+  b.writeUInt32LE(1, 44);
+  b.writeUInt32LE(76, 48);
+  b.writeUInt32LE(flags, 52);
+  b.writeUInt32LE(80, 72);
+  b.writeUInt16LE(ch.charCodeAt(0), 76);
+  b.writeUInt32LE(20, 80);
+  return b;
+}
+
+export function drawingEmf(...parts) {
+  const font = emfRecord(82, 332, 1, -20);
+  font.write('Arial', 40, 'utf16le');
+  const data = emf(emfRecord(43, 24, 0, 0, 240, 120), emfRecord(22, 12, 24), font, emfRecord(37, 12, 1), ...parts);
+  for (const [index, value] of [240, 120, 0, 0, 6000, 3000].entries()) data.writeUInt32LE(value, 16 + index * 4);
+  for (const [index, value] of [240, 120, 60, 30, 0, 0, 0, 60000, 30000].entries()) data.writeUInt32LE(value, 72 + index * 4);
+  return data;
+}
+
+export function fieldDiagram() {
+  return drawingEmf(emfLabel(100, 100, '乙'), emfLabel(200, 30, '6'), emfLabel(20, 100, '甲'),
+    emfLabel(100, 30, '5'), emfLabel(200, 100, '丙'), emfLabel(20, 30, '6'));
+}
+
 export function blueEmf() {
   const record = (type, values) => {
     const buffer = Buffer.alloc(8 + values.length * 4);

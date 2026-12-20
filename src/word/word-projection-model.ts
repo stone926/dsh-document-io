@@ -20,7 +20,7 @@ import type { TableIR } from '../grid-types.js';
 import {
   alert, containers, content, conversionReasons, drawingContent, drawingLocatorKey, escapeWordText, excluded, fail, fieldContainsSource, fieldPieces,
   hasHeading, hasUnsupportedTableChild, integer, isFormulaIssue, isMergeContinuation, leaves, marker, markerRef, nontext, omitWordSoftHyphens,
-  paragraphSemantics, previewAsset, previewMarker, reading, record, ref, reps, tableCells, visualOnly,
+  paragraphSemantics, previewAsset, previewSegments, reading, record, ref, reps, tableCells, visualOnly,
   wordInlineEscapeOffsets, wordRunDecorations, wordRunScript,
   type Context, type ResourceLink, type Segment, type WordListMarker, type WordProjectedBlock,
   type WordProjectedDocument, type WordProjectedGroup, type WordProjectedTable, type WordProjectedTableCell,
@@ -420,7 +420,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
       const diagnostic = gaps.length ? 'Partial formula · ' + gaps.join(', ') : 'Partial formula';
       const asset = previewAsset(object, ctx);
       const label = ctx.portable ? ' details' : gaps.length ? '' : ' [equation source incomplete · issues.txt]';
-      result.push(...(asset?.type === 'image' ? [previewMarker(object, ctx, { message: diagnostic, formula: true })] : marker(object, ctx, diagnostic, label)));
+      result.push(...(asset?.type === 'image' ? previewSegments(object, ctx, { message: diagnostic, formula: true }) : marker(object, ctx, diagnostic, label)));
     }
     if (!math && admitted.sourceCoverage === 'partial' && attr.binaryTextOnly === true && attr.generatedDiagnostic !== true) {
       const reasons = (ctx.issuesByOwner.get(object.sourceId) ?? []).map(issue => `${issue.code}: ${issue.message}`);
@@ -491,7 +491,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     }
     if (asset) {
       const formula = reasons.some(isFormulaIssue) || Array.isArray(attr.embeddedMath) && attr.embeddedMath.length > 0;
-      return wrapFloating([previewMarker(object, ctx, reasons.length ? { message: reasons.join(' | '), formula } : undefined)]);
+      return wrapFloating(previewSegments(object, ctx, reasons.length ? { message: reasons.join(' | '), formula } : undefined));
     }
     if (attr.linkedPicture) return wrapFloating(marker(object, ctx, 'The linked picture has no stored pixels.',
       captionedMarker('linked image unavailable', pictureCaption(attr), ctx.width)));

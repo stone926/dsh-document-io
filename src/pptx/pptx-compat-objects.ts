@@ -21,6 +21,7 @@ export interface PptxEmbeddedBinding {
   relationshipId: string;
   program: string;
   equation: boolean;
+  icon?: true;
   formulaFragment?: BoundPptxXmlFragment;
 }
 

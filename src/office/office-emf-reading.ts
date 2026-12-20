@@ -2,7 +2,7 @@ import { scriptText } from './office-scripts.js';
 import { rowAccents, uniformRgb } from './office-row-colors.js';
 import { inlineFormula } from './formula-reading.js';
 import { groupMath } from './office-emf-math.js';
-import { emfRecords, emfText, plusObjects, type EmfRecord } from './office-emf-records.js';
+import { emfRecords, emfText, groupMarker, plusObjects, type EmfRecord } from './office-emf-records.js';
 import type { OfficeBox } from './office-reading-order.js';
 import type { OfficeImageCrop } from './office-image-crop.js';
 import { separateIllustration, textFrame } from './office-emf-frame.js';
@@ -30,8 +30,6 @@ export interface EmfWord {
 
 const state = new Set([9, 10, 13, 14, 18, 20, 22, 24, 25, 30, 33, 34, 37, 38, 39, 40, 48, 75, 82, 98]);
 const plusState = new Set([0x4001, 0x4002, 0x4004, 0x401e, 0x4021, 0x4022, 0x4024, 0x402a, 0x4030]);
-const groupMarker = (r: EmfRecord, kind: number) => r.type === 70 && r.raw.length >= 20
-  && r.raw.readUInt32LE(12) === 0x43494447 && r.raw.readUInt32LE(16) === kind;
 const box = (raw: Buffer, start: number): OfficeBox => [raw.readInt32LE(start), raw.readInt32LE(start + 4),
   raw.readInt32LE(start + 8), raw.readInt32LE(start + 12)];
 

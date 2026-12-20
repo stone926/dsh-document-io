@@ -29,6 +29,9 @@ export function emfRecords(data: Buffer) {
   }
 }
 
+export const groupMarker = (r: EmfRecord, kind: number) => r.type === 70 && r.raw.length >= 20
+  && r.raw.readUInt32LE(12) === 0x43494447 && r.raw.readUInt32LE(16) === kind;
+
 export function emfUnicode(value: string, font: MetafileFontUsage) {
   if (font.canonicalSymbol || font.charset === GDI_CHARSET_SYMBOL) {
     let text = '';

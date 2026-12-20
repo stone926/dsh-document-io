@@ -25,6 +25,15 @@ function fieldRows(source: TextResource, skip: number) {
 export function* slideDetails(state: ResourceState, resource: TextResource) {
   const expanded = new Set<number>();
   for (const block of resource.blocks ?? []) {
+    if (block.previewLabelOffset) {
+      const startLine = block.startLine + block.previewLabelOffset, rows: string[] = [];
+      for (const line of resource.lines.slice(startLine - 1, block.endLine)) {
+        if (rows.length && line.startsWith(CONTINUATION_PREFIX)) rows[rows.length - 1] += line.slice(CONTINUATION_PREFIX.length);
+        else rows.push(line);
+      }
+      if (rows.length) yield { block: { ...block, startLine }, field: 'inline' as const, rows };
+      continue;
+    }
     if (block.slideDiagram === 'inline') {
       yield { block, field: 'inline' as const, rows: resource.lines.slice(block.startLine - 1, block.endLine) };
       continue;

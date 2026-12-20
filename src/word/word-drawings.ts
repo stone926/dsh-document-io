@@ -350,6 +350,7 @@ export class WordDrawings implements DrawingReader {
         .slice(0, 120) || undefined;
       const records = embedded.map(node => ({ ...builder.targetInfo(node), progId: attr(node, 'ProgID') ?? null,
         objectId: attr(node, 'ObjectID') ?? null, type: attr(node, 'Type') ?? null,
+        ...(/^icon$/iu.test(attr(node, 'DrawAspect') ?? '') && { icon: true }),
         ...(hostTitle ? { hostTitle } : {}) }));
       const object = builder.object(element, 'object', story, builder.fieldParent(story, parent),
         { disposition, excludedFromDefault: drawCtx.excluded, ...(hiddenDrawing ? { hidden: true } : {}), style: drawCtx.style, objects: records }, true);

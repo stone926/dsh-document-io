@@ -31,6 +31,8 @@
 
 [导出工具](../../src/host/export-tool.ts) 与阅读工具共用会话中的页图交付记录。导出结果按来源、版本、页码或幻灯片号以及默认渲染分辨率筛选需查看的图片，合并后按插件与附件服务中较小的单次图片数上限生成参数。导出范围内的内容告警保留在结果中。证据清单记录源告警，页图交付状态只进入本次工具的 `notes`。
 
+[Word 的具名预览](../../src/word/word-render-portable.ts)使用绘图名称作为图片替代文字，图中文字或图片本身链接到对象详情。带独立解码错误的公式保留对象说明。[演示稿的图中标签](../../src/pptx/pptx-portable-details.ts)将窄行续读恢复为原有的逻辑行，Markdown 按行分隔，HTML 保留分栏和缩进。
+
 [演示稿图形明细](../../src/pptx/pptx-portable-details.ts)通过页号与[生成标记](../../src/pptx/pptx-serializer.ts)定位同一页的连线和动画时序。Markdown 和 HTML 复用已发布的文字块，按逻辑行跳过正文已展示的图形部分，并将同一动作的续行合并。动画以 `details` 和预格式文本表示。完整进入图中且来源与文字核对一致的段落随图交付一次。原文中写出的资源地址按原文保留。`text` 导出沿用阅读资源的行序和入口。
 
 [PPTX 句内小图](../../src/pptx/pptx-picture-gaps.ts)以 `source-inline-picture` 记录图文位置。[导出版面](../../src/portable-export.ts)按图片引用行匹配原标记，在 Markdown 句内插入资产链接，在 HTML 段落的对应位置插入随行高缩放的图片。

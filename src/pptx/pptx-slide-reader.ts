@@ -1,7 +1,6 @@
-import { pictureCaption } from '../office/object-caption.js';
+import { mediaMarker, pictureCaption, previewName } from '../office/object-caption.js';
 import { standaloneFormula } from '../office/formula-reading.js';
 import { MATH_GAP_LABEL } from '../office/office-math-gaps.js';
-import { mediaMarker } from '../office/object-caption.js';
 import { slideInventory } from '../office/object-coverage.js';
 import { timingMarker } from './pptx-timing-reading.js';
 import { diagramSubjects, timingSubjects, type DiagramSubjects } from './pptx-timing-subjects.js';
@@ -719,8 +718,15 @@ export class PptxSlideReader {
       }
       const nodeProps = child(child(node.element, P, 'nvPicPr') ?? child(node.element, P, 'nvGraphicFramePr'), P, 'cNvPr');
       const hostTitle = (get(nodeProps, 'title') || get(nodeProps, 'descr') || get(nodeProps, 'name') || undefined)?.replace(/[\u0000-\u001f\u007f]+/gu, ' ').trim().slice(0, 120) || undefined;
+      const saved = binding && !binding.equation && !binding.icon && !node.hidden && block?.items?.length === 1 && block.items[0]?.label === 'picture'
+        ? block.items[0] : undefined;
+      const kind = saved && previewName(binding?.program);
       const embedded = binding && await this.embeddedDocuments.read(binding, slide.relationships, slide.page,
-        shapeLocator(slide, node), this.warnings, this.originalNameHints.get(node.element), hostTitle);
+        shapeLocator(slide, node), this.warnings, this.originalNameHints.get(node.element), hostTitle, !!kind);
+      if (saved && kind && !embedded) {
+        saved.previewName = kind;
+        if (!this.normalized) saved.previewLabels = this.pictures.drawingLabels(saved);
+      }
       const relationship = slide.embeddedWords.get(node.element);
       const document = embedded?.document;
       if (relationship && !embedded?.fragment && (!document || document.format === 'docx' && !document.wrapper)) {

@@ -40,6 +40,10 @@ DOC 和 PPT 的 [OfficeArt 图元文件](../../src/office/office-metafile-blip.t
 
 [EMF 预览副本](../../src/office/office-metafile.ts) 核对文件长度和末尾记录。至多 16 MiB、尾部恰好 20 字节、调色板为空且 `SizeLast` 为零时，预览副本使用末尾记录的长度补全该字段，随后校验完整记录链。预览计划在 `previewRepair` 保存字段名、偏移和补全值，在原图记录中保存源文件散列。该类预览长边上限为 2048 像素，同时受图像预算限制。
 
+[EMF 文字位置](../../src/office/office-emf-label-positions.ts)按保存与恢复的图形状态处理基线、显式参考点或移动后的当前位置以及矩形裁剪。[世界变换](../../src/office/office-metafile-transform.ts)同时用于 SVG 绘制与定位。旋转、镜像、字形索引或裁切范围无法核对的文字由预览图呈现。
+
+[WMF 文字位置](../../src/office/office-wmf-label-positions.ts)在带画框的完整图中核对映射窗口、文字基线和字符包。标签按相同字号与基线合并。单独的[箭头图](../../src/office/office-wmf-arrows.ts)在水平线端点与三角箭头相接时显示方向，两条同跨度的反向线区分半箭头与整箭头。附带的闭合三角形按三个线段的端点、范围和中心定位。
+
 标准 WMF 的逻辑画框由 `office/office-metafile-wmf-frame.ts` 从播放记录中确定。可验证注释之后、开始依赖窗口绘制之前，窗口原点和正尺寸可重新设定。对于跨阶段绘制，状态机核对成对的原点和范围、相等纵横比及设备上下文状态，将绘图阶段数写入 `rasterization.windowPhases`。SVG 播放器将各阶段坐标和逻辑笔宽映射到目标视口。
 
 ## 共享 `ctx.officeKit` 能力映射

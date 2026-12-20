@@ -35,7 +35,7 @@ export function foldRepeatedFigures(entries: LineBlock[], raw: ExtractedStructur
     const match = !entry.spatialPrefix && entry.label === 'picture' && PICTURE_REF.exec(entry.blockId ?? '');
     if (!match) continue;
     const index = Number(match[1]), item = raw.pictures?.[index], asset = prepared.get(index);
-    if (!item?.plainPlacement || item.equationPreview || item.modelPreview || item.ink || !item.sourceOrdinal || asset?.evidenceKind !== 'embedded-asset' || !asset.imageHash) continue;
+    if (!item?.plainPlacement || item.previewName || item.equationPreview || item.modelPreview || item.ink || !item.sourceOrdinal || asset?.evidenceKind !== 'embedded-asset' || !asset.imageHash) continue;
     const placement = item.prov?.[0], box = placement?.bbox as PptxBounds | undefined;
     if (!box || !placement?.page_no || box.coord_origin !== 'TOPLEFT') continue;
     if (inline.has(placement.page_no + '/' + item.sourceOrdinal)) continue;

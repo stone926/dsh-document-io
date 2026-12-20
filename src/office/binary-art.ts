@@ -180,7 +180,7 @@ export class BinaryPictures {
     const part = this.parts.get(key);
     if (part?.type === 0xf01b) return part.frame;
   }
-  equationMetafile(key: string) {
+  smallMetafile(key: string) {
     const part = this.parts.get(key);
     if (!part || part.type !== 0xf01b && part.type !== 0xf01a || part.size > 64 * 1024) return;
     try { return this.readSync(key, 64 * 1024); }
