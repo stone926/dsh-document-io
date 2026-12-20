@@ -23,11 +23,11 @@ export function diagramLines(object: WordObject, ctx: Context) {
     const image = ctx.routes.get(item.picture);
     if (!image || image.attributes.diagramOwner !== object.sourceId || image.attributes.canvasId !== item.id
       || excluded(image) || previewAsset(image, ctx)?.type !== 'image') {
-      names.set(item.id, 'image unavailable');
+      if (!names.has(item.id)) names.set(item.id, 'image unavailable');
       return { ...item, picture: undefined };
     }
     const caption = pictureCaption(image.attributes);
-    if (caption) names.set(item.id, caption.kind + ' ' + caption.text);
+    if (caption && !names.has(item.id)) names.set(item.id, caption.kind + ' ' + caption.text);
     return item;
   });
   const output = schematicReading({ ...diagram, items }, names, ctx.width).lines;

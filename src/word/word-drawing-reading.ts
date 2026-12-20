@@ -11,6 +11,7 @@ import type { VmlLayout } from './word-vml-layout.js';
 import { drawingAxes, type CaptionFrame as Frame } from './word-drawing-axes.js';
 import { drawingPanels } from './word-drawing-panels.js';
 import { plottedPoints } from './word-drawing-plots.js';
+import { segmentBands } from './word-drawing-bands.js';
 
 export function drawingLayout(object: WordObject) {
   return (object.attributes.vectorLayout ?? object.attributes.binaryDiagram) as VmlLayout | undefined;
@@ -135,6 +136,19 @@ function panelReading(diagram: DocDiagram, frames: Frame[], width: number) {
 
 export function schematicReading(diagram: VmlLayout, names: ReadonlyMap<number, string>, width: number) {
   const frames = drawingFrames(diagram, names);
+  const bands = !diagram.partial && segmentBands(diagram, frames);
+  if (bands) {
+    const describe = (detail: boolean) => {
+      const lines = [bands.title];
+      for (const { text, label } of bands.values) {
+        lines.push(text + (label ? ' · ' + frameTitle(label, detail) : ''));
+      }
+      if (bands.below.length) packed(lines, 'bottom · ', bands.below.map(f => frameTitle(f, detail)), width, ', ');
+      return lines;
+    };
+    const summary = describe(false), geometry = bands.title + ' · ' + bands.values.map(v => v.text).join(' / ');
+    return { lines: describe(true), summary, geometry, brief: summary.join(' · '), panels: true };
+  }
   const panels = !diagram.partial && drawingPanels(diagram, frames);
   if (!panels) return { ...panelReading(diagram, frames, width), panels: false };
   const lines: string[] = [], summary: string[] = [], details: string[] = [];

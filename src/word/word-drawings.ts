@@ -10,7 +10,7 @@ import { DRAWING_NAMESPACES, MARKUP_COMPATIBILITY, VML_NAMESPACE } from './word-
 import type { Attributes, BuildIssue, BuildObject, BuildRepresentation, DrawingReader, StoryState, WalkContext, WordGraphBuilder } from './word-graph-builder.js';
 import { attr, eachNode, clarkName, plainAttr, someNode } from './word-xml.js';
 import type { XmlNode } from './word-xml.js';
-import { wordPictureCrop, wordPictureCropContext } from './word-picture-crop.js';
+import { wholePictureFrame, wordPictureCrop, wordPictureCropContext } from './word-picture-crop.js';
 import type { WordPictureTransform } from './word-types.js';
 
 const SHAPE_NAMESPACES: ReadonlySet<string> = new Set([
@@ -156,6 +156,7 @@ function smallInlinePicture(elements: XmlNode[]) {
 
 export interface ImageJob extends WordPictureTransform {
   smallInline?: true;
+  frame?: ReturnType<typeof wholePictureFrame>;
   object: BuildObject; part: string;
   key: 'preview' | 'image';
   representation: BuildRepresentation; issue: BuildIssue;
@@ -167,7 +168,7 @@ export interface EmbeddedEvidence {
   issue: BuildIssue;
 }
 
-export interface EmbeddedJob { object: BuildObject; evidence: EmbeddedEvidence[]; representation: BuildRepresentation }
+export interface EmbeddedJob { object: BuildObject; evidence: EmbeddedEvidence[]; representation: BuildRepresentation; preview?: ImageJob }
 export interface ChartJob { object: BuildObject; part: string }
 export interface DiagramJob { object: BuildObject; part: string }
 
@@ -270,7 +271,7 @@ export class WordDrawings implements DrawingReader {
   }
 
   private imageAsset(builder: WordGraphBuilder, object: BuildObject, element: XmlNode, key: 'preview' | 'image',
-    crops: ReadonlyMap<XmlNode, XmlNode[]>, smallInline = false): void {
+    crops: ReadonlyMap<XmlNode, XmlNode[]>, smallInline = false): ImageJob | undefined {
     const info = builder.targetInfo(element), target = info.target;
     if (info.external || !target || info.relationshipStatus === 'missing') {
       builder.issue(object, 'IMAGE_EXTERNAL_OR_MISSING', 'Image relationship cannot provide safe local pixels; no external target was fetched.');
@@ -283,8 +284,14 @@ export class WordDrawings implements DrawingReader {
       return;
     }
     object.attributes[key] = null;
-    this.imageJobs.push({ object, part: target as string, key, ...transform, ...(smallInline && { smallInline: true as const }), representation: builder.representation(object, undefined, {}),
-      issue: builder.issue(object, 'STATIC_IMAGE_UNAVAILABLE', 'Saved image is not safely decodable by the static image backend.') });
+    const job: ImageJob = { object, part: target as string, key, ...transform, ...(smallInline && { smallInline: true as const }),
+      representation: builder.representation(object, undefined, {}),
+      issue: builder.issue(object, 'STATIC_IMAGE_UNAVAILABLE', 'Saved image is not safely decodable by the static image backend.') };
+    if (!transform.crop && !transform.fillRect && typeof info.relationshipType === 'string' && /\/image$/u.test(info.relationshipType)) {
+      job.frame = wholePictureFrame(element, info.relationshipId);
+    }
+    this.imageJobs.push(job);
+    return job;
   }
 
   private remainder(builder: WordGraphBuilder, element: XmlNode, elements: readonly XmlNode[], carried: readonly XmlNode[],
@@ -375,8 +382,15 @@ export class WordDrawings implements DrawingReader {
         ...(hostTitle ? { hostTitle } : {}) }));
       const object = builder.object(element, 'object', story, builder.fieldParent(story, parent),
         { disposition, excludedFromDefault: drawCtx.excluded, ...(hiddenDrawing ? { hidden: true } : {}), style: drawCtx.style, objects: records }, true);
-      if (images.length) this.imageAsset(builder, object, images[0]!, 'preview', crops);
-      if (!drawCtx.excluded) this.embedded(builder, object, records);
+      const image = images[0], shape = image?.parent;
+      const job = image && this.imageAsset(builder, object, image, 'preview', crops);
+      const id = get(shape, 'id');
+      const bound = job?.frame === 'upright' && !boxes.length && images.length === 1 && embedded.length === 1
+        && isWord(element, 'object') && shape?.ns === VML_NAMESPACE && shape.local === 'shape'
+        && shape.parent === element && embedded[0]!.parent === element && id && attr(embedded[0], 'ShapeID') === id
+        && attr(embedded[0], 'Type') === 'Embed'
+        && elements.every(n => n === shape || n.ns !== VML_NAMESPACE || !VML_SHAPES.has(n.local));
+      if (!drawCtx.excluded) this.embedded(builder, object, records, bound ? job : undefined);
       for (const box of boxes) {
         const anchor = builder.textboxAnchor(box, story, parent, drawCtx);
         if (hiddenDrawing) anchor.attributes.hidden = true;
@@ -482,12 +496,12 @@ export class WordDrawings implements DrawingReader {
     }
   }
 
-  private embedded(builder: WordGraphBuilder, object: BuildObject, records: Attributes[]): void {
+  private embedded(builder: WordGraphBuilder, object: BuildObject, records: Attributes[], preview?: ImageJob): void {
     const evidence = records.map(record => {
       const target = record.target, local = !record.external && typeof target === 'string' && builder.pkg.partMap.has(target);
       if (local) builder.usedParts.add(target);
       return { record, ...(local && { part: target }), issue: builder.issue(object, 'EMBEDDED_OBJECT_UNINTERPRETED', '') };
     });
-    this.embeddedJobs.push({ object, evidence, representation: builder.representation(object) });
+    this.embeddedJobs.push({ object, evidence, representation: builder.representation(object), preview });
   }
 }

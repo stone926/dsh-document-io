@@ -9,6 +9,8 @@ import { pptxProvenance } from '../dist/pptx/pptx-types.js';
 
 const l = String.raw;
 test('prose around a formula is readable without flattening math groups or changing authored punctuation', () => {
+  assert.equal(inlineFormula(l`\text{第}15\text{组}`), '第15组');
+  assert.ok(inlineFormula(l`\text{第}n^2\text{次操作}`).includes('n^2'));
   const expression = l`\text{设}\,f(x)\text{在}U^0(x_0;\delta)\text{内有定义}，\text{若}\lim_{x\to x_0}f(x)=0,`;
   assert.equal(inlineFormula(expression), l`设 $f(x)$ 在 $U^0(x_0;\delta)$ 内有定义，若 $\lim_{x\to x_0}f(x)=0$,`);
   assert.equal(inlineFormula(l`\text{类似可以定义其它极限过程的无穷小}.`), '类似可以定义其它极限过程的无穷小.');

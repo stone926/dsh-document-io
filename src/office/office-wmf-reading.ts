@@ -4,8 +4,9 @@ import { decodeSymbol, isPuaCode } from '../font/symbol-maps.js';
 import { inspectWmf, type WmfTextRecord } from './office-metafile-inspect.js';
 import { EquationError } from '../word/word-equation-stream.js';
 import { parseMtef } from '../word/word-mtef.js';
-import { isStandardWmf, visitWmf } from './office-metafile.js';
+import { isStandardWmf, validatePlaceableWmf, visitWmf } from './office-metafile.js';
 import { standardWmfFrame } from './office-metafile-wmf-frame.js';
+import { wmfInlineGlyph } from './office-wmf-glyph.js';
 
 const modes = new Set([0, 0x102, 0x103, 0x104, 0x106, 0x107, 0x108, 0x12e, 0x201, 0x209,
   0x20b, 0x20c, 0x231, 0x2fb, 0x12d, 0x1f0, 0x626]);
@@ -86,24 +87,27 @@ export function wmfEquationReading(data: Buffer, structured = false): Positioned
 // A MathType picture may carry its own MTEF in a structured WMF
 // META_ESCAPE/MFCOMMENT. Match only a single length-delimited equation,
 // never an application string found by scanning the compressed payload.
-export function wmfMathType(data: Buffer) {
-  if (data.length > 65536 || data.length < 18 || !isStandardWmf(data)) return;
-  let marker = false, offset = 0, length = 0;
+export const MAX_MATH_WMF_BYTES = 65536 + 22;
+function inspectFormula(data: Buffer) {
+  if (data.length > MAX_MATH_WMF_BYTES || data.length < 18) return;
+  const wrapped = data.readUInt32LE(0) === 0x9ac6cdd7;
+  if (!wrapped && (!isStandardWmf(data) || data.length > MAX_MATH_WMF_BYTES - 22)) return;
+  let marker = false, offset = 0, length = 0, otherApp = false;
   try {
-    visitWmf(data, 0, reject, (position, type) => {
+    const inspect = (position: number, type: number) => {
       if (type !== 0x626 || data.readUInt16LE(position + 6) !== 15) return;
       const start = position + 10, size = data.readUInt16LE(position + 8);
       const name = data.toString('latin1', start, start + Math.min(size, 8));
       let header = 0, bytes = 0;
       if (name === 'MathType' && size >= 12) {
         const tag = data.readUInt16LE(start + 8);
-        if (!tag && size === 12) { marker = true; return; }
+        if (!tag && size === 12 && !marker) { marker = true; return; }
         if (tag !== 0x5555) reject();
         header = 12;
         bytes = data.readUInt16LE(start + 10);
       } else if (name === 'AppsMFCC') {
-        if (size < 39 || data.readUInt16LE(start + 8) !== 1 ||
-          data.toString('latin1', start + 18, start + 39) !== 'Design Science, Inc.\0') reject();
+        if (size < 39 || data.readUInt16LE(start + 8) !== 1) reject();
+        if (data.toString('latin1', start + 18, start + 39) !== 'Design Science, Inc.\0') { otherApp = true; return; }
         header = 39;
         bytes = data.readUInt32LE(start + 10);
         if (data.readUInt32LE(start + 14) !== bytes) reject();
@@ -111,12 +115,51 @@ export function wmfMathType(data: Buffer) {
       if (offset || bytes < 5 || bytes + header !== size) reject();
       offset = start + header;
       length = bytes;
-    });
-    if (!marker || !offset) return;
-    const decoded = parseMtef(data.subarray(offset, offset + length), 'original');
+    };
+    if (wrapped) validatePlaceableWmf(data, reject, inspect);
+    else visitWmf(data, 0, reject, inspect);
+    if (!marker) return;
+    const glyph = wrapped && !!offset && data[offset] === 0x3c;
+    if (otherApp && !glyph) return;
+    return { offset, length, wrapped, glyph };
+  } catch (error) {
+    if (error !== invalid) throw error;
+  }
+}
+
+function decodePayload(data: Buffer, offset: number, length: number, source: 'original' | 'normalized') {
+  try {
+    const decoded = parseMtef(data.subarray(offset, offset + length), source);
     if (decoded.sourceCoverage !== 'accounted' || decoded.diagnostics.length || !decoded.text.trim()) return;
     return { text: decoded.text, offset, length, provenance: decoded.provenance };
   } catch (error) {
-    if (error !== invalid && !(error instanceof EquationError)) throw error;
+    if (!(error instanceof EquationError)) throw error;
   }
+}
+
+export function wmfMathType(data: Buffer, source: 'original' | 'normalized' = 'original') {
+  const record = inspectFormula(data);
+  if (record?.offset && !record.glyph) return decodePayload(data, record.offset, record.length, source);
+}
+
+// If no equation payload was written, an intact MathType frame can still
+// establish a positioned formula or a short label. Never substitute it for a
+// malformed, incomplete or competing application record.
+export function wmfPictureFormula(data: Buffer, source: 'original' | 'normalized') {
+  const record = inspectFormula(data);
+  if (!record) return;
+  const { wrapped, offset, length } = record;
+  if (record.glyph) return wmfInlineGlyph(data, offset, length);
+  if (offset) {
+    const formula = decodePayload(data, offset, length, source);
+    if (formula) return { text: formula.text, provenance: { ...formula.provenance, backend: 'wmf-mtef', offset, bytes: length } };
+    return;
+  }
+  const base = wrapped ? 22 : 0;
+  const label = wmfEquationReading(data.subarray(base), true);
+  if (label?.layout && /^\$[^$]+\$$/u.test(label.text)) {
+    return { text: label.text.slice(1, -1), provenance: { backend: 'wmf-positioned-math', offset: base, runs: label.runs, rules: label.rules } };
+  }
+  if (!label || label.scripts || !/^[a-zA-Z]{1,20}(?:,[a-zA-Z]{1,20}){0,5}$/u.test(label.text)) return;
+  return { text: label.text, provenance: { backend: 'wmf-positioned-text', offset: base, runs: label.runs } };
 }

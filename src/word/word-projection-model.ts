@@ -234,6 +234,22 @@ export function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGr
     result.byDrawingId.set(drawing.sourceId, labels);
     for (const id of consumed) result.swallowedAnchors.add(id);
   }
+  for (const drawing of drawingByLocator.values()) {
+    if (!drawing?.attributes.vectorLayout || !hasSourceXml(drawing)) continue;
+    for (const item of drawingLayout(drawing)!.items) {
+      const picture = item.picture && ctx.routes.get(item.picture);
+      if (!picture || !picture.attributes.pictureText || excluded(picture) || picture.attributes.canvasId !== item.id
+        || picture.attributes.diagramOwner !== drawing.sourceId) continue;
+      const rep = reading(picture, ctx), value = rep && content(rep);
+      if (!rep || !value || rep.sourceCoverage === 'partial') continue;
+      const label = rep.kind === 'latex' ? inlineFormula(value, '$') : value;
+      if (label.length > Math.min(ctx.width, 80) || /[\r\n]/u.test(label)) continue;
+      const labels = result.byDrawingId.get(drawing.sourceId) ?? new Map<number, string>();
+      labels.set(item.id, label);
+      result.byDrawingId.set(drawing.sourceId, labels);
+      result.swallowedAnchors.add(picture.sourceId);
+    }
+  }
   return result;
 }
 
@@ -341,6 +357,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     return [{ text: `[Excluded source${attr.fieldInstruction ? ' field instruction; not executed' : ''}: ${escapeWordText(attr.text)}]`, ids: [object.sourceId], generated: true }];
   }
   if ((attr.duplicatePreviewOf || attr.drawingDecoration === 'transparent-placeholder') && !ctx.options.review) return [];
+  if (attr.diagramOwner && attr.pictureText && drawingLabelGroups(ctx).swallowedAnchors.has(object.sourceId)) return [];
   if (attr.diagramOwner && !attr.pictureText && !ctx.options.review && !ctx.portable) {
     const owner = ctx.objects.get(String(attr.diagramOwner));
     if (owner && !excluded(owner) && (!owner.attributes.vectorLayout || previewAsset(object, ctx)?.type === 'image')) return [];

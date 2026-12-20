@@ -8,7 +8,7 @@ import { DEFAULT_CONFIG } from '../dist/config.js';
 import { framedOfficeArtWmf } from '../dist/office/office-metafile-blip.js';
 import { validatePlaceableWmf, visitWmf } from '../dist/office/office-metafile.js';
 import { blueEmf } from './office-image-fixtures.js';
-import { wmfEquationReading, wmfMathType } from '../dist/office/office-wmf-reading.js';
+import { wmfEquationReading, wmfMathType, wmfPictureFormula } from '../dist/office/office-wmf-reading.js';
 import { parseBinaryPresentation } from '../dist/pptx/ppt-binary-parser.js';
 import { originalPptOleMathText } from '../dist/pptx/pptx-ppt-source-ole.js';
 import { pptNumbering } from '../dist/pptx/ppt-binary-numbering.js';
@@ -294,6 +294,9 @@ test('a MathType WMF rule needs a selected solid pen, two horizontal endpoints a
   assert.equal(read.text, '$\\frac{a}{b}$');
   assert.equal(read.rules[0].y, 40);
   assert.equal(read.layout, true);
+  const marker = [0x626, 15, 12, 0x614d, 0x6874, 0x7954, 0x6570, 0, 0];
+  const picture = wmf([...header.slice(0, 3), marker, ...header.slice(4), pen, select, move, line, ...glyphs]);
+  assert.equal(wmfPictureFormula(picture, 'original').text, '\\frac{a}{b}');
   for (const operations of [
     [pen, move, line], [pen, select, move], [pen, select, move, [0x213, 39, 40]], [pen, select, move, line, move, line],
     [pen, select, move, line, [0x20b, 0, 0]], [[0x2fa, 1, 1, 0, 0, 0], select, move, line],

@@ -7,6 +7,23 @@ const path = (...commands) => ({ kind: 'path', line: { width: 1, color: 0 }, bou
 const read = (items, captions = []) => schematicReading({ items, width: 1000, height: 1000 }, new Map(captions), 300);
 const frame = (id, left, top) => ({ kind: 'textbox', id, textBox: 'box', bounds: [left, top, left + 60, top + 60] });
 
+test('segmented bands use a measured scale, row-local labels and original preview references', () => {
+  const spans = [line([0, 100, 800, 100]), line([800, 300, 600, 300]), line([0, 300, 200, 300]),
+    line([0, 500, 100, 500]), line([300, 500, 400, 500]), line([700, 500, 800, 500])];
+  const label = { kind: 'image', id: 84, picture: 'body/figures/1', bounds: [820, 262, 1000, 340] };
+  const captions = [[84, '第1次操作'], [85, '第2次操作']];
+  const labels = [label, frame(85, 840, 475)];
+  const result = read([...spans, ...labels], captions);
+  assert.deepEqual(result.lines.slice(1), ['1 × 1', '2 × 1/4 · "第1次操作" (figures/1)', '3 × 1/8 · "第2次操作"']);
+  assert.ok(result.summary.every(s => !s.includes('figures/')));
+  const unequal = [...spans.slice(0, -1), line([600, 500, 800, 500])];
+  assert.match(read(unequal).lines.join(' '), /Horizontal segments ↓ 1 2 3/u);
+  for (const extra of [line([400, 300, 780, 300]), line([0, 500, 200, 600]), line([0, 750, 800, 750], { end: 1 }),
+    frame(86, 833, 280), frame(86, 833, 370), frame(86, 255, 270)]) {
+    assert.doesNotMatch(read([...spans, ...labels, extra], [...captions, [86, 'A']]).lines.join(' '), /Horizontal segments ↓/u);
+  }
+});
+
 test('captions use their own row and column positions, preserve repeat values and keep the original image address', () => {
   const picture = { kind: 'image', picture: 'body/figures/7', id: 2044468584, bounds: [0, 0, 1000, 600] };
   const result = read([picture, frame(6, 480, 820), frame(5, 810, 650), frame(4, 420, 650), frame(3, 120, 640)],

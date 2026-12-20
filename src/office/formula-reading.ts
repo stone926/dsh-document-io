@@ -81,6 +81,8 @@ export function inlineFormula(text: string, delimiter: '$' | '$$' = '$'): string
     const optimization = optimizationReading('$' + text + '$');
     if (optimization) return optimization.replaceAll('\n', ' · ');
   }
+  const ordinal = /^\\text\{第\}(\d{1,6})\\text\{([\p{Script=Han}]{1,12})\}$/u.exec(text);
+  if (ordinal) return '第' + ordinal[1] + ordinal[2];
   text = uniformFormulaWeight(mathTextOperators(text));
   const original = delimiter + text + delimiter;
   const parts = units(text);

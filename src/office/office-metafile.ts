@@ -66,11 +66,12 @@ export function placeableWmf(data: Buffer, bounds: readonly number[], units = 10
   return wrapped;
 }
 
-export function validatePlaceableWmf(data: Buffer, fail: (message: string) => never): number {
-  if (data.length < 44 || data.readUInt16LE(4) || data.readUInt32LE(16) || wmfChecksum(data) !== data.readUInt16LE(20)) {
+export function validatePlaceableWmf(data: Buffer, fail: (message: string) => never, visit?: Parameters<typeof visitWmf>[3]): number {
+  if (data.length < 44 || data.readUInt32LE(0) !== 0x9ac6cdd7 || data.readUInt16LE(4) || data.readUInt32LE(16)
+      || wmfChecksum(data) !== data.readUInt16LE(20)) {
     return fail('Placeable WMF header or checksum is invalid.');
   }
-  return visitWmf(data, 22, fail).end;
+  return visitWmf(data, 22, fail, visit).end;
 }
 
 export function validateEmf(data: Buffer, fail: (message: string) => never): number {

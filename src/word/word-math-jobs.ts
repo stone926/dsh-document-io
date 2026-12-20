@@ -4,7 +4,7 @@ import { detectEmbeddedDocumentPayload, isStandaloneBiffChart } from '../office/
 import { equationHash } from './word-equation-stream.js';
 import { EMBEDDED_OBJECT_LIMIT, readEmbeddedObject, type EmbeddedResult } from './word-embedded-object.js';
 import { DocumentError } from '../errors.js';
-import type { EmbeddedJob } from './word-drawings.js';
+import type { WordDrawings } from './word-drawings.js';
 import { convertEqField } from './word-eq.js';
 import { applyWordOmml } from './word-omml.js';
 import type { Attributes, WordGraphBuilder } from './word-graph-builder.js';
@@ -12,6 +12,7 @@ import type { WordPackage } from './word-package.js';
 import type { WordEmbeddedDocumentInfo } from './word-types.js';
 import { reportWordSymbolConflicts, type Materialized } from './word-symbols.js';
 import { stripWordSpace } from './word-text-space.js';
+import { savedEquations } from './word-metafile-math.js';
 
 export function materializeWordEquations(builder: WordGraphBuilder, extra: Materialized): void {
   for (const job of builder.eqJobs) {
@@ -38,10 +39,11 @@ export function materializeWordEquations(builder: WordGraphBuilder, extra: Mater
   for (const job of builder.equationJobs) applyWordOmml(job, extra);
 }
 
-export async function materializeEmbeddedObjects(builder: WordGraphBuilder, embedded: readonly EmbeddedJob[], pkg: WordPackage, packageSha256: string): Promise<void> {
+export async function materializeObjectMath(builder: WordGraphBuilder, drawings: WordDrawings, pkg: WordPackage, packageSha256: string): Promise<void> {
   const decoded = new Map<string, { item: EmbeddedResult; bytes?: number; sha256?: string; docInfo?: WordEmbeddedDocumentInfo }>();
   const docBudgetBytes = Math.min(DEFAULT_CONFIG.maxInputBytes, 32 * 1024 * 1024);
-  for (const job of embedded) {
+  const preview = savedEquations(pkg, builder, drawings.imageJobs);
+  for (const job of drawings.embeddedJobs) {
     const attributes = job.object.attributes;
     const all: Attributes[] = [], math: Attributes[] = [], other: Attributes[] = [], sources: Attributes[] = [], formulas: string[] = [];
     let incomplete = false;
@@ -86,7 +88,9 @@ export async function materializeEmbeddedObjects(builder: WordGraphBuilder, embe
         cached = { item, bytes: size, sha256, ...(docInfo ? { docInfo } : {}) };
         decoded.set(key, cached);
       }
-      const { item, docInfo } = cached, result = item.result;
+      const { docInfo } = cached;
+      const item = job.preview && !part && !record.external ? preview(job.preview, cached.item) : cached.item;
+      const result = item.result;
       if (docInfo && !detectedDoc) {
         detectedDoc = docInfo;
         builder.dropped.add(evidence.issue);

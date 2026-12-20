@@ -9,6 +9,9 @@ import { projectWord, projectWordResource } from '../dist/word/word-projector.js
 import { parseMtef } from '../dist/word/word-mtef.js';
 import { axChar, axmath, embeddedStream, mathTypeOle } from './embedded-equation-fixture.js';
 import { build, issueCodes, objectsOf, R } from './word-docx-fixture.js';
+import { placeableWmf } from '../dist/office/office-metafile.js';
+import { wmfMathType, wmfPictureFormula } from '../dist/office/office-wmf-reading.js';
+import { standardWmf } from './office-image-fixtures.js';
 
 const digest = data => createHash('sha256').update(data).digest('hex');
 const bytes = (...values) => Buffer.from(values);
@@ -19,6 +22,104 @@ const v5Line = (...parts) => packet(bytes(1, 0), ...parts, bytes(0));
 const v3Char = char => bytes(2, 131, char.charCodeAt(0), 0);
 const v3Line = (...parts) => packet(bytes(1), ...parts, bytes(0));
 const v5Fraction = v5(v5Line(packet(bytes(3, 0, 11, 0, 0), v5Line(v5Char('x')), v5Line(v5Char('2')), bytes(0))));
+
+function words(payload) {
+  const padded = packet(payload, bytes(0));
+  return Array.from({ length: Math.ceil(payload.length / 2) }, (_, i) => padded.readInt16LE(2 * i));
+}
+const comment = payload => [0x626, 15, payload.length, ...words(payload)];
+function savedEquation(source) {
+  const records = [[0x20b, 0, 0], [0x20c, 100, 150], comment(Buffer.from('MathType\0\0' + '0\0')),
+    comment(packet(Buffer.from('MathTypeUU'), bytes(source.length, 0), source)), [0]];
+  return placeableWmf(standardWmf(records), [0, 0, 150, 100]);
+}
+
+test('single painted characters require matching MathML, font bytes and a unique text record', () => {
+  function single(token = '&#x7684;', extra = [], glyph = [0xb5, 0xc4]) {
+    const font = Buffer.alloc(50);
+    font.writeInt16LE(-60);
+    font[13] = 134;
+    font.write('SimSun', 18);
+    const math = Buffer.from(`<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>${token}</mi></math>`);
+    const header = Buffer.alloc(39);
+    header.write('AppsMFCC');
+    header.writeUInt16LE(1, 8);
+    header.writeUInt32LE(math.length, 10);
+    header.writeUInt32LE(math.length, 14);
+    header.write('Design Science, Inc.', 18);
+    return placeableWmf(standardWmf([[0x12e, 25], comment(Buffer.from('MathType\0\0' + '0\0')),
+      [0x214, 66, 5], [0x2fb, ...words(font)], [0x12d, 0], [0xa32, 0, 0, glyph.length, 0, ...words(bytes(...glyph))],
+      ...extra, comment(packet(header, math)), [0]]), [0, 0, 110, 80]);
+  }
+  assert.equal(wmfPictureFormula(single(), 'original').text, '的');
+  assert.equal(wmfPictureFormula(single('.', [], [46]), 'original').text, '.');
+  for (const data of [single('是'), single('的</mi><mi>的'), single('&#xFFFFFF;'),
+    single('的', [[0xa32, 0, 0, 1, 0, 46]]), single('的', [[0x213, 1, 10]])]) {
+    assert.equal(wmfPictureFormula(data, 'original'), undefined);
+  }
+});
+
+test('a placeable formula keeps the WMF container offset and rejects broken or partial equation comments', () => {
+  const image = savedEquation(v5Fraction);
+  const value = wmfMathType(image);
+  assert.equal(value.text, '\\frac{x}{2}');
+  assert.deepEqual(image.subarray(value.offset, value.offset + value.length), v5Fraction);
+  assert.equal(wmfMathType(image.subarray(22)).offset, value.offset - 22);
+  for (const offset of [1, 20, 25]) {
+    const broken = Buffer.from(image);
+    broken[offset] ^= 1;
+    assert.equal(wmfMathType(broken), undefined);
+  }
+  assert.equal(wmfMathType(savedEquation(v5(v5Line(v5Char('x'), bytes(102, 1, 97))))), undefined);
+});
+
+test('Word resolves each missing formula from its unique full preview and preserves a bound OLE source', async () => {
+  const image = (id, attrs = '') => `<v:imagedata r:id="${id}" ${attrs}/>`;
+  const eq = (content, attrs = '', shape = 'local', type = 'Embed', prog = 'Equation.DSMT4') =>
+    `<x:p><x:r><x:object><v:shape id="local" type="#_x0000_t75">${content}</v:shape>
+    <o:OLEObject ShapeID="${shape}" ProgID="${prog}" Type="${type}" ${attrs}/></x:object></x:r></x:p>`;
+  const first = savedEquation(v5Fraction), second = savedEquation(v5(v5Line(v5Char('z'))));
+  const packageOptions = {
+    extra: { 'word/a.wmf': first, 'word/b.wmf': second, 'word/embedded.bin': mathTypeOle(v5(v5Line(v5Char('y')))) },
+    rels: [['a', R + 'image', 'a.wmf', false], ['b', R + 'image', 'b.wmf', false], ['o', R + 'oleObject', 'embedded.bin', false]],
+  };
+  const accepted = await build(eq(image('a')) + eq(image('b')) + eq(image('a')) + eq(image('b'), 'r:id="o"'), packageOptions);
+  const out = projectWord(accepted, { uri: r => 'docio://fixture/' + r });
+  assert.deepEqual(out.lines, ['$\\frac{x}{2}$', '$z$', '$\\frac{x}{2}$', '$y$']);
+  const recovered = objectsOf(accepted, 'object')[0].attributes.embeddedMath[0];
+  assert.equal(recovered.provenance.imageSha256, digest(first));
+  assert.equal(recovered.objectSource.code, 'MTEF_SOURCE_UNAVAILABLE');
+  assert.ok(!issueCodes(accepted).has('EMBEDDED_MATH_DECODE_FAILED'));
+  const refused = await build(eq(image('a'), '', 'other') + eq(image('a') + image('b'))
+    + eq(image('a', 'croptop="1000f"')) + eq(image('a'), '', 'local', 'Link')
+    + eq(image('b'), '', 'local', 'Embed', 'Unknown.Object'), packageOptions);
+  for (const o of objectsOf(refused, 'object')) assert.ok(!o.attributes.embeddedMath?.some(m => m.text));
+});
+
+test('whole inline equation pictures contribute searchable math independently of the image renderer', async () => {
+  const picture = (attrs = '', fill = '', shape = '', effects = '') =>
+    `<x:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+    xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><wp:inline><a:graphic><a:graphicData>
+    <pic:pic><pic:blipFill><a:blip r:embed="a" ${attrs}>${effects}</a:blip>${fill}</pic:blipFill>
+    <pic:spPr>${shape}<a:prstGeom prst="rect"/></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></x:drawing>`;
+  const vml = (style = '') => `<x:pict><v:shape type="#_x0000_t75" style="${style}"><v:imagedata r:id="a"/></v:shape></x:pict>`;
+  const options = { extra: { 'word/a.wmf': savedEquation(v5Fraction) }, rels: [['a', R + 'image', 'a.wmf']] };
+  const body = '<x:p><x:r><x:t>eqId33 体积</x:t>' + picture('', '<a:stretch><a:fillRect/></a:stretch>')
+    + '<x:t>，比值</x:t>' + vml() + '</x:r></x:p>';
+  for (const metafileRenderer of [false, true]) {
+    const graph = await build(body, { ...options, metafileRenderer });
+    const out = projectWord(graph, { uri: r => 'docio://fixture/' + r });
+    assert.deepEqual(out.lines, ['eqId33 体积$\\frac{x}{2}$，比值$\\frac{x}{2}$']);
+    assert.ok(!issueCodes(graph).has('STATIC_IMAGE_UNAVAILABLE'));
+    assert.equal(graph.representations.filter(r => r.kind === 'latex' && r.provenance.backend === 'wmf-mtef').length, 2);
+  }
+  const unsafe = [picture('r:link="b"'), picture('', '<a:tile/>'), picture('', '<a:srcRect l="7000"/>'),
+    picture('', '', '<a:xfrm flipH="1"/>'), picture('', '', '', '<a:alphaModFix amt="0"/>'),
+    vml('rotation:90'), vml('position:absolute'), vml('flip:x')];
+  const rejected = await build(unsafe.map(xml => '<x:p><x:r>' + xml + '</x:r></x:p>').join(''), options);
+  assert.equal(objectsOf(rejected, 'picture').length, unsafe.length);
+  assert.ok(!rejected.representations.some(r => r.kind === 'latex'));
+});
 
 test('native MTEF decodes v3 template slots and preserves v5 future-record evidence', () => {
   const fraction = parseMtef(packet(bytes(3, 1, 1, 3, 0), v3Line(packet(bytes(3, 14, 0, 0), v3Line(v3Char('p')), v3Line(v3Char('q')), bytes(0))), bytes(0)));
@@ -330,6 +431,10 @@ test('MTEF spacing and the private medium dot require matching typeface and char
   }
   const medium = bytes(2, 0, 152, 4, 235);
   assert.equal(parseMtef(v5(v5Line(v5Char('x'), medium, v5Char('y')))).text, 'x\\mspace{6mu}y');
+  const gap = face => parseMtef(v5(v5Line(v5Char('a'), bytes(2, 0, 128 + face, 1, 239), v5Char('b'))));
+  assert.equal(gap(24).text, 'ab');
+  assert.match(gap(24).provenance.readability.sourceSpacing[0].basis, /EF01/);
+  assert.equal(gap(3).sourceCoverage, 'partial');
 });
 
 test('v3 FULL and END with a single alignment byte preserve byte evidence and empty mathematical content', () => {

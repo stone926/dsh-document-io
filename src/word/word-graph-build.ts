@@ -21,7 +21,7 @@ import { WordGraphBuilder } from './word-graph-builder.js';
 import type { Attributes, BuildIssue, BuildRepresentation, Locator, StoryState, WalkContext } from './word-graph-builder.js';
 import { planWordImage, wordImageArtifact } from './word-images.js';
 import type { WordImageLimits, WordImagePlan } from './word-images.js';
-import { materializeEmbeddedObjects, materializeWordEquations } from './word-math-jobs.js';
+import { materializeObjectMath, materializeWordEquations } from './word-math-jobs.js';
 import { restoreOriginalFields } from './word-original-fields.js';
 import type { OriginalDocument } from './word-original-fields.js';
 import { bindOriginalWordSymbols } from './word-original-symbols.js';
@@ -672,7 +672,7 @@ async function materializeReading(pkg: WordPackage, builder: WordGraphBuilder, d
     object.attributes.ink = { ...evidence, part, relationshipId, transform, previewPart: object.attributes.target };
   }
   if (drawings.chartJobs.length || drawings.diagramJobs.length) await materializeWordChartsAndDiagrams(pkg, builder, drawings, limits);
-  if (drawings.embeddedJobs.length) await materializeEmbeddedObjects(builder, drawings.embeddedJobs, pkg, sourceSha256);
+  await materializeObjectMath(builder, drawings, pkg, sourceSha256);
   await materializeWordAltChunks(pkg, builder, limits);
 }
 

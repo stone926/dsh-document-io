@@ -62,7 +62,8 @@ export function renderMtef(nodes: Node[], reader: MtefReader): string {
         i = end - 1;
       } else if (isAttachedScript(item)) {
         while (pieces.length && !pieces.at(-1)) pieces.pop();
-        pieces.push(scriptBase(pieces.pop() ?? '') + render(item));
+        const base = pieces.pop() ?? '';
+        pieces.push((base === ')' ? base : scriptBase(base)) + render(item));
       } else pieces.push(render(item));
     }
     const joined: string[] = [];
@@ -86,6 +87,9 @@ export function renderMtef(nodes: Node[], reader: MtefReader): string {
         value = reader.version === 3 ? v3Spaces[code]! : spaces[0xef04]!;
         reader.sourceSpacing.push({ start: node.start, end: node.end, typeface: node.face,
           basis: 'MTEF v' + reader.version + ' ' + code.toString(16).toUpperCase() });
+      } else if (reader.version === 5 && node.face === 24 && code === 0xef01 && node.fontPosition === null && !node.functionStart && !node.embellishments.length) {
+        value = '';
+        reader.sourceSpacing.push({ start: node.start, end: node.end, typeface: node.face, basis: 'MTEF v5 fnSPACE EF01' });
       } else if (reader.version === 5 && code === 0xe98f && node.face === 11
         && (node.fontPosition === null || node.fontPosition === 0x67) && !node.functionStart) {
         value = '\\centerdot{}';

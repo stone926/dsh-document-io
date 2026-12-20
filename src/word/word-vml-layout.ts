@@ -105,7 +105,7 @@ export function vmlLayout(root: XmlNode, drawing: BuildObject, children: Readonl
         item = lineItem(node, style, count, space);
       } else {
         const rotation = Number(style.get('rotation') ?? 0);
-        const turn = !owner && get(node, 'path') && !style.has('flip') && Math.abs(rotation) % 180 === 90;
+        const turn = (owner?.kind === 'picture' || !owner && get(node, 'path')) && !style.has('flip') && Math.abs(rotation) % 180 === 90;
         const source = turn ? quarterTurn(style, (rotation % 360 + 360) % 360 === 90 ? 1 : -1) : localFrame(style, false);
         const bounds = source && mapOfficeArtBounds(source, space);
         if (bounds && node.local === 'group') {
