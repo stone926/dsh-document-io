@@ -34,7 +34,7 @@ import {
   WORD_VIEW_MAX_LINES, wordParagraphSemantics, wordRunDecorations, wordRunScript,
   type Context, type Flow, type UriResolver, type WordProjectedDocument,
 } from './word-projection-core.js';
-import { relationLines } from '../office/shape-graph.js';
+import { relationLines } from '../office/shape-reading.js';
 import { floatingAnchor, wordRelations, projectWordBlocks, projectWordDocument, projectWordTable, visibleSourceIds, wordTableEvidence } from './word-projection-model.js';
 import { formatWordResourcesAppendix, renderWordBlocksToFlow, renderWordFlow, renderWordTableFlow } from './word-render-text.js';
 import { htmlWithReferences, renderWordHtml, renderWordHtmlBlocks, renderWordMarkdown, renderWordMarkdownBlocks } from './word-render-portable.js';
@@ -928,7 +928,7 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
   }
   if (leaf === 'reading.txt') {
     const graph = wordRelations(object, ctx);
-    const drawingLines = graph ? relationLines(graph) : diagramLines(object, ctx);
+    const drawingLines = graph ? relationLines(graph, { width: ctx.width }) : diagramLines(object, ctx);
     if (drawingLines) {
       const lines = boundedText(drawingLines.join('\n'), ctx);
       const result = textResource(lines, ctx, graph ?? object.attributes.binaryDiagram);
@@ -1049,7 +1049,7 @@ export function projectWord(graph: WordGraph, options: WordProjectionOptions): W
   const resources: [string, PublishedResource][] = [...ctx.assets.entries()];
   const readingRes = textResource(body.lines, ctx, graph, body.blocks, body.spans, undefined, undefined, body.tableContexts);
   const portableCtx: Context = {
-    ...ctx, portable: true, refs: new Map(ctx.refs), refRoutes: new Map(ctx.refRoutes),
+    ...ctx, portable: true, drawingGroups: undefined, refs: new Map(ctx.refs), refRoutes: new Map(ctx.refRoutes),
     resourceMarkers: new Map(ctx.resourceMarkers), requests: new Set(ctx.requests),
   };
   const portableDoc = projectWordDocument(rootIds(ctx), portableCtx);

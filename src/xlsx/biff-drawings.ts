@@ -2,7 +2,7 @@ import type { Rectangle, WorkbookComment, WorksheetDrawingAnchor, WorksheetDrawi
   WorksheetDrawingText, WorksheetObject } from '../grid-types.js';
 import { columnName, worksheetDrawingInRange } from '../grid.js';
 import { DocumentError } from '../errors.js';
-import { artBuffer, artChildren, artRecord, binaryPicture, BinaryPictures, drawingConnectors,
+import { artBuffer, artChildren, artRecord, binaryPicture, BinaryPictures, drawingConnectors, binaryShapePreset,
   drawingProperties, type ArtRecord, type ArtStream } from '../office/binary-art.js';
 import { corruptLegacy } from '../office/legacy-office-errors.js';
 import { filterButton } from './biff-annotations.js';
@@ -199,7 +199,7 @@ export class BiffDrawings {
           if (!target) this.partial = true;
           if (!label) continue;
         }
-        const text: WorksheetDrawingText = { ...anchor, shapeId: shape.id, group: owner, name,
+        const text: WorksheetDrawingText = { ...anchor, shapeId: shape.id, group: owner, name, geometry: binaryShapePreset(shape.type),
           paragraphs: label ? label.split(/\r\n?|\n/u) : [] };
         shapes.push({ ...shape, hidden: !!anchor.hidden, source: 'shape-' + shape.id, text });
       }

@@ -1,4 +1,4 @@
-import { binaryArtProperties, binaryPicture, drawingConnectors, type ArtProperties } from '../office/binary-art.js';
+import { binaryArtProperties, binaryShapePreset, binaryPicture, drawingConnectors, type ArtProperties } from '../office/binary-art.js';
 import { visibility, type SlideInventory } from '../office/object-coverage.js';
 import { shapeGraph } from '../office/shape-graph.js';
 import { pptDrawingShapeEntries, pptSingletonRecord, pptSlideDrawing, pptSmallShapeAnchor } from './legacy-ppt-text.js';
@@ -68,7 +68,8 @@ export function binaryConnections(shapes: BinaryShape[], rules: Buffer[], labels
   const { ids, connectors } = drawingConnectors(shapes, rules, labels);
   if (!connectors.length) return;
   return shapeGraph(shapes.filter(s => !s.hidden && !ids.has(s.id) && !(s.flags & 1)).map(s => ({
-    id: s.id, text: labels.get(s.id), sourceObject: s.source, group: s.parent ? shapes[s.parent - 1]?.id : undefined,
+    id: s.id, text: labels.get(s.id), box: s.box ?? undefined, geometry: binaryShapePreset(s.type),
+    sourceObject: s.source, group: s.parent ? shapes[s.parent - 1]?.id : undefined,
   })), connectors);
 }
 

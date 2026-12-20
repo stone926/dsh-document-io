@@ -59,6 +59,7 @@ export interface PptxText {
   prov: PptxProvenance[];
   sourceObject?: string;
   generated?: boolean;
+  diagram?: 'connections' | 'connection-note' | 'outline';
   visualDetail?: true;
   previewText?: true;
   marker?: string;

@@ -1,6 +1,6 @@
 import { formatIntervals, intervalsOf } from '../view/intervals.js';
 import { timingLines } from '../pptx/pptx-timing.js';
-import { relationLines } from './shape-graph.js';
+import { relationLines } from './shape-reading.js';
 import { wordHyperlinkAddress } from '../word/word-hyperlink.js';
 import { wordStoryPath } from '../word/word-routes.js';
 import type { DocumentConfig } from '../service-types.js';
@@ -119,7 +119,7 @@ export function presentationFields(raw: PptxStructure, config: DocumentConfig, s
     if (!page.shapeGraph) continue;
     const graph = page.shapeGraph;
     result.push([`slides/${page.page_no}/relations.txt`, {
-      ...fieldReading('shape connections', relationLines(graph), config), raw: graph,
+      ...fieldReading('shape connections', relationLines(graph, { width: config.readMaxLineLength, slide: page.page_no }), config), raw: graph,
     }]);
   }
   const comments = new Map<number, string[]>();

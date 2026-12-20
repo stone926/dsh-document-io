@@ -2,7 +2,7 @@ import type { SlideProse } from '../grid-types.js';
 import { escapeLine } from '../line-escape.js';
 import { SCRIPT_READING_TOKENS } from './pptx-text.js';
 import { furniturePrefix } from './pptx-furniture.js';
-import type { PptxBounds, PptxItem } from './pptx-types.js';
+import type { PptxBounds, PptxItem, PptxPage, PptxText } from './pptx-types.js';
 
 const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|floating image|glyph image|figure|repeated figures?|media|textbox|labels|drawing|\d+ drawings|chart|diagram|connections|embedded|header|footer|date|equation|comment|footnote|endnote|notes?|small|code|continued|no extracted text|visual-only|covered shape|positioned equation)\b/gim;
 const LINE_PREFIX_RESERVE = 22;
@@ -63,6 +63,7 @@ function itemEntry(item: PptxItem): ViewEntry | undefined {
   }
   if (item.previewText) block.previewText = true;
   if (item.visualDetail || item.partlyOccluded || item.positionedOverText) block.visualDetail = true;
+  if (item.diagram && item.diagram !== 'connection-note') return { text: escapeMultiline(item.text), block };
   if (item.generated) return { text: escapeMultiline(item.text), block: { ...block, generated: true } };
   if (item.prose && item.content_layer === 'body' && item.label === 'paragraph'
     && !item.positionedOverText && !item.partlyOccluded) block.prose = item.prose;
@@ -110,15 +111,54 @@ function mergeDrawingEntries(entries: readonly ViewEntry[]): ViewEntry {
   };
 }
 
-export function* slideView(page: number, items: readonly PptxItem[], suppressed: ReadonlySet<string>): IterableIterator<ViewEntry> {
+// A diagram already carries the text of its connected shapes. Replace only
+// standalone, exactly reproduced paragraphs, preserving their provenance.
+function inlineDiagram(page: PptxPage, items: readonly PptxItem[], suppressed: ReadonlySet<string>) {
+  const graph = page.shapeGraph;
+  const merged: PptxText[] = [];
+  const ordered = { items, merged };
+  if (!graph || !items.some(item => 'diagram' in item && item.diagram === 'connections')) return ordered;
+  const endpoints = new Set(graph.edges.flatMap(edge => [edge.fromShape, edge.toShape]));
+  const labels = new Map(graph.nodes.filter(n => endpoints.has(n.id) && n.text).map(n => [n.sourceObject, n.text!.trim()]));
+  const prefix = page.sourcePart + '#shape-';
+  const source = (item: PptxItem) => {
+    if (item.label !== 'paragraph' || item.content_layer !== 'body' || item.generated || item.marker
+      || !item.sourceObject?.startsWith(prefix) || item.partlyOccluded || item.positionedOverText
+      || item.visualDetail || item.previewText || suppressed.has(item.self_ref)) return;
+    const end = item.sourceObject.indexOf('/', prefix.length);
+    const key = end < 0 ? item.sourceObject : item.sourceObject.slice(0, end);
+    const value = (item.readingText ?? item.text).trim();
+    if (labels.get(key) === value && !/\s{2}|[\r\n"`]|<(?=[a-zA-Z!/])|#\w+;/u.test(value)) return item;
+  };
+  const rest: PptxItem[] = [], group: PptxItem[] = [];
+  let insert: number | undefined;
+  for (const item of items) {
+    const paragraph = source(item);
+    if (paragraph) {
+      insert ??= rest.length;
+      merged.push(paragraph);
+    } else if ('diagram' in item && (item.diagram === 'connections' || item.diagram === 'connection-note')) group.push(item);
+    else rest.push(item);
+  }
+  if (insert === undefined) return ordered;
+  rest.splice(insert, 0, ...group);
+  return { items: rest, merged };
+}
+
+export function* slideView(record: PptxPage, items: readonly PptxItem[], suppressed: ReadonlySet<string>): IterableIterator<ViewEntry> {
+  const page = record.page_no, ordered = inlineDiagram(record, items, suppressed);
   yield slideEntry(page, 'slide_marker', 'marker', `[Slide ${page}]`);
   const drawingMarker = '[drawing]';
   const pendingDrawings: ViewEntry[] = [];
   let announced = false;
-  for (const item of items) {
+  for (const item of ordered.items) {
     if (item.self_ref && suppressed.has(item.self_ref)) continue;
     const entry = itemEntry(item);
     if (!entry) continue;
+    if ('diagram' in item && item.diagram === 'connections' && ordered.merged.length) {
+      entry.block.mergedBlockIds = ordered.merged.map(row => row.self_ref);
+      entry.block.locations = ordered.merged.flatMap(row => itemEntry(row)!.block.locations);
+    }
     if (entry.block.contentLayer !== 'hidden') announced = true;
     if (entry.block.generated && entry.block.label === 'object_marker' && entry.text === drawingMarker) {
       pendingDrawings.push(entry);

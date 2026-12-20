@@ -269,7 +269,7 @@ test('Word projects embedded OOXML charts and SmartArt diagrams using shared par
   assert.ok(joined.includes('[chart: Word Sales; bar; drawings/1]'));
   assert.ok(joined.includes('| Jan | 10 |'));
   assert.ok(joined.includes('| Feb | 25 |'));
-  assert.ok(joined.includes('[diagram: text only · drawings/2]'));
+  assert.ok(joined.includes('[diagram · drawings/2]'));
   assert.ok(joined.includes('- Plan'));
   assert.ok(joined.includes('  - Build'));
 });
@@ -284,11 +284,15 @@ test('Word canvas keeps anonymous endpoints, explicit arrows and independent bra
     <s:spPr><a:ln><a:tailEnd type="triangle"/></a:ln></s:spPr></s:wsp>
     </w:drawing></w:r></w:p>`);
   const options = { uri: route => 'docio://drawing.docx/' + route, lineWidth: 180 };
-  assert.match(projectWord(graph, options).lines.join(' '), /2 connected nodes.*read drawings\/1/u);
+  const reading = projectWord(graph, options);
+  assert.match(reading.lines.join('\n'), /\[diagram drawings\/1\]\n```mermaid/u);
+  assert.match(reading.markdown, /```mermaid\nflowchart/u);
+  assert.match(reading.html, /<pre><code class="language-mermaid">flowchart/u);
   const detail = projectWordResource(graph, 'drawings/1/reading.txt', options);
-  assert.ok(detail.lines.includes('#1 -> #2'));
+  assert.ok(detail.lines.includes('  n1["Start"] --> n2["[unnamed rectangle 1]"]'));
   assert.equal(detail.alerts.find(a => a.code === 'WORD_DRAWING_PREVIEW')?.params.route, 'drawings/1/image.png');
-  assert.ok(detail.lines.includes('#4 rect unbound "Yes"'));
+  assert.ok(detail.lines.includes('Independent text · "Yes"'));
+  assert.doesNotMatch(detail.lines.join('\n'), /#\d|-->\|/u);
   assert.equal(detail.raw.edges[0].start.site, 0);
   assert.equal(detail.raw.edges[0].label, undefined);
 });

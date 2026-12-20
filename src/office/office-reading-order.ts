@@ -44,18 +44,28 @@ function byAxis(axis: Axis) {
   return (a: Placed, b: Placed) => a.box[axis] - b.box[axis] || a.index - b.index;
 }
 
-function rows(items: Placed[]): Placed[] {
-  const ordered: Placed[] = [];
+function rowBands(items: Placed[]): Placed[][] {
+  const bands: Placed[][] = [];
   let row: Placed[] = [], previous = -Infinity;
   for (const item of items.slice().sort(byAxis(VERTICAL))) {
     if (row.length && item.box[1] - previous > ROW_TOLERANCE) {
-      for (const value of row.sort(byAxis(HORIZONTAL))) ordered.push(value);
+      bands.push(row.sort(byAxis(HORIZONTAL)));
       row = [];
     }
     row.push(item);
     previous = item.box[1];
   }
-  return ordered.concat(row.sort(byAxis(HORIZONTAL)));
+  if (row.length) bands.push(row.sort(byAxis(HORIZONTAL)));
+  return bands;
+}
+
+function rows(items: Placed[]): Placed[] {
+  return rowBands(items).flat();
+}
+
+/** Aligned horizontal bands in a single EMU coordinate system. */
+export function readingRows(boxes: readonly OfficeBox[]): number[][] {
+  return rowBands(boxes.map((box, index) => ({ box, index }))).map(row => row.map(item => item.index));
 }
 
 function area(box: OfficeBox) { return Math.max(0, box[2] - box[0]) * Math.max(0, box[3] - box[1]); }

@@ -1,4 +1,4 @@
-import { readConnector, shapeGraph, shapeReference, type ShapeConnector, type ShapeNode } from '../office/shape-graph.js';
+import { readConnector, shapeGraph, type ShapeConnector, type ShapeNode } from '../office/shape-graph.js';
 import { nonnegativeConfigValue } from '../config.js';
 import { currentRecoveryMode } from '../recovery-policy.js';
 import { intersectsBox } from './pptx-geometry.js';
@@ -142,7 +142,7 @@ export function inspectSlideLayout(
       const binding = child(child(element, P, 'nvCxnSpPr'), P, 'cNvCxnSpPr');
       connectors.push({ ...readConnector(shape.sourceObject, binding, properties), group, label: text });
     } else {
-      nodes.push({ id: shapeId > 0 ? shapeId : -(index + 1), sourceObject: shape.sourceObject, text, group,
+      nodes.push({ id: shapeId > 0 ? shapeId : -(index + 1), sourceObject: shape.sourceObject, text, group, box: shape.box ?? undefined,
         geometry: get(child(properties, A, 'prstGeom'), 'prst') ?? element.local });
     }
     return shape;
@@ -209,7 +209,7 @@ export function inspectSlideLayout(
         const label = shape.hasText && labels.get(shape.shapeId);
         connections.push({
           sourceObject: connector.sourceObject,
-          fromShape: from.shapeId, toShape: to.shapeId, from: shapeReference({ id: from.shapeId, text: from.text }), to: shapeReference({ id: to.shapeId, text: to.text }),
+          fromShape: from.shapeId, toShape: to.shapeId,
           relation: block?.relation ?? connectorRelation(connector),
           ...(label && [...label].length <= MAX_EDGE_LABEL_CHARS && { label }),
           inferred: true,

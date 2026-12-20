@@ -423,11 +423,7 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
         else outline = enrichOoxmlDiagramWithDrawing(outline, drawingRoot, undefined, drawingOptions?.diagram) ?? outline;
       }
       if (outline.points.length) {
-        diagRecord.points = outline.points;
-        if (outline.layoutKind) diagRecord.layoutKind = outline.layoutKind;
-        if (outline.truncated) diagRecord.truncated = true;
-        if (outline.source) diagRecord.source = outline.source;
-        if (outline.embeddedImageCount) diagRecord.embeddedImageCount = outline.embeddedImageCount;
+        Object.assign(diagRecord, outline);
         extracted = true;
       }
     } catch (error) {

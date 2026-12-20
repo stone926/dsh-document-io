@@ -168,7 +168,7 @@ test('selected PPTX slide preserves source numbering and follows only its relate
   assert.equal(document.pages['2'].hidden, true);
   assert.deepEqual(document.pages['2'].size, { width: 9144000, height: 6858000 });
   assert.match(view, /^\[Slide 2\]\n# Hidden title\n\[chart: Quarterly results; bar\]/);
-  assert.match(view, /\[diagram: text only\]\n- Parent level\n  - Child level/);
+  assert.match(view, /\[diagram\]\n- Parent level\n  - Child level/);
   assert.match(view, /Geometric lower\n\[notes\] Speaker text\n\[comment\] Editor: Comment text/);
   assert.doesNotMatch(view, /Not a note|First source slide|Inherited prompt/);
   assert.equal(view.match(/🚀/gu).length, 90);
@@ -438,7 +438,9 @@ test('PPTX projects deterministic stCxn/endCxn connector edges without guessing 
   assert.ok(lines.includes('  n1["Input Source"] --> n2["Parser Stage"]'));
   assert.ok(lines.includes('  n2 <--> n3["Output IR"]'));
   assert.ok(lines.includes('  n3 --- n1'));
-  assert.deepEqual(document.pages[2].shapeGraph.edges.map(({ from, relation, to }) => [from, relation, to]), [
+  const { nodes, edges } = document.pages[2].shapeGraph;
+  const labels = new Map(nodes.map(node => [node.id, node.text]));
+  assert.deepEqual(edges.map(edge => [labels.get(edge.fromShape), edge.relation, labels.get(edge.toShape)]), [
     ['Input Source', '->', 'Parser Stage'],
     ['Parser Stage', '<->', 'Output IR'],
     ['Output IR', '--', 'Input Source'],
@@ -467,7 +469,8 @@ test('PPTX table image cells register embedded blip pictures and expose their sl
 });
 
 test('shape graph preserves repeated edges past the diagnostic sample, excludes ambiguous IDs and keeps self-loops', async () => {
-  const { shapeGraph, relationLines } = await import('../dist/office/shape-graph.js');
+  const { shapeGraph } = await import('../dist/office/shape-graph.js');
+  const { relationLines } = await import('../dist/office/shape-reading.js');
   const nodes = [1, 2, 3, 3].map(id => ({ id, sourceObject: String(id) }));
   const graph = shapeGraph(nodes, Array.from({ length: 68 }, (_, i) => ({
     sourceObject: String(i), start: { id: 1 }, end: { id: i === 67 ? 3 : i === 66 ? 1 : 2 }, head: 'arrow',
@@ -476,10 +479,13 @@ test('shape graph preserves repeated edges past the diagnostic sample, excludes 
   assert.equal(graph.edges[66].toShape, 1);
   assert.equal(graph.edges[0].relation, '<-');
   assert.equal(graph.unresolved.length, 1);
-  assert.ok(relationLines(graph).includes('#1 <- #3 (ambiguous)'));
+  assert.ok(relationLines(graph).includes('? (ambiguous) -> n1'));
+  assert.ok(relationLines(graph).includes('n2 -> n1 ×66'));
+  assert.ok(relationLines(graph).includes('n1 -> n1'));
   const long = 'Long node '.repeat(20);
   const detailed = shapeGraph([{ id: 314159265, sourceObject: 'a', text: long }, nodes[1]],
     [{ start: { id: 314159265 }, end: { id: 2 }, tail: 'triangle', sourceObject: 'b' }]);
-  assert.ok(relationLines(detailed).includes('N1 #314159265 ' + JSON.stringify(long)));
-  assert.ok(relationLines(detailed).includes('N1 -> #2'));
+  assert.ok(relationLines(detailed).some(line => line.includes('n1 ' + JSON.stringify(long.trim()))));
+  assert.ok(relationLines(detailed).includes('n1 -> n2'));
+  assert.doesNotMatch(relationLines(detailed).join('\n'), /314159265|#2/);
 });

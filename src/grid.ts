@@ -1,17 +1,18 @@
 import type { ResourceAlert } from './resource-types.js';
 import { displayRoute } from './resource-uri.js';
 import { annotationLine, conditionalLines, pivotLines } from './xlsx/worksheet-annotations.js';
-import { diagramPointText } from './office/ooxml-diagrams.js';
+import { diagramReading } from './office/diagram-reading.js';
+import { linePieces } from './resource-projection-utils.js';
 import type { WorkbookCell, WorkbookIR, WorksheetIR, WorksheetObject, TableIR, TableCell, Rectangle, GridLimits, GridOptions,
   GridLocation, LineBlock, WorksheetDrawingAnchor, WorksheetReading } from './grid-types.js';
-import { relationLines, shapeGraph } from './office/shape-graph.js';
+import { relationLines } from './office/shape-reading.js';
+import { shapeGraph } from './office/shape-graph.js';
 import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError } from './errors.js';
 import { hasStoredValue, quoteCell, quotedTextRecord, worksheetCellPortable, worksheetCellRecord, worksheetPortableValue } from './cell-records.js';
 import { mergeSweep } from './merge-sweep.js';
-import { renderTableRecords } from './table-records.js';
+import { renderTableRecords, tableVisibleText } from './table-records.js';
 import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableContextRows, tableHeaderLayout, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
-import { renderDiagramMermaid } from './mermaid-projection.js';
 import { chartDetailLines } from './office/chart-analysis.js';
 import { chartLookupValue, formatOoxmlChartSummary, parseChartFormulaRange } from './office/ooxml-charts.js';
 import { worksheetRangeSegment } from './selection.js';
@@ -516,14 +517,14 @@ function worksheetRecords(
   const maxCell = cellRecordLimit(options);
   let drawingCuts = 0;
   for (const [scope, shapes] of shapeSets.entries()) {
-    const connectors = shapes.flatMap(shape => shape.connector ? [{ ...shape.connector,
+    const connectors = shapes.flatMap(shape => shape.connector ? [{ ...shape.connector, ...(shape.hidden && { hidden: true as const }),
       ...(shape.paragraphs.length && { label: shape.paragraphs.join(' ') }) }] : []);
     if (!connectors.length) continue;
     const graph = shapeGraph(shapes.flatMap(shape => !shape.connector && shape.shapeId ? [{
       id: shape.shapeId, sourceObject: 'shape-' + shape.shapeId, range: shape.range,
-      geometry: shape.geometry, group: shape.group, text: shape.paragraphs.join(' '),
+      geometry: shape.geometry, group: shape.group, ...(shape.hidden && { hidden: true as const }), text: shape.paragraphs.join(' '),
     }] : []), connectors);
-    for (const [i, line] of relationLines(graph).entries()) {
+    for (const [i, line] of relationLines(graph, { width: maxLine }).entries()) {
       const item = quotedTextRecord('', line, maxLine, dataPath);
       if (item.cut) drawingCuts++;
       reading.endLine = trackAppend(item.cut ? item.text : line, `sheet:${index}:graph:${scope + 1}:${i + 1}`,
@@ -635,33 +636,17 @@ function worksheetRecords(
   }
   for (const [diagIndex, diagram] of diagrams.entries()) {
     const anchor = diagram.range ? ` ${diagram.range}` : diagram.anchor === 'absolute' ? ' (absolute anchor)' : '';
-    const hiddenPart = diagram.hidden ? '; hidden' : '';
-    const points = diagram.points ?? [];
-    const mermaidLines = points.length && diagram.source !== 'drawing-fallback'
-      ? renderDiagramMermaid({ points, truncated: Boolean(diagram.truncated), layoutKind: diagram.layoutKind }, options)
-      : undefined;
-    const layoutTag = diagram.layoutKind ? ` (${diagram.layoutKind})` : '';
-    const imageNote = diagram.embeddedImageCount ? `; ${diagram.embeddedImageCount} embedded image${diagram.embeddedImageCount === 1 ? '' : 's'}` : '';
-    const sourceNote = diagram.source === 'drawing-fallback' ? '; from drawing fallback' : '';
-    const modeSuffix = mermaidLines ? ' · layout order' : points.length ? ': text only' : '; no readable text';
-    const header = `[Diagram ${diagIndex + 1}${anchor}${layoutTag}${hiddenPart}${modeSuffix}${imageNote}${sourceNote}]`;
-    reading.endLine = trackAppend(header, `sheet:${index}:diagram:${diagIndex + 1}:header`,
-      [{ sheet: name, range: diagram.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
-    if (!mermaidLines || diagram.embeddedImageCount) offerPreview(diagram, reading.endLine);
-    if (mermaidLines) {
-      for (const [mIdx, line] of mermaidLines.entries()) {
-        reading.endLine = trackAppend(line.length <= maxLine ? line : line.slice(0, Math.max(1, maxLine - 1)) + '…',
-          `sheet:${index}:diagram:${diagIndex + 1}:mermaid:${mIdx + 1}`,
+    const projection = diagramReading(diagram, { ...options, mermaidMaxLineChars: maxLine,
+      label: `Diagram ${diagIndex + 1}${anchor}`, hidden: diagram.hidden });
+    const id = `sheet:${index}:diagram:${diagIndex + 1}:`;
+    for (const [n, text] of [projection.header, ...projection.lines].entries()) {
+      const suffix = n ? (projection.mermaid ? 'mermaid:' : 'point:') + n : 'header';
+      const value = tableVisibleText(text).replaceAll('\n', ' ');
+      for (const { start, end, prefix } of linePieces(value, maxLine)) {
+        reading.endLine = trackAppend(prefix + value.slice(start, end), id + suffix,
           [{ sheet: name, range: diagram.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
       }
-    } else {
-      for (const [pIdx, point] of points.entries()) {
-        const prefixIndent = '  '.repeat(Math.max(0, point.depth - 1));
-        const text = `${prefixIndent}- ${diagramPointText(point)}`;
-        reading.endLine = trackAppend(text.length <= maxLine ? text : text.slice(0, Math.max(1, maxLine - 1)) + '…',
-          `sheet:${index}:diagram:${diagIndex + 1}:point:${pIdx + 1}`,
-          [{ sheet: name, range: diagram.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
-      }
+      if (!n && projection.visual) offerPreview(diagram, reading.endLine);
     }
   }
   const selectionBox = selection.range ? parseRange(selection.range) : undefined;

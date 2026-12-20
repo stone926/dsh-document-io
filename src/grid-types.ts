@@ -69,15 +69,12 @@ export interface WorksheetEmbeddedDocument {
   sheetNames?: string[];
 }
 
-export interface WorksheetDrawingDiagram extends WorksheetDrawingAnchor {
+export interface WorksheetDrawingDiagram extends WorksheetDrawingAnchor, Partial<DiagramOutline> {
   name?: string;
   target?: string;
-  layoutKind?: import('./office/ooxml-diagrams.js').OoxmlDiagramLayoutKind;
-  truncated?: boolean;
-  points?: import('./office/ooxml-diagrams.js').OoxmlDiagramPoint[];
-  source?: 'data' | 'drawing-fallback';
-  embeddedImageCount?: number;
 }
+
+type DiagramOutline = import('./office/ooxml-diagrams.js').OoxmlDiagramOutline;
 
 export interface WorksheetAutoFilterColumn {
   colId: number;

@@ -139,7 +139,16 @@ function wordCanvas(elements: readonly XmlNode[]) {
     const binding = child(node, node.ns, 'cNvCnPr');
     const group = node.parent?.local === 'wgp' ? wordShapeId(node.parent) : undefined;
     if (binding) connectors.push({ ...readConnector(sourceObject, binding, properties), group });
-    else nodes.push({ id, sourceObject, group, geometry: get(child(properties, A, 'prstGeom'), 'prst') });
+    else {
+      // Nested groups can have independent local scales and rotations.
+      const transform = node.parent?.local !== 'wgp' ? child(properties, A, 'xfrm') : undefined;
+      const origin = child(transform, A, 'off'), size = child(transform, A, 'ext');
+      const x = xmlInteger(get(origin, 'x')), y = xmlInteger(get(origin, 'y'));
+      const w = xmlInteger(get(size, 'cx')), h = xmlInteger(get(size, 'cy'));
+      const box = x !== undefined && y !== undefined && w && h && w > 0 && h > 0
+        ? [x, y, x + w, y + h] as const : undefined;
+      nodes.push({ id, sourceObject, group, geometry: get(child(properties, A, 'prstGeom'), 'prst'), ...(box && { box }) });
+    }
   }
   return connectors.length ? { nodes, connectors } : undefined;
 }

@@ -1,5 +1,5 @@
 import type { WordObject } from '../word/word-types.js';
-import { artBuffer, artChildren, artRecord, binaryPicture, drawingConnectors, drawingFrame, drawingProperties,
+import { artBuffer, artChildren, artRecord, binaryPicture, binaryShapePreset, drawingConnectors, drawingFrame, drawingProperties,
   type ArtRecord, type ArtStream } from '../office/binary-art.js';
 import { docDiagram, type GeometryShape } from './doc-drawing-geometry.js';
 import type { BinaryBody, StreamRange } from './doc-binary-body.js';
@@ -175,7 +175,7 @@ export class BinaryDrawings {
     const { ids, connectors } = drawingConnectors(shapes, this.rules.get(layer) ?? []);
     if (connectors.length) drawing.attributes.canvas = {
       nodes: shapes.filter(s => !s.hidden && !(s.flags & 1) && !ids.has(s.id))
-        .map(s => ({ sourceObject: s.source, id: s.id, group: s.group })), connectors,
+        .map(s => ({ sourceObject: s.source, id: s.id, group: s.group, geometry: binaryShapePreset(s.type) })), connectors,
     };
     drawing.attributes.sourceShapes = shapes.map(s => ({ id: s.id, type: s.type, offset: s.offset, group: s.group,
       flags: s.flags, bounds: s.bounds, frame: s.frame, fillType: s.props.values.get(0x180), fillBlip: s.props.values.get(0x186) }));

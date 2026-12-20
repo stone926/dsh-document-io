@@ -92,6 +92,10 @@ function generatedHtml(input: Segment[], ctx: Context, uri?: UriResolver, rebuil
       const nested = segment.tableBlock.table ?? projectWordTable(ctx.objects.get(segment.tableBlock.sourceId)!, ctx, new Set(segment.tableBlock.ancestors));
       return renderWordHtmlTable(nested, ctx, uri);
     }
+    if (segment.diagram === 'mermaid') {
+      const code = segment.text.trim().split('\n').slice(1, -1).join('\n');
+      return `<pre><code class="language-mermaid">${html(code)}</code></pre>`;
+    }
     if (segment.resourceLink) {
       const link = resolveLink(segment.resourceLink, uri);
       const bind = ctx.htmlReferences;
@@ -160,7 +164,11 @@ function renderTaggedHtml(tag: string, parts: Segment[], ctx: Context, uri?: Uri
     inline = [];
   };
   for (const part of parts) {
-    if (part.tableBlock) { flush(); result += generatedHtml([part], ctx, uri); }
+    if (part.tableBlock || part.diagram) {
+      flush();
+      const body = generatedHtml([part], ctx, uri);
+      result += part.diagram === 'text' ? `<p>${body.replace(/^(?:<br>)+|(?:<br>)+$/gu, '')}</p>` : body;
+    }
     else inline.push(part);
   }
   flush();
@@ -266,7 +274,7 @@ function generatedMarkdown(input: Segment[], ctx: Context, uri?: UriResolver, re
     if (segment.scriptGroup) {
       return segment.scriptParts ? `${segment.scriptGroup === 'super' ? '^' : '_'}{${generatedMarkdown(segment.scriptParts, ctx, uri, undefined, true)}}` : segment.text;
     }
-    if (segment.math) return segment.text;
+    if (segment.math || segment.diagram === 'mermaid') return segment.text;
     if (segment.structural === 'list') return segment.text.replace(/[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/g, '\\$&');
     const rawText = resolveSegmentText(segment, ctx, uri);
     if (!segment.generated) {
@@ -335,7 +343,7 @@ export function renderWordMarkdownBlocks(blocks: readonly WordProjectedBlock[], 
   const out: string[] = [];
   for (const block of blocks) {
     if (block.kind === 'heading') {
-      if (!block.parts.some(part => part.tableBlock)) {
+      if (!block.parts.some(part => part.tableBlock || part.diagram)) {
         const value = generatedMarkdown(block.parts, ctx, uri);
         if (value.trim()) out.push(`${'#'.repeat(block.level)} ${value.replace(/^\s*\n/, '')}`);
       } else {
@@ -346,7 +354,7 @@ export function renderWordMarkdownBlocks(blocks: readonly WordProjectedBlock[], 
           inline.length = 0;
         };
         for (const part of block.parts) {
-          if (part.tableBlock) { flush(); pieces.push(generatedMarkdown([part], ctx, uri).trim()); }
+          if (part.tableBlock || part.diagram) { flush(); pieces.push(generatedMarkdown([part], ctx, uri).trim()); }
           else inline.push(part);
         }
         flush();

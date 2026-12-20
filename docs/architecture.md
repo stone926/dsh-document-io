@@ -77,4 +77,4 @@ Word 和 Excel 图表由 [office-chart-grid.ts](../src/office/office-chart-grid.
 
 ## 普通形状关系
 
-[shape-graph.ts](../src/office/shape-graph.ts) 在单个绘图作用域内解析端点与方向，Word 画布、幻灯片和工作表绘图共用其结构与文本投影。演示稿的按页关系明细与批注等文本叶一起在 [office-field-readings.ts](../src/office/office-field-readings.ts) 发布。
+[shape-graph.ts](../src/office/shape-graph.ts) 在单个绘图作用域内解析端点与方向。[shape-reading.ts](../src/office/shape-reading.ts) 将连接关系投影为 Mermaid 或邻接表，区分独立文字、单端连线与推断结果。[diagram-reading.ts](../src/office/diagram-reading.ts) 按 SmartArt 的布局和数据层级投影过程、循环、父子项和辐射关系。Word 画布、幻灯片和工作表共用这些投影。演示稿的按页关系明细与批注等文本叶一起在 [office-field-readings.ts](../src/office/office-field-readings.ts) 发布。

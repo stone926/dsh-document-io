@@ -2,7 +2,7 @@ import { DEFAULT_CONFIG, positiveConfigValue } from '../config.js';
 import { A, DGM, R, child, descendants, get, qattr, xmlInteger } from '../pptx/pptx-xml.js';
 import type { XmlNode } from '../word/word-xml.js';
 
-export type OoxmlDiagramLayoutKind = 'process' | 'cycle' | 'hierarchy' | 'matrix' | 'relationship' | 'pyramid' | 'list';
+export type OoxmlDiagramLayoutKind = 'process' | 'cycle' | 'radial' | 'hierarchy' | 'matrix' | 'relationship' | 'pyramid' | 'list';
 
 export interface OoxmlDiagramOptions {
   maxNodes?: number;
@@ -27,6 +27,7 @@ export interface OoxmlDiagramOutline {
   points: OoxmlDiagramPoint[];
   truncated: boolean;
   layoutKind?: OoxmlDiagramLayoutKind;
+  uncertainOrder?: true;
   source?: 'data' | 'drawing-fallback';
   embeddedImageCount?: number;
 }
@@ -54,13 +55,15 @@ function plainParagraphText(paragraph: XmlNode): string {
 function classifyDiagramLayout(layoutId: string | undefined): OoxmlDiagramLayoutKind | undefined {
   if (!layoutId) return undefined;
   const tail = layoutId.split('/').at(-1)?.toLowerCase() ?? layoutId.toLowerCase();
-  if (/cycle|radial|gear/u.test(tail)) return 'cycle';
-  if (/hierarchy|orgchart|tree|org/u.test(tail)) return 'hierarchy';
-  if (/process|arrow|chevron|timeline|flow|equation|bending|step/u.test(tail)) return 'process';
+  if (/radial/u.test(tail)) return 'radial';
+  if (/cycle/u.test(tail)) return 'cycle';
+  if (/hierarchy|orgchart|tree|^org/u.test(tail)) return 'hierarchy';
+  if (/gear|venn|balance|target|relationship|converging|diverging|equation|opposing/u.test(tail)) return 'relationship';
+  if (/list/u.test(tail)) return 'list';
+  if (/process|arrow|chevron|timeline|flow|bending|step/u.test(tail)) return 'process';
   if (/matrix|grid/u.test(tail)) return 'matrix';
   if (/pyramid|funnel/u.test(tail)) return 'pyramid';
-  if (/venn|balance|target|relationship|converging|diverging|counterbalance/u.test(tail)) return 'relationship';
-  if (/list|block|bullet|picture/u.test(tail)) return 'list';
+  if (/block|bullet|picture/u.test(tail)) return 'list';
   return undefined;
 }
 
@@ -68,7 +71,7 @@ function detectDiagramLayoutKind(root: XmlNode): OoxmlDiagramLayoutKind | undefi
   for (const point of descendants(root, DGM, 'pt')) {
     if (get(point, 'type') !== 'doc') continue;
     const prSet = child(point, DGM, 'prSet');
-    const kind = classifyDiagramLayout(get(prSet, 'loTypeId') ?? get(prSet, 'qsTypeId'));
+    const kind = classifyDiagramLayout(get(prSet, 'loTypeId'));
     if (kind) return kind;
   }
   return undefined;
@@ -191,19 +194,25 @@ export function ooxmlDiagramOutline(
   const maxDepth = positiveConfigValue(options.maxDepth, DEFAULT_CONFIG.maxNestingDepth);
 
   const layoutKind = detectDiagramLayoutKind(root);
+  let uncertainOrder = false;
   const points = new Map<string, PointSource>();
   let ordinal = 0, truncated = false;
   for (const point of descendants(root, DGM, 'pt')) {
     if (++ordinal > maxPoints) { truncated = true; break; }
     const id = get(point, 'modelId');
     if (id && !points.has(id)) points.set(id, { node: point, ordinal });
+    else uncertainOrder = true;
   }
   const childrenMap = new Map<string, Connection[]>(), hasParent = new Set<string>();
   let connectionCount = 0;
   for (const connection of descendants(root, DGM, 'cxn')) {
     if ((get(connection, 'type') ?? 'parOf') !== 'parOf') continue;
     const source = get(connection, 'srcId'), target = get(connection, 'destId');
-    if (!source || !target || !points.has(source) || !points.has(target)) continue;
+    if (!source || !target || !points.has(source) || !points.has(target)) {
+      uncertainOrder = true;
+      continue;
+    }
+    if (source === target || hasParent.has(target)) uncertainOrder = true;
     let links = childrenMap.get(source);
     if (!links) childrenMap.set(source, links = []);
     if (++connectionCount > maxConnections) { truncated = true; break; }
@@ -217,7 +226,11 @@ export function ooxmlDiagramOutline(
     });
     hasParent.add(target);
   }
-  for (const links of childrenMap.values()) links.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  for (const links of childrenMap.values()) {
+    links.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    if (links.length > 1 && links.some((link, i) => link.order === undefined || link.order < 0 ||
+      i > 0 && link.order === links[i - 1]!.order)) uncertainOrder = true;
+  }
 
   const pointText = (point: XmlNode) =>
     Array.from(descendants(point, A, 'p'), paragraph => formatParagraph(paragraph).trim()).filter(Boolean).join(' ');
@@ -235,7 +248,7 @@ export function ooxmlDiagramOutline(
     ];
     while (pending.length) {
       const next = pending.pop()!;
-      if (visited.has(next.id)) continue;
+      if (visited.has(next.id)) { uncertainOrder = true; continue; }
       visited.add(next.id);
       const point = points.get(next.id)!;
       const type = get(point.node, 'type') ?? 'node';
@@ -272,7 +285,15 @@ export function ooxmlDiagramOutline(
     }
   };
   for (const id of points.keys()) if (!hasParent.has(id)) visit(id);
-  for (const id of points.keys()) visit(id);
+  for (const id of points.keys()) if (!visited.has(id)) {
+    uncertainOrder = true;
+    visit(id);
+  }
+  if (layoutKind === 'process' || layoutKind === 'cycle') {
+    const roots = outline.filter(item => !item.parentId);
+    // A declared layout alone cannot put detached points in sequence.
+    if (roots.length > 1 && roots.some(item => item.childOrder === undefined)) uncertainOrder = true;
+  }
   const dataBlips = new Set<string>();
   const dataImageModelIds = new Set<string>();
   for (const [id, src] of points) {
@@ -291,6 +312,7 @@ export function ooxmlDiagramOutline(
     points: outline,
     truncated,
     ...(layoutKind ? { layoutKind } : {}),
+    ...(uncertainOrder && { uncertainOrder: true }),
     source: 'data',
     ...(dataBlips.size > 0 ? { embeddedImageCount: dataBlips.size } : {}),
   };

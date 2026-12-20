@@ -1,7 +1,7 @@
 import type { DocumentConfig } from '../service-types.js';
 import { emfEquationReading } from '../office/office-emf-equation.js';
 import { wmfEquationReading, wmfMathType } from '../office/office-wmf-reading.js';
-import { graphSummary } from '../office/shape-graph.js';
+import { slideConnections } from '../office/shape-reading.js';
 import { binaryCrop } from '../office/binary-art.js';
 import type { OriginalPptOlePlacement } from './legacy-ppt-ole.js';
 import { pptSourceRange } from './legacy-ppt-text.js';
@@ -183,13 +183,15 @@ export class BinarySlideReader {
     const items: PptxItem[] = [...titles];
     const positioned = positionMath(blocks);
     for (const block of orderSlideBlocks(positioned)) items.push(...block.items);
-    const marker = (text: string, suffix: string, visual?: true) => items.push(addText({
+    const marker = (text: string, suffix: string, visual?: true, diagram?: PptxText['diagram']) => items.push(addText({
       text, label: 'object_marker', generated: true, content_layer: 'body',
-      sourceObject: part + '/' + suffix, prov: [pptxProvenance(number)], visualDetail: visual }));
+      sourceObject: part + '/' + suffix, diagram, prov: [pptxProvenance(number)], visualDetail: visual }));
     const graph = binaryConnections(shapes, rules, labels);
     if (graph) {
       page.shapeGraph = graph;
-      marker(`[diagram · ${graphSummary(graph)} · slides/${number}/relations.txt]`, 'connections');
+      for (const [index, { text, diagram }] of slideConnections(graph, number, this.config.readMaxLineLength).entries()) {
+        marker(text, 'connections:' + index, undefined, diagram ?? 'connection-note');
+      }
     }
     if (uncovered >= 2) marker(`[${uncovered} drawings]`, 'drawings', true);
     const timing = binaryTiming(directory.stream, record, directory.children, new Set(byId.keys()), this.config.maxNestingDepth, media.effect);

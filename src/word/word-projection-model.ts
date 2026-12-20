@@ -2,7 +2,8 @@ import type { DocDiagram } from '../doc/doc-drawing-geometry.js';
 import { readingOrder, type OfficeBox } from '../office/office-reading-order.js';
 import { stripInlineMarkup } from '../view/search-projection.js';
 import { displayRoute } from '../resource-uri.js';
-import { graphSummary, shapeGraph, type ShapeNode, type ShapeConnector } from '../office/shape-graph.js';
+import { compactDrawing, graphSummary, relationLines } from '../office/shape-reading.js';
+import { shapeGraph, type ShapeNode, type ShapeConnector } from '../office/shape-graph.js';
 import { wordEvidencePath, wordObjectPath, wordStoryPath } from '../word/word-routes.js';
 import type { TableIR } from '../grid-types.js';
 import {
@@ -121,6 +122,19 @@ export function wordRelations(object: WordObject, ctx: Context) {
   return shapeGraph(nodes, connectors);
 }
 
+// Only code produced by the diagram renderer can become a Markdown fence.
+// Keep unrelated text (including source backticks) outside the code block.
+function diagramParts(lines: string[], owner: WordObject): Segment[] {
+  const ids = [owner.sourceId];
+  const start = lines.findIndex(line => /^`{3,}mermaid$/u.test(line));
+  const end = start < 0 ? -1 : lines.indexOf(lines[start]!.slice(0, -'mermaid'.length), start + 1);
+  const plain = (rows: string[]): Segment[] => rows.length
+    ? [{ text: '\n' + rows.join('\n') + '\n', ids, generated: true, diagram: 'text' }] : [];
+  if (end <= start) return plain(lines);
+  return [...plain(lines.slice(0, start)), { text: '\n' + lines.slice(start, end + 1).join('\n') + '\n',
+    ids, generated: true, diagram: 'mermaid' }, ...plain(lines.slice(end + 1))];
+}
+
 export function diagramCaption(text: string) {
   const source = text.replace(/<(sub|sup)>([^<>]*)<\/\1>/gu,
     (_, tag: string, content: string) => (tag === 'sub' ? '_{' : '^{') + content + '}');
@@ -147,7 +161,7 @@ export function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGr
   if (ctx.drawingGroups) return ctx.drawingGroups;
   const result: NonNullable<Context['drawingGroups']> = { byDrawingId: new Map(), swallowedAnchors: new Set() };
   ctx.drawingGroups = result;
-  if (ctx.portable || ctx.options.review) return result;
+  if (ctx.options.review) return result;
   const drawingByLocator = new Map<string, WordObject | null>();
   for (const object of ctx.objects.values()) {
     if (object.kind !== 'drawing' || excluded(object)) continue;
@@ -175,6 +189,7 @@ export function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGr
     const diagram = drawing.attributes.binaryDiagram as DocDiagram | undefined;
     const positioned = diagram && new Map(diagram.items.map(item => [item.id, item.bounds]));
     const labelsOnly = drawing.attributes.wordPicture === true;
+    if (ctx.portable && !canvas) continue;
     if (!canvas && !positioned && !labelsOnly && anchors.length < 2) continue;
     const shapes = new Set<number>(), stories = new Set<number>(), ambiguous = new Set<number>();
     const register = (set: Set<number>, id: number) => {
@@ -383,6 +398,9 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     const sourceText = content(admitted)!;
     const displayText = math ? sourceText : omitWordSoftHyphens(sourceText);
     let text = escapeWordText(displayText);
+    if (attr.diagramMermaid === true && object.kind === 'drawing' && !excluded(object)) {
+      return diagramParts(text.split('\n'), object);
+    }
     const style = record(attr.style) ? attr.style : {};
     const script = wordRunScript(style), decorations = wordRunDecorations(style, Boolean(ctx.portable));
     const mathDelimiter = math && !script ? attr.display === true ? '$$' : '$' : undefined;
@@ -497,9 +515,13 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     const isDrawing = object.kind === 'drawing'
       && (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED');
     const renderableDrawing = isDrawing && Boolean(drawingLocatorKey(attr.drawingLocator)) && (hasSourceXml(object) || !!attr.binaryDiagram);
-    const graph = isDrawing && !ctx.portable && !ctx.options.review ? wordRelations(object, ctx) : undefined;
+    const graph = isDrawing && !ctx.options.review ? wordRelations(object, ctx) : undefined;
+    const diagram = graph && (ctx.portable ? relationLines(graph, { width: ctx.width })
+      : !inTableCell(object, ctx) && compactDrawing(graph, ctx.width));
     if (graph) {
-      customLabel = `[diagram · ${graphSummary(graph)} · read ${wordObjectPath(object.route)}]`;
+      const address = wordObjectPath(object.route);
+      customLabel = diagram ? ctx.portable ? '[diagram]' : `[diagram ${address}]`
+        : `[${graphSummary(graph)} · read ${address}]`;
     } else if (isDrawing && !ctx.portable && !ctx.options.review) {
       const details: string[] = [];
       const grouped = drawingLabelGroups(ctx).byDrawingId.get(object.sourceId);
@@ -517,12 +539,14 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
         customLabel = `[drawing not rendered ${object.sourceId}; see issues.txt; ${details.join('; ')}]`;
       }
     }
-    const parts = marker(object, ctx, 'source content is unresolved or unsupported', customLabel);
-    if (graph && parts[0]) {
+    const parts: Segment[] = diagram
+      ? [{ ids: [object.sourceId], text: '\n' + customLabel!, generated: true, diagram: 'text' }, ...diagramParts(diagram, object)]
+      : marker(object, ctx, 'source content is unresolved or unsupported', customLabel);
+    if (graph && parts[0] && !ctx.portable) {
       const route = wordObjectPath(object.route) + '/reading.txt';
       parts[0].evidenceRoutes = [route];
       parts[0].evidenceUris = [markerRef(ctx, object, route, 'Shape relations', 'text')];
-    } else if (renderableDrawing) {
+    } else if (renderableDrawing && !ctx.portable) {
       const imageRoute = wordObjectImageRoute(object);
       const imageUri = markerRef(ctx, object, imageRoute, 'Drawing preview', 'image');
       if (parts[0]) {

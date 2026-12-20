@@ -1,12 +1,11 @@
 import { mediaMarker } from './pptx-media.js';
 import { slideInventory } from '../office/object-coverage.js';
 import { slideTiming } from './pptx-timing.js';
-import { diagramPointText } from '../office/ooxml-diagrams.js';
-import { graphSummary } from '../office/shape-graph.js';
+import { diagramReading } from '../office/diagram-reading.js';
+import { slideConnections } from '../office/shape-reading.js';
 import { mediaPath, type MediaPart } from '../image/media-containers.js';
 import { officeMedia } from '../office/ooxml-media.js';
 import { DEFAULT_CONFIG } from '../config.js';
-import { renderConnectionsMermaid, renderDiagramMermaid } from '../mermaid-projection.js';
 import { resolveEmbeddedChartWorkbookFormula } from '../office/ooxml-chart-fallback.js';
 import { collectOoxmlChartFormulas, ooxmlChartTitle } from '../office/ooxml-charts.js';
 import { diagramCompanion, enrichOoxmlDiagramWithDrawing, ooxmlDiagramOutline, ooxmlDiagramRelationship, type OoxmlDiagramOptions, type OoxmlDiagramOutline } from '../office/ooxml-diagrams.js';
@@ -54,7 +53,7 @@ const OPTIONAL_COMMENT_NAMES = new Set(['cm', 'comment', 'reply']);
 const AUTHOR_NAMES = new Set(['cmAuthor', 'author']);
 type Grid = NonNullable<ReturnType<typeof detectShapeGrid>>;
 
-type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'visualDetail' | 'xmlFragment' | 'formulaColumnRows' | 'media'>>;
+type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'diagram' | 'visualDetail' | 'xmlFragment' | 'formulaColumnRows' | 'media'>>;
 
 interface Block extends PositionedReading {
   box: PptxBox | null;
@@ -569,21 +568,15 @@ export class PptxSlideReader {
         outline = enrichOoxmlDiagramWithDrawing(outline, drawingRoot, paragraph => paragraphText(paragraph), diagramOpts);
       }
       if (outline?.truncated) this.warnings.add(`PPTX_DIAGRAM_LIMIT: slide ${slide.page} ${locator} exceeds the SmartArt reading budget.`);
-      const mermaidLines = outline && outline.source !== 'drawing-fallback' ? renderDiagramMermaid(outline) : undefined;
-      const layoutTag = outline?.layoutKind ? ` (${outline.layoutKind})` : '';
-      const imageNote = outline?.embeddedImageCount ? `; ${outline.embeddedImageCount} embedded image${outline.embeddedImageCount === 1 ? '' : 's'}` : '';
-      const sourceNote = outline?.source === 'drawing-fallback' ? '; from drawing fallback' : '';
-      const modeSuffix = mermaidLines ? ' · layout order' : outline?.points.length ? ': text only' : '';
-      const items: PptxItem[] = [this.marker(slide, node, 'diagram',
-        `[diagram${layoutTag}${modeSuffix}${imageNote}${sourceNote}]`, !mermaidLines || !!outline?.embeddedImageCount)];
+      const reading = diagramReading(outline, { mermaidMaxLineChars: this.config.readMaxLineLength });
+      const items: PptxItem[] = [this.marker(slide, node, 'diagram', reading.header, reading.visual)];
       const source = part ?? locator + '/diagram';
-      if (mermaidLines) {
-        items.push(this.text(slide, 'object_marker', mermaidLines.join('\n'), node.box, `${source}#mermaid`, 'body', { generated: true }));
-      } else {
-        for (const point of outline?.points ?? []) {
-          items.push(this.text(slide, 'list_item', diagramPointText(point), node.box,
-            `${source}#point-${point.ordinal}`, 'body', { marker: '-', depth: point.depth }));
-        }
+      if (reading.mermaid) {
+        items.push(this.text(slide, 'object_marker', reading.mermaid.join('\n'), node.box,
+          `${source}#mermaid`, 'body', { generated: true, diagram: 'outline' }));
+      }
+      for (const { ordinal, marker, text, depth } of reading.rows) {
+        items.push(this.text(slide, 'list_item', text, node.box, `${source}#point-${ordinal}`, 'body', { marker, depth }));
       }
       return { box: node.box, items };
     }
@@ -896,34 +889,9 @@ export class PptxSlideReader {
       }
       const graph = record.shapeGraph;
       if (graph) {
-        const route = `slides/${page}/relations.txt`;
-        const marker = (suffix: string, text: string) => items.push(this.text(slide, 'object_marker', text, null,
-          `slide:${page}:connections:${suffix}`, 'body', { generated: true }));
-        const dense = graph.edges.some(edge => edge.from.startsWith('#') || edge.to.startsWith('#'))
-          || graph.edges.length > this.config.readMaxLineLength;
-        const sections: string[] = [];
-        if (!dense) {
-          for (const inferred of [false, true]) {
-            const edges = graph.edges.filter(edge => !!edge.inferred === inferred);
-            if (!edges.length) continue;
-            const lines = renderConnectionsMermaid(edges.map(edge => ({
-              fromId: String(edge.fromShape), toId: String(edge.toShape), fromText: edge.from,
-              toText: edge.to, relation: edge.relation,
-              label: edge.inferredLabel && edge.label ? 'inferred label: ' + edge.label : edge.label,
-            })), { mermaidMaxNodes: this.config.readMaxLineLength, mermaidMaxEdges: this.config.readMaxLineLength,
-              mermaidMaxNodeChars: this.config.readMaxLineLength });
-            if (!lines || lines.some(line => line.length > this.config.readMaxLineLength)) {
-              sections.length = 0;
-              break;
-            }
-            sections.push(inferred ? '[inferred connections · verify visually]' : '[connections]', lines.join('\n'));
-          }
-        }
-        if (sections.length && sections.join('\n').length <= this.config.readMaxLineLength) {
-          sections.forEach((text, index) => marker(String(index), text));
-          if (graph.unresolved.length) marker('unresolved', `[${graph.unresolved.length} unresolved connectors · ${route}]`);
-        } else if (graph.edges.length || graph.unresolved.some(edge => edge.start || edge.end)) {
-          marker('summary', `[diagram · ${graphSummary(graph)} · ${route}]`);
+        for (const [index, { text, diagram }] of slideConnections(graph, page, this.config.readMaxLineLength).entries()) {
+          items.push(this.text(slide, 'object_marker', text, null,
+            `slide:${page}:connections:${index}`, 'body', { generated: true, diagram: diagram ?? 'connection-note' }));
         }
       }
       if (record.diagramShapes?.length) this.warnings.add(

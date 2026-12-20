@@ -603,7 +603,8 @@ test('worksheet connections resolve explicit sites in one drawing scope and supp
   assert.match(visible, /unresolved connectors/u);
   assert.doesNotMatch(visible, /Title2/u);
   const all = projectWorkbook(book, { content: 'all' }).text;
-  assert.match(all, /#1 -> #2/u);
+  assert.match(all, /n1\["Title1"\] --> n2\["Title2 · hidden"\]/u);
+  assert.doesNotMatch(all, /#1|#2/u);
   assert.match(all, /Title2/u);
 });
 

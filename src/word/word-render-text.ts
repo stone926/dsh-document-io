@@ -394,7 +394,7 @@ function headingText(parts: readonly Segment[]) {
   const text: string[] = [];
   const objects = new Set<string>();
   for (const part of parts) {
-    if (part.resourceLink || part.inlineMarker || part.tableBlock) {
+    if (part.resourceLink || part.inlineMarker || part.tableBlock || part.diagram) {
       const id = part.ids.at(-1);
       if (id) objects.add(id);
     } else if (!part.decorationTag && (!part.generated || part.structural || part.math)) text.push(part.text);

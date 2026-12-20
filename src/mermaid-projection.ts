@@ -4,6 +4,7 @@ export interface MermaidProjectionLimits {
   mermaidMaxNodes?: number;
   mermaidMaxEdges?: number;
   mermaidMaxNodeChars?: number;
+  mermaidMaxLineChars?: number;
 }
 
 export interface ExplicitGraphEdge {
@@ -13,6 +14,9 @@ export interface ExplicitGraphEdge {
   toText: string;
   relation: '->' | '<-' | '<->' | '--';
   label?: string;
+  fromGeometry?: string;
+  toGeometry?: string;
+  dashed?: boolean;
 }
 
 function resolveMermaidLimits(limits: MermaidProjectionLimits = {}) {
@@ -24,15 +28,30 @@ function resolveMermaidLimits(limits: MermaidProjectionLimits = {}) {
 }
 
 function cleanMermaidLabel(text: string): string {
-  return text
-    .replace(/[\r\n\t]+/gu, ' ')
-    .replace(/\s+/gu, ' ')
-    .replaceAll('"', "'")
-    .trim();
+  return text.replace(/[\s\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu, ' ').trim();
 }
 
+// Only the projection writes syntax. Mermaid's character references preserve
+// quotation marks, literal entity strings and labels that look like HTML.
 function quoteMermaid(text: string): string {
-  return `"${cleanMermaidLabel(text)}"`;
+  const escaped = text.replace(/"|#(?=(?:[a-zA-Z]+|\d+);)|&(?=#|\w+;)|<(?=[!/?a-zA-Z])|%(?=%)|^`|`$/gu,
+    ch => ch === '"' ? '#quot;' : ch === '<' ? '#lt;' : '#' + ch.charCodeAt(0) + ';');
+  return `"${escaped}"`;
+}
+
+function nodeLabel(text: string, geometry?: string): string {
+  const label = quoteMermaid(text);
+  switch (geometry) {
+    case 'flowChartTerminator': return `([${label}])`;
+    case 'flowChartDecision': case 'diamond': return `{${label}}`;
+    case 'flowChartPredefinedProcess': return `[[${label}]]`;
+    case 'flowChartInputOutput': case 'parallelogram': return `[/${label}/]`;
+    case 'flowChartMagneticDisk': case 'can': return `[(${label})]`;
+    case 'flowChartPreparation': case 'hexagon': return `{{${label}}}`;
+    case 'roundRect': return `(${label})`;
+    case 'flowChartConnector': case 'ellipse': return `((${label}))`;
+    default: return `[${label}]`;
+  }
 }
 
 function mermaidFence(bodyLines: readonly string[]): string {
@@ -45,11 +64,11 @@ function mermaidFence(bodyLines: readonly string[]): string {
   return '`'.repeat(Math.max(3, maxRun + 1));
 }
 
-function mermaidArrow(relation: '->' | '<->' | '--', label?: string): string {
-  const clean = label ? cleanMermaidLabel(label) : '';
-  if (relation === '<->') return clean ? `<-->|${quoteMermaid(clean)}|` : '<-->';
-  if (relation === '--') return clean ? `---|${quoteMermaid(clean)}|` : '---';
-  return clean ? `-->|${quoteMermaid(clean)}|` : '-->';
+function mermaidArrow(relation: '->' | '<->' | '--', dashed?: boolean, label?: string): string {
+  const clean = label && cleanMermaidLabel(label);
+  const arrow = relation === '<->' ? dashed ? '<-.->' : '<-->'
+    : relation === '--' ? dashed ? '-.-' : '---' : dashed ? '-.->' : '-->';
+  return clean ? `${arrow}|${quoteMermaid(clean)}|` : arrow;
 }
 
 export function renderDiagramMermaid(
@@ -57,12 +76,13 @@ export function renderDiagramMermaid(
   limits?: MermaidProjectionLimits,
 ): string[] | undefined {
   const { maxNodes, maxEdges, maxNodeChars } = resolveMermaidLimits(limits);
-  if (maxNodes <= 0 || maxEdges <= 0 || diagram.truncated) return undefined;
+  if (maxNodes <= 0 || maxEdges <= 0 || diagram.truncated || diagram.uncertainOrder || diagram.source === 'drawing-fallback') return undefined;
   const kind = diagram.layoutKind;
   if (kind !== 'process' && kind !== 'cycle') return undefined;
   // A Mermaid edge here conveys layout sequence, never a business dependency.
   if (diagram.points.some(point => point.assistant || point.parentTransition || point.parentId || point.hasImage)) return undefined;
   const points = diagram.points;
+  if (kind === 'process' && points[0]?.sibTransition) return;
   if (points.length < 2 || points.length > maxNodes) return undefined;
   for (const point of points) {
     if (Array.from(cleanMermaidLabel(point.text)).length > maxNodeChars) return undefined;
@@ -80,13 +100,15 @@ export function renderDiagramMermaid(
 export function renderConnectionsMermaid(
   edges: readonly ExplicitGraphEdge[],
   limits?: MermaidProjectionLimits,
+  direction: 'LR' | 'TD' = 'LR',
+  aliases?: Map<string, string>,
 ): string[] | undefined {
   const { maxNodes, maxEdges, maxNodeChars } = resolveMermaidLimits(limits);
   if (maxNodes <= 0 || maxEdges <= 0 || edges.length === 0 || edges.length > maxEdges) return undefined;
 
   const idMap = new Map<string, string>();
   const labels = new Map<string, string>();
-  const register = (rawId: string, text: string): string | undefined => {
+  const register = (rawId: string, text: string, geometry?: string): string | undefined => {
     const clean = cleanMermaidLabel(text);
     if (!clean || Array.from(clean).length > maxNodeChars) return undefined;
     let mapped = idMap.get(rawId);
@@ -94,34 +116,35 @@ export function renderConnectionsMermaid(
       mapped = `n${idMap.size + 1}`;
       if (idMap.size + 1 > maxNodes) return undefined;
       idMap.set(rawId, mapped);
-      labels.set(mapped, clean);
-    }
+      labels.set(mapped, nodeLabel(clean, geometry));
+    } else if (labels.get(mapped) !== nodeLabel(clean, geometry)) return;
     return mapped;
   };
 
-  const resolved: { from: string; to: string; relation: '->' | '<->' | '--'; label?: string }[] = [];
+  const resolved: { from: string; to: string; arrow: string }[] = [];
   for (const edge of edges) {
     if (edge.label && Array.from(edge.label).length > maxNodeChars) return;
-    const from = register(edge.fromId, edge.fromText);
-    const to = register(edge.toId, edge.toText);
-    if (!from || !to) return undefined;
-    if (edge.relation === '<-') {
-      resolved.push({ from: to, to: from, relation: '->', ...(edge.label ? { label: edge.label } : {}) });
-    } else {
-      resolved.push({ from, to, relation: edge.relation, ...(edge.label ? { label: edge.label } : {}) });
-    }
+    const from = register(edge.fromId, edge.fromText, edge.fromGeometry);
+    const to = register(edge.toId, edge.toText, edge.toGeometry);
+    if (!from || !to) return;
+    const reversed = edge.relation === '<-';
+    resolved.push({ from: reversed ? to : from, to: reversed ? from : to,
+      arrow: mermaidArrow(edge.relation === '<-' ? '->' : edge.relation, edge.dashed, edge.label) });
   }
 
   const emitted = new Set<string>();
   const nodeRef = (id: string) => {
     if (emitted.has(id)) return id;
     emitted.add(id);
-    return `${id}[${quoteMermaid(labels.get(id)!)}]`;
+    return id + labels.get(id)!;
   };
-  const bodyLines = ['flowchart LR'];
+  const bodyLines = ['flowchart ' + direction];
   for (const edge of resolved) {
-    bodyLines.push(`  ${nodeRef(edge.from)} ${mermaidArrow(edge.relation, edge.label)} ${nodeRef(edge.to)}`);
+    bodyLines.push(`  ${nodeRef(edge.from)} ${edge.arrow} ${nodeRef(edge.to)}`);
   }
   const fence = mermaidFence(bodyLines);
-  return [`${fence}mermaid`, ...bodyLines, fence];
+  const lines = [`${fence}mermaid`, ...bodyLines, fence];
+  if (limits?.mermaidMaxLineChars !== undefined && lines.some(line => line.length > limits.mermaidMaxLineChars!)) return;
+  if (aliases) for (const [id, key] of idMap) aliases.set(id, key);
+  return lines;
 }
