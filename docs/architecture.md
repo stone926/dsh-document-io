@@ -19,6 +19,8 @@ DSH read_image → host/request.ts (parseImageRequest) → host/image-tool.ts
 DSH export → host/export-tool.ts → 文档服务及导出管线 → 文件提交
 ```
 
+二进制 Office 的普通读取在插件内完成。[DOC](../src/doc/doc-binary-graph.ts) 由字符片段和格式记录构建 Word 源图，[PPT](../src/pptx/ppt-binary-reader.ts) 由活动幻灯片和形状构建页面，[XLS](../src/xlsx/biff-workbook.ts) 由工作簿流与工作表子流生成稀疏单元格。OfficeKit 处理请求的版面、整页或区域渲染、Office 格式转换和重算。原稿、保存预览与引擎生成的结果各自记录来源。
+
 在 DSH `0.3.0-rc.3` 中，[mount.ts](../src/host/mount.ts) 按作用域注册工具定义。宿主通过 `ToolStep` 捕获模型步骤的工具声明，`read` 的 `guidance` 随定义注册和释放。
 
 [guidance.ts](../src/presentation/guidance.ts) 提供 DSH 的工具说明和参数示例。读数、图片和导出回执共用 [note-policy.ts](../src/presentation/note-policy.ts) 的告警语义与 [note-lines.ts](../src/presentation/note-lines.ts) 的提示渲染。单元位置、原因和后续动作分开处理，同一窗口的读图建议合并为一组可直接使用的页码。阅读与导出按同一会话的来源、版本、页图和分辨率记录筛选所需页码。续读参数包含版本化地址与查询条件。

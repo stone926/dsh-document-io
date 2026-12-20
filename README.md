@@ -14,13 +14,13 @@ UTF-8 files and documents share the `read` text view and window pipeline. Text f
 | Format | Native Text & Search/Outline (`read`) | Image Rendering (`read_image`) | Portable Export (`export`) | Backend |
 | --- | --- | --- | --- | --- |
 | **PDF** | Native text from the whole document or selected pages, layout/panel/ruled-table projection, PUA & font-encoding recovery | Single, multi-page (`pages`), or whole-document rasterization with per-call `dpi` (24–600) | `text`, `markdown`, `html`, `json`, `png`, `pdf` (page selection), `original` | Built-in Node PDFium |
-| **DOCX** | Source-anchored WordGraph, tables, headers/footnotes/comments, OMML / EQ / MTEF / AxMath formulas, embedded images | Embedded images (`docio://…/image.png`), single/multi-page or whole-document Office layout pages (`pages`, `dpi`) | `text`, `markdown`, `html`, `json`, `csv`/`tsv` (tables), `png`, `original`, `xml`, `pdf`, `docx`, `odt` | Built-in Node worker (+ optional `officeKit` for layout/conversion) |
+| **DOCX** | Source-anchored WordGraph, tables, headers/footnotes/comments, OMML / EQ / MTEF / AxMath formulas, embedded images | Embedded images (`figures/1`), single/multi-page or whole-document Office layout pages (`pages`, `dpi`) | `text`, `markdown`, `html`, `json`, `csv`/`tsv` (tables), `png`, `original`, `xml`, `pdf`, `docx`, `odt` | Built-in Node worker (+ optional `officeKit` for layout/conversion) |
 | **DOC** | Native Word text pieces, list levels, tables, revisions, saved fields, notes, text boxes & formulas | Embedded/cached pictures & single/multi-page Office layout pages | Same as DOCX | Node worker + optional `officeKit` |
 | **PPTX** | Text from the deck or selected slides, tables, charts, SmartArt, notes, embedded Office docs & OLE math | Single, multi-slide, or whole-deck source slide images (`pages`, `dpi`, including hidden slides) & embedded figures | `text`, `markdown`, `html`, `json`, `csv`/`tsv` (tables), `png`, `original`, `pdf`, `pptx`, `odp` | Built-in Node worker (+ optional `officeKit` for slide images/conversion) |
 | **PPT** | Native slide order, text, notes, shape tables, pictures, animations, sound clips, embedded documents & equations | Source slide images (`pages`, `dpi`) & embedded figures | Same as PPTX | Node worker, `officeKit` for slide images and conversion |
 | **XLSX** | Sparse cell records, cached values, formulas, merges, comments, drawings, hidden sheets, on-demand recalculation (`recalculated/`) | A1 area, worksheet used area, or `*` (`range`), all visible sheets (omit selectors), or print pages (`pages`, `dpi`) | `text`, `markdown`, `html`, `json`, `csv`, `tsv`, `png`, `original`, `pdf`, `xlsx`, `ods` (supports `recalculate=true`) | Built-in Node worker (+ optional `officeKit` for area images, conversion & recalculation) |
 | **XLS** | Native BIFF5/BIFF8 sheets, cells, stored formulas and caches, merges, notes, drawing anchors, images, chart series, rules, hidden sheets | Worksheet areas & print pages | Same as XLSX | Node worker, `officeKit` for rendering and recalculation |
-| **EPUB / AZW3 / MOBI** | Spine/chapter text, metadata, ruby readings, CSS/style evidence, nested tables, notes, embedded images | Embedded images (`docio://…/image.png`) | `text`, `markdown`, `html` (offline), `json`, `csv`/`tsv` (tables), `png` (image leaves), `original` | Built-in Node worker (non-DRM) |
+| **EPUB / AZW3 / MOBI** | Spine/chapter text, metadata, ruby readings, CSS/style evidence, nested tables, notes, embedded images | Embedded images (`figures/1`) | `text`, `markdown`, `html` (offline), `json`, `csv`/`tsv` (tables), `png` (image leaves), `original` | Built-in Node worker (non-DRM) |
 
 > Sharp is loaded on demand when image inspection or encoding is needed. Without Sharp, document text reading (including PDF via PDFium) continues to work.
 
@@ -28,7 +28,7 @@ UTF-8 files and documents share the `read` text view and window pipeline. Text f
 
 - **Unified `read` interface** with `lines`, literal or RE2 search via `find`, surrounding lines via `context`, and `view="outline"`.
 - **Stable `docio://` Addressing & Version History**:
-  - Documents mount under readable filename aliases (e.g. `docio://report.pdf/reading.txt`, `docio://slides.pptx/slides/2/figures/1/image.png`, `docio://budget.xlsx/sheets/1/ranges/A1:D20/reading.txt`).
+  - Documents mount under readable filename aliases such as `docio://report.pdf/`. Resolve relative paths against the versioned `Base` shown in a reading.
   - Content changes increment integer versions automatically, surface a one-time change notice on the next read, and keep prior snapshots accessible via `docio://<alias>/versions` and `docio://<alias>/versions/N/…`.
 - **Source-Anchored Fidelity & Evidence**: Preserves original coordinates, formula expressions and saved caches, font/symbol mappings, and structured diagnostics (`issues.txt`, `meta/report.json`, `meta/source-map.json`, `meta/ir.json`). Ordinary text editing tools are prevented from corrupting binary documents.
 - **Clean Single-File & Directory `export`**: Supports single-file direct delivery (`output="report.pdf"`) or clean multi-file directories (`output="slides"` / `output="spec.md/"`) with physically separated `assets` (media only) and opt-in `evidence` (`manifest.json`, `assets.json`, and source sidecars), without requiring an image-capable model route for PNG exports.
@@ -83,13 +83,13 @@ A `find` string performs case-insensitive literal search. `{"regex":"…"}` is c
 
 `range` accepts sheet names, A1 references, rows, columns or a list of these (`export` accepts a single sheet or area string). `"'Q 1'!B:F"` selects columns B through F on Q 1. Quote a sheet named A1 as `"'A1'"`. A worksheet URI or a workbook with a single visible worksheet permits an unqualified address. In `read` and `read_image`, `range="*"` selects all worksheets including hidden ones. Excel `find.field` selects `value`, `formula`, `comment` or `link`. PDF, Word and presentations expose `comment` and `link` searches on `comments.txt` and `links.txt`. PDF and Word also expose `bookmarks.txt` and `forms.txt`. The PDF structure is in `meta/ir.json`. Use `read_image` with optional `pages`, `range` and `dpi` (24–600) to inspect rendered pages, figures or worksheet areas.
 
-The document root opens `reading.txt`. The human-readable `index.txt` lists units and sub-resources, and `issues.txt` groups gaps with follow-up actions. Addresses such as `tables/1`, `figures/1`, `stories/headers/1` and `sheets/Q1%20Sales/ranges/A1:B5` select their default leaves. A numeric sheet segment selects the 1-based ordinal when it exists. For a numeric sheet name, use `range="'2025'"`. Object evidence uses `meta/`, for example `meta/slides/1/tables/1/record.json`.
+The document root opens `reading.txt`. Document tables use `tables/N` or a page-local path such as `slides/3/tables/1`. Use `read` for the table and `read_image` on the same path for an available crop. Each worksheet or selected Excel range has a `reading.txt` resource. The human-readable `index.txt` lists units and sub-resources, and `issues.txt` groups gaps with follow-up actions. Addresses such as `tables/1`, `figures/1`, `stories/headers/1` and `sheets/Q1%20Sales/ranges/A1:B5` select their default leaves. A numeric sheet segment selects the 1-based ordinal when it exists. For a numeric sheet name, use `range="'2025'"`. Object evidence uses `meta/`, for example `meta/slides/1/tables/1/record.json`.
 
 PDF attachments are listed in `embedded/index.txt`. Follow the returned URI to read an embedded Office document, PDF or Unicode text attachment. For pictures on page 3, open `pages/3/figures/index.txt` and pass an image URI to `read_image`. The PNG uses the source pixel dimensions. Page rendering includes clipping, masks and overlays.
 
 To export chart series, pass the table or chart URI shown next to the chart to `export` with `format="csv"` or `format="tsv"`. The file contains the series labels and values, including empty data points.
 
-Embedded audio and video use paths such as `media/1.mp3` in DOCX, `slides/3/media/1.mp4` in PPTX and `slides/76/media/1.wav` for a stored sound in PPT. For the full inventory, read `media/index.txt`. Pass the listed URI to `export` with `format="original"` to save the packaged file. The index groups repeated references to the same media part.
+Embedded audio and video have their own paths, including `media/1.mp3` in DOCX, `slides/3/media/1.mp4` in PPTX and `slides/76/media/1.wav` for a stored sound in PPT. For the full inventory, read `media/index.txt`. Use `read` on a media URI to inspect the source file reference. Pass the same URI to `export` with `format="original"` to save the packaged bytes. Direct audio and video input depends on the model adapter. The index groups repeated references to the same media part.
 
 ```text
 # Text files, selected pages and worksheet ranges
@@ -113,7 +113,7 @@ read(file_path="notes.docx", view="outline")
 # Inspect single pages, multi-page ranges, whole short documents, embedded figures, and worksheet areas
 read_image(file_path="report.pdf", dpi=144, pages="1-3")
 read_image(file_path="slides.pptx")
-read_image(file_path="docio://slides.pptx/slides/2/figures/1/image.png")
+read_image(file_path="docio://slides.pptx/versions/1/slides/2/figures/1")
 read_image(file_path="budget.xlsx", range="Summary")
 read_image(file_path="budget.xlsx", range="Summary!B3:F30")
 
