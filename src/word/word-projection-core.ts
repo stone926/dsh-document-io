@@ -73,6 +73,8 @@ export interface Segment {
   text: string;
   ids: string[];
   generated?: boolean;
+  shapeCaption?: string;
+  floatingShape?: boolean;
   anchoredTo?: string;
   math?: boolean;
   mathDelimiter?: '$' | '$$';

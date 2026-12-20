@@ -3,6 +3,7 @@ import { formulaGaps } from '../office/office-math-gaps.js';
 import { captionedMarker, pictureCaption } from '../office/object-caption.js';
 import { groupComments, noteName, storyAddress, textboxChainSuffix } from './word-story-reading.js';
 import { drawingLabelList, schematicReading } from './word-drawing-reading.js';
+import { groupSimpleShapes } from './word-simple-shapes.js';
 import { pipeReadingCell } from '../table-records.js';
 import { markdownTableRow, markdownTableSeparator } from '../table-semantics.js';
 import { chartMatrix, hasChartMatrix } from '../office/chart-reading.js';
@@ -361,6 +362,9 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     const sourceText = content(admitted)!;
     const displayText = math ? sourceText : omitWordSoftHyphens(sourceText);
     let text = escapeWordText(displayText);
+    if (attr.drawingKind === 'primitive' && object.kind === 'drawing' && !excluded(object)) {
+      return [{ text: '[' + text + ']', shapeCaption: text, floatingShape: attr.floating === true, ids: [object.sourceId], generated: true }];
+    }
     if (ctx.portable && object.kind === 'drawing' && hasChartMatrix(attr.chart)) {
       const full = chartMatrix(attr.chart);
       const pipe = (row: string[]) => markdownTableRow(row.map(value => pipeReadingCell(value)));
@@ -617,6 +621,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
       }
       result.splice(0, result.length, ...body);
     }
+    if (result.some(part => part.shapeCaption)) groupSimpleShapes(result, !inTableCell(object, ctx));
     const hasText = result.some(part => part.text.trim());
     const hasNumbering = numbering?.status === 'unresolved' || typeof attr.resolvedMarker === 'string' && attr.resolvedMarker.length > 0;
     const prefix: Segment[] = [];

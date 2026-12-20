@@ -1,24 +1,13 @@
 import { binaryLineEnd } from '../office/binary-art.js';
 import { relativePosition, type OfficeBox } from '../office/office-reading-order.js';
-import { arrowRelation } from '../office/shape-graph.js';
+import { lineDescription } from '../office/shape-connections.js';
 import { counted } from '../office/shape-labels.js';
 import type { DocDiagram, DocPrimitive } from './doc-drawing-geometry.js';
 import { gridStrokes, pathShape } from './doc-drawing-traces.js';
 
 function lineDetails(item: DocPrimitive) {
   const head = binaryLineEnd(item.line?.start), tail = binaryLineEnd(item.line?.end);
-  const relation = arrowRelation(head, tail);
-  const ends = [head, tail].filter(t => t === 'oval' || t === 'diamond');
-  const markers = ends.length ? ' (' + ends.join(' and ') + (ends.length === 1 ? ' end)' : ' ends)') : '';
-  const [x, y, x1, y1] = item.bounds;
-  const direction = relation === '<-' ? -1 : 1;
-  const dx = (x1 - x) * direction, dy = (y1 - y) * direction;
-  const sector = Math.round(Math.atan2(dy, dx) * 4 / Math.PI + 8) % 8;
-  if (relation === '--' || dx === 0 && dy === 0) {
-    return { text: (!dx && !dy ? 'point' : !dx ? 'vertical line' : !dy ? 'horizontal line' : 'slanted line') + markers };
-  }
-  const arrow = (relation === '<->' ? '↔⤡↕⤢' : '→↘↓↙←↖↑↗')[sector % (relation === '<->' ? 4 : 8)];
-  return { text: 'arrow ' + arrow + markers, horizontal: !dy };
+  return lineDescription(item.bounds, head, tail);
 }
 
 function point(item: DocPrimitive) {

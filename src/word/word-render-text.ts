@@ -75,12 +75,21 @@ function emitRecordTable(table: WordProjectedTable, ctx: Context, flow: Flow, ur
   const continuations: SourceCell[] = [];
   const merges: Rectangle[] = [];
   const color = !ctx.portable && uniformTextColor(cells.map(cell => cell.parts));
+  let anchorsWithLines = 0;
+  if (!ctx.portable) for (const cell of cells) {
+    if (cell.parts.some(part => part.text.includes('─'))) { anchorsWithLines = 0; break; }
+    if (cell.parts.some(part => part.shapeCaption === 'horizontal line')) anchorsWithLines++;
+  }
+  const useLineKey = anchorsWithLines >= 3;
   let rows = 0, columns = 0;
   for (const cell of cells) {
     const { row, col, rowSpan, colSpan } = cell;
     if (![row, col, rowSpan, colSpan].every(integer) || col + colSpan - 1 > 256) return false;
     if (cell.hasNestedTable) return false;
     const parts = color ? cell.parts.filter(withoutColor) : cell.parts.slice();
+    if (useLineKey) for (const [i, part] of parts.entries()) {
+      if (part.shapeCaption === 'horizontal line') parts[i] = { ...part, text: '─' };
+    }
     const text = parts.map(part => resolveSegmentText(part, ctx, uri)).join('');
     const area = { firstRow: row, lastRow: row + rowSpan - 1, firstCol: col, lastCol: col + colSpan - 1 };
     const source: SourceCell = {
@@ -128,7 +137,8 @@ function emitRecordTable(table: WordProjectedTable, ctx: Context, flow: Flow, ur
     throw error;
   }
   const startLine = flow.lineCount + 1;
-  const tableMarker = `[table ${rows}x${columns}${color ? ' · ' + colorLabel(color, true) : ''}]`;
+  const tableMarker = '[' + [`table ${rows}x${columns}`, color && colorLabel(color, true), useLineKey && '─ line anchor']
+    .filter(Boolean).join(' · ') + ']';
   appendLine(flow, tableMarker, ctx);
   flow.generated.push({ startLine, endLine: startLine, reason: 'table dimensions' });
   let previousTextRow = 0;

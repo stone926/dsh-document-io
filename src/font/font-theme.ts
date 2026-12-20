@@ -90,6 +90,19 @@ export function rgbToHsl(hex: string) {
   return { h, s, l, span: (max - min) * 255 };
 }
 
+// Broad colour words are useful when reading a legend. Values with
+// unsupported transformations or conflicting colour mappings stay unclassified.
+export function colorWord(value: string) {
+  if (!/^[a-f0-9]{6}$/iu.test(value)) return;
+  const { h, l, span } = rgbToHsl(value);
+  if (span < 16) return l < .14 ? 'black' : l > .91 ? 'white' : 'gray';
+  if (span < 47 || l < .14) return;
+  const hue = h * 360;
+  return hue < 16 || hue >= 346 ? 'red' : hue < 42 ? l < .34 ? 'brown' : 'orange'
+    : hue < 68 ? 'yellow' : hue < 163 ? 'green' : hue < 190 ? 'teal' : hue < 200 ? 'sky blue'
+    : hue < 254 ? 'blue' : hue < 297 ? 'purple' : 'pink';
+}
+
 export function applyThemeColorTint(hex: string, tint: number | undefined): string {
   if (!/^[0-9a-fA-F]{6}$/u.test(hex) || tint === undefined || !Number.isFinite(tint) || tint === 0) {
     return `#${hex.toUpperCase()}`;

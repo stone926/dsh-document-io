@@ -1,19 +1,6 @@
-import { applyThemeColorTint, rgbToHsl } from '../font/font-theme.js';
+import { applyThemeColorTint, colorWord } from '../font/font-theme.js';
 import type { XmlNode } from '../word/word-xml.js';
 import { A, P, child, get, isXml } from './pptx-xml.js';
-
-// Broad colour words are useful when reading a legend. Values with
-// unsupported transformations or conflicting colour mappings stay unclassified.
-function colorWord(value: string) {
-  if (!/^[a-f0-9]{6}$/iu.test(value)) return;
-  const { h, l, span } = rgbToHsl(value);
-  if (span < 16) return l < .14 ? 'black' : l > .91 ? 'white' : 'gray';
-  if (span < 47 || l < .14) return;
-  const hue = h * 360;
-  return hue < 16 || hue >= 346 ? 'red' : hue < 42 ? l < .34 ? 'brown' : 'orange'
-    : hue < 68 ? 'yellow' : hue < 163 ? 'green' : hue < 190 ? 'teal' : hue < 200 ? 'sky blue'
-    : hue < 254 ? 'blue' : hue < 297 ? 'purple' : 'pink';
-}
 
 export function diagramColors(theme: ReadonlyMap<string, string> | undefined, slide: XmlNode, layout?: XmlNode, master?: XmlNode) {
   const base = child(master, P, 'clrMap');

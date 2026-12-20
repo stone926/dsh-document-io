@@ -1,5 +1,6 @@
 import { objectCaption } from '../office/object-caption.js';
 import { emptyVectorImage, VML_SHAPES, vmlStyle } from './word-vml.js';
+import { simpleShape } from './word-simple-shapes.js';
 import { inkTransform } from '../office/ink.js';
 import { readConnector, type ShapeConnector, type ShapeNode } from '../office/shape-graph.js';
 import { A, child, get, xmlInteger } from '../pptx/pptx-xml.js';
@@ -291,12 +292,24 @@ export class WordDrawings implements DrawingReader {
       residuals.push({ kind, tag: clarkName(node), locator: builder.locator(node) });
     }
     if (!residuals.length) return false;
+    const standalone = carried.length === 0 && residuals.length === 1 && residuals[0]!.kind === 'vector-shape'
+      && !elements.some(node => node.local === 'OLEObject');
+    const decoration = standalone ? drawingDecoration(element, elements) : undefined;
+    const simple = standalone && !decoration && !ctx.excluded && simpleShape(element, carriesDrawingContent);
+    if (simple) {
+      const object = builder.object(element, 'drawing', story, builder.fieldParent(story, parent), {
+        tag: clarkName(element), disposition: 'represented', drawingKind: 'primitive', drawingLocator: builder.locator(element),
+        floating: elements.some(node => node.local === 'anchor' && WORD_DRAWING_NAMESPACES.has(node.ns)
+          || node.ns === VML_NAMESPACE && ABSOLUTE_POSITION.test(plainAttr(node, 'style') ?? '')),
+      }, true);
+      this.opaquePlacement(builder, object, element, parent);
+      builder.representation(object, simple);
+      return true;
+    }
     const canvas = wordCanvas(elements);
     const object = builder.drawing(element, story, builder.fieldParent(story, parent), ctx, 'DRAWING_CONTENT_UNSUPPORTED',
       canvas ? 'Canvas shape and connector records retained. Label placement and visual layout require verification.'
         : 'Independent visual content is only partially represented. Available images and textbox text are retained separately.');
-    const decoration = carried.length === 0 && residuals.length === 1 && residuals[0]!.kind === 'vector-shape'
-      && !elements.some(node => node.local === 'OLEObject') ? drawingDecoration(element, elements) : undefined;
     this.opaquePlacement(builder, object, element, parent);
     const preview = canvas && canvasPreview(element);
     Object.assign(object.attributes, {
