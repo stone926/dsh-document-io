@@ -1,4 +1,5 @@
 import { counted, packed, quoted } from './shape-labels.js';
+import { keyRanges } from './shape-legend.js';
 import { arrowRelation, type ShapeConnector, type ShapeEdge } from './shape-graph.js';
 import type { OfficeBox } from './office-reading-order.js';
 
@@ -26,7 +27,15 @@ function attributes(edge: ShapeConnector, stroke?: string) {
   return [edge.hidden && 'hidden', stroke, dashed(edge) && 'dashed', label && quoted(label)].filter(Boolean);
 }
 
-function appendLinks(lines: string[], edges: (ShapeConnector | ShapeEdge)[], ref: (id?: number) => string, width: number, colors = false) {
+type Reference = (id?: number) => string;
+const rowKey = (key: string) => /^r\d+c\d+$/u.test(key);
+function targetNames(targets: string[]) {
+  const compact = targets.length >= 4 && targets.length <= 256 && new Set(targets).size === targets.length
+    && targets.every(rowKey);
+  return compact ? keyRanges(targets) : counted(targets);
+}
+
+function appendLinks(lines: string[], edges: (ShapeConnector | ShapeEdge)[], ref: Reference, width: number, colors = false) {
   const groups = new Map<string, string[]>(), uncertain: string[] = [];
   for (const edge of edges) {
     const a = ref('fromShape' in edge ? edge.fromShape : edge.start?.id);
@@ -43,17 +52,42 @@ function appendLinks(lines: string[], edges: (ShapeConnector | ShapeEdge)[], ref
     list.push(relation === '<-' ? a : b);
     groups.set(prefix, list);
   }
-  for (const [prefix, targets] of groups) packed(lines, prefix, counted(targets), width, ', ');
+  for (const [prefix, targets] of groups) packed(lines, prefix, targetNames(targets), width, ', ');
   for (const target of counted(uncertain)) lines.push(target);
+}
+
+// A set of parallel dashed spokes can be read from the common end.
+// Only undirected lines can be reversed, and each target keeps its count.
+function dashedSpokes(edges: ShapeEdge[], ref: Reference, width: number, colors: boolean) {
+  if (edges.length < 4 || edges.some(e => e.relation !== '--' || e.label || e.hidden || e.inferred
+    || e.head && e.head !== 'none' || e.tail && e.tail !== 'none' || e.fromShape === e.toShape)) return;
+  const first = edges[0]!;
+  const center = [first.fromShape, first.toShape].find(id => edges.every(e => e.fromShape === id || e.toShape === id));
+  if (center === undefined || !rowKey(ref(center))) return;
+  const batches = new Map<string, string[]>(), distinct = new Set<string>();
+  for (const e of edges) {
+    const peer = ref(e.fromShape === center ? e.toShape : e.fromShape);
+    if (!rowKey(peer)) return;
+    const style = colors && e.stroke || '';
+    const list = batches.get(style) ?? [];
+    list.push(peer);
+    batches.set(style, list);
+    distinct.add(peer);
+  }
+  if (distinct.size < 3 || colors && batches.has('')) return;
+  const lines = ['[Dashed lines at ' + ref(center) + ']'];
+  for (const [style, targets] of batches) packed(lines, style ? style + ' · ' : '', targetNames(targets), width, ', ');
+  if (lines.every(line => line.length <= width)) return lines;
 }
 
 export const inferredHeading = 'inferred connections · verify visually';
 
-export function connectedLines(lines: string[], edges: ShapeEdge[], ref: (id?: number) => string, width: number, colors: boolean, heading = 'Connections') {
+export function connectedLines(lines: string[], edges: ShapeEdge[], ref: Reference, width: number, colors: boolean, heading = 'Connections') {
+  const spokes = heading === 'Connections' && edges.length >= 4 ? dashedSpokes(edges.filter(dashed), ref, width, colors) : undefined;
   for (const inferred of [false, true]) {
     const byStyle = new Map<string, ShapeEdge[]>();
     for (const edge of edges) {
-      if (!!edge.inferred !== inferred) continue;
+      if (!!edge.inferred !== inferred || spokes && dashed(edge)) continue;
       const style = colors && edge.stroke || '';
       const batch = byStyle.get(style) ?? [];
       batch.push(edge);
@@ -64,6 +98,7 @@ export function connectedLines(lines: string[], edges: ShapeEdge[], ref: (id?: n
       lines.push('[' + title + (style ? ' · ' + style : '') + ']');
       appendLinks(lines, batch, ref, width);
     }
+    if (!inferred && spokes) lines.push(...spokes);
   }
 }
 
@@ -80,7 +115,7 @@ export function unboundLines(edges: ShapeConnector[], width: number, colors: boo
   return lines;
 }
 
-function singleEnded(lines: string[], edges: ShapeConnector[], ref: (id?: number) => string, width: number, colors: boolean) {
+function singleEnded(lines: string[], edges: ShapeConnector[], ref: Reference, width: number, colors: boolean) {
   const groups = new Map<string, Map<string, { ids: Set<number>; count: number }>>();
   for (const edge of edges) {
     const id = edge.start?.id ?? edge.end?.id;
@@ -106,7 +141,7 @@ function singleEnded(lines: string[], edges: ShapeConnector[], ref: (id?: number
   return true;
 }
 
-export function partialLines(lines: string[], edges: ShapeConnector[], ref: (id?: number) => string, width: number, colors: boolean) {
+export function partialLines(lines: string[], edges: ShapeConnector[], ref: Reference, width: number, colors: boolean) {
   const unbound: ShapeConnector[] = [], partial: ShapeConnector[] = [];
   for (const edge of edges) (edge.start || edge.end ? partial : unbound).push(edge);
   if (partial.length && (partial.length < 4 || !singleEnded(lines, partial, ref, width, colors))) {

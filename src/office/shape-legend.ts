@@ -14,7 +14,7 @@ function labelsByStyle<T>(items: T[], styleOf: (item: T) => string | undefined, 
   return entries.size >= 2 && entries.size <= 10 ? [...entries] : [];
 }
 
-function runs(labels: string[]) {
+export function keyRanges(labels: string[]) {
   // Both the row key and a Mermaid alias have a numeric suffix.
   const parts = labels.map(key => /^(r\d+c|n)(\d+)$/u.exec(key));
   if (parts.some(m => !m)) return labels;
@@ -42,7 +42,7 @@ export function shapeLegend(lines: string[], graph: ShapeGraph, nodes: Map<numbe
   for (const kind of ['fill', 'border'] as const) {
     const groups = labelsByStyle(members, n => n[kind], n => keys.get(n.id)!);
     const names = groups.map(([style, refs]) => refs.length > 8 && refs.length > members.length / 2 && members.every(n => n[kind])
-      ? 'all others ' + style : style + ' ' + runs(refs).join(', '));
+      ? 'all others ' + style : style + ' ' + keyRanges(refs).join(', '));
     names.sort((a, b) => Number(a.startsWith('all others ')) - Number(b.startsWith('all others ')));
     packed(lines, (kind === 'fill' ? 'Fills' : 'Borders') + ' · ', names, width);
   }

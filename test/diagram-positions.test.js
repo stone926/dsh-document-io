@@ -69,6 +69,56 @@ test('identical partial endpoints retain node count and independent arrows stay 
   assert.doesNotMatch(read(g), /\? .+ \?/);
 });
 
+function twoRows() {
+  const top = [20, 40, 60, 100, 120].map((x, i) => node(1001 + i, null, i < 3 ? 70 : 71, x, 50));
+  const bottom = [20, 40, 60, 80, 100].map((x, i) => i === 2
+    ? node(2003, '…', 77, x, 110, 'rect') : node(2001 + i, null, 77, x, 110));
+  const labels = [node(301, 'group A', 80, 40, 36, 'rect'), node(302, 'group B', 80, 110, 36, 'rect'),
+    node(303, '…', 71, 80, 50, 'rect'), node(304, 'end', 80, 116, 110, 'rect')];
+  const spokes = [1001, 1001, 1002, 1004, 1005].map((i, j) => edge(j % 2 ? 2003 : i, j % 2 ? i : 2003,
+    { dash: 'dash', stroke: i < 1004 ? 'green' : 'orange' }));
+  return shapeGraph([...bottom.reverse(), ...labels, ...top.reverse()],
+    [...[2004, 2001, 2005, 2002].map(n => edge(1005, n)), ...spokes]);
+}
+
+test('two rows share group captions, endpoint keys and a precise inventory of parallel lines', () => {
+  const g = twoRows();
+  const [layout, note] = slideConnections(g, 7, 120);
+  const detail = read(g);
+  assert.ok(detail.startsWith(layout.text + '\n[Connections]'));
+  assert.equal(layout.diagramMembers.length, g.nodes.length);
+  assert.match(layout.text, /r1c1–r1c3 · group A · unconnected r1c3\n…\nr1c4–r1c5 · group B/);
+  assert.match(layout.text, /r2c1–r2c2, r2c4–r2c5 ellipses · r2c3 "…" · right "end"/);
+  assert.match(note.text, /9 connected nodes · 9 edges · slides\/7\/relations.txt/);
+  assert.match(detail, /r1c5 -- r2c1–r2c2, r2c4–r2c5/);
+  assert.match(detail, /\[Dashed lines at r2c3\]\ngreen · r1c1 ×2, r1c2\norange · r1c4, r1c5/);
+  assert.doesNotMatch(detail, /Independent text|100\d|200\d|mermaid/);
+  g.edges.at(-1).relation = '<-';
+  assert.doesNotMatch(read(g), /Dashed lines at/);
+  assert.match(read(g), /r2c3 -> \[dashed\] r1c5/);
+  g.edges.at(-1).relation = '--';
+  g.edges.at(-1).label = 'return';
+  assert.match(read(g), /r1c5 -- \[dashed · "return"\] r2c3/);
+});
+
+test('ambiguous row headings, hidden nodes and narrow views decline positional grouping', () => {
+  for (const change of [
+    n => { n(302).group = 89; },
+    n => { n(302).box = n(301).box; },
+    n => { n(301).box[2] = n(302).box[2]; },
+    n => { n(1002).hidden = true; },
+    n => { n(1002).group = 71; n(1003).group = 70; },
+    n => { n(1003).id = 301; },
+  ]) {
+    const g = twoRows();
+    change(id => g.nodes.find(n => n.id === id));
+    assert.doesNotMatch(read(g), /labels above/);
+    assert.match(read(g), /group A/);
+    assert.doesNotMatch(slideConnections(g, 7, 120)[0].text, /labels above/);
+  }
+  assert.doesNotMatch(slideConnections(twoRows(), 7, 45)[0].text, /labels above/);
+});
+
 test('a field of free labels keeps multiplicity and vertical order without turning them into link weights', () => {
   const network = Array.from({ length: 6 }, (_, i) => node(i + 1, i ? null : '源', 33, i % 3 * 60 + 40, Math.floor(i / 3) * 60 + 50));
   const labels = ['2', '1', '2', '3', 'x'].map((s, i) => node(i + 10, s, 33, 20 + i * 35, 81, 'rect'));
