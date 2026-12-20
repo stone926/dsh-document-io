@@ -630,7 +630,7 @@ export class WordResources {
         references.push(printedReference(`${title} ${object.route}`, 'image', address, lines.length));
       }
     }
-    if (!references.length) lines.push('No drawing previews in the current inventory');
+    if (!references.length) lines.push('No saved previews in the current inventory');
     const resource = {...text(lines, {failure:failure ?? null}, failure ? [{code:failure.code,severity:'warning',message:failure.message}] : []), references};
     return this.graphLeaf(state, resource, graph);
   }
