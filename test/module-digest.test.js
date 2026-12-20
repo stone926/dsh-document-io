@@ -60,3 +60,17 @@ test('ebook health cannot fingerprint a missing worker as an available backend',
   const digest = await fixture(t, ['ebook/ebook-parser.js']);
   await assert.rejects(digest('ebook'), { code: 'ENOENT' });
 });
+
+test('native reader fingerprints cover shared routes and the shape, grid and equation implementations they use', async t => {
+  const routes = ['resource-uri.js', 'xlsx/workbook-routes.js'];
+  const grid = ['grid.js', 'xlsx/worksheet-annotations.js', 'table-records.js'];
+  const word = ['office/office-numbering.js', 'office/office-metafile-equation.js', 'office/ink.js', 'office/office-field-readings.js'];
+  const presentation = ['office/office-emf-equation.js', 'pptx/ppt-binary-numbering.js', 'pptx/pptx-positioned-math.js'];
+  const unrelated = ['host/request.js', 'client.js', 'presentation/header.js'];
+  const digest = await fixture(t, [...routes, ...grid, ...word, ...presentation, ...unrelated, 'ebook-worker.js']);
+  assert.equal(await digest('office'), expected(...routes, ...grid, ...word, ...presentation));
+  assert.equal(await digest('word'), expected(...routes, ...grid, ...word));
+  assert.equal(await digest('xlsx'), expected(...routes, ...grid));
+  assert.equal(await digest('ebook'), expected('ebook-worker.js', ...routes));
+  assert.equal(await digest('pdfRaster'), expected());
+});

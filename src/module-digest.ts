@@ -12,13 +12,20 @@ const imageContainers = [
   'image/media-containers',
 ];
 const images = [...imageContainers, 'image/sharp-{installation,runtime}', 'package-identity'];
+const readingRoutes = ['resource-uri', 'xlsx/workbook-routes'];
+const officeGrid = [
+  ...readingRoutes, 'grid', 'merge-sweep', 'cell-records', 'table-semantics', 'table-records',
+  'xlsx/{workbook-hidden,worksheet-annotations,worksheet-reveal}',
+];
 const officeContainers = [
+  ...officeGrid,
   'cfb/cfb-*', 'office/{legacy-*,ooxml-*,embedded-office-artifacts,embedded-document-payload}',
   'pptx/legacy-*', 'xlsx/legacy-*', 'office/{binary-art,binary-hyperlink,chart-*,shape-graph,object-coverage}', 'mermaid-projection', 'zip-inflate', 'xml-feed', 'opc-paths',
 ];
 const wordAndOffice = [
   ...officeContainers, ...images, 'recovery-policy', 'word-worker', 'office-worker', 'word/word-*', 'doc/doc-*',
   'font/{font-*,symbol-maps}', 'office/office-{math-*,image-*,static-*,bitmap,gdiplus,gdi-fonts,metafile*,reading-order,wmf-reading}',
+  'office/ink', 'office/office-{numbering,field-readings,chart-grid}', 'media-resources',
 ];
 const pdfium = [
   'pdf-worker', 'pdf/pdfium-{engine,engine-*,wasm-fonts,linux-fonts,system-font-files}',
@@ -27,18 +34,17 @@ const pdfium = [
 const modules = {
   word: [
     ...wordAndOffice, 'xlsx-worker', 'xlsx/{xlsx-*,biff-*}', 'value-interner',
-    'office/office-{media-resources,chart-grid}', 'pptx/pptx-{ole-native,package,xml}',
+    'pptx/pptx-{ole-native,package,xml,timing}',
   ],
   office: [
-    ...wordAndOffice, 'office/office-parse-identity', 'pptx/{pptx-*,ppt-binary-*}', 'xlsx/xlsx-{zip*,xml*,budget,opc*}',
-    'image/picture-resources', 'table-semantics', 'table-records', 'grid', 'merge-sweep', 'line-escape',
-    'cell-records', 'config', 'digest-file',
+    ...wordAndOffice, 'office/office-{parse-identity,emf-equation}', 'pptx/{pptx-*,ppt-binary-*}', 'xlsx/xlsx-{zip*,xml*,budget,opc*}',
+    'image/picture-resources', 'line-escape', 'config', 'digest-file',
   ],
   xlsx: [
     ...officeContainers, ...imageContainers, 'office/office-image-crop', 'recovery-policy', 'xlsx-worker', 'xlsx/{xlsx-*,biff-*}', 'pptx/pptx-ole-native', 'font/{font-pua-policy,symbol-maps}',
   ],
   ebook: [
-    ...images, 'document-formats', 'value-interner', 'recovery-policy',
+    ...images, ...readingRoutes, 'document-formats', 'value-interner', 'recovery-policy',
     'ebook/ebook-{packing,parser,reading,format,mobi,kf8-text,archive,styles,images,package,xml,fonts,media}',
     'ebook/ebook-{kindle-resources,css-resources,warning-policy,text-encoding,character-recovery}',
     'font/font-{sfnt,cmap,pua,pua-policy,pua-diagnostics,glyph-names,post}', 'font/symbol-maps',

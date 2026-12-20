@@ -23,7 +23,7 @@
 
 ## 快照、共享计算与缓存
 
-- [module-digest.ts](../../src/module-digest.ts) 按 Word、Office、XLSX、电子书、PDF 文字和 PDF 渲染分别选取 `dist/` 下的模块，按相对路径排序，将路径和文件内容计入后端指纹。Word 与 Office 共同计入两个 Worker 入口，Word 还计入 XLSX 入口。开发构建同时计入各后端对应的领域模块和共享文件。电子书健康检查在读取 Worker 入口失败时报告后端不可用。
+- [module-digest.ts](../../src/module-digest.ts) 按 Word、Office、XLSX、电子书、PDF 文字和 PDF 渲染分别选取 `dist/` 下的模块，按相对路径排序，将路径和文件内容计入后端指纹。Word 与 Office 共同计入两个 Worker 入口，Word 还计入 XLSX 入口。开发构建同时计入各后端对应的领域模块和共享文件。Word 和演示稿包含编号、墨迹与图元布局，演示稿还包含 EMF 公式读取。工作簿、Word 和演示稿包含表格投影，电子书与这些后端共享地址模块。电子书健康检查在读取 Worker 入口失败时报告后端不可用。
 - [input-snapshots.ts](../../src/input-snapshots.ts) 将临时输入绑定到工作区内的源对象。PDF 多页阅读与文本导出沿用调用已持有的快照，已登记版本在首次需要解析时按内容摘要验证并暂存输入。每个作业通过硬链接或复制取得独立目录下的文件，调用结束时移除共享临时目录。
 - **输入快照与 1 字节鉴权快路径**：`DocumentService.snapshot` 先 `stat` 检查类型、版本与 `maxInputBytes`，按有界块复制并计算 SHA-256，完成后再次 `stat` 防止读取期间源变动；同一次调用内通过 `withInputSnapshot` 优先使用硬链接共享快照字节。`DocumentService` 同时维护有界（256 项 LRU）活跃版本索引 `(world, identity, version, size) → { hash, format }`：后续原生路径或 `docio://` 读取命中已知版本且源具备 `authorizeContent` 时，先执行 1 字节 `readByteRange` 实时内容权限探针与二次 `stat` 版本复核，通过后跳过整文件临时快照与全量 SHA-256 重算，仅在需新建 mount 时惰性物化快照；权限拒绝或版本变更立即失败并逐出旧条目。
 - **共享计算（`SingleFlight`）**：同一来源安全身份、快照哈希、操作、选择、后端指纹与有效预算的并发请求合并为一个活动任务；单个 waiter 取消只退出等待，最后一个 waiter 取消才终止底层计算。
