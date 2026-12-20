@@ -25,6 +25,9 @@ export interface SlideOutline {
   name: string;
   over?: { id: number; position: string; figure?: number };
   around?: number[];
+  /** The picture's own stroke belongs to its placement, even when the
+   * visible picture represents an embedded formula. */
+  pictureFrame?: true;
 }
 
 export interface PptxOverlayShape {

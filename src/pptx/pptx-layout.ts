@@ -157,7 +157,9 @@ export function inspectSlideLayout(
       if (ratio > 0 && ratio < 1) (page.layoutBraces ??= []).push({ shapeId, box, tip, kind: preset.endsWith('Brace') ? 'brace' : 'bracket',
         openRight: preset.startsWith('left') === (transform.matrix[0] > 0) });
     }
-    if (!text && !shape.hasText && !shape.diagram && isXml(element, P, 'sp') && properties && child(properties, A, 'noFill')) {
+    const emptyOutline = !text && !shape.hasText && !shape.diagram && isXml(element, P, 'sp') && child(properties, A, 'noFill');
+    const pictureFrame = isXml(element, P, 'pic') && child(properties, A, 'ln');
+    if (properties && (emptyOutline || pictureFrame)) {
       collectOutline(page, node, properties, paint ?? config?.colors?.(properties, style));
     }
     if (isXml(element, P, 'cxnSp')) {

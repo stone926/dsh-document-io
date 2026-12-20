@@ -18,6 +18,13 @@ const placeholder = /^(?:image|picture|logo|figure|photo|preview|object|embedded
 const internal = /^(?:[a-z]:[\\/]|\\\\|\/(?:\w+\/)+|(?:file|data|https?):|www\.|(?:word|xl|ppt)\/media\/|(?:\.\.?\/)+|KSO_WM_|id:\s*\d+;|\w+=(?:https?%|http:|https:)|(?:%[a-f\d]{2}){2})/iu;
 const automaticAlt = /(?:(?:(?:低|中|高)度可信度)?描述已自动生成|自动生成的描述|description (?:has been )?automatically generated|ai-generated content may be incorrect|AI\s*生成的内容可能不正确)[.。]?\s*$/iu;
 
+// Some clipboard images store just the query portion of a thumbnail
+// address. Require both parameter syntax and image-service evidence.
+function imageQuery(text: string) {
+  if (!text.includes('&') || !/^\??[a-z][\w.-]*=[^&\s]+(?:&(?:amp;)?[a-z][\w.-]*=[^&\s]+)+$/iu.test(text)) return false;
+  return /(?:^|\?|&(?:amp;)?)(?:(?:f|format|fmt)=(?:jpe?g|webp|png|gif|avif)|u=\d{6,},\d{6,})(?:&|$)/iu.test(text);
+}
+
 function metadata(value: string) {
   // C1 controls inside multibyte sequences indicate a misdecoded
   // description. Keep its original bytes in metadata, omit the bad label.
@@ -27,7 +34,7 @@ function metadata(value: string) {
   if (!text || officeName(text) || /^(?:#?\d+|\d{10,17}\s*\(\d+\)|(?:eqId)?\{?[0-9a-f-]{32,38}\}?|rId\d+|_x0000_\w+)$/iu.test(text)) return;
   if (/^(?:屏幕录制\s*|screen recording\s*)?\d{4}[-_.]\d{2}[-_.]\d{2}[\s_-]+\d{2}[-_:]?\d{2}[-_:]?\d{2}(?:\.\w{2,4})?$/iu.test(text)) return;
   if (/^(?:[\p{L}\d. ·_-]{1,40}\s+版权所有[。！]?|[\p{L}\d. ·_-]{1,40}[（(] *www\.[\w.-]+ *[）)].{0,24}(?:资源门户|最大的.{0,8}网站).*)$/iu.test(text)) return;
-  if (internal.test(text) || placeholder.test(text) || filename.test(text)) return;
+  if (internal.test(text) || imageQuery(text) || placeholder.test(text) || filename.test(text)) return;
   if (/^(?:[a-f0-9]{32,}|(?:img|dsc|未标题|未命名|untitled)[_ -]?\d+|屏幕剪辑|screen clipping|line arrow straight|IguanaTex (?:Bitmap|Vector) Display|(?:screenshot|屏幕快照) \d{4}[-./]\d{2}[-./]\d{2} .+)$/iu.test(text)
     || /^\\documentclass\b/u.test(text)) return;
   if (/^[A-Z\d_@\]\[{}!$%()`^~]{20,32}$/u.test(text) && /\d/u.test(text) && /[^\w].*[^\w]/u.test(text)) return;

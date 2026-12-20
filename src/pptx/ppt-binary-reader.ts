@@ -177,6 +177,7 @@ export class BinarySlideReader {
         ...(object.partial && { visualDetail: true as const }) }));
       else if (placement && !picture) items.push(addText({ text: '[embedded object · unreadable]', label: 'object_marker',
         generated: true, content_layer: layer, sourceObject: source, prov, visualDetail: true }));
+      if (picture && !clip && items.length) binaryOutline(page, shape);
       if (items[0]?.label === 'title' && !shape.hidden) titles.push(...items);
       else if (items.length) {
         const block: Block = { box, items };

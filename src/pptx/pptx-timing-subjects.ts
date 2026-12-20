@@ -184,6 +184,7 @@ export function timingSubjects(timing: SlideTiming, page: PptxPage, structure: P
     if (names.length) subject.label ??= formulaCaption(names.slice(0, 3).join(' / ') + (names.length > 3 ? ' …' : ''), 80);
   }
   for (const mark of page.outlines ?? []) {
+    if (mark.pictureFrame) continue;
     const subject = subjects[mark.id];
     if (!subject || subject.unresolved || subject.hidden || subject.label) continue;
     const target = mark.over;

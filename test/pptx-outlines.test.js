@@ -128,6 +128,22 @@ test('one box around stacked equations keeps an adjacent note outside the group'
   assert.deepEqual(rows.map(row => row.prefix), [undefined, '[red box]\n  - ', '  - ', '[right] ']);
 });
 
+test('OfficeArt picture strokes frame their own formulas and never mark an underlying picture', () => {
+  for (const [extra, expected] of [[[], '[red box] '], [[[0x1ff, 0]], undefined], [[[0x1ff, 0x80000]], undefined],
+    [[[0x1cb, 0]], undefined], [[[0x1c1, 30000]], undefined], [[[0x1c0, 0x08000002]], undefined]]) {
+    const s = slide(), box = [130, 150, 380, 200];
+    const background = s.picture(1, [50, 100, 950, 670]);
+    const math = s.paragraph(2, box, '$x$');
+    math.placedShape = math.sourceObject;
+    math.sourceObject = 'object/preview';
+    binaryOutline(s.page, { id: 2, type: 75, picture: 18, box, props: {
+      values: new Map([[0x1ff, 0x80008], [0x1cb, 31750], [0x1c0, 255], ...extra]),
+    } });
+    s.place();
+    assert.deepEqual([...spatialReading(s.page, [background, math], 100)].map(row => row.prefix), [undefined, expected]);
+  }
+});
+
 test('OfficeArt outlines require a visible direct stroke, an empty fill and a visible owner', () => {
   const s = slide();
   const photo = s.picture(1, [50, 100, 950, 670]);

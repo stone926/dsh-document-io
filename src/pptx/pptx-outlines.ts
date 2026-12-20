@@ -2,7 +2,7 @@ import type { SlideOutline } from './pptx-layout-types.js';
 import { relativePosition } from '../office/office-reading-order.js';
 import type { XmlNode } from '../word/word-xml.js';
 import type { PptxBox, PptxItem, PptxPage, PptxShapeNode, PptxStructure, PptxTable } from './pptx-types.js';
-import { A, child, get } from './pptx-xml.js';
+import { A, P, child, get, isXml } from './pptx-xml.js';
 import { tableMarks } from './pptx-table-marks.js';
 
 export function placedId(item: PptxItem) {
@@ -15,12 +15,14 @@ const width = (box: PptxBox) => box[2] - box[0];
 const height = (box: PptxBox) => box[3] - box[1];
 const area = (box: PptxBox) => width(box) * height(box);
 
-export function addOutline(page: PptxPage, id: number, box: PptxBox, geometry: string, stroke: string, border: string) {
+export function addOutline(page: PptxPage, id: number, box: PptxBox, geometry: string, stroke: string, border: string,
+  pictureFrame = false) {
   if (id <= 0 || !page.size || box[0] < 0 || box[1] < 0 || box[2] > page.size.width || box[3] > page.size.height
     || width(box) <= 0 || height(box) <= 0 || area(box) > page.size.width * page.size.height * .65
     || ['black', 'white', 'gray'].includes(stroke) || !['ellipse', 'rect', 'roundRect'].includes(geometry)
     || (page.outlines?.length ?? 0) >= 64) return;
-  (page.outlines ??= []).push({ id, box, geometry, name: border + (geometry === 'ellipse' ? ' oval' : ' box') });
+  const name = border + (geometry === 'ellipse' ? ' oval' : ' box');
+  (page.outlines ??= []).push({ id, box, geometry, name, ...(pictureFrame && { pictureFrame: true }) });
 }
 
 export function shortStroke(page: PptxPage, id: number, box: PptxBox) {
@@ -34,7 +36,7 @@ export function collectOutline(page: PptxPage, node: PptxShapeNode, properties: 
   const { box, transform } = node, geometry = get(child(properties, A, 'prstGeom'), 'prst');
   if (!box || !transform || transform.matrix[1] || transform.matrix[2] || !geometry || !paint?.border || !paint.stroke
     || get(child(properties, A, 'ln'), 'w') === '0' || child(properties, A, 'custGeom')) return;
-  addOutline(page, node.shapeId, box, geometry, paint.stroke, paint.border);
+  addOutline(page, node.shapeId, box, geometry, paint.stroke, paint.border, isXml(node.element, P, 'pic'));
 }
 
 function inside(a: PptxBox, b: PptxBox, text = false) {
@@ -88,6 +90,10 @@ export function placeOutlines(page: PptxPage, structure: PptxStructure) {
   const tables = new Map<PptxTable, PptxBox>();
   for (const shape of page.outlines) {
     const source = visible.get(shape.id);
+    if (shape.pictureFrame) {
+      if (source && !source.table && (source.text || source.figure)) shape.around = [source.id];
+      continue;
+    }
     if (!source || source.text || source.figure || source.table) continue;
     const targets = content.filter(t => t.order < source.order);
     const matches = targets.filter(t => inside(shape.box, t.box, t.text) && area(shape.box) < .9 * area(t.box));

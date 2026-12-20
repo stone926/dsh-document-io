@@ -900,7 +900,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         const compact = presentation && text.length > maxLineChars;
         const short = imageRoute ? `${tag} ${id}` : `${tag} not read`;
         const marker = captionedMarker(short.length + suffix.length + 2 <= maxLineChars ? short + suffix : short, caption, maxLineChars);
-        const intro = entry.spatialPrefix?.startsWith('[overlay · ') && (!prefix || compact)
+        const intro = entry.spatialPrefix?.startsWith('[') && (!prefix || compact)
           ? [...inlineFlow(entry.spatialPrefix.trimEnd(), maxLineChars)] : [];
         replacement.set(entry.startLine, { end: entry.endLine, lines: [...intro, compact ? marker : text], markerOffset: intro.length });
         if (imageRoute) bind({ ...ref(uri(imageRoute), caption?.text ?? `${eqPreview ? 'Equation preview' : model ? '3D model preview' : 'Figure'} ${id}${suffix}`, 'image'), inline: !compact }, entry.startLine);

@@ -21,6 +21,13 @@ const wp = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawi
 const pic = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
 const options = { uri: route => 'docio://test.docx/' + route, lineWidth: 200 };
 
+test('clipboard query strings give way to authored labels without dropping expressions', () => {
+  for (const description of ['u=2386302998,2489374903&fm=224&app=112&f=JPEG', '?w=400&amp;format=webp', 'id=7&fmt=PNG']) {
+    assert.deepEqual(pictureCaption({ description, shapeName: '开发板' }), { kind: 'name', text: '开发板' });
+  }
+  for (const text of ['x=1&y=2', 'RGB mode & format=JPEG', 'u=203431,234555']) assert.equal(objectCaption(text), text);
+});
+
 test('object captions reject technical labels, distinguish generated descriptions and preserve meaningful source notation', () => {
   for (const name of ['图片 42','Picture 7','AutoShape 5', '左大括号 14', '3D 模型 3', '2025-01-21 16-23-15', 'Picture #34','media1.mp4','rId762','Source image 42','Embedded object','图表 1','glow_mint.png',
     '说明: C:\\Users\\user\\archive\\secret.png', 'https://invalid.test/a', 'KSO_WM_TAG_VERSION=1', 'id:789;FounderCES',

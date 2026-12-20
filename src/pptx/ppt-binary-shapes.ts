@@ -75,13 +75,16 @@ export function binaryShapes(directory: BinaryDirectory, slide: PptRecord, page:
 
 export function binaryOutline(page: PptxPage, shape: BinaryShape) {
   const { id, box, props: { values } } = shape, preset = binaryShapePreset(shape.type);
+  const pictureFrame = !!shape.picture && preset === 'pic';
   const ink = values.get(0x1c0);
-  if (!box || !preset || shape.picture || shape.hidden || values.get(4) || !drawingFlag(values.get(0x1ff) ?? 0, 8, true)
+  if (!box || !preset || shape.picture && !pictureFrame || shape.hidden || values.get(4)
+    || !drawingFlag(values.get(0x1ff) ?? 0, 8, !pictureFrame)
     || (values.get(0x1c1) ?? 65536) !== 65536 || values.get(0x1cb) === 0 || values.get(0x1d0) || values.get(0x1d1)) return;
   if (preset === 'line' && !values.get(0x1ce)) return shortStroke(page, id, box);
-  if (ink === undefined || ink > 0xffffff || drawingFlag(values.get(0x1bf) ?? 0, 16, true)) return;
+  if (ink === undefined || ink > 0xffffff || !pictureFrame && drawingFlag(values.get(0x1bf) ?? 0, 16, true)) return;
   const color = colorWord(Buffer.from([ink, ink >> 8, ink >> 16]).toString('hex'));
-  if (color) addOutline(page, id, box, preset, color, values.get(0x1ce) ? 'dashed ' + color : color);
+  if (color) addOutline(page, id, box, pictureFrame ? 'rect' : preset, color,
+    values.get(0x1ce) ? 'dashed ' + color : color, pictureFrame);
 }
 
 export function binaryConnections(shapes: BinaryShape[], rules: Buffer[], labels: Map<number, string>) {

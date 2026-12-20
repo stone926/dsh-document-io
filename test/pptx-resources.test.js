@@ -425,6 +425,24 @@ const mtef = (character, extra = []) => mathTypeOle(Buffer.concat([
   Buffer.from([1, 0, 2, 0, 131, character.charCodeAt(0), 0, ...extra, 0, 0]),
 ]));
 
+test('a picture border follows its placed equation, never another paragraph reusing the preview ID', async t => {
+  const parts = unzipSync(file());
+  const outline = '<a:prstGeom prst="rect"/><a:ln w="38100"><a:solidFill><a:srgbClr val="3333FF"/></a:solidFill></a:ln>';
+  const object = equation(14, 'decoded', 130).replace('</p:pic>', '<p:spPr>' + outline + '</p:spPr></p:pic>');
+  const framed = picture(23, 400).replace('</p:spPr>', outline + '</p:spPr>');
+  parts['ppt/slides/first.xml'] = strToU8(slide(shape(99, paragraph('caption'), 10, 110) + object + framed));
+  parts['ppt/slides/_rels/first.xml.rels'] = strToU8(rels(['image', 'image', '../media/picture.png'],
+    ['decoded', 'oleObject', '../embeddings/decoded.bin']));
+  parts['ppt/embeddings/decoded.bin'] = mtef('x');
+  for (const width of [32, 180]) {
+    const { app, args } = await service(t, Buffer.from(zipSync(parts)), { readMaxLineLength: width });
+    const reading = await app.readResource({ ...args, page: 1, limit: 50 });
+    const body = reading.lines.map(line => line.text).join('\n');
+    assert.match(body, /\ncaption\n\[blue box\] \$x\$\n\[blue box\][ \n]\[figure /u);
+    assert.equal((body.match(/\[blue box\]/gu) ?? []).length, 2);
+  }
+});
+
 test('positioned decoded equation previews remain available as table cell evidence', async t => {
   const parts = unzipSync(file());
   const page = 'ppt/slides/first.xml', relationships = 'ppt/slides/_rels/first.xml.rels';

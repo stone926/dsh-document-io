@@ -70,7 +70,10 @@ export function outlineEntries(page: PptxPage, entries: SpatialEntry[]): Spatial
     list.push(row);
     byId.set(id, list);
   }
-  const marks = [...page.outlines].sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0]);
+  // A placement border is bound to the picture or its formula, even
+  // if the picture sits on a second, bigger image. Overlay ownership
+  // continues to depend on geometry and paint order.
+  const marks = page.outlines.filter(mark => !mark.pictureFrame).sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0]);
   const owners = new Map<number, SlideOutline[]>();
   for (const mark of marks) {
     for (const id of mark.over ? [mark.over.id] : mark.around ?? []) {
@@ -141,5 +144,11 @@ export function outlineEntries(page: PptxPage, entries: SpatialEntry[]): Spatial
     before.splice(insert, 0, ...above);
     entries = [...before, ...group, ...rest];
   }
-  return sideLabels(page, entries, owners);
+  const result = sideLabels(page, entries, owners);
+  for (const mark of page.outlines) {
+    if (!mark.pictureFrame || !mark.around) continue;
+    const rows = byId.get(mark.id);
+    if (rows?.length === 1 && free(rows[0]!)) rows[0]!.prefix = '[' + mark.name + '] ';
+  }
+  return result;
 }
