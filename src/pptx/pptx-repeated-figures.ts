@@ -26,6 +26,11 @@ export function foldRepeatedFigures(entries: LineBlock[], raw: ExtractedStructur
   slideCount: number, maxLineChars: number): FigureViewBlock[] {
   if (slideCount < 5) return entries;
   const groups = new Map<string, FigureGroup>(), candidates = new Map<LineBlock, Candidate>();
+  const inline = new Set<string>();
+  for (const entry of entries) {
+    const gap = entry.prose?.pictureGap;
+    if (gap) inline.add(entry.locations?.[0]?.page + '/' + gap.ordinal);
+  }
   for (const entry of entries) {
     const match = !entry.spatialPrefix && entry.label === 'picture' && PICTURE_REF.exec(entry.blockId ?? '');
     if (!match) continue;
@@ -33,6 +38,7 @@ export function foldRepeatedFigures(entries: LineBlock[], raw: ExtractedStructur
     if (!item?.plainPlacement || item.equationPreview || item.modelPreview || item.ink || !item.sourceOrdinal || asset?.evidenceKind !== 'embedded-asset' || !asset.imageHash) continue;
     const placement = item.prov?.[0], box = placement?.bbox as PptxBounds | undefined;
     if (!box || !placement?.page_no || box.coord_origin !== 'TOPLEFT') continue;
+    if (inline.has(placement.page_no + '/' + item.sourceOrdinal)) continue;
     const edges = [box.l, box.t, box.r, box.b];
     if (!edges.every(Number.isFinite) || box.r <= box.l || box.b <= box.t) continue;
     // Preserve the verified asset, crop and source position. Round only sub-EMU transform noise.

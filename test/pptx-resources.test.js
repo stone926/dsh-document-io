@@ -425,6 +425,48 @@ const mtef = (character, extra = []) => mathTypeOle(Buffer.concat([
   Buffer.from([1, 0, 2, 0, 131, character.charCodeAt(0), 0, ...extra, 0, 0]),
 ]));
 
+function groupedPicture({ offset = 1880000, second = false, missing = false, gap = '         ' } = {}) {
+  const parts = unzipSync(file());
+  const box = bounds(0, 0, 6500000, 456000);
+  const text = shape(22, paragraph('给定初始值' + gap + '，再计算第二次迭代结果'), 0, 0)
+    .replace(bounds(0, 0, 20, 10), box);
+  const art = picture(23, 0).replace(bounds(100, 0, 100, 100), bounds(offset, 2000, 600000, 355000));
+  const group = `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="21" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+    <p:grpSpPr><a:xfrm>${box}<a:chOff x="0" y="0"/><a:chExt cx="6500000" cy="456000"/></a:xfrm></p:grpSpPr>
+    ${text}${art}${second ? picture(24, 80000) : ''}</p:grpSp>`;
+  parts['ppt/slides/first.xml'] = strToU8(slide(group));
+  if (missing) delete parts['ppt/media/picture.png'];
+  return Buffer.from(zipSync(parts));
+}
+
+test('a grouped image occupies a unique saved paragraph gap with a working route and in-place exports', async t => {
+  const { app, args } = await service(t, groupedPicture());
+  const page = await app.readResource({ ...args, page: 1 });
+  const line = '给定初始值 [figure slides/1/figures/1]，再计算第二次迭代结果';
+  assert.deepEqual(page.lines.map(l => l.text), ['[Slide 1]', line]);
+  const figures = page.references.filter(r => r.kind === 'image');
+  assert.equal(figures.length, 1);
+  assert.equal(figures[0].uri, page.root + '/slides/1/figures/1/image.png');
+  assert.deepEqual(figures[0].lines, [{ start: 2, end: 2 }]);
+  for (const exportFormat of ['html', 'markdown']) {
+    const result = await app.exportResource({ ...args, pages: '1', exportFormat, include_assets: true });
+    const body = result.mainFiles.find(file => file.name === result.main).data.toString();
+    assert.match(body, exportFormat === 'html' ? /给定初始值 <img [^>]+>，再计算/u : /给定初始值 !\[Figure 1\]\([^)]+\)，再计算/u);
+    assert.equal(body.split('image-001.png').length - 1, 1);
+    assert.equal(result.assetFiles.length, 1);
+  }
+});
+
+test('narrow output, displaced or missing pictures, other members and extra gaps keep independent rows', async t => {
+  for (const opts of [{ narrow: true }, { offset: 4650000 }, { second: true }, { missing: true }, { gap: '     a     ' }]) {
+    const { app, args } = await service(t, groupedPicture(opts), opts.narrow ? { readMaxLineLength: 32 } : {});
+    const reading = await app.readResource({ ...args, page: 1 });
+    const lines = reading.lines.map(l => l.text);
+    assert.ok(lines.some(line => /^给定初始值 [ a]+，再计算/u.test(line)), lines.join('\n'));
+    assert.ok(lines.some(line => /^\[figure/u.test(line)), lines.join('\n'));
+  }
+});
+
 test('a picture border follows its placed equation, never another paragraph reusing the preview ID', async t => {
   const parts = unzipSync(file());
   const outline = '<a:prstGeom prst="rect"/><a:ln w="38100"><a:solidFill><a:srgbClr val="3333FF"/></a:solidFill></a:ln>';

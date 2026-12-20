@@ -5,6 +5,7 @@ import { parseResourceUri } from './resource-registry.js';
 import { alignedColumnRow } from './pptx/pptx-aligned-columns.js';
 import { isPresentation } from './document-formats.js';
 import { slideDetails } from './pptx/pptx-portable-details.js';
+import { INLINE_PICTURE_MAPPING } from './pptx/pptx-picture-gaps.js';
 import { tableOutlines } from './office/outline-reading.js';
 import { tableFormulaCases } from './office/formula-cases.js';
 import { portableChart, tableChartMatrix } from './office/chart-reading.js';
@@ -180,11 +181,12 @@ interface PortableLayout {
   images?: readonly PortableImageAsset[];
   replacements?: ReadonlyMap<number, PortableReplacement>;
   repeated?: ReadonlySet<number>;
+  inlinePictures?: ReadonlySet<number>;
 }
 
 function renderPortableLines(
   lines: readonly string[], format: 'html' | 'markdown',
-  { kind, images = [], replacements = new Map(), repeated = new Set() }: PortableLayout,
+  { kind, images = [], replacements = new Map(), repeated = new Set(), inlinePictures }: PortableLayout,
 ): string {
   const byLine = new Map<number, PortableImageAsset[]>();
   const placed = new Set<PortableImageAsset>();
@@ -226,7 +228,17 @@ function renderPortableLines(
       let remaining = entry.text;
       for (const image of entry.images) {
         const pattern = imageMarkerPattern(image);
-        if (pattern.test(remaining)) {
+        const match = pattern.exec(remaining);
+        if (match) {
+          if (entry.images.length === 1 && inlinePictures?.has(image.lines?.[0]?.start ?? 0)) {
+            const left = escapeHtmlText(remaining.slice(0, match.index));
+            const right = escapeHtmlText(remaining.slice(match.index + match[0].length));
+            const tag = `<img src="${escapeHtml(image.name)}" alt="${escapeHtml(image.label)}" style="height:1.2em;vertical-align:middle">`;
+            figures.push('<p>' + left + tag + right + '</p>');
+            remaining = '';
+            placed.add(image);
+            continue;
+          }
           remaining = remaining.replace(pattern, '');
           remaining = /^ {2,}-\s*$/u.test(remaining) ? '' : remaining.trim();
           figures.push(imageFigureHtml(image));
@@ -341,7 +353,9 @@ export async function portableResource(
   }
   for (const [line, id] of self) if (included.has(id)) replacements.get(line)!.markup = '';
   const repeated = new Set((resource.blocks ?? []).filter(block => block.mapping === REPEATED_FIGURE_MAPPING).map(block => block.startLine));
+  const inlinePictures = slides ? new Set((resource.blocks ?? []).filter(block => block.mapping === INLINE_PICTURE_MAPPING)
+    .map(block => block.startLine)) : undefined;
   return renderPortableLines(resource.lines, targetFormat, {
-    kind: slides ? 'slides' : 'text', images: renderer.remaining(), replacements, repeated,
+    kind: slides ? 'slides' : 'text', images: renderer.remaining(), replacements, repeated, inlinePictures,
   });
 }

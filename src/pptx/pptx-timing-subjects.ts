@@ -1,4 +1,5 @@
 import { bindDiagramTiming } from './pptx-timing-graphs.js';
+import { putPictureInGap } from './pptx-picture-gaps.js';
 import { inkSubjects } from './pptx-timing-ink.js';
 import { relativePosition } from '../office/office-reading-order.js';
 import type { OoxmlDiagramOutline } from '../office/ooxml-diagrams.js';
@@ -9,7 +10,10 @@ import { objectCaption } from '../office/object-caption.js';
 import type { SlideTiming, TimingSubject } from './pptx-timing.js';
 import type { PptxPage, PptxStructure } from './pptx-types.js';
 
-function targetText(item: { text: string; readingText?: string; alignedColumns?: import('../grid-types.js').AlignedColumns }) {
+function targetText(item: { text: string; readingText?: string; alignedColumns?: import('../grid-types.js').AlignedColumns;
+  prose?: import('../grid-types.js').SlideProse }) {
+  const gap = item.prose?.pictureGap;
+  if (gap) return putPictureInGap(item.text, gap, '[figure ' + gap.ordinal + ']');
   const pair = item.alignedColumns;
   const text = pair ? pair.heading ? pair.cells.join(' / ') : pair.cells[0]! : item.readingText ?? item.text;
   return text.replace(/\s+/gu, ' ').trim();

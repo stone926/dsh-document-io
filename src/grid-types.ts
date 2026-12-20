@@ -301,6 +301,7 @@ export interface AlignedColumns {
 }
 
 export interface SlideProse {
+  pictureGap?: { ordinal: number; start: number; end: number };
   shape: number;
   paragraph: number;
   emuPerEm?: number;

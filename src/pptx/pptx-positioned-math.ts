@@ -25,17 +25,23 @@ function contains(target: PositionedReading, inner: PptxBox): boolean {
   return outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] + descent >= inner[3];
 }
 
-function literalGaps(shape: PptxShapeNode, reading: PptxText) {
+export function literalParagraph(shape: PptxShapeNode, reading: PptxText) {
   const body = child(shape.element, P, 'txBody');
   const paragraphs = children(body, A, 'p'), at = reading.prose?.paragraph ?? 1;
   const paragraph = paragraphs[at - 1];
   const bodyProperties = child(body, A, 'bodyPr');
   if (!paragraph || reading.readingText || reading.alignedColumns || reading.partlyOccluded
       || get(bodyProperties, 'vert') && get(bodyProperties, 'vert') !== 'horz'
-      || paragraph.children.some(node => !['pPr', 'r', 'endParaRPr'].includes(node.local))) return [];
+      || paragraph.children.some(node => !['pPr', 'r', 'endParaRPr'].includes(node.local))) return;
   const runs = children(paragraph, A, 'r');
-  if (!runs.length || runs.map(run => child(run, A, 't')?.text ?? '').join('') !== reading.text) return [];
-  if (paragraphs.length > 1) {
+  if (!runs.length || runs.map(run => child(run, A, 't')?.text ?? '').join('') !== reading.text) return;
+  return { count: paragraphs.length, wrap: get(bodyProperties, 'wrap') };
+}
+
+function literalGaps(shape: PptxShapeNode, reading: PptxText) {
+  const frame = literalParagraph(shape, reading);
+  if (!frame) return [];
+  if (frame.count > 1) {
     if (!reading.prose) return [];
     const gaps = Array.from(reading.text.matchAll(/ {4,}(?=\S)/gu));
     return gaps.length > 1 ? gaps : [];
@@ -43,7 +49,7 @@ function literalGaps(shape: PptxShapeNode, reading: PptxText) {
   const em = reading.prose?.emuPerEm;
   const single = em && shape.box && height(shape.box) <= 1.8 * em;
   const gaps = Array.from(reading.text.matchAll(single ? /(?<=\S) {3,}(?=\S)/gu : /(?<=\S) {4,}(?=\S)/gu));
-  if (get(bodyProperties, 'wrap') !== 'none' && !single && (!em || gaps.length < 2)) return [];
+  if (frame.wrap !== 'none' && !single && (!em || gaps.length < 2)) return [];
   return gaps;
 }
 

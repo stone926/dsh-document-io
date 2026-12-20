@@ -44,6 +44,7 @@ import { projectSlideTableImages } from './pptx/pptx-table-reading.js';
 import { SlideObjects, sourceSlideRecord, standaloneSlidePictureCounts } from './pptx/pptx-resource-identity.js';
 import { inkLabel } from './office/ink.js';
 import { foldInkFigures } from './pptx/pptx-ink-projection.js';
+import { INLINE_PICTURE_MAPPING, placeSlidePictures } from './pptx/pptx-picture-gaps.js';
 import { foldRepeatedFigures, PICTURE_REF, type FigureViewBlock } from './pptx/pptx-repeated-figures.js';
 import type { EmbeddedOfficeReference } from './office/embedded-office-resources.js';
 import { materializeJsonText, materializePresentationEvidence } from './pptx/presentation-evidence.js';
@@ -257,7 +258,9 @@ interface PairedEmbeddedPreview {
   title?: string;
 }
 
-interface LineReplacement {
+export interface LineReplacement {
+  inlineText?: LineBlock;
+  availableFigure?: true;
   end: number;
   lines: string[];
   markerOffset: number;
@@ -560,6 +563,10 @@ function rebuildProjectedLines(params: {
       ...(sourceBlock?.slideDetail && { slideDetail: sourceBlock.slideDetail }),
       ...(sourceBlock?.alignedColumns && { alignedColumns: sourceBlock.alignedColumns }),
       locations: sourceBlock?.locations ?? [],
+      ...(replacementBlock?.inlineText && {
+        mergedBlockIds: [replacementBlock.inlineText.blockId!],
+        locations: [...replacementBlock.inlineText.locations ?? [], ...sourceBlock?.locations ?? []],
+      }),
       ...(sourceBlock?.generated ? { generated: true } : {}),
       ...(sourceBlock?.contentLayer ? { contentLayer: sourceBlock.contentLayer } : {}),
       ...(sourceBlock?.sourceFurniture ? { sourceFurniture: sourceBlock.sourceFurniture } : {}),
@@ -568,7 +575,7 @@ function rebuildProjectedLines(params: {
       ...(sourceBlock?.visualDetail && { visualDetail: true }),
       ...(replacementBlock?.tableWindow && { tableWindow: replacementBlock.tableWindow }),
       startLine: start, endLine: lines.length, label: sourceBlock?.label ?? 'document block', mapping: replacementBlock?.tableFormat ? `source-table-${replacementBlock.tableFormat}`
-          : sourceBlock?.repeatedFigures ? sourceBlock.mapping : sourceBlock ? 'source-block' : 'unavailable' });
+          : replacementBlock?.inlineText ? INLINE_PICTURE_MAPPING : sourceBlock?.repeatedFigures ? sourceBlock.mapping : sourceBlock ? 'source-block' : 'unavailable' });
   }
   blocks = blocks.map(({ _sourceIndex, ...entry }) => {
     if (slideObjects && entry.blockId) entry.blockId = slideObjects.id(entry.blockId);
@@ -902,7 +909,8 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         const marker = captionedMarker(short.length + suffix.length + 2 <= maxLineChars ? short + suffix : short, caption, maxLineChars);
         const intro = entry.spatialPrefix?.startsWith('[') && (!prefix || compact)
           ? [...inlineFlow(entry.spatialPrefix.trimEnd(), maxLineChars)] : [];
-        replacement.set(entry.startLine, { end: entry.endLine, lines: [...intro, compact ? marker : text], markerOffset: intro.length });
+        replacement.set(entry.startLine, { end: entry.endLine, lines: [...intro, compact ? marker : text], markerOffset: intro.length,
+          ...(imageRoute && !compact && { availableFigure: true }) });
         if (imageRoute) bind({ ...ref(uri(imageRoute), caption?.text ?? `${eqPreview ? 'Equation preview' : model ? '3D model preview' : 'Figure'} ${id}${suffix}`, 'image'), inline: !compact }, entry.startLine);
         else bind({ label: `${eqPreview ? 'Equation preview' : 'Figure'} ${id}`, uri: null, kind: 'image', status: 'unavailable', reason: reason!, inline: true }, entry.startLine);
       }
@@ -914,6 +922,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       const slide = picture.prov?.[0]?.page_no;
       if (slide) publishFigure(i, 'slides/' + slide, slide);
     }
+    if (presentation) placeSlidePictures(entries, original, raw, replacement, maxLineChars);
     ({ lines, blocks, rubyLines } = rebuildProjectedLines({
       original, entries, replacement, sourceRubyLines: index.rubyLines, presentation, maxLineChars,
       slideObjects, tableAlertsBySourceLine, bound, references, atomicLines, tableAlertExtents,
