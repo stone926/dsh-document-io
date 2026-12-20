@@ -1,4 +1,4 @@
-import { collectOutline } from './pptx-outlines.js';
+import { collectOutline, shortStroke } from './pptx-outlines.js';
 import type { diagramColors } from './pptx-diagram-colors.js';
 import { shapeParagraphs } from '../office/shape-labels.js';
 import { readConnector, shapeGraph, type ShapeConnector, type ShapeNode } from '../office/shape-graph.js';
@@ -167,6 +167,8 @@ export function inspectSlideLayout(
       if (!connector.start && !connector.end && shape.diagram && transform && (type === 'line' || type === 'straightConnector1')) {
         const { start, end } = connectorEndpoints(shape.diagram, transform);
         connector.segment = [...start, ...end];
+        if (box && !text && !shape.diagram.headArrow && !shape.diagram.tailArrow
+          && (!connector.dash || connector.dash === 'solid') && child(properties, A, 'ln')) shortStroke(page, shapeId, box);
       }
       connectors.push(connector);
     } else {

@@ -10,6 +10,7 @@ export interface PositionedReading {
   text?: PptxText;
   paragraphs?: PptxText[];
   formula?: PptxText;
+  identifier?: PptxText;
 }
 
 function box(item: PositionedReading) {
@@ -49,24 +50,57 @@ function literalGaps(shape: PptxShapeNode, reading: PptxText) {
 const height = (b: PptxBox) => b[3] - b[1];
 const centerY = (item: PositionedReading) => (box(item)![1] + box(item)![3]) / 2;
 
+const slot = /[(（,，]\t* {4,}(?=[,，])/u;
+
+function itemOf(item: PositionedReading) { return item.formula ?? item.identifier!; }
+
+// Some binary lists place an independent field name over a literal
+// empty argument. Require corroboration in the same shape and a distinct
+// band for every formula and identifier before joining any of the slots.
+function fieldCandidate(target: PositionedReading, candidate: PositionedReading) {
+  const b = candidate.binaryBox, word = candidate.identifier?.text;
+  if (!target.binaryBox || !b || !word || !target.paragraphs || target.paragraphs.length > 128
+    || b[2] - b[0] <= 0 || b[2] - b[0] > 6 * height(b) || !contains(target, b)) return false;
+  let found = false, hole = false;
+  for (const row of target.paragraphs) {
+    if (row.text.length > 1024) return false;
+    if (slot.test(row.text)) hole = true;
+    if (!found && row.text.split(/[^\p{L}\p{N}_]+/u).includes(word)) found = true;
+  }
+  return found && hole;
+}
+
 function matchRows<T extends PositionedReading>(target: T, overlays: T[]) {
   const group = target.paragraphs;
-  if (group && overlays.length < 2) return;
+  if (group && overlays.length < 2 && !target.binaryBox) return;
   const paragraphs = group ?? [target.text!];
+  const fields = overlays.some(item => item.identifier);
+  const verifyBands = target.binaryBox && group && (fields || overlays.length === 1 || group.some(row => row.label === 'list_item'));
   if (group && (group.length > 1024 || group.reduce((size, row) => size + row.text.length, 0) > 65536)) return;
   const compact = !group && target.binaryBox
     && overlays.every(item => height(target.binaryBox!) <= height(box(item)!) * 2.5);
   const rows = paragraphs.map(prose => ({
     prose, gaps: target.binaryBox
-      ? Array.from(prose.text.matchAll(compact ? /(?<=\S) {2,}(?=\S)/gu : /(?<=\S) {3,}(?=\S)/gu))
+      ? Array.from(prose.text.matchAll(compact ? /(?<=\S) {2,}(?=\S)/gu : /(?<=\S)\t* {3,}(?=\S)/gu))
       : literalGaps(target.node!, prose),
   })).filter(row => row.gaps.length);
   if (!rows.length && target.binaryBox) return [];
   const gapCount = rows.reduce((count, row) => count + row.gaps.length, 0);
+  const operators = !!(target.binaryBox && group && !fields && gapCount === overlays.length
+    && overlays.every(entry => /^\$(?:\\overset\{[A-Za-z]\}\{)?\\(?:left|right|leftright)arrow\}?\$$/u.test(entry.formula!.text))
+    && rows.every(({ prose, gaps }) => gaps.every(gap => {
+      const start = gap.index!, end = start + gap[0].length;
+      return gap[0].length >= 5 && /[\p{L}\p{N})）\]]/u.test(prose.text[start - 1]!)
+        && /[\p{L}\p{N}(（\[]/u.test(prose.text[end]!);
+    })));
+  if (group && overlays.length < 2 && !operators) return;
+  const enclosed = !!(group && verifyBands && !fields && gapCount === overlays.length && rows.every(({ prose, gaps }) =>
+    gaps.length === 1 && /[(（]/u.test(prose.text[gaps[0]!.index! - 1]!)
+      && /[)）]/u.test(prose.text[gaps[0]!.index! + gaps[0]![0].length]!)));
   if (gapCount !== overlays.length) {
     // Short runs can be ordinary interword spacing. Only separate the two
     // widths if every retained gap is at least twice as wide as the others.
-    if (!group || !target.binaryBox || gapCount < overlays.length) return;
+    if (verifyBands || !group || !target.binaryBox || gapCount < overlays.length) return;
     const widths = rows.flatMap(row => row.gaps.map(gap => gap[0].length)).sort((a, b) => b - a);
     const narrowest = widths[overlays.length - 1]!;
     if (narrowest < 2 * widths[overlays.length]!) return;
@@ -94,11 +128,38 @@ function matchRows<T extends PositionedReading>(target: T, overlays: T[]) {
       const top = Math.max(...entries.map(entry => box(entry)![1]));
       const bottom = Math.min(...entries.map(entry => box(entry)![3]));
       const shortest = Math.min(...entries.map(entry => height(box(entry)!)));
-      if (bottom - top < shortest / 2 || entries.some(entry => box(entry)![1] + height(box(entry)!) / 8 < floor)) return;
+      if (shortest <= 0 || entries.some(entry => box(entry)![1] + height(box(entry)!) / 8 < floor)) return;
+      // A wrapped sentence may use one separate arrow per physical
+      // line. Only a fully ordered series may cross paragraph bands.
+      if (bottom - top < shortest / 2) {
+        if (!operators || entries.some((entry, i) => i > 0 && centerY(entry) - centerY(entries[i - 1]!) <
+          .75 * Math.max(height(box(entry)!), height(box(entries[i - 1]!)!)))) return;
+      } else entries.sort((a, b) => box(a)![0] - box(b)![0]);
       floor = Math.max(...entries.map(entry => box(entry)![3] - height(box(entry)!) / 8));
     }
-    entries.sort((a, b) => box(a)![0] - box(b)![0]);
-    if (entries.some((entry, i) => i > 0 && box(entry)![0] < box(entries[i - 1]!)![2])) return;
+    if (entries.some((entry, i) => i > 0 && box(entry)![0] < box(entries[i - 1]!)![2]
+      && (!operators || centerY(entry) - centerY(entries[i - 1]!) < height(box(entry)!) * .75))) return;
+    if (verifyBands) {
+      // The shape is the only saved vertical extent. List line spacing
+      // can leave bottom padding, so allow a shorter common pitch.
+      const base = target.binaryBox!, index = paragraphs.indexOf(prose), pitch = height(base) / paragraphs.length;
+      if (!pitch || prose.readingText || prose.highlights?.length) return;
+      for (const [i, entry] of entries.entries()) {
+        const y = centerY(entry) - base[1], center = (index + .5) * pitch;
+        const tolerance = operators ? .95 : enclosed ? 1.35 : .55;
+        if (y < center * .78 - (operators ? .5 : .35) * pitch || y > center + tolerance * pitch || y < center - 1.05 * pitch) return;
+        if (fields) {
+          const gap = gaps[i]!, start = gap.index!, end = start + gap[0].length;
+          const isField = slot.test(prose.text.slice(start - 1, end + 1));
+          if (isField !== !!entry.identifier) return;
+          if (entry.identifier) {
+            const [l, , r] = box(entry)!;
+            const at = ((l + r) / 2 - base[0]) / (base[2] - base[0]);
+            if (gap[0].length < entry.identifier.text.length || !(at > 0 && at <= end / prose.text.length + .15)) return;
+          }
+        }
+      }
+    }
     matched.push({ prose, gaps, entries });
   }
   return matched;
@@ -119,6 +180,11 @@ export function positionMath<T extends PositionedReading>(blocks: readonly T[]):
     overlays.push(formula);
     byTarget.set(target, overlays);
   }
+  if (byTarget.size && blocks.length <= 256) for (const field of blocks) {
+    if (!field.identifier || !field.binaryBox || !visible(field.identifier)) continue;
+    const targets = [...byTarget.keys()].filter(t => fieldCandidate(t, field));
+    if (targets.length === 1) byTarget.get(targets[0]!)!.push(field);
+  }
   const consumed = new Set<T>();
   for (const [target, overlays] of byTarget) {
     const matches = matchRows(target, overlays);
@@ -129,26 +195,30 @@ export function positionMath<T extends PositionedReading>(blocks: readonly T[]):
         continue;
       }
       const source = target.text?.sourceObject ?? target.paragraphs?.[0]?.sourceObject;
-      if (source) for (const entry of overlays) entry.formula!.positionedOverText = source.replace(/\/paragraph-\d+$/u, '');
+      if (source) for (const entry of overlays) if (entry.formula) entry.formula.positionedOverText = source.replace(/\/paragraph-\d+$/u, '');
       continue;
     }
     for (const { prose, gaps, entries } of matches) {
+      const mixed = entries.some(item => item.identifier);
       let end = 0, projected = '';
       for (const [index, gap] of gaps.entries()) {
         const entry = entries[index]!;
         const before = prose.text.slice(end, gap.index!);
         if (/^[.。！？，；、,:;!?]/u.test(before)) projected = projected.trimEnd();
-        projected += before + (gap.index && !/[。！？，；、]$/u.test(before) ? ' ' : '') + (entry.formula!.readingText ?? entry.formula!.text) + ' ';
+        const placed = itemOf(entry);
+        projected += entry.identifier ? before + placed.text
+          : before + (gap.index && !/[。！？，；、]$/u.test(before) ? ' ' : '') + (placed.readingText ?? placed.text) + ' ';
         end = gap.index! + gap[0].length;
-        if (entry.formula!.previewText) prose.previewText = true;
+        if (placed.previewText) prose.previewText = true;
         consumed.add(entry);
       }
       const tail = prose.text.slice(end);
       prose.readingText = (/^[.。！？，；、,:;!?]/u.test(tail) ? projected.trimEnd() : projected) + tail;
       prose.prov[0]!.readingPosition = {
-        method: 'positioned-formulas-in-literal-gaps',
-        formulas: entries.map(({ formula }, index) => ({
-          sourceObject: formula!.sourceObject, bbox: formula!.prov[0]?.bbox,
+        method: mixed ? 'positioned-fields-in-literal-gaps' : 'positioned-formulas-in-literal-gaps',
+        [mixed ? 'fields' : 'formulas']: entries.map((entry, index) => ({
+          ...(mixed && { kind: entry.identifier ? 'identifier' : 'formula' }),
+          sourceObject: itemOf(entry).sourceObject, bbox: itemOf(entry).prov[0]?.bbox,
           start: gaps[index]!.index, end: gaps[index]!.index! + gaps[index]![0].length,
         })),
       };

@@ -222,6 +222,44 @@ test('native equation overlays resolve short slots and multiple paragraphs only 
   }
 });
 
+test('list rows keep their own markers when named fields and operators share a text frame', () => {
+  const value = (text, sourceObject = 'body') => ({ text, label: 'list_item', content_layer: 'body', sourceObject, prov: [{}] });
+  const target = () => ({ binaryBox: [0, 0, 490, 160], paragraphs: [
+    value('Use K and VALUE'), value('K\t      A'), value('Result'), value('R(        , A)'),
+  ] });
+  const create = () => [target(),
+    { binaryBox: [45, 47, 91, 71], formula: value('$\\overset{p}{\\rightarrow}$', 'arrow') },
+    { binaryBox: [38, 125, 86, 154], identifier: value('VALUE', 'box') }];
+  const [block, extra] = positionMath(create());
+  assert.equal(extra, undefined);
+  const rows = block.paragraphs;
+  assert.equal(rows[1].readingText, 'K $\\overset{p}{\\rightarrow}$ A');
+  assert.equal(rows[3].readingText, 'R(VALUE, A)');
+  assert.equal(rows[3].text, 'R(        , A)');
+  assert.equal(rows[3].prov[0].readingPosition.fields[0].sourceObject, 'box');
+  for (const reject of [b => b[2].identifier.text = 'VALU', b => b[2].binaryBox[3] = 215,
+    b => b[0].paragraphs[3].text = 'R        , A)', b => b[2].binaryBox = [12, 8, 65, 25],
+    b => b[2].binaryBox = [443, 125, 487, 154], b => b.push({ ...b[2] }), b => b[2].identifier.content_layer = 'hidden']) {
+    const source = create();
+    reject(source);
+    assert.equal(positionMath(source).length, source.length);
+    assert.ok(source[0].paragraphs.every(p => !p.readingText));
+  }
+});
+
+test('a unique arrow slot in a list differs from tabbed columns or an unrelated label', () => {
+  const row = text => ({ text, sourceObject: 'host', content_layer: 'body', prov: [{}], label: 'list_item' });
+  const join = (source, y = 54, expression = '$\\overset{u}{\\rightarrow}$') => {
+    const group = { binaryBox: [0, 0, 200, 120], paragraphs: [row('Title'), row(source), row('Last')] };
+    positionMath([group, { binaryBox: [42, y, 82, y + 17], formula: row(expression) }]);
+    return group.paragraphs[1].readingText;
+  };
+  assert.equal(join('S       T'), 'S $\\overset{u}{\\rightarrow}$ T');
+  assert.equal(join('S\t\t\t\t\tT'), undefined);
+  assert.equal(join('S       T', 101), undefined);
+  assert.equal(join('S       T', 52, '$x$'), undefined);
+});
+
 function scheme(code, start = 1) {
   const bytes = Buffer.alloc(18);
   bytes.writeUInt32LE(0x03000000);

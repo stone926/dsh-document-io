@@ -181,11 +181,13 @@ export class BinarySlideReader {
       else if (items.length) {
         const block: Block = { box, items };
         if (box && !shape.hidden && !props.values.get(4) && !(shape.flags & 0xc0)
-            && items.every((row): row is PptxText => row.label === 'paragraph' && !row.text.includes('\n'))) {
+            && items.every((row): row is PptxText => (row.label === 'paragraph' || items.length > 1 && row.label === 'list_item')
+              && !row.text.includes('\n') && !row.visualDetail)) {
           block.binaryBox = box;
           if (object?.equation && !object.partial && items.length === 1) block.formula = items[0]!;
           else if (!object && items.length === 1 && /\S {2,}\S/u.test(items[0]!.text)) block.text = items[0]!;
-          else if (!object && items.length > 1 && items.some(row => /\S {3,}\S/u.test(row.text))) block.paragraphs = items;
+          else if (!object && items.length > 1 && items.some(row => /\S\t* {3,}\S/u.test(row.text))) block.paragraphs = items;
+          else if (!object && items.length === 1 && /^[\p{L}_][\p{L}\p{N}_]{0,19}$/u.test(items[0]!.text)) block.identifier = items[0]!;
         }
         blocks.push(block);
       }

@@ -31,6 +31,13 @@ export function addOutline(page: PptxPage, id: number, box: PptxBox, geometry: s
   (page.outlines ??= []).push({ id, box, geometry, name: border + (geometry === 'ellipse' ? ' oval' : ' box') });
 }
 
+export function shortStroke(page: PptxPage, id: number, box: PptxBox) {
+  const w = width(box), h = height(box), unit = 12700;
+  if (!page.size || id <= 0 || ![w, h].every(n => n >= 3 * unit && n <= 36 * unit)
+      || w > 2 * h || w < h * .25 || (page.outlines?.length ?? 0) >= 64) return;
+  (page.outlines ??= []).push({ id, box, geometry: 'line', name: 'diagonal stroke' });
+}
+
 export function collectOutline(page: PptxPage, node: PptxShapeNode, properties: XmlNode, paint?: { stroke?: string; border?: string }) {
   const { box, transform } = node, geometry = get(child(properties, A, 'prstGeom'), 'prst');
   if (!box || !transform || transform.matrix[1] || transform.matrix[2] || !geometry || !paint?.border || !paint.stroke
@@ -38,8 +45,8 @@ export function collectOutline(page: PptxPage, node: PptxShapeNode, properties: 
   addOutline(page, node.shapeId, box, geometry, paint.stroke, paint.border);
 }
 
-function inside(a: PptxBox, b: PptxBox) {
-  const margin = Math.min(6 * 12700, width(a) * .1, height(a) * .1);
+function inside(a: PptxBox, b: PptxBox, text = false) {
+  const margin = Math.min((text ? 12 : 6) * 12700, width(a) * .1, height(a) * .1);
   return a[0] >= b[0] - margin && a[2] <= b[2] + margin && a[1] >= b[1] - margin && a[3] <= b[3] + margin;
 }
 
@@ -47,7 +54,7 @@ function position(a: PptxBox, b: PptxBox) {
   return relativePosition([a[0] - b[0], a[1] - b[1], a[2] - b[0], a[3] - b[1]], { width: width(b), height: height(b) });
 }
 
-interface Target { id: number; box: PptxBox; order: number; table?: PptxTable; figure?: number; text?: true }
+interface Target { id: number; box: PptxBox; order: number; table?: PptxTable; figure?: number; text?: true; symbols?: true }
 
 // The slide order and the source placement are both required. Multiple
 // possible owners, clipped items and collisions of object IDs stay separate.
@@ -80,7 +87,10 @@ export function placeOutlines(page: PptxPage, structure: PptxStructure) {
   }
   for (const item of structure.texts) {
     const target = visible.get(placedId(item) ?? 0);
-    if (target && !item.generated && item.content_layer === 'body' && !item.partlyOccluded && !item.occluded && item.text.trim()) target.text = true;
+    if (target && !item.generated && item.content_layer === 'body' && !item.partlyOccluded && !item.occluded && item.text.trim()) {
+      target.text = true;
+      if (/[⊂⊆⊇⊃∈∋=≈≡≤≥→←⇔⇒]/u.test(item.text)) target.symbols = true;
+    }
   }
   const content = [...visible.values()].filter((t): t is Target => !!(t?.figure || t?.table || t?.text));
   const tables = new Map<PptxTable, PptxBox>();
@@ -88,12 +98,14 @@ export function placeOutlines(page: PptxPage, structure: PptxStructure) {
     const source = visible.get(shape.id);
     if (!source || source.text || source.figure || source.table) continue;
     const targets = content.filter(t => t.order < source.order);
-    const matches = targets.filter(t => inside(shape.box, t.box) && area(shape.box) < .9 * area(t.box));
+    const matches = targets.filter(t => inside(shape.box, t.box, t.text) && area(shape.box) < .9 * area(t.box));
     // A large text placeholder behind a separate table or screenshot
     // often spans most of the slide, including empty space below the text.
     const foreground = matches.filter(t => t.figure || t.table);
     const over = foreground.length === 1 && matches.every(t => t.order <= foreground[0]!.order) ? foreground : matches;
     const around = targets.filter(t => inside(t.box, shape.box));
+    if (shape.geometry === 'line' && (over.length !== 1 || !over[0]!.symbols || foreground.length || around.length
+      || !inside(shape.box, over[0]!.box))) continue;
     if (over.length === 1 && (!around.length || over[0]!.text && around.every(t => t.text))) {
       const target = over[0]!, where = position(shape.box, target.box);
       if (!where) continue;

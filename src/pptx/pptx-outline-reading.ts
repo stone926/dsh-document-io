@@ -80,9 +80,11 @@ export function outlineEntries(page: PptxPage, entries: SpatialEntry[]): Spatial
   }
   for (const [id, group] of owners) {
     const rows = byId.get(id);
-    if (!rows?.length || rows.some(row => !free(row)) || group.some(m => !m.over)) continue;
+    if (!rows?.length || rows.some(row => !free(row) && !(row.item.label === 'list_item' && !row.item.generated
+      && row.item.content_layer === 'body' && !row.prefix && !row.joined && !row.item.partlyOccluded))
+      || group.some(m => !m.over)) continue;
     const labels = outlineReading(group.map(mark => ({ name: mark.name, position: mark.over!.position })));
-    const text = labels.join(' · ');
+    const text = labels.join(' · ') + (group.some(m => m.geometry === 'line') ? ' · verify symbols' : '');
     if (text.length <= 150) {
       rows[0]!.prefix = rows[0]!.item.label === 'picture' ? '[overlay · ' + text + '] ' : '[text box overlay · ' + text + ']\n';
     }

@@ -1,5 +1,5 @@
 import { colorWord } from '../font/font-theme.js';
-import { addOutline } from './pptx-outlines.js';
+import { addOutline, shortStroke } from './pptx-outlines.js';
 import { drawingFlag, binaryArtProperties, binaryShapePreset, binaryPicture, drawingConnectors, type ArtProperties } from '../office/binary-art.js';
 import { visibility, type SlideInventory } from '../office/object-coverage.js';
 import { shapeParagraphs } from '../office/shape-labels.js';
@@ -76,9 +76,10 @@ export function binaryShapes(directory: BinaryDirectory, slide: PptRecord, page:
 export function binaryOutline(page: PptxPage, shape: BinaryShape) {
   const { id, box, props: { values } } = shape, preset = binaryShapePreset(shape.type);
   const ink = values.get(0x1c0);
-  if (!box || !preset || shape.picture || shape.hidden || values.get(4) || ink === undefined || ink > 0xffffff
-    || drawingFlag(values.get(0x1bf) ?? 0, 16, true) || !drawingFlag(values.get(0x1ff) ?? 0, 8, true)
+  if (!box || !preset || shape.picture || shape.hidden || values.get(4) || !drawingFlag(values.get(0x1ff) ?? 0, 8, true)
     || (values.get(0x1c1) ?? 65536) !== 65536 || values.get(0x1cb) === 0 || values.get(0x1d0) || values.get(0x1d1)) return;
+  if (preset === 'line' && !values.get(0x1ce)) return shortStroke(page, id, box);
+  if (ink === undefined || ink > 0xffffff || drawingFlag(values.get(0x1bf) ?? 0, 16, true)) return;
   const color = colorWord(Buffer.from([ink, ink >> 8, ink >> 16]).toString('hex'));
   if (color) addOutline(page, id, box, preset, color, values.get(0x1ce) ? 'dashed ' + color : color);
 }

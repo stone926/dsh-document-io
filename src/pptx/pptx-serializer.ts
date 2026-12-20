@@ -208,6 +208,7 @@ export function* slideView(record: PptxPage, items: readonly PptxItem[], suppres
       delete entry.block.alignedColumns;
       delete entry.block.prose;
       if (item.label === 'picture') entry.block.spatialPrefix = prefix;
+      if (prefix.includes(' · verify symbols')) entry.block.visualDetail = true;
       entry.text = prefix + entry.text;
     }
     if ('diagram' in item && item.diagram === 'connections' && ordered.merged.length) {
