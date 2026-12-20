@@ -1,3 +1,4 @@
+import { wordEmbeddedEntries } from './word-embedded-info.js';
 import { formulaGaps } from '../office/office-math-gaps.js';
 import { diagramLines } from './word-source-diagram.js';
 import { wordObjectCoverage } from '../office/object-coverage.js';
@@ -732,7 +733,7 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
   if (hasUserBookmarks(ctx)) lines.push('- Bookmarks: bookmarks.txt');
   if (ctx.graph.media?.length) lines.push('- Audio and video · media');
   if (ctx.options.embeddedDocuments?.size) {
-    lines.push(`- Embedded documents (${ctx.options.embeddedDocuments.size}) · embedded`);
+    lines.push(`- Embedded documents (${wordEmbeddedEntries(ctx.options.embeddedDocuments).length}) · embedded`);
   }
 
   const commentStories = ctx.graph.stories.filter(story => story.kind === 'comment');

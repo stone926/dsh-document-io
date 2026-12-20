@@ -4,9 +4,12 @@ import { pairedArrows, wmfPairedArrows } from '../dist/office/paired-arrows.js';
 import { placeableWmf } from '../dist/office/office-metafile.js';
 import { exportWordPortable, projectWord, projectWordResource } from '../dist/word/word-projector.js';
 import { resourceUri } from '../dist/resource-uri.js';
-import { minimalBinaryDoc } from './binary-doc-fixture.js';
+import { DocumentService } from '../dist/document-service.js';
+import { BINARY_DOC_TEXT, minimalBinaryDoc } from './binary-doc-fixture.js';
+import { memorySource } from './core-facts-fixtures.js';
 import { standardWmf } from './office-image-fixtures.js';
-import { build, R } from './word-docx-fixture.js';
+import { build, docx, R } from './word-docx-fixture.js';
+import { workspaceTemporary, removeTemporaryWorkspace } from './workspace-temporary.js';
 
 const segments = [[10, 30, 130, 30], [34, 79, 10, 60], [106, 11, 130, 30], [130, 60, 10, 60]];
 const source = (extra = []) => placeableWmf(standardWmf([
@@ -73,4 +76,39 @@ test('a fixed Word table resolves an outside-cell sign in only one column with a
     assert.match(output, /floating image figures\/1/u);
     assert.doesNotMatch(output, /P ⇌/u);
   }
+});
+
+test('an embedded sign has one entry per verified payload and preview, with every occurrence retained in the report', async t => {
+  const workspace = await workspaceTemporary('word-drawing-inventory-');
+  const service = new DocumentService({}, { workspace });
+  t.after(async () => { await service.close(); await removeTemporaryWorkspace(workspace); });
+  const extra = { 'word/sign.wmf': source(), 'word/other.wmf': source() };
+  const rels = [['p', R + 'image', 'sign.wmf', false], ['other', R + 'image', 'other.wmf', false]];
+  const xml = [1, 2, 3, 4, 5].map(i => {
+    const doc = minimalBinaryDoc();
+    if (i === 3) doc.write('X', doc.indexOf(Buffer.from(BINARY_DOC_TEXT, 'utf16le')), 'utf16le');
+    if (i < 5) {
+      extra[`word/obj${i}.bin`] = doc;
+      rels.push(['d' + i, R + 'oleObject', `obj${i}.bin`, false]);
+    }
+    // Reuse a child with a different picture in the final placement.
+    const placement = picture(21, 'shape' + i).replace('r:id="d"', `r:id="d${i === 5 ? 3 : i}"`)
+      .replace('r:id="p"', i >= 4 ? 'r:id="other"' : 'r:id="p"');
+    return `<w:p>${placement}${sentence('P    Q')}</w:p>`;
+  }).join('');
+  const args = { source: memorySource('signs.docx', docx(xml, { extra, rels })), format: 'docx' };
+  const parent = await service.readResource(args);
+  const index = await service.readResource({ ...args, resourceUri: parent.root + '/embedded/index.txt' });
+  assert.equal(index.lines.length, 4);
+  assert.match(index.lines[3].text, /preview figures\/5/u);
+  assert.match(index.lines[0].text, /^⇌ ×2 · docio:\/\/signs\.docx\/embedded\/paired-arrows\.doc\/versions\/1 \(preview figures\/1\)$/u);
+  const report = await service.readResource({ ...args, resourceUri: parent.root + '/meta/report.json', limit: 2000 });
+  const { embedded } = JSON.parse(report.lines.map(l => l.text).join('\n'));
+  assert.equal(embedded.length, 5);
+  assert.deepEqual(embedded.map(x => x.previewRoute), [1, 2, 3, 4, 5].map(i => `figures/${i}/image.png`));
+  assert.equal(embedded[0].uri, embedded[1].uri);
+  assert.equal(embedded[2].uri, embedded[4].uri);
+  assert.equal(new Set(embedded.map(x => x.uri)).size, 3);
+  const child = await service.readResource({ ...args, format: 'doc', resourceUri: embedded[1].uri });
+  assert.match(child.lines.map(l => l.text).join(' '), /docio binary Word/u);
 });

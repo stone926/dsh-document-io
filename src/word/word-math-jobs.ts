@@ -1,7 +1,7 @@
 import { previewName } from '../office/object-caption.js';
 import { drawingLabels, labelSource } from '../office/office-preview-labels.js';
 import { MAX_EMF_READING } from '../office/office-emf-records.js';
-import { wordEmbeddedDocument } from './word-embedded-info.js';
+import { unnamedWordDrawing, wordEmbeddedDocument } from './word-embedded-info.js';
 import { DEFAULT_CONFIG } from '../config.js';
 import { detectEmbeddedDocumentPayload, isStandaloneBiffChart } from '../office/embedded-document-payload.js';
 import { equationHash } from './word-equation-stream.js';
@@ -141,6 +141,10 @@ export async function materializeObjectMath(builder: WordGraphBuilder, drawings:
       && attributes.preview && builder.origin === 'original') {
       const sign = signs(job.preview.part, job.preview.signFrame);
       if (sign) {
+        // Keep every authored title ahead of the transcribed sign.
+        if (unnamedWordDrawing(detectedDoc)) {
+          detectedDoc = { ...detectedDoc, semanticName: 'paired-arrows.doc' };
+        }
         attributes.pictureSign = sign;
         attributes.layout = { kind: 'floating', anchorParagraphId: sign.paragraph };
         attributes.previewLabels = { part: sign.part, lines: [sign.symbol], strokeOffsets: sign.strokeOffsets };

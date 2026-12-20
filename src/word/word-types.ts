@@ -65,6 +65,7 @@ export interface WordEmbeddedDocumentInfo {
 }
 
 export interface WordBoundEmbeddedDocument extends WordEmbeddedDocumentInfo {
+  drawingSign?: { symbol: string; part: string };
   uri: string;
   ordinal: number;
   previewRoute?: string;

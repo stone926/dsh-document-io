@@ -12,6 +12,7 @@ import { diagnosticText } from '../diagnostic-text.js';
 import type { Source } from '../service-types.js';
 import { detectEmbeddedDocumentPayload, isStandaloneBiffChart } from '../office/embedded-document-payload.js';
 import { MAX_EMBEDDED_OFFICE_DEPTH } from '../office/embedded-office-artifacts.js';
+import { unnamedWordDrawing, wordEmbeddedEntries } from './word-embedded-info.js';
 import { embeddedOfficeSource } from '../office/embedded-office-resources.js';
 import type { WordBoundEmbeddedDocument, WordEmbeddedDocumentInfo, WordEvidenceRoute, WordGraph, WordObject, WordProjectionOptions } from './word-types.js';
 import { projectWordReading, projectWordResource, wordResourceProjector } from './word-projector.js';
@@ -271,6 +272,9 @@ export class WordResources {
     const parentAlias = this.registry.addressName(state.mount);
     const { sourcePath, sourceIdentity, sourceHash, world } = parent.embedding?.root ?? parent;
     const boundByIdentity = new Map<string, string>();
+    const signs = new Map<string, { part: Buffer; uri: string }>();
+    const previewIds = new Set<string>();
+    for (const rep of graph.representations) if (rep.kind === 'static-image' || rep.role === 'preview') previewIds.add(rep.id);
     const result = new Map<string, WordBoundEmbeddedDocument>();
     let ordinal = 0;
 
@@ -281,7 +285,14 @@ export class WordResources {
       if (!rawPart) continue;
       const address = doc.originalFilename ? ['filename', doc.originalFilename, doc.part] : ['part', doc.part];
       const identity = hash(jsonBytes([parent.sourceIdentity, parentAlias, doc.format, address]));
-      let uri = boundByIdentity.get(identity);
+      // A writer can repeat a drawing in distinct OLE parts with one
+      // shared picture. Reuse the first binding only for byte-identical
+      // parts with the same verified preview and symbol in this parent.
+      const sign = object.attributes.pictureSign as WordBoundEmbeddedDocument['drawingSign'];
+      const group = sign && unnamedWordDrawing(doc)
+        ? JSON.stringify([doc.format, doc.sha256, sign.part, sign.symbol]) : undefined;
+      const first = group ? signs.get(group) : undefined;
+      let uri = first?.part.equals(rawPart) ? first.uri : boundByIdentity.get(identity);
       if (!uri) {
         // Binary parts already contain the identified payload. The graph
         // reader checks the content address and byte count before binding.
@@ -314,15 +325,14 @@ export class WordResources {
         uri = resourceUri(this.registry.addressName(registered.state.mount), '', registered.version);
         boundByIdentity.set(identity, uri);
       }
+      if (group && !first) signs.set(group, { part: rawPart, uri });
       ordinal += 1;
-      const hasPreview = object.representationIds.some(id => {
-        const rep = graph.representations.find(item => item.id === id);
-        return rep?.kind === 'static-image' || rep?.role === 'preview';
-      });
+      const hasPreview = object.representationIds.some(id => previewIds.has(id));
       result.set(object.sourceId, {
         ...doc,
         uri,
         ordinal,
+        ...(group && sign && { drawingSign: { symbol: sign.symbol, part: sign.part } }),
         ...(hasPreview ? { previewRoute: wordObjectImageRoute(object) } : {}),
       });
     }
@@ -380,9 +390,9 @@ export class WordResources {
       const state = await this.ensureGraph(bound);
       const graph = await this.graph(state);
       const embeddedDocs = await this.bindEmbeddedDocuments(bound, state, graph);
-      const items = embeddedDocs ? [...embeddedDocs.values()] : [];
+      const items = wordEmbeddedEntries(embeddedDocs);
       if (!items.length) fail('RESOURCE_NOT_FOUND', 'This Word document has no readable embedded documents.');
-      const lines = items.map(item => {
+      const lines = items.map(({ item, count }) => {
         const details: string[] = [];
         if (item.sheetNames?.length) {
           const shown = item.sheetNames.slice(0, 4).map(name => JSON.stringify(name)).join(', ');
@@ -391,6 +401,7 @@ export class WordResources {
         }
         if (item.previewRoute) details.push(`preview ${displayRoute(item.previewRoute, 'read_image')}`);
         const suffix = details.length ? ` (${details.join('; ')})` : '';
+        if (item.drawingSign) return item.drawingSign.symbol + (count > 1 ? ' ×' + count : '') + ' · ' + item.uri + suffix;
         return `Object ${item.ordinal} (${item.format.toUpperCase()}) ${item.uri}${suffix}`;
       });
       const res: TextResource = {
@@ -399,7 +410,7 @@ export class WordResources {
         selection: 'embedded Office documents',
         representation: 'embedded-office-index',
         references: [
-          ...items.map((item, idx) => printedReference(`${item.format.toUpperCase()} document`, 'text', item.uri, idx + 1)),
+          ...items.map(({ item }, idx) => printedReference(`${item.format.toUpperCase()} document`, 'text', item.uri, idx + 1)),
         ],
         alerts: [],
         sealed: true,
@@ -432,7 +443,7 @@ export class WordResources {
     if (resource.type === 'image') fail('RESOURCE_TYPE_MISMATCH', 'Use image reading for this Word preview.');
     if (resource.type && resource.type !== 'text') fail('RESOURCE_TYPE_MISMATCH', 'This Word resource has no text representation.');
     if (embeddedDocuments?.size && isBodyReading(route)) {
-      resource.references.push({ ...navigationReference('Embedded Office documents', 'text', uri('embedded/index.txt')), itemCount: embeddedDocuments.size });
+      resource.references.push({ ...navigationReference('Embedded Office documents', 'text', uri('embedded/index.txt')), itemCount: wordEmbeddedEntries(embeddedDocuments).length });
     }
     addWordSourceAlerts(resource, graph, state.format, route, options.uri);
     if (route === 'meta/report.json') {
