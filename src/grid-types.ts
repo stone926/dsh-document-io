@@ -352,7 +352,14 @@ export interface WorksheetReading {
   drawingPreviews?: { line: number; route: string; estimated: boolean }[];
   formulaLines?: { start: number; end: number }[];
 }
-export interface TableReadingLine { line: number; cellEnd?: number; row: number; columns: number[]; pictures?: TablePictureFact[] }
+export interface TableReadingLine {
+  line: number;
+  cellEnd?: number;
+  row: number;
+  lastRow?: number;
+  columns: number[];
+  pictures?: TablePictureFact[];
+}
 export interface GridLimits {
   maxCellCharacters: number; maxViewBytes: number; maxRangeCells: number; maxSelectedCells: number;
   maxMergeChecks: number; maxAuditBytes: number;

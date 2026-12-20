@@ -12,13 +12,13 @@ export function mathQuery(pattern: string) {
     if (large && !commands.has(large)) commands.set(large, glyph);
     if (glyph === '→') commands.set('rightarrow', glyph);
   }
-  const script = /[\p{L}\p{N})\]]([_^])(\{?)[\p{L}\p{N}]/u.exec(pattern);
-  return commands.size || script ? { commands, script: !!script, braces: !!script?.[2] } : undefined;
+  const script = /[\p{L}\p{N})\]]([_^])(\{?)[−+-]?[\p{L}\p{N}]/u.exec(pattern);
+  return commands.size || script ? { commands, script: !!script, braces: !!script?.[2], hyphen: /[_^]\{?-/u.test(pattern) } : undefined;
 }
 
 type MathQuery = NonNullable<ReturnType<typeof mathQuery>>;
 
-export function mathVariant(source: MappedText, { commands, script, braces }: MathQuery): MappedText | undefined {
+export function mathVariant(source: MappedText, { commands, script, braces, hyphen }: MathQuery): MappedText | undefined {
   const { text, map } = source;
   if (source.kind !== 'exact' || source.clipped) return;
   const formulas = commands.size && text.includes('$') && text.includes('\\');
@@ -45,7 +45,8 @@ export function mathVariant(source: MappedText, { commands, script, braces }: Ma
       if (!operator) continue;
       const start = i;
       while (i + 1 < text.length && scriptOperator(text[i + 1]!) === operator) i++;
-      const plain = text.slice(start, i + 1).normalize('NFKC');
+      const value = text.slice(start, i + 1).normalize('NFKC');
+      const plain = hyphen ? value.replaceAll('−', '-') : value;
       parts.push({ start, end: i + 1, glyph: operator + (braces ? '{' + plain + '}' : plain) });
     }
     if (parts.length > accepted && accepted) parts.sort((a, b) => a.start - b.start);

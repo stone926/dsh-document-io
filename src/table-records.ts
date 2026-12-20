@@ -67,6 +67,35 @@ export function wrappedCells(attribution: readonly TableReadingLine[]) {
   return ranges.length ? { wrappedCells: ranges } : {};
 }
 
+// Short single-column data (stacks, register contents) needs the position
+// of each empty slot. Ordinary prose and multi-line cells keep row breaks.
+export function columnSlots(rows: number, cells: ReadonlyMap<string, TableRecordCell>, width: number, maxBytes: number) {
+  if (rows < 3 || rows > 10 || cells.size !== rows) return;
+  const parts: string[] = [];
+  let empty = 0, blanks = 0, calls = 0;
+  const flush = (end: number) => {
+    if (!empty) return;
+    parts.push('r' + empty + (end === empty ? '' : '–r' + end) + ' empty');
+    empty = 0;
+  };
+  for (let row = 1; row <= rows; row++) {
+    const cell = cells.get(row + ':1');
+    if (!cell || cell.headerScope || cell.atomic?.length) return;
+    const { text } = cell;
+    if (!text) { empty ||= row; blanks++; continue; }
+    if (text.length > 24 || /[\s\[\]`<>$"\\]/u.test(text) || tableVisibleText(text) !== text) return;
+    if (/^[\p{L}_][\p{L}\p{N}_]*\([^()]*\)$/u.test(text)) calls++;
+    flush(row - 1);
+    parts.push('r' + row + ' ' + quoteCell(text));
+  }
+  if (!blanks && calls !== rows) return;
+  flush(rows);
+  const text = parts.join(' · ');
+  if (text.length > Math.min(width, 180) || Buffer.byteLength(text) + 1 > maxBytes) return;
+  const attribution: TableReadingLine[] = [{ line: 1, row: 1, lastRow: rows, columns: [1] }];
+  return { lines: [text], format: 'text' as const, cuts: 0, attribution };
+}
+
 export function renderTableRecords(options: TableRecordOptions) {
   const { rows, columns, cells, merges, maxLineChars, maxViewBytes } = options;
   const maxCell = Math.min(options.maxCellCharacters, maxLineChars > 64 ? maxLineChars - 64 : maxLineChars);

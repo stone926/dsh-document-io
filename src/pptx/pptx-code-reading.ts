@@ -28,18 +28,32 @@ function code(lines: string[]) {
   return open && closed && calls && statements >= 2 && lines.some(line => /^(?: {2,}|\t)\S/u.test(line));
 }
 
+// Captions can occupy the first paragraph of a code frame. A declaration
+// followed by the opening brace anchors the start, even with an inline brace.
+function declarationStart(lines: string[]) {
+  for (let i = 0; i < Math.min(lines.length, 4); i++) {
+    const value = lines[i]!.trim();
+    if (/^(?:[A-Za-z_]\w*\s+){1,5}[*&]?\w+\s*\([^{};]*\)\s*\{?$/u.test(value)
+      && (value.endsWith('{') || lines[i + 1]?.trim() === '{')) return i;
+    if (!value || value.length > 128 || /^[#/%@*]|[{};=]|(?:\/\/|\/\*)/u.test(value)) break;
+  }
+  return 0;
+}
+
 // Consecutive source paragraphs keep their individual locations and search
 // boundaries. Only the visible projection gains indentation and fences.
 export function* codeReading(entries: Iterable<SpatialEntry>, width: number, escape: (text: string) => string) {
   let group: SpatialEntry[] = [], id: number | undefined;
   function* flush() {
     if (group.length < 3 || group.length > 300) { yield* group; return; }
-    const lines = group.map(row => escape((row.item as PptxText).text).trimEnd());
+    const all = group.map(row => escape((row.item as PptxText).text).trimEnd());
+    const first = declarationStart(all), lines = all.slice(first);
     if (!code(lines)) { yield* group; return; }
     const fence = width >= 7 && lines.every(line => line.length <= width);
     if (!fence && lines.some(line => /^\s*[[#]/u.test(line))) { yield* group; return; }
-    for (const [i, row] of group.entries()) {
-      yield { ...row, literal: (fence && !i ? '```text\n' : '') + lines[i]! + (fence && i === group.length - 1 ? '\n```' : '') };
+    yield* group.slice(0, first);
+    for (const [i, row] of group.slice(first).entries()) {
+      yield { ...row, literal: (fence && !i ? '```text\n' : '') + lines[i]! + (fence && i === lines.length - 1 ? '\n```' : '') };
     }
   }
   for (const row of entries) {

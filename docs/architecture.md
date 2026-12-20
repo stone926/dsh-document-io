@@ -27,7 +27,7 @@ DSH export → host/export-tool.ts → 文档服务及导出管线 → 文件提
 
 `src/view/intervals.ts` 解析 `lines` 与 `pages` 的编号区间。文本视图在获取资源总页数后展开页码。图片和导出通过 `src/view/pages.ts` 对已知页码和延伸至末页的区间做有界展开。
 
-[数学符号搜索](../src/view/search-math.ts) 与 Office 公式、演示稿上下限共用符号表。字面命中沿用显示行号和位置。[课件代码块](../src/pptx/pptx-code-reading.ts) 按同一形状内的连续段落恢复缩进与代码边界。
+[数学符号搜索](../src/view/search-math.ts) 与 Office 公式、演示稿上下限共用符号表。转置和负指数可用上下标字形、下划线与脱字符检索，命中沿用显示行号和位置。[课件代码块](../src/pptx/pptx-code-reading.ts) 按同一形状内的连续段落恢复缩进与代码边界。文档表格的[短列阅读](../src/table-records.ts)按行号描述数据和连续空位，来源位置保留行范围。
 
 `src/view/` 将 `pages`、`range`、`lines`、`find` 与 `context` 编译为文本视图计划。`xlsx/workbook-view.ts` 在绑定工作簿版本后解析多区域选区，`xlsx/xlsx-areas.ts` 在 Worker 中按稀疏内容确定整行和整列的边界。`src/presentation/` 负责窗口预算与渲染。文档的连续正文、稀疏导航和按资源分组的输出共享文本窗口入口。单叶和分组窗口共用版本化的 `Base`。展示地址经相同工具的容器解析核对，分组保留各叶行号和跨页注记。默认正文窗口在选定行后生成重复备注和纯图像页标记的行号引用。会话披露按挂载、版本、来源层和可见性隔离。宿主返回文本经交付清单核对，图片按实际附件和 DPI 记账。[图片说明](../src/office/object-caption.ts) 筛选标题、替代文字和形状名称，随图片地址进入阅读、搜索和导出。幻灯片的[公式图片](../src/pptx/pptx-latex-pictures.ts)经图片说明和本地对象标签双重核对，数学内容可投影到正文、关系图、时序目标和表格单元格，保存的图片沿用该页原始图号。[工作表图像](../src/xlsx/worksheet-images.ts) 将图片绑定到单元格或锚定区域。[附件编码](../src/image/attachment-image-encoder.ts) 为有透明区域的静态图选择阅读底色，图像回执记录合成所用的背景。普通文本每次打开当前文件，续读绑定文件系统目标、查询和位置。首次文件状态查询提供宿主写入保护所需的观察记录。文档对象使用带版本的 `docio://` 地址。`DocumentResources` 按需回调 `DocumentService.derive` 和 `render`。
 

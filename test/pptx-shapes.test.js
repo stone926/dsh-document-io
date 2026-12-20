@@ -20,6 +20,8 @@ const fail = message => { throw new Error(message); };
 test('dense superscripts and subscripts compact only with an exact character mapping', () => {
   const text = 'A<sub>1</sub>∩A<sub>2</sub>∩A<sub>n </sub>=X<sup>2</sup>';
   assert.equal(compactScripts(text), 'A₁∩A₂∩Aₙ =X²');
+  assert.equal(compactScripts('µ<sub>1</sub>, µ<sub>2</sub>'), 'µ₁, µ₂');
+  assert.equal(compactScripts('(x−y)<sup>T</sup>V<sup>−1</sup>'), '(x−y)ᵀV⁻¹');
   for (const value of ['H<sub>2</sub>O', text + 'A<sub>Q</sub>', '<sup>3</sup>' + text, text + 'X<sup>k+2</sup>']) {
     assert.equal(compactScripts(value), value);
   }
@@ -39,6 +41,11 @@ test('code in one text frame keeps indentation and literal comparison marks, wit
   assert.deepEqual(result.map(e => e.block.blockId), source.map(e => e.self_ref));
   assert.equal(result.map(e => e.text).join('\n'), '```text\n' + code.join('\n').replaceAll('\t','    ') + '\n```');
   assert.ok(!view(source, 16).some(e => e.text.includes('```')));
+  const title = { ...source[0], text: '程序示例(example)的标题', self_ref: 'heading' };
+  const captioned = view([title, ...source]);
+  assert.equal(captioned[0].text, title.text);
+  assert.equal(captioned[1].text, '```text\nint main() {');
+  assert.equal(view([{ ...title, text: '// sample' }, ...source])[0].text, '```text\n// sample');
   for (const invalid of [{ text: '```' }, { highlights: [{}] }, { readingText: '$x$' }, { label: 'list_item' }]) {
     const altered = source.map((row,i) => i === 2 ? { ...row, ...invalid } : row);
     assert.ok(!view(altered).some(e => e.text.startsWith('```text')));

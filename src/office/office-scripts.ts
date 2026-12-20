@@ -13,7 +13,7 @@ export function scriptText(value: string, tag?: 'sub' | 'sup') {
 // A mixed or extended index keeps the original semantic tags as a unit.
 const glyphs = (characters: string) => new Map(Array.from(characters, c => [c.normalize('NFKC'), c]));
 const sub = glyphs('₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ');
-const sup = glyphs('⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁱⁿ');
+const sup = glyphs('⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁱⁿᵀ');
 const scripts = new Map([...sub.values()].map(glyph => [glyph, '_']));
 for (const glyph of sup.values()) scripts.set(glyph, '^');
 export function scriptOperator(glyph: string) { return scripts.get(glyph); }
@@ -29,7 +29,7 @@ export function compactScripts(text: string) {
     if (encoded.normalize('NFKC') !== core) valid = false;
     return valid ? value.replace(core, encoded) : whole;
   });
-  return valid && count >= 3 && !short.includes('<su') ? short : text;
+  return valid && count >= 2 && !short.includes('<su') ? short : text;
 }
 
 // Restore validated highlight pairs and bare baseline tags after HTML

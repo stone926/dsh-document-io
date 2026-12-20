@@ -429,10 +429,14 @@ test('literal formula symbols find balanced math with command boundaries and ori
   assert.equal(hits('∞', { regex: '∞', normalize: true }).length, 0);
   assert.equal(hits('∈').length, 0);
   assert.equal(hits('infty')[0].kind, 'exact');
-  const indices = leaf(['A₁∩A₂', 'Aₙ + x¹²', 'A_n'], { format: 'ppt' });
+  const indices = leaf(['A₁∩A₂', 'Aₙ + x¹²', 'A_n', '(x)ᵀV⁻¹'], { format: 'ppt' });
   const index = pattern => [...createSearch(indices, pattern)(1)].filter(Boolean);
   assert.deepEqual(index('A_n').map(x => [x.number, x.kind, x.length]), [[2, 'math-symbol', 2], [3, 'exact', 3]]);
   assert.deepEqual(index('x^{12}').map(x => [x.position, x.length]), [[5, 3]]);
+  for (const query of ['V^-1', 'V^{−1}', 'V^{-1}']) {
+    assert.deepEqual(index(query).map(x => [x.number, x.position, x.length]), [[4, 4, 3]]);
+  }
+  assert.equal(index('(x)^TV^-1')[0].length, 7);
   for (const query of ['A₁∩A₂', 'A1∩A2', 'A_1∩A_2', 'A_{1}∩A_{2}']) {
     assert.deepEqual(index(query).map(x => [x.number, x.position, x.length]), [[1, 0, 5]]);
   }

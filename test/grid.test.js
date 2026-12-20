@@ -358,6 +358,28 @@ test('pipe text escapes delimiters, not HTML, while single-column text is preser
   assert.ok(projected.warnings.some(warning => warning.startsWith('TABLE_IMAGE_CELLS')));
 });
 
+test('a short column preserves exact slot ranges without spending lines on padding', () => {
+  const column = (...values) => ({ data: { num_rows: values.length, num_cols: 1,
+    table_cells: values.map((text, i) => ({ text, row: i + 1, col: 1 })) } });
+  const stack = column('', '', 'f(2)', 'f(3)');
+  const projected = projectTable(stack);
+  assert.deepEqual(projected.lines, ['r1–r2 empty · r3 "f(2)" · r4 "f(3)"']);
+  assert.equal(projected.coverage.projection, 'column-slots');
+  assert.equal(projected.tableWindow.headerLines, 0);
+  assert.deepEqual(projected.index.blocks[0].locations[0].rows, [1, 4]);
+  assert.deepEqual(projected.preview.lines, projected.lines);
+  assert.equal(exportDelimited(stack).bytes.toString(), '\r\n\r\nf(2)\r\nf(3)\r\n');
+  assert.deepEqual(projectTable(column('empty', '', '')).lines, ['r1 "empty" · r2–r3 empty']);
+  assert.deepEqual(projectTable(column('f(1)', 'f(2)', 'f(3)')).lines, ['r1 "f(1)" · r2 "f(2)" · r3 "f(3)"']);
+  assert.deepEqual(projectTable(column('A', 'B', 'C')).lines, ['A', 'B', 'C']);
+  assert.deepEqual(projectTable(stack, { maxLineChars: 29 }).lines, ['', '', 'f(2)', 'f(3)']);
+  for (const excluded of ['a\nb', 'two words', '[image cell]', '$x$', 'x<sub>1</sub>']) {
+    assert.deepEqual(projectTable(column('', excluded, '')).lines, ['', ...excluded.split('\n'), '']);
+  }
+  stack.data.table_cells[0].headerScope = 'col';
+  assert.notEqual(projectTable(stack).coverage.projection, 'column-slots');
+});
+
 test('CSV/TSV exports quoted original values and formulas with semantics sidecar', () => {
   const raw = book([cell('A1', 'string', 'a,"b"\r\n中文\t'), cell('B1', 'number', '0'), cell('C1', 'boolean', false), cell('D1', 'string', ''),
     cell('A2', 'formula', undefined, { formula: '=SUM(B1:C1)', cached: { status: 'missing', kind: 'number' }, numberFormat: '0.00' }),
