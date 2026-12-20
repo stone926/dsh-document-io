@@ -134,3 +134,106 @@ test('identical single-click steps share one description only within a sequentia
   timing.nodes[0].kind = 'par';
   assert.doesNotMatch([...timingLines(timing)].join('\n'), /Each click/u);
 });
+
+test('only a single unrotated layout segment gives the motion a direction', async () => {
+  const segments = [
+    'path="M .2 1 L .2 1.4 E"', 'path="M 1 .2 l -1E-1 -1e-11"',
+    'path="M 0 0 L .5 -.2 E"', 'path="M 0 0 C 1 0 .5 0 .3 0 E"',
+    'path="M 0 0 L 1 0 E" rAng="90"', 'path="M 0 0 L 0 0 E"',
+  ];
+  const root = await markup(segments.map(s => `<p:animMotion origin="layout" ${s}>${target(1)}</p:animMotion>`).join(''));
+  const timing = slideTiming(root, [shape(1)]);
+  assert.deepEqual(timing.nodes.map(n => n.motion), ['down', 'left', 'right and up', undefined, undefined, undefined]);
+  assert.match([...timingLines(timing)][0], /move down \(500 ms\)/);
+  assert.match([...timingLines(timing)][3], /move \(500 ms\)/);
+});
+
+function animatedNetwork() {
+  const ids = [1220001, 1220002, 1220003, 1220004, 1220005];
+  const slide = page(ids.map((id, i) => ({ id, order: i + 1, kind: i < 3 ? 'sp' : 'cxnSp' })));
+  slide.page_no = 9;
+  const source = id => 'slide9#shape-' + id;
+  const nodes = ids.slice(0, 3).map((id, i) => ({ id, sourceObject: source(id), text: ['in', 'test', 'out'][i] }));
+  const edges = ids.slice(3).map((id, i) => ({ sourceObject: source(id), fromShape: ids[i], toShape: ids[i + 1], relation: '->', stroke: 'red' }));
+  slide.shapeGraph = { nodes, edges, unresolved: [] };
+  const content = structure(...nodes.map(n => ({ ...n, content_layer: 'body' })));
+  const timing = { nodes: [{ ordinal: 1, kind: 'par' }], effects: ids.length };
+  for (const [i, id] of ids.entries()) {
+    const ordinal = timing.nodes.length + 1;
+    timing.nodes.push({ ordinal, parent: 1, kind: 'par', role: i ? 'withEffect' : 'clickEffect', presetClass: 'entr', preset: 'entr/3' },
+      { ordinal: ordinal + 1, parent: ordinal, kind: 'animEffect', effect: 'fade', transition: 'in', duration: '500', target: String(id) });
+  }
+  return { timing, slide, content };
+}
+
+test('one click may cite a whole graph only when every animated member matches', () => {
+  const reading = (mutate = () => {}) => {
+    const { timing, slide, content } = animatedNetwork();
+    mutate(timing.nodes, slide.shapeGraph);
+    timingSubjects(timing, slide, content);
+    return [...timingLines(timing)].join('\n');
+  };
+  assert.equal(reading(), '[Diagram · slides/9/relations.txt]\n[on click · entrance · fade in (500 ms) · together] all 3 connected nodes and 2 links');
+  const partial = reading(nodes => nodes.splice(-2));
+  assert.match(partial, /"in", "test", "out", red n1→n2/);
+  assert.doesNotMatch(partial, /122000|all 3/);
+  for (const change of [
+    nodes => { nodes[2].paragraphs = [1, 1]; },
+    nodes => { nodes.at(-1).target = nodes[2].target; },
+    (_, graph) => { graph.edges[0].inferred = true; },
+    (_, graph) => { graph.unresolved.push({ start: { id: graph.nodes[0].id }, sourceObject: 'slide9#shape-8' }); },
+  ]) assert.doesNotMatch(reading(change), /all 3/);
+  for (const change of [
+    nodes => { nodes[3].role = 'afterEffect'; },
+    nodes => { nodes[3].preset = 'entr/4'; },
+    nodes => { nodes[3].repeat = '2000'; },
+    nodes => { nodes[3].conditions = [{ phase: 'start', delay: '25' }]; },
+    nodes => { nodes[4].duration = '250'; },
+  ]) assert.doesNotMatch(reading(change), /together|all 3/);
+});
+
+test('delayed exit, plain strokes and repeated shapes stay distinguishable', async () => {
+  const connector = await parse(`<p:cxnSp xmlns:p="${p}" xmlns:a="${drawing}main"><p:spPr><a:ln><a:noFill/></a:ln></p:spPr></p:cxnSp>`);
+  const timing = slideTiming(await markup(`<p:animEffect filter="fade">${target(6)}</p:animEffect>`), [{ ...shape(6), element: connector }]);
+  assert.match([...timingLines(timing)][0], /^unpainted connector · fade/);
+  const slide = page([1, 2].map(id => ({ id, order: id, kind: 'sp', bounds: [id * 10, 10, id * 10 + 4, 16] })));
+  slide.size = { width: 100, height: 100 };
+  slide.shapeGraph = { nodes: [1, 2].map(id => ({ id, geometry: 'ellipse' })), edges: [], unresolved: [] };
+  const exit = { effects: 3, nodes: [
+    { ordinal: 1, kind: 'par', role: 'clickEffect', presetClass: 'exit' },
+    { ordinal: 2, parent: 1, kind: 'animEffect', effect: 'fade', transition: 'out', target: '1', duration: '500' },
+    { ordinal: 3, parent: 1, kind: 'set', property: 'style.visibility', setTo: 'hidden', target: '1', duration: '1',
+      conditions: [{ phase: 'start', delay: '499' }] },
+    { ordinal: 4, kind: 'animMotion', target: '2', motion: 'right' },
+  ] };
+  timingSubjects(exit, slide, structure());
+  assert.deepEqual([...timingLines(exit)], [
+    'on click · exit · ellipse (x12%, y13%) · fade out (500 ms) + hide (1 ms) at +499 ms',
+    'ellipse (x22%, y13%) · move right',
+  ]);
+});
+
+test('a shared start keeps its cue and collapses only contiguous figures or paragraphs from one box', () => {
+  const timing = { nodes: [{ ordinal: 1, kind: 'seq', role: 'mainSeq', id: '999' }, {
+    ordinal: 2, parent: 1, kind: 'par', conditions: [{ phase: 'start', event: 'onBegin', node: '999' }],
+  }] };
+  const slide = page([1, 2, 3, 4, 5].map(id => ({ order: id, id, kind: id < 5 ? 'pic' : 'sp' })));
+  const content = structure(...['Alpha', 'Beta', 'Gamma', 'Delta'].map((text, i) => ({
+    text, sourceObject: 'slide9#shape-5/paragraph-' + (i + 1), content_layer: 'body',
+  })));
+  content.pictures = [1, 2, 3, 4].map(id => ({
+    sourceOrdinal: id === 4 ? 6 : id, content_layer: 'body', sourceObject: 'slide9#shape-' + id,
+  }));
+  for (const [i, id] of [1, 2, 3, 4, 5, 5, 5].entries()) {
+    const ordinal = timing.nodes.length + 1;
+    timing.nodes.push({ ordinal, parent: 2, kind: 'par', role: 'withEffect', presetClass: 'entr' },
+      { ordinal: ordinal + 1, parent: ordinal, target: String(id), kind: 'animEffect', effect: 'fade',
+        paragraphs: id === 5 ? [i - 3, i - 3] : undefined });
+  }
+  timingSubjects(timing, slide, content);
+  const lines = () => [...timingLines(timing)].join('\n');
+  assert.match(lines(), /on start cue 1 · with previous · entrance · fade · together\] figures 1–3, figure 6, "Alpha" … \(paragraphs 1–3\)/u);
+  timing.nodes.at(-1).paragraphs = [4, 4];
+  assert.match(lines(), /"Beta" \(paragraph 2\), "Delta" \(paragraph 4\)/u);
+  assert.doesNotMatch(lines(), /on click|paragraphs 1–/u);
+});

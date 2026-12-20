@@ -1,3 +1,4 @@
+import { bindDiagramTiming } from './pptx-timing-graphs.js';
 import { relativePosition } from '../office/office-reading-order.js';
 import type { OoxmlDiagramOutline } from '../office/ooxml-diagrams.js';
 import type { XmlNode } from '../word/word-xml.js';
@@ -52,7 +53,7 @@ export function diagramSubjects(outline: OoxmlDiagramOutline, root?: XmlNode): D
 
 // Bind a target inside its own slide, using the text the reader sees. A
 // source ID can be reused by another slide or by multiple shapes in one.
-export function timingSubjects(timing: SlideTiming, page: PptxPage, structure: PptxStructure, diagrams?: ReadonlyMap<number, DiagramSubjects>) {
+export function timingSubjects(timing: SlideTiming, page: PptxPage, structure: PptxStructure, diagrams?: ReadonlyMap<number, DiagramSubjects>, width = 2000) {
   const used = new Set<string>(), sections = new Set<string>();
   const parts = new Map<string, Set<string>>();
   for (const node of timing.nodes) {
@@ -93,7 +94,11 @@ export function timingSubjects(timing: SlideTiming, page: PptxPage, structure: P
       const ids = parts.get(key);
       if (ids) subject.parts = Object.fromEntries(Object.entries(diagram.parts).filter(([id]) => ids.has(id)));
     }
-    if (item.bounds && page.size) subject.position = relativePosition(item.bounds, page.size);
+    if (item.bounds && page.size) {
+      const [l, t, r, b] = item.bounds;
+      subject.position = relativePosition(item.bounds, page.size);
+      if (subject.position) subject.point = 'x' + Math.round((l + r) * 50 / page.size.width) + '%, y' + Math.round((t + b) * 50 / page.size.height) + '%';
+    }
     subjects[key] = subject;
   }
   const groups = new Map<TimingSubject, Set<string>>();
@@ -156,11 +161,13 @@ export function timingSubjects(timing: SlideTiming, page: PptxPage, structure: P
     if (!subject || subject.mediaRoute || subject.label || item.content_layer !== 'body') continue;
     subject.name = objectCaption(item.title, item.description, item.shapeName);
     subject.kind = item.equationPreview ? 'equation' : 'picture';
+    if (!item.equationPreview && item.sourceOrdinal) subject.resource = 'figure ' + item.sourceOrdinal;
   }
   for (const item of structure.tables) {
     const subject = locate(item.sourceObject);
     if (!subject) continue;
     subject.kind = item.chart ? 'chart' : 'table';
+    if (item.sourceOrdinal) subject.resource = 'table ' + item.sourceOrdinal;
     subject.label = item.chart?.title || undefined;
   }
   for (const [subject, captions] of groups) {
@@ -168,5 +175,6 @@ export function timingSubjects(timing: SlideTiming, page: PptxPage, structure: P
       && [...captions].some(other => other !== name && other.includes(name))));
     if (names.length) subject.label ??= formulaCaption(names.slice(0, 3).join(' / ') + (names.length > 3 ? ' …' : ''), 80);
   }
+  bindDiagramTiming(timing, page, subjects, width, locate);
   timing.subjects = subjects;
 }

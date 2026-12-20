@@ -50,7 +50,7 @@ const geometryNames: Record<string, string> = {
   flowChartPreparation: 'preparation', flowChartConnector: 'ellipse', flowChartMagneticDisk: 'disk',
 };
 
-function shapeName({ geometry }: ShapeNode): string {
+export function shapeName({ geometry }: ShapeNode): string {
   return geometry && Object.hasOwn(geometryNames, geometry) ? geometryNames[geometry]! : 'shape';
 }
 function caption(node: ShapeNode): string {
@@ -162,12 +162,22 @@ export function hasSlideRelations(graph: ShapeGraph) {
   return graph.edges.length > 0 || graph.unresolved.some(edge => edge.start || edge.end || edge.label);
 }
 
-export function relationLines(graph: ShapeGraph, { width = 2000, slide }: ReadingOptions = {}): string[] {
+function plan(graph: ShapeGraph, width: number, slide?: number) {
   const index = indexGraph(graph), lines: string[] = [];
   const flow = mermaid(graph, index, width, slide);
   const nearby = slide ? nearbyText(index.connected, index.other) : index.other;
   const layout = !flow && slide ? nodeLayout(index.connected, nearby, index.other, width) : undefined;
   const keys = flow?.keys ?? layout?.keys ?? legend(graph, index, lines, width);
+  if (flow?.grid) for (const [id, key] of flow.grid.keys) keys.set(id, key);
+  return { index, lines, flow, nearby, layout, keys };
+}
+
+export function diagramKeys(graph: ShapeGraph, width: number, slide: number) {
+  return plan(graph, width, slide).keys;
+}
+
+export function relationLines(graph: ShapeGraph, { width = 2000, slide }: ReadingOptions = {}): string[] {
+  const { index, lines, flow, nearby, layout, keys } = plan(graph, width, slide);
   if (layout) lines.push(...layout.lines);
   if (flow) {
     if (graph.edges[0]!.inferred) lines.push('[' + inferredHeading + ']');
@@ -176,7 +186,6 @@ export function relationLines(graph: ShapeGraph, { width = 2000, slide }: Readin
       const grid = flow.grid;
       lines.push('[' + grid.title + ' · r1c1 at top left]');
       shapeLegend(lines, graph, index.nodes, grid.keys, width, false);
-      for (const [id, key] of grid.keys) keys.set(id, key);
       connectedLines(lines, grid.edges, endpointName(index, keys), width, index.colors);
     }
   } else {

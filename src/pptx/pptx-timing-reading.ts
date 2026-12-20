@@ -1,3 +1,4 @@
+import { actionGroups, simultaneousLines, type Group } from './pptx-timing-batches.js';
 import { detailMarker } from '../office/shape-labels.js';
 import { formulaCaption } from '../office/formula-reading.js';
 import { objectCaption } from '../office/object-caption.js';
@@ -36,6 +37,7 @@ function effect(node: TimingNode) {
     if (/^(play|pause|stop|togglePause|resume)$/iu.test(node.effect)) return words(node.effect);
     return 'media command';
   }
+  if (node.kind === 'animMotion' && node.motion) return 'move ' + node.motion;
   const property = node.property && properties.get(node.property);
   if (node.kind === 'anim' && property) return (node.constant ? 'fixed ' : 'animate ') + property;
   if (node.kind === 'set' && property) return 'set ' + property;
@@ -75,8 +77,6 @@ export function timingMarker(timing: SlideTiming, page: number, width = Infinity
   return detailMarker('animation', `slides/${page}/timing.txt`, details, width);
 }
 
-interface Group { node: TimingNode; children: Group[] }
-
 function timingTree(timing: SlideTiming) {
   const roots: Group[] = [], byOrder = new Map<number, Group>(), byId = new Map<string, TimingNode | null>();
   const references = new Set<string>();
@@ -112,6 +112,10 @@ function subjectTitle(meta: TimingSubject | undefined, node?: TimingNode) {
     return (title ? quoted(title) : [meta?.position, 'text box'].filter(Boolean).join(' ')) + ' (' + range + ')';
   }
   const label = meta?.label || objectCaption(meta?.name, node?.targetName);
+  if (node?.unpainted) return [meta?.position, 'unpainted connector', label && quoted(label)].filter(Boolean).join(' ');
+  if (meta?.line) return [meta.line, label && quoted(label)].filter(Boolean).join(' ');
+  if (!label && meta?.diagramKey) return meta.diagramKey;
+  if (!label && meta?.resource) return meta.resource;
   const route = meta?.mediaRoute ?? node?.mediaRoute;
   if (meta?.kind === 'group' && meta.label) return 'group ' + quoted(meta.label);
   if (label || route) return join([label && quoted(label), route]);
@@ -147,7 +151,7 @@ function repeatedMedia(timing: SlideTiming) {
 }
 
 function subjectNames(timing: SlideTiming, media: Map<string, string>) {
-  const positions = new Map<string, string>();
+  const positions = new Map<string, string>(), points = new Map<string, string>();
   const aliases = new Map<string, string>(), distinct = new Map<string, Set<string>>();
   const remember = (id: string, node?: TimingNode) => {
     const key = objectKey(id, node);
@@ -157,6 +161,7 @@ function subjectNames(timing: SlideTiming, media: Map<string, string>) {
     const text = !node?.paragraphs && !node?.diagramPart && media.get(id) || subjectTitle(meta, node);
     aliases.set(key, text);
     if (meta?.position) positions.set(key, meta.position);
+    if (meta?.point) points.set(key, meta.point);
     if (text === 'unresolved diagram element') return;
     const same = distinct.get(text) ?? new Set<string>();
     same.add(key);
@@ -165,9 +170,13 @@ function subjectNames(timing: SlideTiming, media: Map<string, string>) {
   for (const node of timing.nodes) if (node.target) remember(node.target, node);
   for (const node of timing.nodes) for (const c of node.conditions ?? []) if (c.shape) remember(c.shape);
   for (const [text, ids] of distinct) if (ids.size > 1) {
-    const unique = [...ids].every(id => positions.has(id)) && new Set([...ids].map(id => positions.get(id))).size === ids.size;
+    const unique = [positions, points].find(map => [...ids].every(id => map.has(id)) && new Set([...ids].map(id => map.get(id))).size === ids.size);
     let i = 0;
-    for (const id of ids) aliases.set(id, text + ' (' + (unique ? positions.get(id) : 'object ' + ++i) + ')');
+    for (const id of ids) {
+      const position = positions.get(id);
+      const title = unique === points && position && text.startsWith(position + ' ') ? text.slice(position.length + 1) : text;
+      aliases.set(id, title + ' (' + (unique ? unique.get(id) : 'object ' + ++i) + ')');
+    }
   }
   return (id: string | undefined, node?: TimingNode) => {
     if (!id) return node?.mediaRoute ?? '';
@@ -216,47 +225,7 @@ function action(n: TimingNode) {
   return n.duration ? name + ' (' + duration(n.duration) + ')' : name;
 }
 
-// Siblings of a parallel container may have different start conditions.
-// Combining is safe only for the same explicit target and the same onset.
-function together(entry: Group, subject: Subject, cues: Map<string, string>) {
-  const { node, children } = entry;
-  if (node.kind !== 'par' || children.length < 2) return;
-  const first = children[0]!.node;
-  if (!first.target || first.unresolved || first.mediaRoute) return;
-  const key = objectKey(first.target, first);
-  const lines: string[] = [];
-  for (const child of children) {
-    const current = child.node;
-    if (!current.target || objectKey(current.target, current) !== key || current.unresolved || current.mediaRoute ||
-      child.children.length || groups.has(current.kind) || modifiers(current, subject, cues).length) return;
-    lines.push(action(current));
-  }
-  const target = subject(first.target, first);
-  if (target.startsWith('unresolved') || target === 'hidden object') return;
-  return { target, actions: lines.join(' + '), category: node.presetClass && classes.get(node.presetClass) };
-}
-
-// Factor out only an identical complete set of effects. Triggers, offsets,
-// repetitions and grouping remain attached to each individual occurrence.
-function sharedActions(roots: Group[], subject: Subject, cues: Map<string, string>) {
-  const pending = roots.slice();
-  let common: ReturnType<typeof together>, count = 0;
-  while (pending.length) {
-    const group = pending.pop()!;
-    if (!groups.has(group.node.kind)) return;
-    const parts = together(group, subject, cues);
-    if (parts) {
-      if (common && (common.actions !== parts.actions || common.category !== parts.category)) return;
-      common = parts;
-      count++;
-    } else {
-      for (const child of group.children) pending.push(child);
-    }
-  }
-  if (count >= 3) return common;
-}
-
-interface ClickStep { prefix: string; description: string; target: string; text: string }
+interface ClickStep { prefix: string; description: string; target: string; text: string; preset?: string }
 
 function* timingEntries(timing: SlideTiming): Generator<string | ClickStep> {
   const slide = timing.transition;
@@ -269,8 +238,14 @@ function* timingEntries(timing: SlideTiming): Generator<string | ClickStep> {
   const { roots, names } = timingTree(timing);
   const media = repeatedMedia(timing);
   yield* media.headers;
+  if (timing.diagramRoute) yield '[Diagram · ' + timing.diagramRoute + ']';
   const subject = subjectNames(timing, media.keys);
-  const common = sharedActions(roots, subject, names);
+  const { together, simultaneous, sharedActions } = actionGroups({
+    subject, action, modifiers: current => modifiers(current, subject, names), key: objectKey, network: timing.network,
+    category: current => current.presetClass && classes.get(current.presetClass),
+    isGroup: current => groups.has(current.kind),
+  });
+  const common = sharedActions(roots);
   if (common) yield '[' + join(['Each target', common.category, common.actions]) + ']';
   const stack = roots.reverse().map(entry => ({ entry, level: 0, carry: [] as string[], click: false, sequence: false }));
   while (stack.length) {
@@ -281,12 +256,26 @@ function* timingEntries(timing: SlideTiming): Generator<string | ClickStep> {
     const attrs = [...carry, ...modifiers(node, subject, names, flatten)];
     const prefix = '  '.repeat(Math.min(10, level));
     const group = groups.has(node.kind);
-    const compact = together(entry, subject, names);
+    const compact = together(entry);
     const label = () => [...new Set(attrs)].filter(s => !(s === 'on click' && click && !node.conditions?.some(c => c.event === 'onClick'))
       && !(s === 'wait for trigger' && attrs.some(t => t.startsWith('on click'))));
     if (compact) {
       const details = label().filter(v => !common || v !== common.category);
-      yield prefix + join([...details, compact.target, !common && compact.actions]);
+      const text = prefix + join([...details, compact.target, !common && compact.actions]);
+      if (sequence && !common && details[0] === 'on click' && details.length === 2 && details[1] === compact.category) {
+        yield { prefix, description: join(['Each click', compact.category, compact.actions]), target: compact.target, text, preset: compact.preset };
+      } else yield text;
+      continue;
+    }
+    const batch = !click && simultaneous(entry, attrs);
+    if (batch) {
+      const start = batch.click ? 'on click' : join([...label(), 'with previous']);
+      const event = join([start, !common && batch.category, !common && batch.actions]);
+      const lines = [...simultaneousLines(prefix, event, batch.targets)];
+      if (sequence && batch.click && !common && lines.length === 1) {
+        yield { prefix, description: join(['Each click', batch.category, batch.actions]), preset: batch.preset,
+          target: 'together · ' + batch.targets.join(', '), text: lines[0]! };
+      } else yield* lines;
       continue;
     }
     if (!single) {
@@ -300,7 +289,7 @@ function* timingEntries(timing: SlideTiming): Generator<string | ClickStep> {
           && details[0] === 'on click' && details.slice(1).every(detail => /^(?:entrance|exit|emphasis|\+\d+(?:\.\d+)? (?:ms|s))$/u.test(detail))
           && !/^(?:unresolved|hidden object)/u.test(target)) {
           const labels = details.slice(1).sort((a, b) => Number(a.startsWith('+')) - Number(b.startsWith('+')));
-          yield { prefix, description: join(['Each click', ...labels, effect]), target,
+          yield { prefix, description: join(['Each click', ...labels, effect]), target, preset: node.preset,
             text: prefix + join(['on click', ...labels, target, effect]) };
         } else yield prefix + join([...details, target, !redundant && effect]);
       } else {
@@ -319,12 +308,12 @@ function* timingEntries(timing: SlideTiming): Generator<string | ClickStep> {
 }
 
 // Factor a consecutive sequence of identical, explicitly click-driven
-// actions. Branches, parallel groups and differing delays end the run.
+// actions. A one-line simultaneous batch still consumes only one click.
 export function* timingLines(timing: SlideTiming): Generator<string> {
   let prior: ClickStep | undefined, count = 0;
   const pending: ClickStep[] = [];
   for (const entry of timingEntries(timing)) {
-    if (typeof entry === 'string' || entry.prefix !== prior?.prefix || entry.description !== prior.description) {
+    if (typeof entry === 'string' || entry.prefix !== prior?.prefix || entry.description !== prior.description || entry.preset !== prior.preset) {
       for (const step of pending) yield step.text;
       pending.length = 0;
       count = 0;

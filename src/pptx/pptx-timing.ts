@@ -1,6 +1,6 @@
 import type { XmlNode } from '../word/word-xml.js';
 import type { PptxShapeNode } from './pptx-types.js';
-import { A, child, children, get, isNamespace, P } from './pptx-xml.js';
+import { A, child, children, get, isNamespace, isXml, P } from './pptx-xml.js';
 
 export interface Trigger {
   phase: 'start' | 'end' | 'next' | 'previous';
@@ -26,6 +26,8 @@ export interface TimingNode {
   paragraphs?: [number, number];
   diagramPart?: string;
   constant?: true;
+  motion?: string;
+  unpainted?: true;
   presetClass?: string;
   transition?: string;
   target?: string;
@@ -40,12 +42,18 @@ export interface SlideTiming {
   nodes: TimingNode[];
   effects: number;
   subjects?: Record<string, TimingSubject>;
+  diagramRoute?: string;
+  network?: { members: string[]; nodes: number };
   transition?: { kind?: string; advanceAfter?: string; advanceClick?: string; speed?: string };
 }
 
 export interface TimingSubject {
   name?: string;
   label?: string;
+  resource?: string;
+  diagramKey?: string;
+  line?: string;
+  point?: string;
   kind?: string;
   mediaRoute?: string;
   hidden?: true;
@@ -53,6 +61,27 @@ export interface TimingSubject {
   position?: string;
   parts?: Record<string, string>;
   paragraphs?: Record<number, string>;
+}
+
+// A straight path has an observable direction even when its absolute
+// coordinate scale or its end shape is unknown. Preserve the full timing
+// entry for curved, compound or rotated paths.
+function straightMotion(node: XmlNode) {
+  if (node.local !== 'animMotion' || get(node, 'origin') !== 'layout'
+      || !['0', undefined].includes(get(node, 'rAng'))) return;
+  const path = get(node, 'path');
+  if (!path || path.length > 256) return;
+  const parts = path.trim().split(/\s+/u);
+  if (parts.at(-1)?.toUpperCase() === 'E') parts.pop();
+  if (parts.length !== 6 || parts[0] !== 'M' || parts[3] !== 'L' && parts[3] !== 'l') return;
+  const numbers = [parts[1]!, parts[2]!, parts[4]!, parts[5]!];
+  if (!numbers.every(n => /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d{1,3})?$/u.test(n) && Number.isFinite(+n))) return;
+  const dx = +numbers[2]! - (parts[3] === 'L' ? +numbers[0]! : 0);
+  const dy = +numbers[3]! - (parts[3] === 'L' ? +numbers[1]! : 0);
+  if (!Number.isFinite(dx) || !Number.isFinite(dy) || !dx && !dy) return;
+  const horizontal = Math.abs(dx) > 1e-4 * Math.abs(dy) && (dx < 0 ? 'left' : 'right');
+  const vertical = Math.abs(dy) > 1e-4 * Math.abs(dx) && (dy < 0 ? 'up' : 'down');
+  return [horizontal, vertical].filter(Boolean).join(' and ');
 }
 
 function constantPosition(node: XmlNode, property?: string) {
@@ -101,6 +130,7 @@ export function slideTiming(root: XmlNode, shapes: PptxShapeNode[]): SlideTiming
       const time = child(common, P, 'cTn');
       const shape = shapeTarget(common);
       const target = shape ? names.get(shape) : undefined;
+      const unpainted = isXml(target?.element, P, 'cxnSp') && child(child(child(target.element, P, 'spPr'), A, 'ln'), A, 'noFill');
       const element = child(child(common, P, 'tgtEl'), P, 'spTgt');
       const diagramPart = get(child(child(element, P, 'graphicEl'), A, 'dgm'), 'id');
       const range = child(child(element, P, 'txEl'), P, 'pRg');
@@ -117,9 +147,11 @@ export function slideTiming(root: XmlNode, shapes: PptxShapeNode[]): SlideTiming
       output.nodes.push({
         ordinal, parent, kind: node.local, id: get(time, 'id'), role: get(time, 'nodeType'),
         duration: get(time, 'dur'), repeat: get(time, 'repeatCount'), concurrent: get(node, 'concurrent'),
+        motion: straightMotion(node),
         effect: get(node, 'filter') ?? get(node, 'cmd'), transition: get(node, 'transition'),
         preset: [get(time, 'presetClass'), get(time, 'presetID'), get(time, 'presetSubtype')].filter(Boolean).join('/') || undefined,
         target: shape, ...(shape && !target && { unresolved: true }),
+        ...(unpainted && { unpainted: true }),
         ...(diagramPart && { diagramPart }), ...(constantPosition(node, property) && { constant: true }),
         ...(property && { property }), ...(setTo && { setTo }),
         presetClass: get(time, 'presetClass'),

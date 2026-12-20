@@ -946,16 +946,16 @@ export class PptxSlideReader {
       inspectSlideLayout(record, shapes, structure.tables, structure.texts, {
         colors: diagramColors(theme?.colors, root, layout?.root, master?.root),
       });
+      const graph = record.shapeGraph;
+      if (graph) nameGraphFigures(graph, structure);
       if (timing) record.timing = timing;
       if (timing?.effects) {
-        timingSubjects(timing, record, structure, slide.diagramSubjects);
+        timingSubjects(timing, record, structure, slide.diagramSubjects, this.config.readMaxLineLength);
         const label = timingMarker(timing, page, this.config.readMaxLineLength);
         items.push(this.text(slide, 'object_marker', label, null, 'slide:' + page + ':timing', 'body', { generated: true }));
       }
-      const graph = record.shapeGraph;
       let represented = false;
       if (graph) {
-        nameGraphFigures(graph, structure);
         const entries = slideConnections(graph, page, this.config.readMaxLineLength);
         if (entries.some(entry => entry.complete)) {
           const links = new Set(graph.edges.map(edge => edge.sourceObject));
