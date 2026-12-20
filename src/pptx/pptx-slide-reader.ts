@@ -1,5 +1,7 @@
 import { mediaMarker } from './pptx-media.js';
 import { slideInventory } from '../office/object-coverage.js';
+import { timingMarker } from './pptx-timing-reading.js';
+import { diagramSubjects, timingSubjects, type DiagramSubjects } from './pptx-timing-subjects.js';
 import { slideTiming } from './pptx-timing.js';
 import { diagramReading } from '../office/diagram-reading.js';
 import { slideConnections } from '../office/shape-reading.js';
@@ -77,6 +79,7 @@ interface Slide {
   paragraphPreviews: number;
   links: Map<XmlNode, string>;
   structure: PptxStructure;
+  diagramSubjects?: Map<number, DiagramSubjects>;
   media: ReadonlyMap<string, { item: MediaPart; ordinal: number }>;
 }
 
@@ -569,6 +572,7 @@ export class PptxSlideReader {
         outline = enrichOoxmlDiagramWithDrawing(outline, drawingRoot, paragraph => paragraphText(paragraph), diagramOpts);
       }
       if (outline?.truncated) this.warnings.add(`PPTX_DIAGRAM_LIMIT: slide ${slide.page} ${locator} exceeds the SmartArt reading budget.`);
+      if (outline) slide.diagramSubjects?.set(node.shapeId, diagramSubjects(outline, root));
       const reading = diagramReading(outline, { mermaidMaxLineChars: this.config.readMaxLineLength });
       const items: PptxItem[] = [this.marker(slide, node, 'diagram', reading.header, reading.visual)];
       const source = part ?? locator + '/diagram';
@@ -878,14 +882,16 @@ export class PptxSlideReader {
     const items: PptxItem[] = [];
     if (tree) {
       const shapes = shapeTree(tree, [layout?.root, master?.root]);
+      const timing = slideTiming(root, shapes);
+      if (timing?.effects) slide.diagramSubjects = new Map();
       record.inventory = slideInventory(shapes, record.size, relationships.values(), target => this.pkg.archive.has(target));
       const recovered = original?.ole?.length ? await this.originalOleBlocks(slide, root, shapes, original, originalPairing) : [];
       this.appendOrdered(slide, positionMath([...(await this.blocks(slide, shapes, true)), ...recovered]), items, true);
       inspectSlideLayout(record, shapes, structure.tables, structure.texts);
-      const timing = slideTiming(root, shapes);
       if (timing) record.timing = timing;
       if (timing?.effects) {
-        const label = '[animation · ' + timing.effects + ' actions · slides/' + page + '/timing.txt]';
+        timingSubjects(timing, record, structure, slide.diagramSubjects);
+        const label = timingMarker(timing, page);
         items.push(this.text(slide, 'object_marker', label, null, 'slide:' + page + ':timing', 'body', { generated: true }));
       }
       const graph = record.shapeGraph;

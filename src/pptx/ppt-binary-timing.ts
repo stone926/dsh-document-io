@@ -1,6 +1,6 @@
 import type { CfbStream } from '../cfb/cfb-file.js';
 import { pptTagRecords, type PptRecord, type PptChildren } from './legacy-ppt.js';
-import type { SlideTiming } from './pptx-timing.js';
+import type { SlideTiming, TimingNode } from './pptx-timing.js';
 
 const actions = ['anim', 'animClr', 'animEffect', 'animMotion', 'animRot', 'animScale', 'set', 'cmd'];
 const triggers = new Map([[1, 'onBegin'], [3, 'begin'], [4, 'end'], [5, 'onClick'], [7, 'onMouseOver'],
@@ -19,6 +19,42 @@ function shapeTarget(stream: CfbStream, parent: PptRecord, children: PptChildren
       if (target) return target;
     }
   }
+}
+
+// MS-PPT TimePropertyList4TimeNodeContainer. recInstance distinguishes
+// the node role and effect class. The value is a typed TimeVariantInt.
+const roles = ['', 'clickEffect', 'withEffect', 'afterEffect', 'mainSeq', 'interactiveSeq',
+  'clickPar', 'withGroup', 'afterGroup', 'tmRoot'];
+const classes = ['', 'entr', 'exit', 'emph', 'path', 'verb', 'mediacall'];
+
+function nodeProperties(stream: CfbStream, data: PptRecord[], children: PptChildren) {
+  const lists = data.filter(r => r.kind === 0xf13d);
+  if (lists.length !== 1) return;
+  const values = new Map<number, number | null>();
+  for (const entry of children(lists[0]!)) {
+    const key = entry.flags >>> 4;
+    if (entry.kind !== 0xf142 || (key !== 20 && key !== 11) || entry.end - entry.body !== 5) continue;
+    const record = stream.read(entry.body, 5);
+    if (record[0] === 1) values.set(key, values.has(key) ? null : record.readUInt32LE(1));
+  }
+  return { role: roles[values.get(20) ?? -1], presetClass: classes[values.get(11) ?? -1] };
+}
+
+function variantString(stream: CfbStream, entries: Iterable<PptRecord>, instance?: number) {
+  const fields = [...entries].filter(r => r.kind === 0xf142 && (instance === undefined || r.flags >>> 4 === instance));
+  const field = fields[0];
+  if (!field || fields.length !== 1 || field.end - field.body < 3 || field.end - field.body > 1024) return;
+  const value = stream.read(field.body, field.end - field.body);
+  if (value[0] === 3) return value.toString('utf16le', 1).replace(/[\x00-\x1f]+/gu, ' ').trim();
+}
+
+function behavior(stream: CfbStream, node: TimingNode, action: PptRecord, children: PptChildren) {
+  const fields = [...children(action)];
+  if (node.kind === 'animEffect' || node.kind === 'cmd') node.effect = variantString(stream, fields, 1);
+  if (node.kind === 'set') node.setTo = variantString(stream, fields, 1);
+  const common = fields.find(r => r.kind === 0xf12a);
+  const names = common && [...children(common)].find(r => r.kind === 0xf13e);
+  if (names) node.property = variantString(stream, children(names));
 }
 
 // The tag identifies a framed binary record sequence. Other client extension
@@ -40,18 +76,13 @@ export function binaryTiming(stream: CfbStream, page: PptRecord, children: PptCh
     const kind = action ? actions[action.kind - 0xf12b]! : type === 0 ? 'par' : type === 1 ? 'seq'
       : type === 4 ? 'media' : 'behavior';
     const node: Node = { ordinal: output.nodes.length + 1, kind, parent, mediaRoute,
+      ...nodeProperties(stream, data, children),
       ...(container.kind === 0xf145 && { branch: 'sub' as const }),
       ...(flags & 16 && { duration: duration === -1 ? 'indefinite' : String(duration) }),
       ...(target && { target, ...(!ids.has(Number(target)) && { unresolved: true }) }) };
     output.nodes.push(node);
     if (action || type === 4) output.effects++;
-    if (action?.kind === 0xf12d) {
-      const effect = [...children(action)].find(r => r.kind === 0xf142 && r.end - r.body >= 3 && r.end - r.body < 1024);
-      if (effect) {
-        const value = stream.read(effect.body, effect.end - effect.body);
-        if (value[0] === 3) node.effect = value.toString('utf16le', 1).replace(/[\x00-\x1f]+/gu, ' ').trim();
-      }
-    }
+    if (action) behavior(stream, node, action, children);
     for (const r of data) {
       if (r.kind === 0xf125) {
         const phase = (['', 'start', 'end', 'next', 'previous'] as const)[r.flags >>> 4];

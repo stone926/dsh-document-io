@@ -1,8 +1,8 @@
 import type { XmlNode } from '../word/word-xml.js';
 import type { PptxShapeNode } from './pptx-types.js';
-import { child, children, get, isNamespace, P } from './pptx-xml.js';
+import { A, child, children, get, isNamespace, P } from './pptx-xml.js';
 
-interface Trigger {
+export interface Trigger {
   phase: 'start' | 'end' | 'next' | 'previous';
   event?: string;
   delay?: string;
@@ -10,7 +10,7 @@ interface Trigger {
   shape?: string;
 }
 
-interface TimingNode {
+export interface TimingNode {
   ordinal: number;
   parent?: number;
   id?: string;
@@ -21,6 +21,12 @@ interface TimingNode {
   repeat?: string;
   concurrent?: string;
   effect?: string;
+  property?: string;
+  setTo?: string;
+  paragraphs?: [number, number];
+  diagramPart?: string;
+  constant?: true;
+  presetClass?: string;
   transition?: string;
   target?: string;
   targetName?: string;
@@ -33,7 +39,27 @@ interface TimingNode {
 export interface SlideTiming {
   nodes: TimingNode[];
   effects: number;
+  subjects?: Record<string, TimingSubject>;
   transition?: { kind?: string; advanceAfter?: string; advanceClick?: string; speed?: string };
+}
+
+export interface TimingSubject {
+  name?: string;
+  label?: string;
+  kind?: string;
+  mediaRoute?: string;
+  hidden?: true;
+  unresolved?: true;
+  position?: string;
+  parts?: Record<string, string>;
+  paragraphs?: Record<number, string>;
+}
+
+function constantPosition(node: XmlNode, property?: string) {
+  if (node.local !== 'anim' || !['ppt_x', 'ppt_y'].includes(property ?? '') || get(node, 'by') || get(node, 'to') || get(node, 'from')) return;
+  const frames = children(child(node, P, 'tavLst'), P, 'tav');
+  return frames.length === 2 && frames.every((frame, i) => !get(frame, 'fmla') && get(frame, 'tm') === (i ? '100000' : '0')
+    && get(child(child(frame, P, 'val'), P, 'strVal'), 'val') === '#' + property);
 }
 
 function shapeTarget(node: XmlNode | undefined): string | undefined {
@@ -75,6 +101,12 @@ export function slideTiming(root: XmlNode, shapes: PptxShapeNode[]): SlideTiming
       const time = child(common, P, 'cTn');
       const shape = shapeTarget(common);
       const target = shape ? names.get(shape) : undefined;
+      const element = child(child(common, P, 'tgtEl'), P, 'spTgt');
+      const diagramPart = get(child(child(element, P, 'graphicEl'), A, 'dgm'), 'id');
+      const range = child(child(element, P, 'txEl'), P, 'pRg');
+      const start = get(range, 'st'), end = get(range, 'end');
+      const property = child(child(common, P, 'attrNameLst'), P, 'attrName')?.text;
+      const setTo = node.local === 'set' ? get(child(child(node, P, 'to'), P, 'strVal'), 'val') : undefined;
       const conditions = [
         ...triggers(child(time, P, 'stCondLst'), 'start'), ...triggers(child(time, P, 'endCondLst'), 'end'),
         ...triggers(child(node, P, 'nextCondLst'), 'next'), ...triggers(child(node, P, 'prevCondLst'), 'previous'),
@@ -88,6 +120,11 @@ export function slideTiming(root: XmlNode, shapes: PptxShapeNode[]): SlideTiming
         effect: get(node, 'filter') ?? get(node, 'cmd'), transition: get(node, 'transition'),
         preset: [get(time, 'presetClass'), get(time, 'presetID'), get(time, 'presetSubtype')].filter(Boolean).join('/') || undefined,
         target: shape, ...(shape && !target && { unresolved: true }),
+        ...(diagramPart && { diagramPart }), ...(constantPosition(node, property) && { constant: true }),
+        ...(property && { property }), ...(setTo && { setTo }),
+        presetClass: get(time, 'presetClass'),
+        ...(start && end && /^\d{1,9}$/u.test(start) && /^\d{1,9}$/u.test(end) && Number(start) <= Number(end)
+          && { paragraphs: [Number(start) + 1, Number(end) + 1] as [number, number] }),
         ...(target && !target.hidden && !target.inheritedHidden && target.shapeName && { targetName: target.shapeName.slice(0, 80) }),
         ...(conditions.length && { conditions }), ...(sub && { branch: 'sub' as const }),
       });
@@ -97,26 +134,4 @@ export function slideTiming(root: XmlNode, shapes: PptxShapeNode[]): SlideTiming
   };
   visit(timeline);
   return output.nodes.length || output.transition ? output : undefined;
-}
-
-function duration(value: string) {
-  return /^\d+$/u.test(value) ? value + 'ms' : value;
-}
-
-export function* timingLines(timing: SlideTiming): Generator<string> {
-  yield '[Timing tree · ordinals show containment only]';
-  const slide = timing.transition;
-  if (slide) yield ['transition', slide.kind, slide.speed, slide.advanceAfter && 'after ' + duration(slide.advanceAfter),
-    slide.advanceClick && 'click=' + slide.advanceClick].filter(Boolean).join(' ');
-  for (const n of timing.nodes) {
-    const label = ['#' + n.ordinal, n.parent && 'in #' + n.parent, n.branch, n.kind, n.id && 'id=' + n.id,
-      n.role, n.preset, n.concurrent && 'concurrent=' + n.concurrent, n.effect, n.transition,
-      n.duration && 'duration=' + duration(n.duration), n.repeat && 'repeat=' + n.repeat,
-      n.mediaRoute, n.target && 'shape #' + n.target, n.unresolved && 'unresolved', n.targetName && JSON.stringify(n.targetName)];
-    yield label.filter(Boolean).join(' ');
-    for (const c of n.conditions ?? []) {
-      yield ['  ' + c.phase, c.event, c.shape && 'shape #' + c.shape, c.node && 'node id=' + c.node,
-        c.delay && 'delay=' + duration(c.delay), !c.event && !c.delay && !c.node && !c.shape && 'unspecified'].filter(Boolean).join(' ');
-    }
-  }
 }

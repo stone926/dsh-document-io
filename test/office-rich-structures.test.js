@@ -365,7 +365,8 @@ test('axis identity survives reordering, missing data and repeated categories ke
 });
 
 test('timing preserves concurrent child nodes, triggers and references without inventing click steps', async () => {
-  const { slideTiming, timingLines } = await import('../dist/pptx/pptx-timing.js');
+  const { slideTiming } = await import('../dist/pptx/pptx-timing.js');
+  const { timingLines } = await import('../dist/pptx/pptx-timing-reading.js');
   const root = await parseXml(`<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
     <p:transition advTm="750"><p:fade/></p:transition><p:timing><p:tnLst><p:seq concurrent="1"><p:cTn id="3">
       <p:childTnLst><p:par><p:cTn id="4" nodeType="clickEffect"><p:stCondLst>
@@ -378,10 +379,11 @@ test('timing preserves concurrent child nodes, triggers and references without i
   assert.equal(result.effects, 2);
   assert.deepEqual(result.nodes.map(n => n.parent), [undefined, 1, 2, 2]);
   const lines = [...timingLines(result)].join('\n');
-  assert.match(lines, /transition fade after 750ms/);
-  assert.match(lines, /start onClick shape #5 delay=indefinite/);
-  assert.match(lines, /duration=500ms shape #12 "Caption"/);
-  assert.match(lines, /duration=1ms shape #13 unresolved/);
+  assert.match(lines, /Transition · fade · advance after 750 ms/);
+  assert.match(lines, /on click unresolved object/);
+  assert.match(lines, /"Caption" · fade in \(500 ms\)/);
+  assert.match(lines, /unresolved object · set property \(1 ms\)/);
+  assert.doesNotMatch(lines, /shape #|id=|#\d/);
 });
 
 test('source inventory counts unclaimed and unavailable relationships separately from slide shape occurrences', async () => {

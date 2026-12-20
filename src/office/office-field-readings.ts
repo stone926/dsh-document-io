@@ -1,5 +1,5 @@
 import { formatIntervals, intervalsOf } from '../view/intervals.js';
-import { timingLines } from '../pptx/pptx-timing.js';
+import { timingLines } from '../pptx/pptx-timing-reading.js';
 import { relationLines } from './shape-reading.js';
 import { wordHyperlinkAddress } from '../word/word-hyperlink.js';
 import { wordStoryPath } from '../word/word-routes.js';

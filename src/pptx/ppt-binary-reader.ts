@@ -1,6 +1,8 @@
 import type { DocumentConfig } from '../service-types.js';
 import { emfEquationReading } from '../office/office-emf-equation.js';
 import { wmfEquationReading, wmfMathType } from '../office/office-wmf-reading.js';
+import { timingMarker } from './pptx-timing-reading.js';
+import { timingSubjects } from './pptx-timing-subjects.js';
 import { slideConnections } from '../office/shape-reading.js';
 import { binaryCrop } from '../office/binary-art.js';
 import type { OriginalPptOlePlacement } from './legacy-ppt-ole.js';
@@ -201,7 +203,8 @@ export class BinarySlideReader {
     }
     if (timing) {
       page.timing = timing;
-      marker(`[animation · ${timing.effects} actions · slides/${number}/timing.txt]`, 'timing');
+      timingSubjects(timing, page, structure);
+      marker(timingMarker(timing, number), 'timing');
     }
     if (notesUnverified) marker('[speaker notes · source mapping unverified]', 'notes');
     for (const entry of speaker?.bodies ?? []) {
