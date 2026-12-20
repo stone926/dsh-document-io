@@ -1,4 +1,5 @@
 import { latexText, naryCommand, normalizeLatex } from '../office/office-math-latex.js';
+import { compactScripts } from '../office/office-scripts.js';
 import type { SlideInventory } from '../office/object-coverage.js';
 import { placedId } from './pptx-outlines.js';
 import type { SpatialEntry } from './pptx-spatial-reading.js';
@@ -71,7 +72,7 @@ function fit(rows: Paragraph[], box: PptxBox, operators: Operator[]) {
       members.push(...item.members.map(part => part.row));
     }
     used += local.length;
-    result.push({ row, text: (output + text.slice(from)).trim(), members });
+      result.push({ row, text: compactScripts((output + text.slice(from)).trim()), members });
   }
   if (operators.length === used) return result;
 }

@@ -307,7 +307,7 @@ export function createSearch(frozen: FrozenReading, pattern: string, filter?: Pi
       frozen.searchContext?.softHyphens?.[lineNumber],
       block?.startLine === lineNumber ? block.sourceFurniture : undefined,
     );
-    if (symbols && raw.includes('\\') && raw.includes('$')) {
+    if (symbols && (symbols.script || raw.includes('\\') && raw.includes('$'))) {
       const extra = lines.variants.flatMap(variant => mathVariant(variant, symbols) ?? []);
       if (extra.length) lines.variants.push(...extra);
     }

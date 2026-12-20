@@ -1,9 +1,11 @@
 import type { SlideProse } from '../grid-types.js';
 import { inlineFlow } from '../office/inline-flow.js';
 import { alignedColumnRow } from './pptx-aligned-columns.js';
+import { codeReading } from './pptx-code-reading.js';
 import { spatialReading } from './pptx-spatial-reading.js';
 import { shapeParagraphs } from '../office/shape-labels.js';
 import { highlighted } from '../office/office-highlights.js';
+import { compactScripts } from '../office/office-scripts.js';
 import { accentReading } from '../office/office-row-colors.js';
 import { objectCaption } from '../office/object-caption.js';
 import { escapeLine } from '../line-escape.js';
@@ -77,7 +79,8 @@ function itemEntry(item: PptxItem): ViewEntry | undefined {
   if (item.alignedColumns && !item.partlyOccluded && !item.positionedOverText && item.content_layer === 'body') {
     block.alignedColumns = item.alignedColumns;
   }
-  let text = escapeMultiline(block.alignedColumns ? alignedColumnRow(block.alignedColumns) : item.readingText ?? highlighted(item.text, item.highlights));
+  const content = item.readingText ?? highlighted(item.text, item.highlights);
+  let text = escapeMultiline(block.alignedColumns ? alignedColumnRow(block.alignedColumns) : compactScripts(content));
   if (!text.trim()) return;
   if (item.content_layer !== 'notes' && item.label !== 'list_item' && !text.includes('\n')) text = text.trim();
   text = text.replace(RESERVED_MARKER, match => '\\' + match);
@@ -187,7 +190,8 @@ export function* slideView(record: PptxPage, items: readonly PptxItem[], suppres
     copies.push(item);
     furniture.set(key, copies);
   }
-  for (const { item, prefix, joined, separator, layoutText } of spatialReading(record, visible, width)) {
+  const rows = spatialReading(record, visible, width);
+  for (const { item, prefix, joined, separator, layoutText, literal } of codeReading(rows, width, escapeMultiline)) {
     const entry = itemEntry(item);
     if (!entry) continue;
     const key = furnitureKey(item);
@@ -203,6 +207,10 @@ export function* slideView(record: PptxPage, items: readonly PptxItem[], suppres
         entry.text = layoutText ?? parts.map((row, i) => !i || !separator || /[，。！？：；、]$/u.test(parts[i - 1]!.text)
           ? row.text : separator + row.text).join('');
       }
+    }
+    if (literal) {
+      delete entry.block.prose;
+      entry.text = literal;
     }
     if (prefix) {
       delete entry.block.alignedColumns;

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { projectTable } from '../dist/grid.js';
+import { slideView } from '../dist/pptx/pptx-serializer.js';
+import { compactScripts } from '../dist/office/office-scripts.js';
 import { isObjectMarker, PptxCompatibility } from '../dist/pptx/pptx-compat.js';
 import { shapeTree } from '../dist/pptx/pptx-geometry.js';
 import { detectShapeGrid } from '../dist/pptx/pptx-shape-grid.js';
@@ -14,6 +16,34 @@ import { readXmlTree, XmlBudget } from '../dist/word/word-xml.js';
 
 const SLIDE = 'ppt/slides/slide7.xml';
 const fail = message => { throw new Error(message); };
+
+test('dense superscripts and subscripts compact only with an exact character mapping', () => {
+  const text = 'A<sub>1</sub>∩A<sub>2</sub>∩A<sub>n </sub>=X<sup>2</sup>';
+  assert.equal(compactScripts(text), 'A₁∩A₂∩Aₙ =X²');
+  for (const value of ['H<sub>2</sub>O', text + 'A<sub>Q</sub>', '<sup>3</sup>' + text, text + 'X<sup>k+2</sup>']) {
+    assert.equal(compactScripts(value), value);
+  }
+  const cell = tableCell(0, 0, text, 1, 1);
+  assert.ok(projectTable({ num_rows: 1, num_cols: 1, table_cells: [cell] }).lines.join().includes('A₁∩A₂∩Aₙ =X²'));
+  assert.equal(cell.text, text);
+});
+
+test('code in one text frame keeps indentation and literal comparison marks, with independent line sources', () => {
+  const code = ['int main() {', '\tint item = 20;', '\twhile (item < 3) {', '\t\titem++;', '\t}', '}'];
+  const source = code.map((text, i) => ({
+    text, prov: [pptxProvenance(7)], label: 'paragraph', content_layer: 'body', self_ref: 't' + i,
+    sourceObject: SLIDE + '#shape-2/paragraph-' + (i + 1), ...(i > 3 && { accentColors: ['#346682'] }),
+  }));
+  const view = (rows, width = 200) => [...slideView({ page_no: 7 }, rows, new Set(), width)].slice(1);
+  const result = view(source);
+  assert.deepEqual(result.map(e => e.block.blockId), source.map(e => e.self_ref));
+  assert.equal(result.map(e => e.text).join('\n'), '```text\n' + code.join('\n').replaceAll('\t','    ') + '\n```');
+  assert.ok(!view(source, 16).some(e => e.text.includes('```')));
+  for (const invalid of [{ text: '```' }, { highlights: [{}] }, { readingText: '$x$' }, { label: 'list_item' }]) {
+    const altered = source.map((row,i) => i === 2 ? { ...row, ...invalid } : row);
+    assert.ok(!view(altered).some(e => e.text.startsWith('```text')));
+  }
+});
 
 function xml(tag, body, extras = '') {
   return `<p:${tag} xmlns:p="${P}" xmlns:a="${A}" xmlns:r="${R}" xmlns:mc="${MC}" xmlns:d="${A14}" xmlns:m="${M}" ${extras}>${body}</p:${tag}>`;

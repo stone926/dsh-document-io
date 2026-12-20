@@ -15,6 +15,7 @@ import { renderTableRecords, tableVisibleText, wrappedCells } from './table-reco
 import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableContextRows, tableHeaderLayout, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
 import { displayRoute } from './resource-uri.js';
 import { tableOutlines } from './office/outline-reading.js';
+import { compactScripts } from './office/office-scripts.js';
 import { tableFormulaCases } from './office/formula-cases.js';
 import { chartPreview, chartReading, hasChartMatrix, portableChart, TABLE_PREVIEW_BYTES, TABLE_PREVIEW_ROWS } from './office/chart-reading.js';
 import { chartLookupValue, parseChartFormulaRange } from './office/ooxml-charts.js';
@@ -978,6 +979,10 @@ export function projectTable(table: TableIR, options: GridOptions = {}) {
     if (cell.highlights?.length && value === cell.text && !cell.inlineImages?.length && !atomic?.length && !chart) {
       text = highlighted(value, cell.highlights);
       atomic = Array.from(text.matchAll(slideInlineTokens), m => ({ start: m.index!, end: m.index! + m[0].length }));
+    } else if (atomic && atomic.length >= 6 && !chart && value === cell.rawText && !cell.inlineImages?.length
+        && atomic.every(a => !a.pictures?.length && /^<\/?su[bp]>$/u.test(value.slice(a.start, a.end)))) {
+      text = compactScripts(value);
+      if (text !== value) atomic = undefined;
     }
     return [key, { row: record.row, col: record.col, text, headerScope: cell.headerScope, atomic }];
   }));

@@ -4,7 +4,7 @@ import { lineLayouts } from './pptx-line-layout.js';
 import { braceGroups, pictureGroups, type SpatialCell } from './pptx-spatial-groups.js';
 import type { PptxItem, PptxPage, PptxText } from './pptx-types.js';
 
-export interface SpatialEntry { item: PptxItem; layoutText?: string; prefix?: string; joined?: PptxItem[]; separator?: string }
+export interface SpatialEntry { literal?: string; item: PptxItem; layoutText?: string; prefix?: string; joined?: PptxItem[]; separator?: string }
 
 function isLabel(item: PptxItem): item is PptxText {
   return item.label === 'paragraph' && !item.marker && !item.generated && !item.readingText

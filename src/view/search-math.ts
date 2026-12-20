@@ -1,8 +1,8 @@
 import { latexSymbolCommand, naryCommand } from '../office/office-math-latex.js';
+import { scriptOperator } from '../office/office-scripts.js';
 import type { MappedText } from './search-projection.js';
 
-// Expand only glyphs requested by the literal query. Fences, ordinary
-// prose, regular expressions and field values remain in source spelling.
+// Expand only glyphs requested by the literal query.
 export function mathQuery(pattern: string) {
   const commands = new Map<string, string>();
   for (const glyph of pattern) {
@@ -12,15 +12,20 @@ export function mathQuery(pattern: string) {
     if (large && !commands.has(large)) commands.set(large, glyph);
     if (glyph === '→') commands.set('rightarrow', glyph);
   }
-  return commands.size ? commands : undefined;
+  const script = /[\p{L}\p{N})\]]([_^])(\{?)[\p{L}\p{N}]/u.exec(pattern);
+  return commands.size || script ? { commands, script: !!script, braces: !!script?.[2] } : undefined;
 }
 
-export function mathVariant(source: MappedText, commands: ReadonlyMap<string, string>): MappedText | undefined {
+type MathQuery = NonNullable<ReturnType<typeof mathQuery>>;
+
+export function mathVariant(source: MappedText, { commands, script, braces }: MathQuery): MappedText | undefined {
   const { text, map } = source;
-  if (source.kind !== 'exact' || source.clipped || !text.includes('$') || !text.includes('\\')) return;
+  if (source.kind !== 'exact' || source.clipped) return;
+  const formulas = commands.size && text.includes('$') && text.includes('\\');
+  if (!formulas && !script) return;
   let open = '', accepted = 0;
   const parts: { start: number; end: number; glyph: string }[] = [];
-  for (const match of text.matchAll(/\\(?:[a-zA-Z]+|.)|\${1,2}/gu)) {
+  if (formulas) for (const match of text.matchAll(/\\(?:[a-zA-Z]+|.)|\${1,2}/gu)) {
     const [value] = match;
     if (value.startsWith('$')) {
       if (!open) open = value;
@@ -32,6 +37,19 @@ export function mathVariant(source: MappedText, commands: ReadonlyMap<string, st
       const glyph = commands.get(value.slice(1));
       if (glyph) parts.push({ start: match.index!, end: match.index! + value.length, glyph });
     }
+  }
+  parts.length = accepted;
+  if (script) {
+    for (let i = 0; i < text.length; i++) {
+      const operator = scriptOperator(text[i]!);
+      if (!operator) continue;
+      const start = i;
+      while (i + 1 < text.length && scriptOperator(text[i + 1]!) === operator) i++;
+      const plain = text.slice(start, i + 1).normalize('NFKC');
+      parts.push({ start, end: i + 1, glyph: operator + (braces ? '{' + plain + '}' : plain) });
+    }
+    if (parts.length > accepted && accepted) parts.sort((a, b) => a.start - b.start);
+    accepted = parts.length;
   }
   if (!accepted) return;
   let at = 0, out = '';
