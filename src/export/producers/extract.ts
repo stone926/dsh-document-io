@@ -397,8 +397,23 @@ async function exportPortableDocument(params: {
   alerts: ResourceAlert[];
 }): Promise<{ representation: string; assetsCoverage: BundleCoverage['assets'] }> {
   const { owner, activeBound, state, resource, format, defaultName, presentation, includeAssets, exportImage, collector, mainFiles, alerts } = params;
-  const unavailableImages = (resource.references ?? []).filter(r => r.kind === 'image' && r.status !== 'available');
-  const imageReferences = [...new Map((resource.references ?? [])
+  const references = [...(resource.references ?? [])];
+  if (isEbook(state.format) && resource.representation === 'table-cell-records') {
+    // The portable parent renders nested tables in place. Resolve their
+    // assets from the same frozen resource tree as a direct child export.
+    const seen = new Set<string>();
+    for (const item of references) {
+      if (item.kind !== 'grid' || !item.uri || seen.has(item.uri)) continue;
+      seen.add(item.uri);
+      const table = state.resources[parseResourceUri(item.uri).route];
+      if (table?.type === 'text' && table.representation === 'table-cell-records') {
+        owner.registry.verify(table);
+        for (const ref of table.references ?? []) references.push(ref);
+      }
+    }
+  }
+  const unavailableImages = references.filter(r => r.kind === 'image' && r.status !== 'available');
+  const imageReferences = [...new Map(references
     .filter(r => r.kind === 'image' && r.status === 'available').map(r => [r.uri, r])).values()];
   const totalImages = imageReferences.length + unavailableImages.length;
   let assetsCoverage: BundleCoverage['assets'] = !totalImages ? 'not-applicable' : includeAssets ? 'complete' : 'not-requested';

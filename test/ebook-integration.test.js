@@ -249,6 +249,13 @@ test('nested ebook tables retain parent-cell order, independent grids, child ima
   assert.equal((html.match(/<table>/g) ?? []).length, 2);
   assert.ok(html.indexOf('before [Nested table 2]') < html.indexOf('child A'));
   assert.ok(html.indexOf('child B') < html.indexOf('after'));
+  for (const exportFormat of ['html', 'markdown']) {
+    const withAssets = await service.exportResource({ ...args, resourceUri: route('tables/1/reading.txt'), exportFormat, include_assets: true });
+    const text = withAssets.mainFiles.find(file => file.name === withAssets.main).data.toString('utf8');
+    assert.match(text, /child B<img src="assets\/image-001.png" alt="Image: pixel"><\/td>/u);
+    assert.equal(withAssets.assetFiles.length, 1);
+    assert.doesNotMatch(text, /figure figures\/|<figure>/u);
+  }
 });
 
 test('unavailable book images retain searchable alternatives without rewriting literal text or nested cells', async t => {

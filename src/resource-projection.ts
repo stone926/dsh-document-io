@@ -39,6 +39,7 @@ import type { DocumentResources } from './document-resources.js';
 import { projectWorkbookResources, takeWorkbookStructure } from './xlsx/workbook-resources.js';
 import { workbookHiddenSummary } from './xlsx/workbook-hidden.js';
 import { readWorkbookEvidence } from './xlsx/workbook-evidence.js';
+import { projectSlideTableImages } from './pptx/pptx-table-reading.js';
 import { SlideObjects, sourceSlideRecord, standaloneSlidePictureCount } from './pptx/pptx-resource-identity.js';
 import { foldRepeatedFigures, PICTURE_REF, type FigureViewBlock } from './pptx/pptx-repeated-figures.js';
 import type { EmbeddedOfficeReference } from './office/embedded-office-resources.js';
@@ -70,6 +71,10 @@ function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof proje
   }
   if (unverified && !reconstructed) attributes.push('structure unverified');
   if (formulaOverlay && slide) attributes.push(formulaOverlay + ' positioned ' + (formulaOverlay === 1 ? 'formula outside' : 'formulas outside') + ' the grid');
+  if (table.cellImageRoute === route + '/' + IMAGE_RESOURCE_LEAF) {
+    attributes.push('read_image for crops');
+    return { marker: `[table ${route}; ${attributes.join('; ')}]`, body, hasPath: true };
+  }
   if (table.visualOnly) attributes.push('visual only');
   if (imageCells) attributes.push(`${imageCells} image cell${imageCells === 1 ? '' : 's'}`);
   return { marker: `[table ${route}; ${attributes.join('; ')}]`, body, hasPath: true };
@@ -263,7 +268,7 @@ interface BoundReference {
 }
 
 type PublishedFigure = { id: number; imageRoute: string | undefined; metaRoute: string; reason: string | undefined };
-type PublishFigureFn = (pictureIndex: number, base: string, slide?: number) => PublishedFigure;
+type PublishFigureFn = (pictureIndex: number, base: string, slide?: number, tableDirectory?: string, alternate?: boolean) => PublishedFigure;
 type EvidenceTextFn = (raw: unknown) => Pick<TextResource, 'lines' | 'jsonText'>;
 
 function publishEmbeddedInventory(
@@ -370,39 +375,17 @@ function projectTableEntry(params: {
     const { imageRoute, metaRoute, reason } = publishFigure(Number(match[1]), base, slide);
     return [{ row, column, picture: slideObjects.id(picture), resource: imageRoute ?? metaRoute, ...(reason && { limitation: reason }) }];
   });
-  const publishedTablePictures = new Map<string, string>();
-  const tableCellPictureRoute = (pictureRef: unknown): string | undefined => {
-    if (typeof pictureRef !== 'string') return;
-    const match = PICTURE_REF.exec(pictureRef);
-    if (!match) return;
-    const cached = publishedTablePictures.get(pictureRef);
-    if (cached !== undefined) return cached || undefined;
-    const { imageRoute } = publishFigure(Number(match[1]), base, slide);
-    publishedTablePictures.set(pictureRef, imageRoute ?? '');
-    return imageRoute;
-  };
-  const sourceCells = (source.data?.table_cells ?? []) as import('./grid-types.js').TableCell[];
-  const targetCells = (table.data?.table_cells ?? []) as import('./grid-types.js').TableCell[];
-  for (let i = 0; i < sourceCells.length; i++) {
-    const srcImages = sourceCells[i]?.imageSources;
-    const dstCell = targetCells[i];
-    if (!srcImages?.length || !dstCell) continue;
-    const dstImages = dstCell.imageSources ?? srcImages;
-    const updated = dstImages.map((img, idx) => {
-      const route = tableCellPictureRoute(srcImages[idx]?.picture ?? img.picture);
-      return route ? { ...img, route } : img;
-    });
-    dstCell.imageSources = updated;
-    if (dstCell.visualOnly && !dstCell.rawText?.trim()) {
-      const routes = [...new Set(updated.map(img => typeof img.route === 'string' ? img.route : '').filter(Boolean))];
-      if (routes.length) dstCell.text = `[image cell ${routes.join(', ')}]`;
-    }
-  }
   const directory = `${base ? base + '/' : ''}tables/${id}`;
+  const cellImages = slide && presentation && table.imageCells?.length ? projectSlideTableImages(
+    source, table, directory, uri, (index, tableDirectory) => publishFigure(index, base, slide, tableDirectory),
+  ) : undefined;
   const route = `${directory}/reading.txt`, dataRoute = `meta/${directory}/record.json`;
-  if (slide && isPresentation(format)) {
+  if (slide && isPresentation(format) && table.cellImageRoute !== directory + '/' + IMAGE_RESOURCE_LEAF) {
     const image = slideObjects?.imageForTable(table, slide);
-    if (image) resources.push([directory + '/image.png', image]);
+    const alternate = source.alternatePicture && PICTURE_REF.exec(source.alternatePicture);
+    const saved = alternate && image?.slideRegion && !image.slideRegion.overlay
+      ? publishFigure(Number(alternate[1]), base, slide, directory, true) : undefined;
+    if (image && !saved?.imageRoute) resources.push([directory + '/image.png', image]);
   }
   const grid = projectTable(table, { maxCellCharacters: maxLineChars, tableId: id, maxViewBytes: maxArtifactBytes,
     maxLineChars: presentation ? Math.max(maxLineChars, dataRoute.length + TABLE_RECORD_OVERHEAD) : maxLineChars,
@@ -422,13 +405,15 @@ function projectTableEntry(params: {
   const tableDataView = { ...(formulaPreviews?.length && { formulaPreviews }), ...tableEvidence, projection: grid.coverage };
   const ownerUnit: AlertUnit | undefined = isPresentation(format) && slide ? { kind: 'slide', index: slide }
     : isEbook(format) ? ebookSectionUnit(raw as unknown as EbookDocument, entry.locations?.[0]?.section) : undefined;
-  const tableAlerts = tableProjectionAlerts(table, grid.warnings ?? [], table.self_ref || tableMatch[0], ownerUnit);
+  const tableAlerts = tableProjectionAlerts(table, grid.warnings ?? [], table.self_ref || tableMatch[0], ownerUnit)
+    .filter(item => !cellImages?.allLinked || !TABLE_IMAGE_CODES.includes(item.code));
   const rootTableAlerts = tableAlerts.filter(item => item.code !== 'TABLE_STRUCTURE').map(item => ({ ...item }));
   alerts.push(...rootTableAlerts);
   if (isPresentation(format)) tableAlertsBySourceLine.set(entry.startLine, rootTableAlerts);
   const tableLoss = tableAlerts.some(item => TABLE_LOSS_CODES.includes(item.code));
   const childLines: string[] = [];
-  const tableReferences: ResourceReference[] = [];
+  const cellReferences = cellImages?.rows(grid.tableRows);
+  const tableReferences: ResourceReference[] = cellReferences ? distinctReferences([...cellReferences.values()].flat()) : [];
   if (isEbook(format)) {
     const nested = (table as import('./ebook/ebook-parser.js').EbookTable).nestedTables;
     const positions = new Map<string, number>();
@@ -486,8 +471,11 @@ function projectTableEntry(params: {
   const caption = grid.preview.chartCaption;
   const combined = caption && body[0] === caption && grid.preview.shownRows === grid.preview.rows && !tableLoss
     ? caption.slice(0, -1) + '; ' + directory + ']' : undefined;
-  const inline = combined && combined.length <= maxLineChars;
-  const marker = inline ? combined : preview.marker;
+  const sameAddress = table.cellImageRoute === directory + '/' + IMAGE_RESOURCE_LEAF;
+  const combineSource = sameAddress && preview.marker.length <= maxLineChars && grid.tableRows[0]?.row === 0
+    && grid.tableRows[1]?.row !== 0;
+  const inline = combineSource || !!combined && combined.length <= maxLineChars;
+  const marker = inline && combined ? combined : preview.marker;
   const compact = presentation && marker.length > maxLineChars;
   const { rows, columns } = grid.preview;
   const generated: LineReplacement = {
@@ -502,7 +490,10 @@ function projectTableEntry(params: {
   else if (hasPath) bind(tableReference, entry.startLine);
   else bind({ ...tableReference, inline: false, role: 'evidence' }, entry.startLine);
   for (const preview of previews) bind({ ...preview }, entry.startLine);
-  for (const line of inline ? body.slice(1) : body) generated.lines.push(line);
+  for (let i = 0; i < body.length; i++) {
+    if (i || !inline) generated.lines.push(body[i]!);
+    for (const reference of cellReferences?.get(i + 1) ?? []) bind({ ...reference }, entry.startLine);
+  }
 }
 
 function rebuildProjectedLines(params: {
@@ -775,16 +766,18 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     const replacement = new Map<number, LineReplacement>();
     const tableAlertsBySourceLine = new Map<number, ResourceAlert[]>();
     const savedEquations = new Set<number>();
-    const publishFigure: PublishFigureFn = (pictureIndex, base, slide) => {
+    const publishFigure: PublishFigureFn = (pictureIndex, base, slide, tableDirectory, alternate) => {
       const key = '#/pictures/' + pictureIndex, fallbackId = pictureIndex + 1;
       const id = slideObjects?.ordinal(key, fallbackId) ?? fallbackId;
       const picture = raw.pictures?.[pictureIndex], prepared = preparedByIndex.get(pictureIndex);
       if (picture?.equationPreview) savedEquations.add(pictureIndex);
       const mimeType = prepared?.mimeType ?? 'image/png';
       const directory = (base ? base + '/' : '') + 'figures/' + id;
-      const imageRoute = prepared?.evidenceKind === 'embedded-asset' ? `${directory}/${IMAGE_RESOURCE_LEAF}` : undefined;
+      const imageRoute = prepared?.evidenceKind === 'embedded-asset' ? `${tableDirectory ?? directory}/${IMAGE_RESOURCE_LEAF}` : undefined;
       if (imageRoute && prepared?.evidenceKind === 'embedded-asset') {
-        resources.push([imageRoute, { type: 'image', artifact: prepared.artifact, imageHash: prepared.imageHash, evidenceKind: 'embedded-asset', selection: 'embedded image asset',
+        resources.push([imageRoute, { type: 'image', artifact: prepared.artifact, imageHash: prepared.imageHash, evidenceKind: 'embedded-asset',
+          ...(alternate && { tablePreview: true as const }),
+          selection: alternate ? 'saved table preview' : tableDirectory ? 'source image for table cell crops' : 'embedded image asset',
           metadata: { width: prepared.width, height: prepared.height, mimeType, renderer: 'embedded-asset', warnings: [], pageKind: 'embedded-asset' } }]);
       }
       const reason = imageRoute ? undefined : prepared?.reason ?? 'embedded-image-unavailable';
@@ -793,6 +786,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         ...(picture?.title && { title: picture.title }), ...(picture?.modelPreview && { modelPreview: picture.modelPreview }),
         provenance: picture?.prov ?? [],
         ...(prepared?.sourceImage && { sourceImage: prepared.sourceImage }),
+        ...(tableDirectory && imageRoute && { imageRoute }),
         evidence: imageRoute ? 'embedded-asset' : 'unavailable', ...(imageRoute && { mimeType }), ...(reason ? { limitation: reason } : {}) };
       resources.push([metaRoute, { type: 'text', ...evidenceText(meta), raw: meta, selection: 'figure ' + id + ' provenance', representation: 'figure-metadata', references: [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
       return { id, imageRoute, metaRoute, reason };

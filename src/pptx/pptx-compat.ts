@@ -11,6 +11,7 @@ import type { OriginalPptSymbol } from './pptx-ppt-source-text.js';
 import { PptxSymbolAudit } from './pptx-symbol-audit.js';
 import { DrawingTextStyles } from './pptx-text-styles.js';
 import { isEquationProgram, type OleMathReader } from './pptx-ole-math.js';
+import { matchingTableFallback } from './pptx-table-fallback.js';
 import { matchingParagraphFallback, type ParagraphFallback } from './pptx-paragraph-order.js';
 import { shapeTreeElement } from './pptx-placeholders.js';
 import { markParagraphFormula } from './pptx-text.js';
@@ -122,6 +123,7 @@ export class PptxCompatibility {
   private readonly equationObjects = new WeakMap<XmlNode, { sourceId: string; text: string; complete: boolean }>();
   private readonly embeddedObjects = new WeakMap<XmlNode, PptxEmbeddedBinding>();
   private readonly modelPreviews = new WeakMap<XmlNode, string>();
+  private readonly tableFallbacks = new WeakMap<XmlNode, XmlNode>();
   private readonly paragraphFallbacks = new WeakMap<XmlNode, ParagraphFallback>();
   private readonly recoveredEquationSources = new Set<string>();
   alternateCount = 0;
@@ -157,6 +159,7 @@ export class PptxCompatibility {
   }
   embeddedObject(anchor: XmlNode) { return this.embeddedObjects.get(anchor); }
   modelPreview(shape: XmlNode) { return this.modelPreviews.get(shape); }
+  tableFallback(shape: XmlNode) { return this.tableFallbacks.get(shape); }
   paragraphFallback(shape: XmlNode) { return this.paragraphFallbacks.get(shape); }
 
   private async selectObjectBranches(root: XmlNode, context: CompatibilityContext, imageAvailable: PreviewAvailability, inventory = false) {
@@ -193,6 +196,8 @@ export class PptxCompatibility {
         }
         if (fallback && !visual && !xmlText(branch).trim() && xmlText(fallback).trim()) branch = fallback;
         if (fallback && fallback !== branch && !inventory) {
+          const grid = math.length && matchingTableFallback(branch, fallback);
+          if (grid) this.tableFallbacks.set(grid.shape, grid.preview);
           const match = matchingParagraphFallback(branch, fallback);
           if (match) {
             const { shape, ...evidence } = match;

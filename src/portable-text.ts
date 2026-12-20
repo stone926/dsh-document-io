@@ -1,6 +1,7 @@
 import { INLINE_TAG_SOURCE } from './inline-markup.js';
 import { escapeHtml, fail } from './resource-projection-utils.js';
-import type { TableIR } from './grid-types.js';
+import { ebookNestedMarker } from './ebook/ebook-reading.js';
+import type { TableCell, TableIR } from './grid-types.js';
 import { markdownTableCell, markdownTableRow, markdownTableSeparator, tableCellText, tableHeaderLayout } from './table-semantics.js';
 
 export function renderPlainHtmlDocument(text: string, title = 'Document export'): string {
@@ -82,21 +83,49 @@ export function escapePortableMarkdown(value: unknown): string {
 
 const cellHtml = (text: string) => escapeHtml(text).replace(/\r\n?|\n/gu, '<br>');
 
-export function tableHtml(table: TableIR, tables: TableIR[] = (table as TableIR & { nestedTableData?: TableIR[] }).nestedTableData ?? [], active = new Set<string>()): string {
+type InlineImage = (route: string) => string | undefined;
+
+function cellPart(cell: TableCell, text: string, at: number, encode: (s: string) => string, image?: InlineImage) {
+  if (!image || !cell.inlineImages?.length) return encode(text);
+  let cursor = 0, out = '';
+  for (const { start, end, route } of cell.inlineImages) {
+    if (start < at + cursor || end > at + text.length || end <= start) continue;
+    const replacement = image(route);
+    if (!replacement) continue;
+    out += encode(text.slice(cursor, start - at)) + replacement;
+    cursor = end - at;
+  }
+  return out + encode(text.slice(cursor));
+}
+
+export function tableHtml(table: TableIR, tables: TableIR[] = (table as TableIR & { nestedTableData?: TableIR[] }).nestedTableData ?? [],
+  active = new Set<string>(), image?: InlineImage): string {
   if (table.self_ref && active.has(table.self_ref)) fail('INVALID_OUTPUT', 'Nested table evidence contains a cycle.');
   const next = new Set(active); if (table.self_ref) next.add(table.self_ref);
   const data = table.data ?? table;
-  const rows = [];
+  const rows = [], byRow = new Map<number, TableCell[]>();
+  for (const cell of data.table_cells ?? []) {
+    const row = cell.start_row_offset_idx;
+    if (row === undefined) continue;
+    const cells = byRow.get(row) ?? [];
+    cells.push(cell);
+    byRow.set(row, cells);
+  }
   for (let r = 0; r < (data.num_rows ?? 0); r++) {
-    const cells = (data.table_cells ?? []).filter(cell => cell.start_row_offset_idx === r).sort((a, b) => (a.start_col_offset_idx ?? 0) - (b.start_col_offset_idx ?? 0));
+    const cells = (byRow.get(r) ?? []).sort((a, b) => (a.start_col_offset_idx ?? 0) - (b.start_col_offset_idx ?? 0));
     rows.push(`<tr>${cells.map(cell => {
-      const parts = (cell as typeof cell & { contentParts?: ({ text: string } | { table: string })[] }).contentParts;
-      const content = parts ? parts.map(part => {
-        if ('text' in part) return cellHtml(part.text);
+      let start = 0;
+      const content = cell.contentParts ? cell.contentParts.map(part => {
+        if ('text' in part) {
+          const result = cellPart(cell, part.text, start, cellHtml, image);
+          start += part.text.length;
+          return result;
+        }
         const child = tables.find(value => value.self_ref === part.table);
         if (!child) fail('INVALID_OUTPUT', 'Nested table evidence is missing its referenced child.');
-        return tableHtml(child, tables, next);
-      }).join('') : cellHtml(tableCellText(cell));
+        start += ebookNestedMarker(part.table).length;
+        return tableHtml(child, tables, next, image);
+      }).join('') : cellPart(cell, tableCellText(cell), 0, cellHtml, image);
       const tag = cell.headerScope ? 'th' : 'td';
       const scope = cell.headerScope && cell.headerScope !== 'auto' ? ` scope="${escapeHtml(cell.headerScope)}"` : '';
       return `<${tag}${scope} rowspan="${cell.row_span}" colspan="${cell.col_span}">${content}</${tag}>`;
@@ -119,8 +148,7 @@ export function canRenderTableAsMarkdown(table: TableIR): boolean {
     const col = cell.start_col_offset_idx;
     if (typeof row !== 'number' || typeof col !== 'number' || row < 0 || row >= rows || col < 0 || col >= cols) return false;
     if ((cell.row_span ?? 1) > 1 || (cell.col_span ?? 1) > 1) return false;
-    const parts = (cell as typeof cell & { contentParts?: ({ text: string } | { table: string })[] }).contentParts;
-    if (parts?.some(part => 'table' in part)) return false;
+    if (cell.contentParts?.some(part => 'table' in part)) return false;
     const key = `${row}:${col}`;
     if (seen.has(key)) return false;
     seen.add(key);
@@ -128,7 +156,7 @@ export function canRenderTableAsMarkdown(table: TableIR): boolean {
   return true;
 }
 
-export function tableMarkdown(table: TableIR): string {
+export function tableMarkdown(table: TableIR, image?: InlineImage): string {
   const data = table.data ?? table;
   const rows = data.num_rows ?? 0;
   const cols = data.num_cols ?? 0;
@@ -137,7 +165,7 @@ export function tableMarkdown(table: TableIR): string {
   for (const cell of cells) {
     const r = cell.start_row_offset_idx!;
     const c = cell.start_col_offset_idx!;
-    grid[r]![c] = markdownTableCell(tableCellText(cell));
+    grid[r]![c] = cellPart(cell, tableCellText(cell), 0, markdownTableCell, image);
   }
   const lines: string[] = [];
   for (let r = 0; r < rows; r++) {

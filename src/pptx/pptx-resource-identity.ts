@@ -57,6 +57,7 @@ export class SlideObjects {
     const previous = this.mappedTables.get(table);
     if (previous) return previous;
     const result = { ...table,
+      ...(table.alternatePicture && { alternatePicture: this.id(table.alternatePicture) }),
       ...(table.self_ref && { self_ref: this.id(table.self_ref) }),
       ...(table.labelSources && { labelSources: table.labelSources.map(source => this.id(source)) }),
       ...(table.formulaSources && { formulaSources: table.formulaSources.map(source => this.id(source)) }),
@@ -109,6 +110,7 @@ export function standaloneSlidePictureCount(raw: ExtractedStructure, page?: numb
   const tablePictures = new Set<string>();
   for (const text of raw.texts ?? []) if (text.media?.previewPicture) tablePictures.add(text.media.previewPicture);
   for (const table of raw.tables ?? []) {
+    if (table.alternatePicture) tablePictures.add(table.alternatePicture);
     for (const preview of table.formulaPreviews ?? []) tablePictures.add(preview.picture);
     for (const cell of table.imageCells ?? []) {
       for (const image of cell.imageSources ?? []) {

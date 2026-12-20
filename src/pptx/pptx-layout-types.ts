@@ -16,6 +16,7 @@ export interface PptxOverlayShape {
 export type PptxDiagramConnection = import('../office/shape-graph.js').ShapeEdge;
 
 export interface PptxTableLayers {
+  alternatePicture?: string;
   visualOverlays?: PptxOverlayShape[];
   overlappingTables?: { ordinal: number; sourceObject: string; position: 'above' | 'below' }[];
 }

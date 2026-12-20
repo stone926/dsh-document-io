@@ -38,6 +38,8 @@ import { placeholderOf, placeholderType, shapeNonvisual, shapeTreeElement } from
 import { detectShapeGrid } from './pptx-shape-grid.js';
 import { PptxStyleParts } from './pptx-style-parts.js';
 import { PptxSymbolAudit } from './pptx-symbol-audit.js';
+import { tableFallbackImage } from './pptx-table-fallback.js';
+import { hasTableImageGrid, type TableFill } from './pptx-table-images.js';
 import { nativeTable, tableCell, tableRecord } from './pptx-tables.js';
 import { extractShapeHyperlink, furnitureEvidence, isTitle, paragraphFormulaColumn, paragraphText, shapeParagraphs, type HyperlinkResolver } from './pptx-text.js';
 import type { DrawingFontTheme, DrawingTextStyles } from './pptx-text-styles.js';
@@ -501,25 +503,41 @@ export class PptxSlideReader {
       const source = locator + '/table';
       if (!node.gridTrusted) this.warnings.add(`TABLE_GEOMETRY_UNVERIFIED: slide ${slide.page} ${source} has no verified axis-aligned cell coordinates for positioned text association.`);
       const table = nativeTable(element, slide.page, node.box, source, node.gridTrusted, slide.relationships, slide.slideNumber);
-      const cellPictureByPart = new Map<string, string>();
+      const preview = tableFallbackImage(table, this.compatibility.tableFallback(element), slide.relationships,
+        (id, ratio) => this.pictures.tableAspectMatches(id, slide.relationships, ratio));
+      if (preview) {
+        const picture: PptxPicture = {
+          self_ref: `#/pictures/${this.pictureCount++}`, label: 'picture', content_layer: 'body',
+          prov: [pptxProvenance(slide.page, node.box)], sourceObject: source,
+          sourceOrdinal: slide.structure.pictures.length + 1,
+        };
+        this.pictures.addRelationship(preview, slide.relationships, slide.part, picture, undefined, true);
+        table.alternatePicture = picture.self_ref;
+        slide.structure.pictures.push(picture);
+      }
+      if (hasTableImageGrid(table)) table.cellImageGrid = true;
+      const cellPictures = new Map<string, string>();
       for (const cell of table.data.table_cells) {
         for (const image of cell.imageSources ?? []) {
           const relId = typeof image.relationshipId === 'string' ? image.relationshipId : undefined;
           const part = typeof image.part === 'string' ? image.part : undefined;
           if (!relId || !part || image.external === true) continue;
-          let pictureRef = cellPictureByPart.get(part);
+          const { crop, fillRect } = image as TableFill;
+          const geometry = table.cellImageGrid || !crop && !fillRect ? undefined : { crop, fillRect };
+          const key = JSON.stringify([part, geometry]);
+          let pictureRef = cellPictures.get(key);
           if (!pictureRef) {
             const record: PptxPicture = {
               self_ref: `#/pictures/${this.pictureCount++}`,
               label: 'picture',
               content_layer: 'body',
               prov: [pptxProvenance(slide.page, node.box)],
-              sourceObject: cell.sourceObject ?? source,
+              sourceObject: cell.sourceObject ?? source, sourceOrdinal: slide.structure.pictures.length + 1,
             };
             slide.structure.pictures.push(record);
-            this.pictures.addRelationship(relId, slide.relationships, slide.part, record);
+            this.pictures.addRelationship(relId, slide.relationships, slide.part, record, geometry);
             pictureRef = record.self_ref!;
-            cellPictureByPart.set(part, pictureRef);
+            cellPictures.set(key, pictureRef);
           }
           image.picture = pictureRef;
         }

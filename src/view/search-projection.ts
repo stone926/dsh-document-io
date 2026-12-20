@@ -186,7 +186,7 @@ function extractRecordSegments(line: string, workbook: boolean): MappedText[] | 
       if (line[i] === '"') {
         const parsed = parseJsonStringAt(line, i);
         if (parsed) {
-          pushCellString(segments, parsed.value, i, parsed.end, { cell, field: 'value', clipped: line[parsed.end] === '…' });
+          pushCellString(segments, workbook ? parsed.value : stripInlineMarkup(parsed.value).text, i, parsed.end, { cell, field: 'value', clipped: line[parsed.end] === '…' });
           i = parsed.end;
           if (line[i] === '…') i += 1;
         }
@@ -280,7 +280,7 @@ function captionInMarker(line: string, at: number) {
 
 const STANDALONE_INLINE_MARKER = new RegExp(
   '^\\[(?:image|inline image|floating image|glyph image|figure|3D model preview|equation preview|equation unavailable|equation source|equation object'
-  + '|embedded|media|audio|video|noteref|list number unresolved|blank|labels|Nested table|field|hidden|revision|table|chart|diagram|drawing|brace layout|column|row|right'
+  + '|embedded|media|audio|video|noteref|list number unresolved|blank|labels|crop|Nested table|field|hidden|revision|table|chart|diagram|drawing|brace layout|column|row|right'
   + '|continued|notes|positioned equation|covered shape|animation|textbox continuation|comments? \\d+(?:–\\d+)?|(?:footnote|endnote|comment) · stories/)\\b[^\\]]*\\]',
   'iu',
 );

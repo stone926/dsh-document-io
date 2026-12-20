@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DEFAULT_CONFIG } from '../config.js';
 import { DocumentError, MEMORY_EXHAUSTED, aborted, isSourceFailure, memoryFailure } from '../errors.js';
 import { imageExtension } from '../image/image-delivery.js';
-import { applyOfficeImageCrop, parseDrawingImageCrop, planOfficeImageCrop, type OfficeImageCrop } from '../office/office-image-crop.js';
+import { applyOfficeImageCrop, planOfficeImageCrop, type OfficeImageCrop } from '../office/office-image-crop.js';
 import type { MetafileFontReport } from '../office/office-gdi-fonts.js';
 import { WindowsMetafileRenderer } from '../office/office-metafile.js';
 import { orientedStaticImageDimensions, planStaticImage, rasterImageProvenance, type StaticImageLimits, type StaticImageReady } from '../office/office-static-image.js';
@@ -15,7 +15,7 @@ import { inspectOriginalImage, type OriginalImageInfo } from '../image/original-
 import { EMBEDDED_IMAGE_RENDERER_UNAVAILABLE, PICTURE_ASSET_HEADER_BYTES, PICTURE_ASSETS, PICTURE_MANIFEST, isStaticPng } from '../image/picture-resources.js';
 import { pngAlphaRows, pngChunk } from '../image/png-image.js';
 import type { PptxPicture } from './pptx-types.js';
-import { A, P, R, child, get, qattr } from './pptx-xml.js';
+import { A, P, R, child, get, qattr, relativeRectangle } from './pptx-xml.js';
 import type { DocumentConfig } from '../service-types.js';
 import { SHARP_UNAVAILABLE } from '../image/sharp-runtime.js';
 import type { XmlNode } from '../word/word-xml.js';
@@ -61,16 +61,12 @@ async function pptxPicturePng(bytes: Buffer, plan: StaticImageReady, crop: PptxC
 
 interface PictureGeometry { crop?: PptxCrop; fillRect?: PptxCrop }
 interface Source extends PictureGeometry { owner: string; object: string; page?: number; relationship?: string; part?: string }
-interface Appearance { pictureIndex: number; source: Source; reason?: string }
+interface Appearance { optional?: true; pictureIndex: number; source: Source; reason?: string }
 interface Dimensions { mimeType: OriginalImageInfo['mediaType']; width: number; height: number }
 interface Output extends Dimensions { artifact: string }
 type Picture = { output: Dimensions; bytes: Buffer; evidence: Record<string, unknown> };
 type Result = { output: Output; evidence: Record<string, unknown> } | { reason: string; evidence?: Record<string, unknown> };
 type Relations = ReadonlyMap<string, XlsxRelationship>;
-
-function relativeRectangle(rect: XmlNode | undefined, tiled = false): PptxCrop | undefined | null {
-  if (rect) return parseDrawingImageCrop(['l', 't', 'r', 'b'].map(name => get(rect, name)), tiled);
-}
 
 function readError(error: unknown, signal?: AbortSignal): string {
   aborted(signal);
@@ -205,6 +201,18 @@ export class PptxPictures {
     return opaque;
   }
 
+  tableAspectMatches(relationshipId: string, relations: Relations, ratio: number) {
+    const part = this.part(relations.get(relationshipId));
+    const size = part && this.archive.size(part);
+    if (!part || !size || size > Math.min(PARAGRAPH_PREVIEW_BYTES, this.sourceLimit)) return false;
+    try {
+      const bytes = this.archive.readSync(part, size);
+      const image = originalWithinBudget(bytes, this.limits);
+      return !!image && image.mediaType === 'image/png' && image.frames === 1 && image.width >= 96 && image.height >= 32
+        && Math.abs(image.width / image.height / ratio - 1) <= 0.04;
+    } catch (error) { readError(error, this.signal); return false; }
+  }
+
   paragraphRows(relationshipId: string, relations: Relations) {
     const part = this.part(relations.get(relationshipId));
     if (!part) return;
@@ -260,14 +268,14 @@ export class PptxPictures {
       ...(part ? {} : { reason: UNAVAILABLE }) });
   }
 
-  addRelationship(relationship: string, relations: Relations, owner: string, picture: PptxPicture): void {
+  addRelationship(relationship: string, relations: Relations, owner: string, picture: PptxPicture, geometry?: PictureGeometry, optional = false): void {
     const pictureIndex = this.entries.length;
     if (pictureIndex >= this.maxPictures) throw new DocumentError('DOCUMENT_TOO_LARGE', 'Presentation picture inventory exceeds its object budget.', { stage: 'parse' });
     const relation = relations.get(relationship);
     const part = this.part(relation);
-    const source = { owner, object: picture.sourceObject, page: picture.prov[0]?.page_no, relationship, part };
+    const source = { owner, object: picture.sourceObject, page: picture.prov[0]?.page_no, relationship, part, ...geometry };
     const reason = relation?.external ? 'embedded-image-external' : !part ? UNAVAILABLE : undefined;
-    this.entries.push({ pictureIndex, source, reason });
+    this.entries.push({ pictureIndex, source, reason, ...(optional && { optional: true }) });
   }
 
   private async prepare(data: Buffer, hash: string, { crop, fillRect, part }: Source): Promise<Picture | Extract<Result, { reason: string }>> {
@@ -334,7 +342,11 @@ export class PptxPictures {
       manifestSize += extra;
       return true;
     };
-    for (const entry of this.entries) {
+    // Alternate table pictures may use the remaining bytes after the
+    // primary slide content. Entries still serialize in source order.
+    const ordered = this.entries.some(e => e.optional)
+      ? [...this.entries.filter(e => !e.optional), ...this.entries.filter(e => e.optional)] : this.entries;
+    for (const entry of ordered) {
       aborted(this.signal);
       const { pictureIndex, source } = entry, part = source.part;
       const savedEvidence = (evidence?: Record<string, unknown>) => ({ ...source, ...evidence });

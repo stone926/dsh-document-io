@@ -37,7 +37,7 @@ export interface EbookSectionIssues { issueCodes?: string[]; omittedElements?: R
 export interface EbookHiddenBlock { reason: 'html-hidden' | 'display-none' | 'visibility-hidden'; tag: string; text: string }
 export interface EbookSection extends EbookSectionIssues { sourceHtml?: string; xhtml?: true; characterRecovery?: EbookCharacterRecord[]; sourcePositions?: { offset: number; blockId?: string; position?: EbookPosition }[]; spineOrdinal?: number; supplemental?: true; nonlinear?: true; hiddenBlocks?: EbookHiddenBlock[]; linkedFrom?: { href: string; reference: string }; stylesheets?: EbookStylesheet[]; styles?: EbookStyle[]; styledContent?: EbookStyledContent[]; ruby?: EbookRuby[]; id: string; href: string; title: string; order: number; blocks: string[]; anchors: { id: string; tag: string; blockId?: string; position?: EbookPosition }[]; links: { href: string; text: string; note?: true; blockId?: string; position?: EbookPosition; target?: EbookTarget }[]; formulas: { source: string; text: string }[] }
 export type EbookTable = TableIR & { nestedTables?: { self_ref: string; row: number; column: number }[]; parentTable?: { self_ref: string; row: number; column: number } };
-export type EbookTableCell = TableCell & { contentParts?: ({ text: string } | { table: string })[] };
+export type EbookTableCell = TableCell;
 export interface EbookDocument {
   media?: EpubMediaCatalog['items'];
   navigation?: EbookNavigationEntry[]; metadata: Record<string, unknown>; sections: EbookSection[];

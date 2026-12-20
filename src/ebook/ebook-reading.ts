@@ -40,12 +40,12 @@ export function wrapMarker(before: string, pieces: EbookReadingPiece[], after: s
 }
 
 const RESERVED_START = new RegExp(
-  '^(?:\\s*\\[(?:page|slide|sheet|workbook|formula|table|image|floating image|glyph image|inline image|figure|media|audio|video|textbox|labels|drawing'
+  '^(?:\\s*\\[(?:page|slide|sheet|workbook|formula|table|image|crop|floating image|glyph image|inline image|figure|media|audio|video|textbox|labels|drawing'
   + '|comment|footnote|endnote|notes?|\\/note|small|code|\\/code|sidebar|\\/sidebar|continued|noteref|Nested table)\\b'
   + '|\\s*#{1,6}\\s|\\s*>)',
   'iu',
 );
-const INLINE_RESERVED = /\[(?=(?:note:|\/note\]|small:|figure |labels\]|image (?:unavailable|\d)|glyph image \d|inline image \d|media \d|(?:audio|video) |table tables\/\d|formula(?:[: ]|$)|noteref\b|Nested table \d|code\]|\/code\]|sidebar\]|\/sidebar\]))/giu;
+const INLINE_RESERVED = /\[(?=(?:note:|\/note\]|small:|figure |labels\]|crop\]|image (?:unavailable|\d)|glyph image \d|inline image \d|media \d|(?:audio|video) |table tables\/\d|formula(?:[: ]|$)|noteref\b|Nested table \d|code\]|\/code\]|sidebar\]|\/sidebar\]))/giu;
 export function escapeEbookInline(text: string) {
   return text.replace(INLINE_RESERVED, '\\[').replace(/<(\/?(?:em|i)>)/giu, '\\<$1');
 }

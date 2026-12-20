@@ -8,7 +8,7 @@ import { SCRIPT_READING_TOKENS } from './pptx-text.js';
 import { furniturePrefix } from './pptx-furniture.js';
 import type { PptxBounds, PptxItem, PptxPage, PptxText } from './pptx-types.js';
 
-const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|floating image|glyph image|figure|3D model preview|repeated figures?|media|textbox|labels|drawing|\d+ drawings|chart|diagram|brace layout|column|row|right|connections|embedded|header|footer|date|equation|comment|footnote|endnote|notes?|small|code|continued|no extracted text|visual-only|covered shape|positioned equation)\b/gim;
+const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|crop|floating image|glyph image|figure|3D model preview|repeated figures?|media|textbox|labels|drawing|\d+ drawings|chart|diagram|brace layout|column|row|right|connections|embedded|header|footer|date|equation|comment|footnote|endnote|notes?|small|code|continued|no extracted text|visual-only|covered shape|positioned equation)\b/gim;
 const LINE_PREFIX_RESERVE = 22;
 const MAX_LIST_INDENT = 12;
 

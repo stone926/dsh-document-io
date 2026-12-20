@@ -127,6 +127,7 @@ export interface ImageVariant {
   metadata: ImageMetadata;
 }
 export interface ImageResource {
+  tablePreview?: true;
   slideRegion?: import('./pptx/pptx-region.js').SlideRegion;
   type: 'image'; page?: number; crop?: Crop; renderFingerprint?: string; selection: string;
   selectionArgs?: Selection; evidenceKind?: string; artifact?: string; imageHash?: string;

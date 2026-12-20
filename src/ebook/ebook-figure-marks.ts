@@ -1,3 +1,5 @@
+import { CAPTION_SUFFIX } from '../office/object-caption.js';
+import { IMAGE_RESOURCE_LEAF } from '../resource-uri.js';
 import type { PreparedPicture, RubyLineSpan } from '../resource-types.js';
 import type { EbookDocument, EbookTableCell } from './ebook-parser.js';
 import { ebookNestedMarker, type PicturePosition } from './ebook-reading.js';
@@ -41,10 +43,19 @@ function qualify(source: string, marks: Mark[]) {
   return { text: replacements.join(''), offset };
 }
 
-function qualifyCell(cell: EbookTableCell, missing: Map<number, Mark>) {
-  const marks = cell.readingAtoms?.flatMap(atom => atom.pictures?.flatMap(id => missing.get(id) ?? []) ?? []);
+const marker = new RegExp(String.raw`^\[figure figures/(\d+)(?:${CAPTION_SUFFIX})?\]`, 'u');
+
+function qualifyCell(cell: EbookTableCell, positions: Map<number, Mark>, missing: Set<number>) {
+  const marks = cell.readingAtoms?.flatMap(atom => atom.pictures?.flatMap(id => positions.get(id) ?? []) ?? []);
   if (!marks?.length) return;
-  const { text, offset } = qualify(cell.text, marks);
+  const { text, offset } = qualify(cell.text, marks.filter(mark => missing.has(mark.occurrence)));
+  for (const { occurrence, start } of marks) {
+    if (missing.has(occurrence)) continue;
+    const match = marker.exec(cell.text.slice(start));
+    if (Number(match?.[1]) !== occurrence) continue;
+    (cell.inlineImages ??= []).push({ start: offset(start), end: offset(start) + match![0].length,
+      route: `figures/${occurrence}/${IMAGE_RESOURCE_LEAF}` });
+  }
   cell.text = text;
   for (const span of cell.readingAtoms!) {
     span.start = offset(span.start);
@@ -67,10 +78,13 @@ export function qualifyEbookFigures(
   prepared: ReadonlyMap<number, PreparedPicture>,
 ) {
   const byLine = new Map<number, Mark[]>(), inCells = new Map<number, Mark>();
+  const missing = new Set<number>();
   for (const [occurrence, line, start] of index.picturePositions ?? []) {
     const picture = book.pictures[occurrence - 1];
-    if (!picture || !ebookImageOccurrence(picture) || picture.symbolOf || ebookImageAvailable(prepared.get(occurrence - 1))) continue;
+    if (!picture || !ebookImageOccurrence(picture) || picture.symbolOf) continue;
     if (!line) inCells.set(occurrence, { occurrence, start });
+    if (ebookImageAvailable(prepared.get(occurrence - 1))) continue;
+    if (!line) missing.add(occurrence);
     else {
       const marks = byLine.get(line) ?? [];
       marks.push({ occurrence, start });
@@ -86,6 +100,6 @@ export function qualifyEbookFigures(
     }
   }
   if (inCells.size) for (const table of book.tables) {
-    for (const cell of table.data?.table_cells ?? []) qualifyCell(cell, inCells);
+    for (const cell of table.data?.table_cells ?? []) qualifyCell(cell, inCells, missing);
   }
 }

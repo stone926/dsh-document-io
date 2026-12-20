@@ -1,4 +1,5 @@
-import { A, R, child, children, descendants, get, isXml, qattr, xmlInteger } from './pptx-xml.js';
+import { cellImages } from './pptx-table-images.js';
+import { A, child, children, get, isXml, xmlInteger } from './pptx-xml.js';
 import { joinedParagraphs, SCRIPT_READING_TOKENS } from './pptx-text.js';
 import { pptxProvenance } from './pptx-types.js';
 import type { PptxBox, PptxTable, PptxTableCell } from './pptx-types.js';
@@ -28,16 +29,6 @@ export function tableRecord(page: number, box: PptxBox | null, rows: number, col
 
 export function isTableFormula(text: string): boolean {
   return text.startsWith('$') && text.endsWith('$');
-}
-
-function cellImages(cell: XmlNode, relationships: ReadonlyMap<string, XlsxRelationship>): Record<string, unknown>[] {
-  const images = [];
-  for (const blip of descendants(cell, A, 'blip')) {
-    const relId = qattr(blip, R, 'embed') || qattr(blip, R, 'link');
-    const relation = relId ? relationships.get(relId) : undefined;
-    images.push({ relationshipId: relId ?? null, ...(relation && { part: relation.part ?? relation.target, external: relation.external }) });
-  }
-  return images;
 }
 
 function isSpanned(source: XmlNode): boolean {

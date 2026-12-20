@@ -74,6 +74,7 @@ function imageLabel(format: string, metadata: ImageMetadata, recipe?: ImageResou
       ...(selection?.range !== undefined ? { range: selection.range } : {}),
     };
   }
+  if (recipe?.tablePreview) return { format, evidence: 'saved preview' };
   if (recipe?.evidenceKind === 'embedded-asset' || metadata.pageKind === 'embedded-asset') {
     return { format, evidence: 'embedded image' };
   }

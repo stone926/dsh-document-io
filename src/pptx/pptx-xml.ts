@@ -1,5 +1,10 @@
 import { plainAttr } from '../word/word-xml.js';
+import { parseDrawingImageCrop } from '../office/office-image-crop.js';
 import type { XmlNode } from '../word/word-xml.js';
+
+export function relativeRectangle(rect: XmlNode | undefined, tiled = false) {
+  if (rect) return parseDrawingImageCrop(['l', 't', 'r', 'b'].map(name => get(rect, name)), tiled);
+}
 
 export const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 export const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';

@@ -12,6 +12,7 @@ import { hasStoredValue, quoteCell, quotedTextRecord, worksheetCellPortable, wor
 import { mergeSweep } from './merge-sweep.js';
 import { renderTableRecords, tableVisibleText } from './table-records.js';
 import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableContextRows, tableHeaderLayout, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
+import { displayRoute } from './resource-uri.js';
 import { chartPreview, chartReading, hasChartMatrix, portableChart, TABLE_PREVIEW_BYTES, TABLE_PREVIEW_ROWS } from './office/chart-reading.js';
 import { chartLookupValue, parseChartFormulaRange } from './office/ooxml-charts.js';
 import { worksheetRangeSegment } from './selection.js';
@@ -973,7 +974,8 @@ export function projectTable(table: TableIR, options: GridOptions = {}) {
       atomic: record.text === cell.text ? cell.readingAtoms : undefined }];
   }));
   const result = renderTableRecords({ rows, columns, cells: cellRecords, merges: sheet.merges,
-    preamble: chart && [chart.caption, ...chart.details],
+    preamble: chart ? [chart.caption, ...chart.details] : table.cellImageRoute
+      ? ['[crop · read_image ' + displayRoute(table.cellImageRoute, 'read_image') + ']'] : undefined,
     forceRecords: headerRequiresRecords || repaired || issues.length > 0, maxLineChars: config.maxLineChars ?? 2000,
     maxCellCharacters: config.maxCellCharacters, maxViewBytes: config.maxViewBytes, maxMergeChecks: config.maxMergeChecks,
     cellPath: options.cellPath });

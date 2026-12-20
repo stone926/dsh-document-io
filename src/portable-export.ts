@@ -12,10 +12,33 @@ import { CAPTION_SUFFIX } from './office/object-caption.js';
 import { displayRoute } from './resource-uri.js';
 import { REPEATED_FIGURE_MAPPING } from './pptx/pptx-repeated-figures.js';
 
-function portableTable(table: TableIR, format: 'markdown' | 'html') {
-  const chart = tableChartMatrix(table);
-  if (chart) return [...portableChart(chart, format)].join('\n');
-  return format === 'markdown' && canRenderTableAsMarkdown(table) ? tableMarkdown(table) : tableHtml(table);
+class PortableTables {
+  private readonly byRoute: Map<string, PortableImageAsset>;
+  private readonly placed = new Set<PortableImageAsset>();
+
+  constructor(readonly format: 'markdown' | 'html', private readonly images: readonly PortableImageAsset[]) {
+    this.byRoute = new Map(images.map(image => [image.route, image]));
+  }
+
+  remaining() { return this.images.filter(image => !this.placed.has(image)); }
+
+  render(table: TableIR) {
+    const chart = tableChartMatrix(table);
+    if (chart) return [...portableChart(chart, this.format)].join('\n');
+    const pipe = this.format === 'markdown' && canRenderTableAsMarkdown(table);
+    const cellImage = (route: string) => {
+      const image = this.byRoute.get(route);
+      if (!image) return;
+      this.placed.add(image);
+      return pipe ? imageMarkdown(image).replaceAll('|', '\\|')
+        : `<img src="${escapeHtml(image.name)}" alt="${escapeHtml(image.label)}">`;
+    };
+    const body = pipe ? tableMarkdown(table, cellImage) : tableHtml(table, undefined, undefined, cellImage);
+    const source = table.cellImageRoute && this.byRoute.get(table.cellImageRoute);
+    if (!source) return body;
+    this.placed.add(source);
+    return body + (this.format === 'html' ? '\n' + imageFigureHtml(source) : '\n\n' + imageMarkdown(source));
+  }
 }
 
 export interface PortableImageAsset {
@@ -217,9 +240,10 @@ export async function portableResource(
 ) {
   const raw = resource.raw as ExtractedStructure | undefined;
   const targetFormat = format === 'markdown' ? 'markdown' : 'html';
+  const renderer = new PortableTables(targetFormat, images);
   if (raw?.data?.table_cells) {
-    const body = portableTable(raw as TableIR, targetFormat);
-    const tail = images.map(image => targetFormat === 'html' ? `\n${imageFigureHtml(image)}` : `\n\n${imageMarkdown(image)}\n`).join('');
+    const body = renderer.render(raw as TableIR);
+    const tail = renderer.remaining().map(image => targetFormat === 'html' ? `\n${imageFigureHtml(image)}` : `\n\n${imageMarkdown(image)}\n`).join('');
     return body + tail;
   }
   if (raw?.sheets) {
@@ -251,9 +275,9 @@ export async function portableResource(
       if (nested.self_ref) included.add(nested.self_ref);
     }
     const marker = resource.lines[block.startLine - 1]!;
-    const context = /structure unverified|view="image"|read_image|visual only|image cells?|overlay/u.test(marker)
+    const context = !tableRaw.cellImageRoute && /structure unverified|view="image"|read_image|visual only|image cells?|overlay/u.test(marker)
       ? marker.replace(/^\[table [^;]+; /u, '[table ') : undefined;
-    const body = portableTable(tableRaw, targetFormat);
+    const body = renderer.render(tableRaw);
     const markup = targetFormat === 'html'
       ? `<section>${context ? `<p>${escapeHtml(context)}</p>` : ''}${body}</section>`
       : `${context ? `${escapePortableMarkdown(context)}\n\n` : ''}${body}`;
@@ -261,5 +285,5 @@ export async function portableResource(
   }
   for (const [line, id] of self) if (included.has(id)) tables.get(line)!.markup = '';
   const repeated = new Set((resource.blocks ?? []).filter(block => block.mapping === REPEATED_FIGURE_MAPPING).map(block => block.startLine));
-  return renderPortableLines(resource.lines, targetFormat, images, tables, repeated);
+  return renderPortableLines(resource.lines, targetFormat, renderer.remaining(), tables, repeated);
 }

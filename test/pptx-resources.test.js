@@ -84,6 +84,110 @@ async function service(t, input, config = {}) {
   return { app, args: { source, format: 'pptx' }, calls, workspace };
 }
 
+function pictureGrid({ first, second, last = 'B', value = '', id = 20, height = 60 }) {
+  const cell = (body, fill) => `<a:tc><a:txBody><a:bodyPr/>${body}</a:txBody>${fill ? '<a:tcPr>' + fill + '</a:tcPr>' : ''}</a:tc>`;
+  const row = (art, label, text) => `<a:tr h="${height}">${cell(typeof art === 'string' ? art : paragraph(text), art?.picture)}${cell(paragraph(label))}</a:tr>`;
+  return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+    <p:xfrm>${bounds(120, 220, 400, 120)}</p:xfrm><a:graphic><a:graphicData uri="${A}/table"><a:tbl>
+      <a:tblGrid><a:gridCol w="200"/><a:gridCol w="200"/></a:tblGrid>
+      ${row(first, 'A', '')}${row(second, last, value)}
+    </a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+}
+
+const blipCell = offsets => ({ picture: `<a:blipFill><a:blip r:embed="image"/><a:stretch><a:fillRect ${offsets}/></a:stretch></a:blipFill>` });
+const cropGrid = { first: blipCell('r="-100000" b="-100000"'), second: blipCell('r="-100%" t="-100%"') };
+
+async function tableDeck(t, body) {
+  const bytes = unzipSync(file());
+  bytes['ppt/slides/first.xml'] = strToU8(slide(body));
+  bytes['ppt/media/picture.png'] = await sharp({ create: { width: 240, height: 72, channels: 3, background: 'blue' } }).png().toBuffer();
+  const { app, args } = await service(t, Buffer.from(zipSync(bytes)));
+  const page = await app.readResource({ ...args, page: 1 });
+  const path = page.root + '/slides/1/tables/1/';
+  const grid = await app.readResource({ ...args, resourceUri: path + 'reading.txt' });
+  return { app, args, page, grid, path, png: bytes['ppt/media/picture.png'] };
+}
+
+test('coherent cell crops use the table address once for the shared grid, with inline export evidence', async t => {
+  const { app, args, page, grid, path, png } = await tableDeck(t, pictureGrid(cropGrid));
+  const source = path + 'image.png';
+  for (const view of [page, grid]) {
+    const lines = view.lines.map(row => row.text).join('\n');
+    assert.equal(lines.match(/slides\/1\/tables\/1/gu)?.length, 1, lines);
+    assert.equal(lines.match(/\[crop\]/gu)?.length, 2, lines);
+    assert.match(lines, /read_image/u);
+    assert.doesNotMatch(lines, /figures\/|\.png|image cell/u);
+    assert.deepEqual(view.references.filter(item => item.kind === 'image').map(item => item.uri), [source]);
+    assert.ok(!view.alerts.some(alert => alert.code === 'TABLE_IMAGE_CELLS'));
+  }
+  const saved = await app.renderResource({ ...args, resourceUri: source, imageOutput: 'attachment' });
+  assert.equal(saved.evidenceKind, 'embedded-asset');
+  assert.deepEqual(saved.image, Buffer.from(png));
+  const md = await app.exportResource({ ...args, pages: '1', exportFormat: 'markdown', include_assets: true });
+  const text = md.mainFiles.find(file => file.name === md.main).data.toString();
+  assert.equal(md.assetFiles.length, 1);
+  assert.equal((text.match(/!\[/gu) ?? []).length, 1);
+  assert.doesNotMatch(text, /read_image/u);
+});
+
+test('repeating a whole picture preserves the text in a mixed cell and the image in both exported cells', async t => {
+  const fill = blipCell('');
+  const { app, args, page, grid, path } = await tableDeck(t, pictureGrid({ first: fill, second: fill, value: 'Marker' }));
+  for (const view of [page, grid]) {
+    const lines = view.lines.map(row => row.text).join('\n');
+    assert.match(lines, /Marker \[image slides\/1\/figures\/1\]/u);
+    assert.doesNotMatch(lines, /crop|\.png/u);
+    assert.equal(view.references.filter(r => r.kind === 'image').length, 1);
+  }
+  for (const exportFormat of ['markdown', 'html']) {
+    const out = await app.exportResource({ ...args, resourceUri: path + 'reading.txt', exportFormat, include_assets: true });
+    const text = out.mainFiles.find(file => file.name === out.main).data.toString();
+    assert.equal(out.assetFiles.length, 1);
+    assert.match(text, /Marker (?:<img|!\[)/u);
+    assert.equal((text.match(/<img|!\[/gu) ?? []).length, 2);
+    assert.doesNotMatch(text, /slides\/1\/figures/u);
+  }
+});
+
+test('image addresses inside slide tables are local to the slide for selected and complete readings', async t => {
+  const parts = unzipSync(file()), fill = blipCell('');
+  parts['ppt/slides/second.xml'] = strToU8(slide(pictureGrid({ first: fill, second: fill, value: 'Marker' })));
+  const bytes = Buffer.from(zipSync(parts));
+  const { app, args } = await service(t, bytes);
+  const all = await app.readResource({ ...args, limit: 200 });
+  const expected = 'Marker [image slides/2/figures/1]';
+  assert.ok(all.lines.some(row => row.text.includes(expected)));
+  const selected = await service(t, bytes);
+  assert.ok((await selected.app.readResource({ ...selected.args, page: 2 })).lines.some(row => row.text.includes(expected)));
+});
+
+test('crop coordinates distinguish placements of one image when they do not match the table grid', async t => {
+  const { app, page, args } = await tableDeck(t, pictureGrid({ ...cropGrid, second: blipCell('l="-100000"') }));
+  const images = page.references.filter(r => r.kind === 'image');
+  assert.equal(images.length, 2);
+  const results = await Promise.all(images.map(r => app.renderResource({ ...args, resourceUri: r.uri })));
+  assert.deepEqual(results.map(r => [r.width, r.height]), [[120, 36], [120, 72]]);
+});
+
+test('an alternate math table must agree on frame, cell ownership, text and image alignment', async t => {
+  const math = value => `<a:p><d:m><m:oMath><m:r><m:t>${value}</m:t></m:r></m:oMath></d:m></a:p>`;
+  const primary = pictureGrid({ first: math('x'), second: math('y'), height: 0 });
+  const alternate = spec => `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">
+    <mc:Choice Requires="d">${primary}</mc:Choice><mc:Fallback>${pictureGrid(spec)}</mc:Fallback></mc:AlternateContent>`;
+  for (const [spec, accepted] of [[cropGrid, true], [{ ...cropGrid, last: 'changed' }, false],
+    [{ ...cropGrid, id: 21 }, false], [{ ...cropGrid, second: cropGrid.first }, false]]) {
+    const { app, args, path, page, grid } = await tableDeck(t, alternate(spec));
+    const table = grid.lines.map(row => row.text).join('\n');
+    assert.match(table, /\$x\$/u);
+    assert.match(table, /\$y\$/u);
+    assert.doesNotMatch(table, /crop|image|figures|changed/u);
+    assert.ok(!page.references.some(r => r.kind === 'image'));
+    const state = await app.resources.registry.load(page.source.mount);
+    assert.equal(state.resources['slides/1/tables/1/image.png'].evidenceKind, accepted ? 'embedded-asset' : 'page-crop');
+    if (accepted) assert.equal((await app.renderResource({ ...args, resourceUri: path + 'image.png' })).width, 240);
+  }
+});
+
 test('progressive slides retain figure routes and exported images when the deck folds repeated placements', async t => {
   const parts = unzipSync(file()), pages = [1, 2, 3, 4, 5, 6];
   parts['ppt/main.xml'] = strToU8(`<p:presentation ${XML}><p:sldIdLst>${pages.map(n => `<p:sldId id="${255+n}" r:id="s${n}"/>`).join('')}</p:sldIdLst></p:presentation>`);
