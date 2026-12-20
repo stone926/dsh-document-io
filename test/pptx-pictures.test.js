@@ -233,3 +233,20 @@ test('the packed picture prefix leaves the logical image and manifest budget int
   assert.deepEqual(warnings, []);
   assert.deepEqual(preparedPictures(files)[0].image, png);
 });
+
+test('an alternate table preview before a normal picture keeps the payload, source order and any aliases aligned', async t => {
+  const first = await sharp({ create: { width: 40, height: 13, channels: 3, background: 'red' } }).png().toBuffer();
+  const second = await sharp({ create: { width: 11, height: 15, channels: 3, background: 'blue' } }).png().toBuffer();
+  const { output, pictures, relationships, config, add } = await inventory(t, { 'grid.png': first, 'main.png': second });
+  const preview = name => pictures.addRelationship(name, relationships, slide,
+    { sourceObject: slide + '#table', prov: [{ page_no: 1 }] }, undefined, true);
+  preview('grid.png');
+  add('main.png');
+  preview('main.png');
+  const manifest = await pictures.write(output, 1024 ** 2);
+  const { files, warnings } = await loadPictureArtifacts(output, manifest, 3, 1024 ** 2, config, new AbortController().signal);
+  assert.deepEqual(warnings, []);
+  const assets = preparedPictures(files);
+  assert.deepEqual(assets.map(a => a.pictureIndex), [0, 1, 2]);
+  assert.deepEqual(assets.map(a => a.image), [first, second, second]);
+});

@@ -343,7 +343,8 @@ export class PptxPictures {
       return true;
     };
     // Alternate table pictures may use the remaining bytes after the
-    // primary slide content. Entries still serialize in source order.
+    // primary slide content. The manifest and the length-prefixed payload
+    // share that order. pictureIndex remains the original source position.
     const ordered = this.entries.some(e => e.optional)
       ? [...this.entries.filter(e => !e.optional), ...this.entries.filter(e => e.optional)] : this.entries;
     for (const entry of ordered) {
@@ -400,6 +401,6 @@ export class PptxPictures {
     }
     aborted(this.signal);
     await payload.flush();
-    await writeFile(join(outputDir, PICTURE_MANIFEST), `[${encoded.join(',')}]`, { flag: 'wx', mode: 0o600 });
+    await writeFile(join(outputDir, PICTURE_MANIFEST), `[${ordered.map(item => encoded[item.pictureIndex]).join(',')}]`, { flag: 'wx', mode: 0o600 });
   }
 }

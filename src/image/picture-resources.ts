@@ -165,7 +165,7 @@ export async function loadPictureArtifacts(outputDir: string, manifestName: unkn
 
 export function preparedPictures(artifacts: Record<string, Buffer>): PreparedPicture[] {
   const bytes = artifacts[PICTURE_MANIFEST];
-  const entries = bytes ? pictureManifest(bytes) : [];
+  const entries = bytes ? pictureManifest(bytes).sort((a, b) => a.pictureIndex - b.pictureIndex) : [];
   return entries.map(entry => {
     if ('reason' in entry) return entry;
     const image = artifacts[entry.artifact];
