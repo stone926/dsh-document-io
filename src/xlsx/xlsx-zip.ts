@@ -53,9 +53,21 @@ export function hasZipSignature(bytes: Buffer) {
 }
 
 function zipEnd(bytes: Buffer, failures: ZipFailures = workbookFailures): number {
-  for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 65_557); at--) {
-    if (bytes.readUInt32LE(at) === END_SIGNATURE && at + 22 + bytes.readUInt16LE(at + 20) === bytes.length) return at;
+  // Some Office writers pad the last partial block after the declared
+  // archive comment. Only a short, all-zero suffix is padding. All offsets
+  // still refer to the untouched source, with the directory ending at EOCD.
+  const paddingLimit = 15;
+  let padded: number | undefined;
+  for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 65_557 - paddingLimit); at--) {
+    if (bytes.readUInt32LE(at) !== END_SIGNATURE) continue;
+    const end = at + 22 + bytes.readUInt16LE(at + 20);
+    if (end === bytes.length) return at;
+    if (end > bytes.length || bytes.length - end > paddingLimit || bytes.subarray(end).some(n => n !== 0)) continue;
+    if (at !== bytes.readUInt32LE(at + 16) + bytes.readUInt32LE(at + 12)) continue;
+    if (padded !== undefined) return failures.corrupt('Office ZIP has ambiguous padded end records.');
+    padded = at;
   }
+  if (padded !== undefined) return padded;
   return failures.corrupt('Office ZIP is missing its end record.');
 }
 

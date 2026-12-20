@@ -36,6 +36,26 @@ async function readMember(zip) {
   return Buffer.concat(chunks);
 }
 
+test('Office ZIP admits a short zero suffix only beyond an intact directory and comment', async () => {
+  const { bytes, content } = streamedMember({ wide: false, signed: true });
+  const original = Buffer.from(bytes);
+  for (const size of [0, 1, 8, 15]) {
+    const comment = Buffer.from('saved');
+    const file = Buffer.concat([original, comment, Buffer.alloc(size)]);
+    file.writeUInt16LE(comment.length, original.length - 2);
+    const expected = Buffer.from(file);
+    assert.deepEqual(await readMember(await XlsxZip.open(file, {})), content);
+    assert.deepEqual(file, expected);
+  }
+  const padded = Buffer.concat([bytes, Buffer.alloc(8)]);
+  const truncated = Buffer.from(padded);
+  truncated.writeUInt16LE(9, bytes.length - 2);
+  const badDirectory = Buffer.from(padded);
+  badDirectory[bytes.length - 6] ^= 1;
+  for (const file of [truncated, badDirectory, Buffer.concat([original, Buffer.alloc(16)]),
+    Buffer.concat([original, Buffer.of(0, 1, 0)])]) await assert.rejects(XlsxZip.open(file, {}), { code: 'DOCUMENT_CORRUPT' });
+});
+
 test('streamed ZIP descriptors support signed and unsigned 32-bit and ZIP64 member sizes', async () => {
   for (const wide of [false, true]) {
     for (const signed of [false, true]) {
