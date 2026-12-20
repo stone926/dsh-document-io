@@ -1,3 +1,4 @@
+import { externalReadingStory } from './word-story-reading.js';
 import { mediaPath } from '../image/media-containers.js';
 import { excluded, wordHiddenSummary } from './word-projection-core.js';
 import type { WordGraph, WordPortableProjection, WordSourceMap } from './word-types.js';
@@ -127,6 +128,7 @@ export function wordReadingJson(portable: WordPortableProjection, scope: string)
 }
 
 export function wordAccounting(graph: WordGraph, coverage: WordCoverage = projectWordCoverage(graph, {uri: route => route})) {
+  const external = coverage.textReadingBoundary.stories.filter(externalReadingStory);
   const dispositions = coverage.projectionDispositions;
   const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
   const scope = graph.source?.origin === 'normalized' ? 'normalized DOCX source' : graph.source?.origin === 'original-binary' ? 'original DOC binary source' : 'document source';
@@ -138,7 +140,8 @@ export function wordAccounting(graph: WordGraph, coverage: WordCoverage = projec
     readingImpact: coverage.readingImpact, semanticQuality: coverage.semanticQuality,
     visualOnlyObjectCount: coverage.textReadingBoundary.visualOnlyObjectCount, savedPreviewAvailableCount: coverage.textReadingBoundary.savedPreviewAvailableCount,
     drawingsNotExtracted: coverage.textReadingBoundary.drawingsNotExtracted,
-    externalStoryCount: coverage.textReadingBoundary.externalStoryCount, externalStoryCharacterCount: coverage.textReadingBoundary.externalStoryCharacterCount,
+    externalStoryCount: external.length,
+    externalStoryCharacterCount: coverage.textReadingBoundary.indexStoryCharacterCount,
     hiddenCount: hidden.count,
     ...(hidden.summary ? { hiddenSummary: hidden.summary } : {}),
     formCount: graph.objects.filter(o => o.kind === 'content-control' && !excluded(o)).length,

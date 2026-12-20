@@ -272,6 +272,9 @@ async function readCommentsExtended(pkg: WordPackage, builder: WordGraphBuilder)
 async function readNotes(pkg: WordPackage, builder: WordGraphBuilder,
   prepared?: ReadonlyMap<string, XmlNode>): Promise<void> {
   for (const kind of NOTE_KINDS) {
+    // Visible stories have positive local addresses. Separator records
+    // occupy a separate range and do not shift the reader's numbering.
+    let visible = 0, separators = 0;
     for (const relation of pkg.related(pkg.main, `${kind}s`)) {
       if (relation.external) {
         builder.issue(null, 'STORY_EXTERNAL', 'External note/comment part is not fetched.', { scope: 'package' });
@@ -288,7 +291,7 @@ async function readNotes(pkg: WordPackage, builder: WordGraphBuilder,
         }
         const { id, type, separator } = noteDefinition(node, kind);
         const paraIds = kind === 'comment' ? collectCommentParaIds(node) : [];
-        builder.story(node, kind, id === undefined ? undefined : `${kind}s/${id}`, { noteId: id ?? null, noteType: type ?? null,
+        builder.story(node, kind, `${kind}s/${separator ? --separators : ++visible}`, { noteId: id ?? null, noteType: type ?? null,
           author: attr(node, 'author') ?? null, date: attr(node, 'date') ?? null, excludedFromDefault: separator,
           ...(paraIds.length ? { paraIds } : {}) });
       };
@@ -299,13 +302,15 @@ async function readNotes(pkg: WordPackage, builder: WordGraphBuilder,
   }
   const extended = await readCommentsExtended(pkg, builder);
   if (extended.length) {
-    const commentByParaId = new Map<string, (typeof builder.stories)[number]>();
+    const commentByParaId = new Map<string, (typeof builder.stories)[number] | null>();
     for (const story of builder.stories) {
       if (story.kind !== 'comment') continue;
       const ids = story.attributes.paraIds;
       if (Array.isArray(ids)) {
         for (const pid of ids) {
-          if (typeof pid === 'string') commentByParaId.set(pid.toUpperCase(), story);
+          if (typeof pid !== 'string') continue;
+          const key = pid.toUpperCase();
+          commentByParaId.set(key, commentByParaId.has(key) && commentByParaId.get(key) !== story ? null : story);
         }
       }
     }
@@ -356,15 +361,16 @@ function noteKey(kind: unknown, id: unknown): string {
 }
 
 function resolveNotes(builder: WordGraphBuilder): void {
-  const stories = new Map<string, string>();
+  const stories = new Map<string, string | null>();
   for (const story of builder.stories) {
+    if (story.attributes.noteId == null || story.attributes.excludedFromDefault) continue;
     const name = noteKey(story.kind, story.attributes.noteId);
-    if (!stories.has(name)) stories.set(name, story.id);
+    stories.set(name, stories.has(name) ? null : story.id);
   }
   for (const note of builder.notes) {
     const target = stories.get(noteKey(note.attributes.noteKind, note.attributes.noteId));
-    if (target !== undefined) note.attributes.storyRef = target;
-    else builder.issue(note, 'NOTE_REFERENCE_UNRESOLVED', 'Note/comment anchor has no matching story definition.');
+    if (target) note.attributes.storyRef = target;
+    else builder.issue(note, 'NOTE_REFERENCE_UNRESOLVED', 'Note or comment reference has no unique matching story.');
   }
 }
 

@@ -37,9 +37,10 @@ export function issueLedgerFooter(counts: ReturnType<typeof issueCounts>, prefix
   const totals = [
     actionableLabel(counts) || (counts.none ? counts.none + ' info' : ''),
     counts['deferred-visual'] && counts['deferred-visual'] + ' deferred visual',
+    extra,
   ].filter(Boolean);
   return [
-    ...(totals.length || extra ? ['[Summary] ' + totals.join(' · ') + extra] : []),
+    ...(totals.length ? ['[Summary] ' + totals.join(' · ')] : []),
     '[Machine Evidence] ' + prefix + 'meta/report.json, ' + prefix + 'meta/source-map.json',
   ];
 }

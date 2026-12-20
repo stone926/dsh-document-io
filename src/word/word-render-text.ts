@@ -461,6 +461,6 @@ export function formatWordResourcesAppendix(doc: WordProjectedDocument, uri?: Ur
   return '\n\nResources:\n' + doc.occurrences.map(({ segment }) => {
     const link = resolveLink(segment.resourceLink!, uri);
     const note = resourceMarkerNote(segment);
-    return `${segment.text}: ${link.uri}${link.kind !== 'story' ? `; details: ${link.data}${link.recovery ? `; recovery: ${link.recovery}` : ''}` : ''}${note ? ` — ${note}` : ''}`;
+    return `${segment.text}: ${link.uri}${link.kind === 'preview' ? ` · ${link.data}` : ''}${note ? ` — ${note}` : ''}`;
   }).join('\n');
 }

@@ -529,26 +529,28 @@ test('Word supports comment reply threads with [resolved], safe static HTML altC
   const body = await service.readResource({ source: wordSource, format: 'docx', limit: 200 });
   const bodyText = linesText(body);
 
-  assert.match(bodyText, /comment 2 \(reply to 1, resolved\)/);
+  assert.match(bodyText, /comment 2 by Bob \(reply to stories\/comments\/1, resolved\)/);
   assert.match(bodyText, /Clause A/);
   assert.match(bodyText, /Imported & verified clause\./);
   assert.doesNotMatch(bodyText, /alert\(1\)/);
-  assert.match(bodyText, /chain 7 part 1\/2/);
-  assert.match(bodyText, /textbox continuation: chain 7 part 2\/2/);
+  assert.match(bodyText, /stories\/textboxes\/1 · part 1\/2/);
+  assert.match(bodyText, /textbox continuation · part 2\/2/);
 
   const rootUri = body.resourceUri.replace(/\/reading\.txt$/, '');
   const idx = await service.readResource({ source: wordSource, format: 'docx', resourceUri: `${rootUri}/index.txt`, limit: 200 });
   const idxText = linesText(idx);
   assert.match(idxText, /## Comments \(2 total: 1 open, 1 resolved\)/);
-  assert.match(idxText, /comment 1 by Alice: stories\/comments\/1/);
-  assert.match(idxText, /  - comment 2 by Bob \[resolved\]: stories\/comments\/2/);
+  assert.match(idxText, /stories\/comments\/1 · Alice/);
+  assert.match(idxText, /  - stories\/comments\/2 · Bob · resolved/);
   assert.match(idxText, /## Linked Textbox Chains/);
-  assert.match(idxText, /chain 7 \(2 boxes\): stories\/textboxes\/1 -> stories\/textboxes\/2/);
+  assert.match(idxText, /stories\/textboxes\/1 -> stories\/textboxes\/2/);
 
   const c2 = await service.readResource({ source: wordSource, format: 'docx', resourceUri: `${rootUri}/stories/comments/2/reading.txt`, limit: 200 });
   const c2Text = linesText(c2);
-  assert.match(c2Text, /reply to stories\/comments\/1\/reading\.txt/);
-  assert.match(c2Text, /\[resolved\]/);
+  assert.match(c2Text, /reply to stories\/comments\/1/);
+  assert.match(c2Text, /· resolved\]/);
+  assert.doesNotMatch(bodyText + idxText, /chain 7/);
+  assert.doesNotMatch(idxText.split('\n').find(line => line.startsWith('- Body')), /Alice|Bob|Please clarify|Clarified/);
 });
 
 test('Excel supports PivotTable metadata, ListObject tables, active autoFilter criteria, definedNames in index, and scoped conditional rules and validation evidence', async t => {

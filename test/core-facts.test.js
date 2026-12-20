@@ -857,7 +857,7 @@ test('Word issue alerts carry impact, count and the lines of their source object
   );
   const options = { uri: route => `docio://facts.docx/${route}`, lineWidth: 120 };
   const reading = projectWord(graph, options);
-  assert.deepEqual(reading.lines, ['symbol text', '[drawing not rendered o; see issues.txt]']);
+  assert.deepEqual(reading.lines, ['symbol text', '[drawing not rendered · issues.txt]']);
 
   const group = reading.alerts.find(alert => alert.code === 'SYMBOL_PUA_DECODED');
   assert.equal(group.message, 'Source issue SYMBOL_PUA_DECODED; see issues.txt.');

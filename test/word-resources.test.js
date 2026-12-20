@@ -771,10 +771,10 @@ test('Word marker paths open text evidence relative to the root', async t => {
  assert.equal(result.facts.drawingsNotExtracted, 1);
  const body = result.lines.map(line => line.text).join('\n');
  for (const [label, route] of [
-  ...markers.map(([label, item]) => [label, wordEvidencePath(item.route)]), ['comment 2', 'stories/comments/2/reading.txt'],
+  ...markers.map(([label, item]) => [label, wordEvidencePath(item.route)]), ['comment', 'stories/comments/2/reading.txt'],
  ]) {
   const marker = markers.find(([, item]) => wordEvidencePath(item.route) === route);
-  assert.ok(body.includes(marker ? `[${label} ${marker[1].sourceId}; see issues.txt]` : `[${label} ${route}]`), route);
+  assert.ok(body.includes(marker ? `[${label} · issues.txt]` : `[${label} · stories/comments/2]`), route);
   assert.ok(result.references.some(ref => ref.uri === `${result.root}/${route}`), route);
   assert.ok((await read({resourceUri: `${result.root}/${route}`})).lines.length, route);
  }

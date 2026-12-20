@@ -256,15 +256,16 @@ function extractRecordSegments(line: string, workbook: boolean): MappedText[] | 
 
 const INLINE_TAG = new RegExp('^(?:' + INLINE_TAG_SOURCE + '|</?(?:span|b|i)>)', 'iu');
 const LINE_PREFIX_MARKER = /^(?:\[continued\] |\[notes\] )/iu;
-const INLINE_WRAPPER_OPEN = /^\[(?:note|small|textbox|footnote \d+|endnote \d+|comment \d+):\s*/iu;
+const INLINE_WRAPPER_OPEN = /^\[(?:note|small|textbox|footnote \d+|endnote \d+|comment \d+(?: by [^\]\n:]+?)?(?: \([^\]\n:]+\))?):\s*/iu;
+const TITLE_NOTE = /^\[(?:footnote|endnote|comments?)\b(?:\\.|[^\]\\\n])*\]/iu;
 const STANDALONE_INLINE_MARKER = new RegExp(
   '^\\[(?:image|inline image|floating image|glyph image|figure|equation preview|equation unavailable|equation source|equation object'
   + '|embedded|media|noteref|list number unresolved|blank|Nested table|field|hidden|revision|table|chart|diagram|drawing'
-  + '|continued|notes|positioned equation|covered shape)\\b[^\\]]*\\]',
+  + '|continued|notes|positioned equation|covered shape|animation|textbox continuation|comments? \\d+(?:–\\d+)?|(?:footnote|endnote|comment) · stories/)\\b[^\\]]*\\]',
   'iu',
 );
 
-export function stripInlineMarkup(line: string, furniture?: unknown): { text: string; map?: number[]; stripped: boolean } {
+export function stripInlineMarkup(line: string, furniture?: unknown, title = false): { text: string; map?: number[]; stripped: boolean } {
   if (!/[<[\\]/u.test(line)) {
     return { text: line, stripped: false };
   }
@@ -307,6 +308,12 @@ export function stripInlineMarkup(line: string, furniture?: unknown): { text: st
     }
     if (ch === '[') {
       const slice = line.slice(i);
+      const note = title && TITLE_NOTE.exec(slice);
+      if (note) {
+        i += note[0].length;
+        stripped = true;
+        continue;
+      }
       const open = INLINE_WRAPPER_OPEN.exec(slice);
       if (open) {
         i += open[0].length;

@@ -328,7 +328,7 @@ test('a Word table HTML leaf binds each reference to the lines that carry its ma
   const last = leaf.lines.length;
   assert.match(leaf.lines[last - 1], /<aside>.*meta\/objects\/body\/unresolved\/1\/record\.json.*meta\/tables\/1\/record\.json/);
   assert.deepEqual(listed(last), ['meta/objects/body/unresolved/1/record.json', 'meta/tables/1/record.json']);
-  const tableMarker = leaf.lines.findIndex(line => line.includes('[unresolved table; see issues.txt]')) + 1;
+  const tableMarker = leaf.lines.findIndex(line => line.includes('[unresolved table · issues.txt]')) + 1;
   assert.ok(tableMarker > 0 && tableMarker < last);
   assert.deepEqual(listed(tableMarker), ['meta/tables/1/record.json']);
   for (const reference of leaf.references) {

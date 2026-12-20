@@ -1,3 +1,4 @@
+import { groupComments, noteName, storyAddress, textboxChainSuffix } from './word-story-reading.js';
 import { drawingLabelList, schematicReading } from './word-drawing-reading.js';
 import { pipeReadingCell } from '../table-records.js';
 import { markdownTableRow, markdownTableSeparator } from '../table-semantics.js';
@@ -83,6 +84,7 @@ function inTableCell(object: WordObject, ctx: Context): boolean {
 }
 
 function shortNoteContent(story: WordStory, ctx: Context): Segment[] | null {
+  if (story.kind === 'comment' && ctx.manyComments && !ctx.options.review) return null;
   if (ctx.shortNotes.has(story.id)) return ctx.shortNotes.get(story.id)!;
   const root = story.rootIds.length === 1 ? ctx.objects.get(story.rootIds[0]!) : undefined;
   let value: Segment[] | null = null;
@@ -231,21 +233,6 @@ export function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGr
   return result;
 }
 
-function textboxChainSuffix(story: WordStory): string {
-  const chainId = story.attributes?.textboxChainId;
-  const chainLength = story.attributes?.chainLength;
-  const chainIndex = story.attributes?.chainIndex;
-  if (typeof chainId !== 'string' || typeof chainLength !== 'number' || chainLength < 2 || typeof chainIndex !== 'number') {
-    return '';
-  }
-  const parts = [`chain ${chainId} part ${chainIndex}/${chainLength}`];
-  const prev = story.attributes?.prevTextboxRoute;
-  const next = story.attributes?.nextTextboxRoute;
-  if (typeof prev === 'string') parts.push(`prev ${wordStoryPath(prev)}reading.txt`);
-  if (typeof next === 'string') parts.push(`next ${wordStoryPath(next)}reading.txt`);
-  return parts.join('; ');
-}
-
 function textboxSegments(owner: WordObject, story: WordStory, ctx: Context, stack: Set<string>): Segment[] {
   if (drawingLabelGroups(ctx).swallowedAnchors.has(owner.sourceId)) return [];
   const blocks = story.rootIds.map(id => {
@@ -259,9 +246,7 @@ function textboxSegments(owner: WordObject, story: WordStory, ctx: Context, stac
   const newline: Segment = { text: '\n', ids: [owner.sourceId], generated: true };
   if (!visible.length) {
     if (story.attributes?.linkedContinuation === true && chainNote) {
-      const headRoute = typeof story.attributes?.chainHeadRoute === 'string' ? `${wordStoryPath(story.attributes.chainHeadRoute)}reading.txt` : undefined;
-      const headSuffix = headRoute ? `; head ${headRoute}` : '';
-      return [newline, { text: `[textbox continuation: ${chainNote}${headSuffix}]`, ids: [owner.sourceId], generated: true }, newline];
+      return [newline, { text: `[textbox continuation · ${chainNote}]`, ids: [owner.sourceId], generated: true }, newline];
     }
     return [];
   }
@@ -273,9 +258,7 @@ function textboxSegments(owner: WordObject, story: WordStory, ctx: Context, stac
     kind: 'story', route, uri: ref(ctx, route, 'Textbox source story', 'story'),
     title: 'Textbox source story',
   } : undefined;
-  const openText = link
-    ? `[textbox: ${story.route}${chainNote ? `; ${chainNote}` : ''}]`
-    : chainNote ? `[textbox: ${story.route}; ${chainNote}]` : '[textbox]';
+  const openText = '[' + [link ? 'textbox' : chainNote ? storyAddress(story.route) : 'textbox', chainNote].filter(Boolean).join(' · ') + ']';
   const opening: Segment[] = short ? inlineStoryMarker('textbox', short, owner) : [
     {
       text: openText, ids: [owner.sourceId], generated: true,
@@ -300,24 +283,19 @@ function textboxSegments(owner: WordObject, story: WordStory, ctx: Context, stac
 }
 
 function noteSegments(owner: WordObject, story: WordStory, ctx: Context): Segment[] {
-  const kind = ['footnote', 'endnote', 'comment'].includes(story.kind) ? story.kind : 'note';
-  const noteId = story.attributes?.noteId ?? owner.attributes.noteId ?? story.route.split('/').at(-1);
-  const number = typeof noteId === 'string' || typeof noteId === 'number' ? String(noteId) : '';
-  const baseLabel = /^-?\d+$/u.test(number) ? `${kind} ${number}` : kind;
-  const statusTags: string[] = [];
-  if (kind === 'comment') {
-    const parentId = story.attributes?.parentCommentId;
-    if (typeof parentId === 'string' || typeof parentId === 'number') statusTags.push(`reply to ${parentId}`);
-    if (story.attributes?.resolved === true) statusTags.push('resolved');
-  }
-  const label = statusTags.length ? `${baseLabel} (${statusTags.join(', ')})` : baseLabel;
   const short = ctx.portable ? null : shortNoteContent(story, ctx);
   const route = `${wordStoryPath(story.route)}reading.txt`;
-  const uri = markerRef(ctx, owner, route, `${kind} story`, 'story');
+  const label = noteName(story, !!short);
+  const uri = markerRef(ctx, owner, route, `${story.kind} story`, 'story');
   if (short) return inlineStoryMarker(label, short, owner);
+  if (!ctx.portable && !ctx.options.review && ctx.manyComments && story.kind === 'comment') {
+    const match = /^comments\/([1-9]\d*)$/u.exec(story.route);
+    if (match) return [{ text: '[comment ' + match[1] + ']', commentOrdinal: Number(match[1]), ids: [owner.sourceId],
+      generated: true, evidenceUris: [uri], evidenceRoutes: [route] }];
+  }
   const segment: Segment = {
-    text: `[${label} ${route}]`, ids: [owner.sourceId], generated: true,
-    resourceLink: { kind: 'story', route, uri, title: `${kind} source story` },
+    text: ctx.portable ? `[${label}]` : `[${label} · ${storyAddress(story.route)}]`, ids: [owner.sourceId], generated: true,
+    resourceLink: { kind: 'story', route, uri, title: `${story.kind} source story` },
   };
   ctx.resourceMarkers.set(route, segment);
   return [segment];
@@ -406,7 +384,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     if (math && admitted.sourceCoverage === 'partial') {
       const diagnostic = `partial mathematical conversion; ${conversionReasons(object, ctx).join(' | ') || 'inspect source diagnostics'}`;
       const asset = previewAsset(object, ctx);
-      const label = ` [equation source incomplete ${object.sourceId}; see issues.txt]`;
+      const label = ' [equation source incomplete · issues.txt]';
       result.push(...(asset?.type === 'image' ? [previewMarker(object, ctx, { message: diagnostic, formula: true })] : marker(object, ctx, diagnostic, label)));
     }
     if (!math && admitted.sourceCoverage === 'partial' && attr.binaryTextOnly === true && attr.generatedDiagnostic !== true) {
@@ -602,6 +580,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
   }
   if (object.kind === 'paragraph') {
     const { heading, numbering, level } = paragraphSemantics(object);
+    if (ctx.manyComments) groupComments(result);
     const originalLength = result.length;
     if (heading) {
       let retained = 0;

@@ -721,7 +721,7 @@ test('every available reference resolves, including missing object previews and 
   assert.equal(indexReference.inline, false);
   assert.equal(indexReference.lines, undefined);
   const portable=exportWordPortable(graph,'reading.txt',options);
-  assert.ok(portable.text.includes('[textbox: textboxes/1]: '+uri('stories/textboxes/1/reading.txt')));
+  assert.ok(portable.text.includes('[textbox]: '+uri('stories/textboxes/1/reading.txt')));
   assert.ok(portable.html.includes('href="'+uri('stories/textboxes/1/reading.txt')+'"'));
   assert.match(projectWordResource(graph, 'stories/textboxes/1/reading.txt', options).lines.join('\n'), /textbox content/);
   assert.equal(projectWordResource(graph, `${textbox.route}/image.png`, options), null);
@@ -797,10 +797,10 @@ test('unsupported table structure stays in original order with declared grid fal
   object(graph, 'unresolved', 'unresolved', 'table', { disposition: 'unresolved' });
   object(graph, 'cell2', 'cell', 'table', { row: 1, column: 2 }); text(graph, 't2', 'cell2', 'LAST_CELL');
   const result = projectWord(graph, options), output = result.lines.join('\n');
-  assert.ok(output.includes('[unresolved table; see issues.txt]'));
+  assert.ok(output.includes('[unresolved table · issues.txt]'));
   assert.match(exportWordPortable(graph, 'reading.txt', options).text, /grid structure is unsupported/);
-  assert.ok(output.indexOf('FIRST_CELL') < output.indexOf('[unresolved unresolved; see issues.txt]'));
-  assert.ok(output.indexOf('[unresolved unresolved; see issues.txt]') < output.indexOf('LAST_CELL'));
+  assert.ok(output.indexOf('FIRST_CELL') < output.indexOf('[unresolved · issues.txt]'));
+  assert.ok(output.indexOf('[unresolved · issues.txt]') < output.indexOf('LAST_CELL'));
   const portable = exportWordPortable(graph, 'reading.txt', options);
   for(const content of [portable.html,portable.markdown]) assert.ok(content.includes('href="'+uri('meta/objects/body/unresolveds/unresolved/record.json')+'"'));
 });
@@ -1064,7 +1064,8 @@ test('issue summaries retain counts and prioritize reading failures over repeate
   assert.equal(ledger.raw.summary[0].code, 'FIELD_RESULT_MISSING');
   assert.equal(ledger.raw.issues.length, 159);
   assert.equal(ledger.raw.summary[1].count, 158);
-  assert.match(ledger.lines.join('\n'), /nodePath=/);
+  assert.match(ledger.lines.join('\n'), /meta\/objects\/body\/fields\/1\/record\.json/);
+  assert.doesNotMatch(ledger.lines.join('\n'), /nodePath=/);
 });
 
 test('adjacent script runs keep surrounding source spaces outside the script and retain TAB', () => {
@@ -1123,7 +1124,7 @@ test('generated source markers and long URI tokens remain intact at a narrow pre
   const g = fixture(); object(g, 'p', 'paragraph'); object(g, 'o', 'unresolved', 'p', { disposition: 'unresolved' });
   const opts = { uri: route => `docio://${'文档'.repeat(80)}.docx/${route}`, lineWidth: 20 };
   const result = projectWord(g, opts);
-  assert.deepEqual(result.lines, ['[unresolved o; see issues.txt]']);
+  assert.deepEqual(result.lines, ['[unresolved · issues.txt]']);
   for (const ref of result.references.filter(ref => /unresolved/.test(ref.uri))) {
     assert.ok(!result.lines[0].includes(ref.uri));
     assert.ok(ref.lines.some(range => range.start === 1 && range.end === 1));
@@ -1189,8 +1190,8 @@ test('portable Markdown uses pipe table structure and places previews at source 
   text(g, 'after', 'p', ' after');
   const portable = exportWordPortable(g, 'reading.txt', options);
   assert.match(portable.markdown, /\| A\\\|B \|\n\| --- \|/);
-  assert.ok(portable.markdown.indexOf('before ') < portable.markdown.indexOf('![object im]')); assert.ok(portable.markdown.indexOf('![object im]') < portable.markdown.indexOf(' after'));
-  assert.match(portable.html, /before <img src="docio:[^"]+" alt="object im">.* after/);
+  assert.ok(portable.markdown.indexOf('before ') < portable.markdown.indexOf('![object figures/im/image.png]')); assert.ok(portable.markdown.indexOf('![object figures/im/image.png]') < portable.markdown.indexOf(' after'));
+  assert.match(portable.html, /before <img src="docio:[^"]+" alt="object figures\/im\/image.png">.* after/);
 });
 
 test('unanchored textbox story content joins default reading once and local scope remains local', () => {
@@ -1227,6 +1228,7 @@ test('textboxes anchored in external stories stay out of body and remain indepen
   const portable=exportWordPortable(g,'reading.txt',options);
   for (const body of [portable.text,portable.markdown,portable.html]) assert.ok(!body.includes('footer content')&&!body.includes('header content')&&!body.includes('footnote content'));
   assert.ok(output.coverage.textReadingBoundary.externalStoryCount>=3);
+  assert.equal(output.coverage.textReadingBoundary.indexStoryCharacterCount, output.coverage.textReadingBoundary.externalStoryCharacterCount);
   assert.equal(output.coverage.textReadingBoundary.externalStoryCharacterCount,
     ['header content','footer content','footnote content'].join('').length, 'nested story routes must not count the same source characters twice');
 });
@@ -1281,8 +1283,11 @@ test('unconverted embedded math exposes its reason beside the preview in every p
   for(const text of [output.text,output.markdown,output.html]){
     assert.match(text,/AXMATH_UNKNOWN_RECORD: Unknown record 77/);assert.match(text,/byte 31/);assert.match(text,/word\/embeddings\/ole1.bin/);
   }
-  assert.match(output.html,/<img /);assert.match(output.markdown,/!\[object o\]/);
+  assert.match(output.html,/<img /);assert.match(output.markdown,/!\[object figures\/1\]/);
   assert.ok(output.references.some(ref=>ref.uri===uri('meta/objects/body/objects/1/record.json')));
+  for (const part of [output.text, output.html, output.markdown]) {
+    assert.equal(part.split(uri('meta/objects/body/objects/1/record.json')).length, 2, part);
+  }
   assert.ok(output.markdown.includes('[Unresolved content]('+uri('meta/objects/body/objects/1/record.json')+')'));
   assert.ok(output.html.includes('href="'+uri('meta/objects/body/objects/1/record.json')+'"'));
   const recovery=projectWordResource(g,'meta/objects/body/objects/1/record.json',options).lines.join('\n');
@@ -1297,7 +1302,7 @@ test('partial math carries byte diagnostics and stays unresolved in coverage',()
   const out=projectWord(g,options);
   assert.match(projectWordResource(g, 'meta/objects/body/equations/e/record.json', options).lines.join('\n'),
     /MTEF_TRAILING_DATA.*MTEF byte 37; Equation Native byte 65/);
-  assert.match(out.lines.join('\n'),/\[equation source incomplete e; see issues.txt\]/);
+  assert.match(out.lines.join('\n'),/\[equation source incomplete · issues.txt\]/);
   assert.equal(out.coverage.projectionDispositions.unresolved,1);
   assert.equal(out.coverage.projectionDispositions.represented,undefined);
 });
@@ -1316,7 +1321,7 @@ test('unmapped binary objects have one source marker and retain original CP evid
  obj.locator={kind:'doc-binary',stream:'WordDocument',cpStart:25,cpEnd:26,ranges:[{offset:2050,byteLength:2}]};
  text(g,'b','p',' after');
  const reading=projectWord(g,options);
- assert.equal(reading.lines.join('\n'),'before [image unavailable obj; see issues.txt] after');
+ assert.equal(reading.lines.join('\n'),'before [image unavailable · issues.txt] after');
  assert.equal(reading.coverage.readingImpact.blocking,1);
  assert.equal(projectWordResource(g,'meta/objects/body/objects/1/record.json',options).raw.object.locator.cpStart,25);
  assert.ok(reading.references.some(ref=>ref.uri===uri('meta/objects/body/objects/1/record.json')));
@@ -1423,7 +1428,7 @@ test('textbox merged tables retain merge strategy, formulas, previews and list o
   for(const output of [portable.text,portable.markdown,portable.html])assert.ok(output.includes('$x^2$'));
   for(const output of [portable.markdown,portable.html])assert.match(output,/<table>.*rowspan="2"/s);
   assert.match(portable.html,/<li[^>]*>.*<table>.*<img .*<\/table>.*<\/li>/s);
-  assert.match(portable.markdown,/<img src="docio:[^"]+" alt="picture boxed-picture">/);
+  assert.match(portable.markdown,/<img src="docio:[^"]+" alt="picture figures\/boxed-picture\/image.png">/);
   assert.match(portable.markdown,/^- /);
   assert.match(portable.markdown,/\n  <table>/);
   assert.match(portable.markdown,/\n   after\n/);

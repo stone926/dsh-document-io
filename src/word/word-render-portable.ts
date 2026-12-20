@@ -103,10 +103,9 @@ function generatedHtml(input: Segment[], ctx: Context, uri?: UriResolver, rebuil
       const bind = ctx.htmlReferences;
       if (link.kind === 'preview') {
         const preview = `<img src="${html(link.uri)}" alt="${html(link.title)}">`;
-        const data = `<a href="${html(link.data)}">Source details</a>`;
-        const recovery = link.recovery ? `<a href="${html(link.recovery)}">Unresolved content</a>` : '';
-        return (bind?.(preview, [link.uri]) ?? preview) + (bind?.(data, [link.data]) ?? data)
-          + (link.recovery ? bind?.(recovery, [link.recovery]) ?? recovery : '');
+        const label = link.diagnostic ? 'Unresolved content' : 'Source details';
+        const data = `<a href="${html(link.data)}">${label}</a>`;
+        return (bind?.(preview, [link.uri]) ?? preview) + (bind?.(data, [link.data]) ?? data);
       }
       const title = link.kind === 'story' ? '' : ` title="${html(link.title)}"`;
       const markup = `<a href="${html(link.uri)}"${title}>${html(segment.text)}</a>`;
@@ -268,8 +267,7 @@ function generatedMarkdown(input: Segment[], ctx: Context, uri?: UriResolver, re
     if (segment.resourceLink) {
       const link = resolveLink(segment.resourceLink, uri);
       if (link.kind === 'story') return `[${markdownText(segment.text)}](${link.uri})`;
-      return link.kind === 'preview' ? `![${markdownText(link.title)}](${link.uri}) [Source details](${link.data})`
-        + (link.recovery ? ` [Unresolved content](${link.recovery})` : '')
+      return link.kind === 'preview' ? `![${markdownText(link.title)}](${link.uri}) [${link.diagnostic ? 'Unresolved content' : 'Source details'}](${link.data})`
         : `[${markdownText(segment.text)}](${link.uri})`;
     }
     if (segment.decorationTag) return decorationHtml(segment.decorationTag);

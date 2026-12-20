@@ -1,3 +1,4 @@
+import { INLINE_COMMENT_LIMIT } from './word-story-reading.js';
 import { displayRoute } from '../resource-uri.js';
 import { wordSourceOwner, wordEvidencePath } from '../word/word-routes.js';
 import { DEFAULT_CONFIG } from '../config.js';
@@ -26,7 +27,8 @@ export type UriResolver = (route: string) => string;
 
 export type ResourceLink =
   | { kind: 'story'; route: string; uri: string; title: string }
-  | { kind: 'unresolved' | 'preview'; route: string; dataRoute: string; recoveryRoute?: string; uri: string; data: string; title: string; diagnostic?: string; recovery?: string };
+  | { kind: 'unresolved'; route: string; uri: string; title: string }
+  | { kind: 'preview'; route: string; dataRoute: string; uri: string; data: string; title: string; diagnostic?: string };
 
 export interface Decoration {
   kind: 'underline' | 'emphasis' | 'strike' | 'highlight' | 'color' | 'bold' | 'italic';
@@ -87,6 +89,7 @@ export interface Segment {
   literalEscapes?: true;
   tableBlock?: { sourceId: string; ancestors: string[]; table?: WordProjectedTable };
   inlineMarker?: { text: string };
+  commentOrdinal?: number;
   diagram?: 'text' | 'mermaid';
   chart?: import('../office/chart-reading.js').ChartMatrixData;
 }
@@ -148,6 +151,7 @@ export interface Context {
   routes: Map<string, WordObject>;
   stories: Map<string, WordStory>;
   shortNotes: Map<string, Segment[] | null>;
+  manyComments: boolean;
   issuesByOwner: Map<string, WordIssue[]>;
   knownLossSourceIds: Set<string>;
   structuralRevisionSourceIds: Set<string>;
@@ -219,11 +223,11 @@ export function omitWordSoftHyphens(text: string): string {
 }
 
 export const RESERVED_START = new RegExp(
-  '^(?:\\s*\\[(?:page|slide|sheet|workbook|formula|table|image|floating image|floating schematic|figure|media|textbox|labels|drawing|diagram|flowchart|comment|footnote|endnote'
+  '^(?:\\s*\\[(?:page|slide|sheet|workbook|formula|table|image|floating image|schematic|figure|media|textbox|labels|drawing|diagram|flowchart|comment|footnote|endnote'
   + '|note|small|code|continued|equation|field|list|unresolved|hidden|revision|cell background)\\b|\\s*#{1,6}\\s)', 'iu',
 );
 
-const INLINE_WORD_LOOKALIKE = /<(?=(?:\/?(?:u|s|mark)\b|\/span\b|span\s+data-(?:emphasis|color)\b)[^>\n]*>)|\[(?=(?:image|floating image|\/?textbox|footnote|endnote|comment|field|equation|table|cell background|merge continuation|list number unresolved|hidden|revision)\b[^\]\n]*\])/giu;
+const INLINE_WORD_LOOKALIKE = /<(?=(?:\/?(?:u|s|mark)\b|\/span\b|span\s+data-(?:emphasis|color)\b)[^>\n]*>)|\[(?=(?:image|floating image|schematic|\/?textbox|footnote|endnote|comment|field|equation|table|cell background|merge continuation|list number unresolved|hidden|revision)\b[^\]\n]*\])/giu;
 
 export function wordInlineEscapeOffsets(text: string, preserveLeadingBracket: boolean): number[] {
   if (!text.includes('<') && !text.includes('[')) return [];
@@ -298,9 +302,11 @@ export function buildContext(graph: WordGraph, options: WordProjectionOptions): 
     if (representation.correctness === 'known-error') lossEvidence.sources.add(owner);
   }
   const stories = new Map<string, WordStory>();
+  let comments = 0;
   for (const story of graph.stories) {
     if (!story || typeof story.id !== 'string' || stories.has(story.id) || typeof story.route !== 'string' || !Array.isArray(story.rootIds)) fail('Invalid Word story.');
     stories.set(story.id, story);
+    if (story.kind === 'comment') comments++;
     for (const id of story.rootIds) {
       const root = objects.get(id);
       if (!root || root.storyId !== story.id || root.parentId !== null || owned.has(id)) fail('Word story root has no matching unique source object.');
@@ -348,7 +354,7 @@ export function buildContext(graph: WordGraph, options: WordProjectionOptions): 
     }
   }
   return {
-    graph, options, objects, routes, stories, shortNotes: new Map(), representations, lossEvidence, issuesByOwner,
+    graph, options, objects, routes, stories, manyComments: comments > INLINE_COMMENT_LIMIT, shortNotes: new Map(), representations, lossEvidence, issuesByOwner,
     knownLossSourceIds, structuralRevisionSourceIds, assets: new Map(options.resources ?? []), refs: new Map(),
     refRoutes: new Map(), markerOwners: new Map(), alerts: new Map(), alertSources: new Map(), requests: new Set(),
     resourceMarkers: new Map(), tableContracts: new Map(), width, maxLines, maxBytes,
@@ -448,6 +454,9 @@ function unresolvedKind(object: WordObject, ctx: Context) {
       return `${floating ? 'floating image' : 'image'} unavailable${convertedEmpty ? ' after DOC conversion' : ''}`;
     }
     case 'drawing': return 'drawing not rendered';
+    case 'table': return 'unresolved table';
+    case 'note': return 'unresolved note';
+    case 'textbox': return 'unresolved text box';
     case 'unresolved': return (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue =>
       issue.code === 'DRAWING_CONTENT_UNSUPPORTED') ? 'drawing not rendered' : 'unresolved';
     case 'equation': return 'equation unreadable';
@@ -458,15 +467,13 @@ function unresolvedKind(object: WordObject, ctx: Context) {
 
 export function marker(object: WordObject, ctx: Context, message: string, label?: string): Segment[] {
   const route = wordEvidencePath(object.route);
-  const dataRoute = route;
-  const data = markerRef(ctx, object, dataRoute, `${object.kind} details`, 'data');
-  const recovery = data;
+  const uri = markerRef(ctx, object, route, `${object.kind} details`, 'data');
   ctx.requests.add(object.sourceId);
   const segment: Segment = {
-    text: label ?? `[${unresolvedKind(object, ctx)} ${object.sourceId}; see issues.txt]`,
+    text: label ?? `[${unresolvedKind(object, ctx)} · issues.txt]`,
     ids: [object.sourceId],
     generated: true,
-    resourceLink: { kind: 'unresolved', route, dataRoute, uri: recovery, data, title: escapeWordText(message) },
+    resourceLink: { kind: 'unresolved', route, uri, title: escapeWordText(message) },
   };
   ctx.resourceMarkers.set(route, segment);
   return [segment];
@@ -475,10 +482,8 @@ export function marker(object: WordObject, ctx: Context, message: string, label?
 export function previewMarker(object: WordObject, ctx: Context, diagnostic?: { message: string; formula: boolean }): Segment {
   const route = wordObjectImageRoute(object);
   const dataRoute = wordEvidencePath(object.route);
-  const recoveryRoute = diagnostic ? dataRoute : undefined;
   const uri = markerRef(ctx, object, route, 'Saved source preview', 'image');
   const data = markerRef(ctx, object, dataRoute, 'Object details', 'data');
-  const recovery = diagnostic ? data : undefined;
   const ink = object.attributes.ink;
   const strokes = record(ink) && typeof ink.traces === 'number' ? ' · ink ' + ink.traces + (ink.traces === 1 ? ' trace' : ' traces') : '';
   const notice = diagnostic ? diagnostic.formula ? '; formula conversion incomplete' : '; embedded object interpretation incomplete' : '';
@@ -489,8 +494,8 @@ export function previewMarker(object: WordObject, ctx: Context, diagnostic?: { m
     ids: [object.sourceId],
     generated: true,
     resourceLink: {
-      kind: 'preview', route, dataRoute, uri, data, title: `${object.kind} ${object.sourceId}`,
-      ...(diagnostic ? { diagnostic: escapeWordText(diagnostic.message), recovery, recoveryRoute } : {}),
+      kind: 'preview', route, dataRoute, uri, data, title: `${object.kind} ${displayRoute(route, 'read_image')}`,
+      ...(diagnostic ? { diagnostic: escapeWordText(diagnostic.message) } : {}),
     },
   };
   ctx.resourceMarkers.set(route, segment);
@@ -499,19 +504,17 @@ export function previewMarker(object: WordObject, ctx: Context, diagnostic?: { m
 
 export function resolveLink(link: ResourceLink, uri?: UriResolver) {
   if (!uri) return link;
-  if (link.kind === 'story') return { ...link, uri: uri(link.route) };
+  if (link.kind !== 'preview') return { ...link, uri: uri(link.route) };
   return {
     ...link,
     uri: uri(link.route),
     data: uri(link.dataRoute),
-    ...(link.recoveryRoute ? { recovery: uri(link.recoveryRoute) } : {}),
   };
 }
 
 export function resourceLinkUris(link: ResourceLink, uri?: UriResolver): string[] {
   const resolved = resolveLink(link, uri);
-  if (resolved.kind === 'story') return [resolved.uri];
-  return [resolved.uri, resolved.data, ...(resolved.recovery ? [resolved.recovery] : [])];
+  return resolved.kind === 'preview' ? [resolved.uri, resolved.data] : [resolved.uri];
 }
 
 export function resolveSegmentText(segment: Segment, ctx: Context, uri?: UriResolver): string {

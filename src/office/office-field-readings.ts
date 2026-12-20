@@ -2,27 +2,16 @@ import { formatIntervals, intervalsOf } from '../view/intervals.js';
 import { timingLines } from '../pptx/pptx-timing-reading.js';
 import { relationLines } from './shape-reading.js';
 import { wordHyperlinkAddress } from '../word/word-hyperlink.js';
-import { wordStoryPath } from '../word/word-routes.js';
+import { commentHeader, storyAddress } from '../word/word-story-reading.js';
+import { counted } from './shape-labels.js';
+import { objectCaption, shortCaption } from './object-caption.js';
 import type { DocumentConfig } from '../service-types.js';
 import { fieldReading, type FieldEntry, type DocumentField } from '../document-fields.js';
 import type { PptxStructure } from '../pptx/pptx-types.js';
 import type { PublishedResource } from '../resource-types.js';
-import type { WordStory } from '../word/word-types.js';
+import type { WordObject } from '../word/word-types.js';
 import { alert } from '../resource-projection-utils.js';
-import { excluded, record, type Context } from '../word/word-projection-core.js';
-
-export function commentHeader(story: WordStory) {
-  const meta: string[] = [];
-  const id = story.attributes?.noteId;
-  if (id !== undefined && id !== null) meta.push(`comment ${id}`);
-  if (typeof story.attributes?.author === 'string' && story.attributes.author) meta.push(`by ${story.attributes.author}`);
-  if (typeof story.attributes?.date === 'string' && story.attributes.date) meta.push(story.attributes.date);
-  if (typeof story.attributes?.parentCommentRoute === 'string') meta.push(`reply to ${wordStoryPath(story.attributes.parentCommentRoute)}reading.txt`);
-  if (story.attributes?.resolved === true) meta.push('[resolved]');
-  const replies = Array.isArray(story.attributes?.replyRoutes) ? story.attributes.replyRoutes as string[] : [];
-  if (replies.length) meta.push(`replies: ${replies.map(r => `${wordStoryPath(r)}reading.txt`).join(', ')}`);
-  return meta.length ? '[' + meta.join(' | ') + ']' : '';
-}
+import { content, excluded, reading, record, type Context } from '../word/word-projection-core.js';
 
 export function* wordBookmarks(ctx: Context) {
   const generated = new Set<string>();
@@ -38,9 +27,22 @@ export function* wordBookmarks(ctx: Context) {
     if (!Array.isArray(bookmarks)) continue;
     for (const item of bookmarks) {
       if (!record(item) || typeof item.name !== 'string' || !item.name || generated.has(item.name)) continue;
-      yield { prefix: '[' + wordStoryPath(story.route) + 'reading.txt] ', content: item.name };
+      yield { prefix: '[' + storyAddress(story.route) + '] ', content: item.name };
     }
   }
+}
+
+function anchorLabel(object: WordObject, ctx: Context) {
+  if (object.kind !== 'link') return;
+  let text = '';
+  for (const id of object.childIds) {
+    const child = ctx.objects.get(id);
+    if (!child || excluded(child) || child.kind !== 'text' || child.attributes.fieldInstruction) continue;
+    const rep = reading(child, ctx);
+    if (rep) text += content(rep);
+    if (text.length > 80) break;
+  }
+  return shortCaption(text.replace(/\s+/gu, ' ').trim(), 80) || undefined;
 }
 
 export function* wordLinks(ctx: Context) {
@@ -48,7 +50,10 @@ export function* wordLinks(ctx: Context) {
     const hyperlink = object.kind === 'field' && object.attributes.fieldType === 'HYPERLINK';
     if ((!hyperlink && object.kind !== 'link') || excluded(object)) continue;
     const { target, anchor } = object.attributes;
-    yield { id: object.sourceId, target, anchor };
+    const story = ctx.stories.get(object.storyId);
+    const scope = !story || story.kind === 'body' ? 'body' : storyAddress(story.route);
+    const label = anchorLabel(object, ctx);
+    yield { id: label && label !== target ? scope + ' · ' + label : scope, target, anchor };
   }
   const legacy = ctx.graph.legacy as { fieldEvidence?: { entries?: import('../doc/doc-fields-types.js').DocFieldEntry[] } } | undefined;
   for (const entry of legacy?.fieldEvidence?.entries ?? []) {
@@ -66,7 +71,8 @@ function linkLocations(ids: string[]) {
     const rest = formatIntervals(intervalsOf(fields.slice(1).map(match => Number(match![1]))));
     return `${first} · also fields ${rest}`;
   }
-  return ids.join(', ');
+  const root = 'body · ';
+  return ids.every(id => id.startsWith(root)) ? root + counted(ids.map(id => id.slice(root.length))).join(', ') : counted(ids).join(', ');
 }
 
 export function wordFields(ctx: Context, field: DocumentField | 'form' | 'bookmark', render: (roots: string[]) => string[]) {
@@ -76,7 +82,7 @@ export function wordFields(ctx: Context, field: DocumentField | 'form' | 'bookma
       for (const story of ctx.graph.stories) {
         if (story.kind !== 'comment') continue;
         const body = render(story.rootIds).join(' ');
-        yield { prefix: '[' + wordStoryPath(story.route) + 'reading.txt] ', content: [commentHeader(story), body].filter(Boolean).join(' ') };
+        yield { prefix: commentHeader(story, true) + ' ', content: body };
       }
     } else if (field === 'bookmark') {
       yield* wordBookmarks(ctx);
@@ -84,9 +90,15 @@ export function wordFields(ctx: Context, field: DocumentField | 'form' | 'bookma
       for (const object of ctx.graph.objects) {
         if (object.kind !== 'content-control' || excluded(object)) continue;
         const control = record(object.attributes.control) ? object.attributes.control : {};
-        const label = [control.alias, control.tag, control.kind].filter(Boolean).join(' · ') || object.sourceId;
-        const value = [typeof control.checked === 'boolean' ? (control.checked ? 'checked' : 'unchecked') : control.fullDate,
-          render(object.childIds).join(' ')].filter(Boolean).join(' · ');
+        const title = typeof control.alias === 'string' ? control.alias : undefined;
+        const tag = typeof control.tag === 'string' ? control.tag : undefined;
+        const type = typeof control.kind === 'string' && control.kind !== 'generic' ? control.kind : undefined;
+        const label = title || objectCaption(tag) || type || 'form field';
+        const current = render(object.childIds).join(' ').trim();
+        const checked = typeof control.checked === 'boolean';
+        const saved = checked ? (control.checked ? 'checked' : 'unchecked') : control.fullDate;
+        const duplicate = checked && /^(?:\[[ xX]\]|[☑☒☐✓✔])$/u.test(current) || current === saved;
+        const value = [saved, !duplicate && current].filter(Boolean).join(' · ');
         yield { prefix: '[' + label + '] ', content: value || '[empty]' };
       }
     } else {

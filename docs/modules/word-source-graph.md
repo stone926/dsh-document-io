@@ -20,7 +20,8 @@
 
 ## 语义建模与恢复边界
 
-- **样式、编号、批注线程与链接文本框**：`word/word-context.ts` 解析样式链、主题字体、`rFonts` 字体槽与 ECMA-376 多级编号；脚注、尾注、批注与文本框作为独立 story（短内容在正文内联，长内容以相对路由链接）；`word/word-graph-build.ts` 同时解析 `word/commentsExtended.xml`（`w15:commentEx` 按 `paraId`/`paraIdParent`/`done` 关联批注回复线程与 `[resolved]` 状态，并在正文、单条 `stories/comments/<id>/reading.txt` 头行与 `index.txt` 线程树中呈现）；对 `<wps:txbx id="...">` 与 `<wps:linkedTxbx id="..." seq="..."/>` 串联链接文本框链并在正文、文本框 story 头行与 `index.txt` 标注链序号与前后继路由；同一 `drawingLocator` 绘图容器下含 2 个及以上单段短文本子文本框时，正文投影将其标签收拢至该 `drawing` 标记中并保留各 `stories/textboxes/<id>/reading.txt` 独立可读。主正文存在显式 `<w:lastRenderedPageBreak/>`、`<w:br w:type="page"/>` 或 `<w:pageBreakBefore/>` 标记时，记录 `savedPage` 证据。
+- [word-context.ts](../../src/word/word-context.ts) 解析样式链、主题字体、`rFonts` 字体槽与 ECMA-376 多级编号。脚注、尾注、批注与文本框作为独立故事。DOCX 的脚注、尾注与批注按各类定义的出现次序分配正整数地址，分隔符单独使用负序号。源编号只用于匹配，无法唯一对应的引用标记为未决。
+- [故事投影](../../src/word/word-story-reading.ts) 组织作者、日期、回复关系、处理状态和文本框前后继。`word/commentsExtended.xml` 中的 `paraId`、`paraIdParent` 和 `done` 关联批注。至多 8 条批注时短批注随正文出现，索引列出线程。超过 8 条时正文标注局部序号，相邻且连续的序号汇成范围。`comments.txt` 列出各批注及其故事地址，外部故事导航另计其余内容。`<wps:txbx>` 与 `<wps:linkedTxbx>` 按组和序号串联，同一前续框兼作起点时合并地址。同一 `drawingLocator` 绘图容器下含 2 个及以上单段短文本子文本框时，正文投影将其标签收拢至该 `drawing` 标记中并保留各 `stories/textboxes/<id>/reading.txt` 独立可读。主正文存在显式 `<w:lastRenderedPageBreak/>`、`<w:br w:type="page"/>` 或 `<w:pageBreakBefore/>` 标记时，记录 `savedPage` 证据。
 - **嵌入式图表、SmartArt、`w:altChunk` 与未解析节点**：`word/word-drawings.ts` 与 `word/word-graph-build.ts` 复用共享 `office/ooxml-charts.ts`、`office/ooxml-chart-fallback.ts`、`office/ooxml-diagrams.ts` 与 `mermaid-projection.ts` 提取 `word/charts/chart*.xml`（含现代 `chartEx`）的类型、坐标轴单位与格式化缓存数据表（无缓存图表在 `maxUncompressedBytes` 预算内回退读取图表关联的内部嵌入工作簿），以及 `word/diagrams/data*.xml` 的 SmartArt 布局语义、`sibTrans` 过渡文字、`diagrams/drawing*.xml` 文本回退与节点内嵌图片计数及 Mermaid `flowchart`（drawing 回退时输出缩进大纲），并在标头暴露单图隔离渲染路由 `figures/<K>/image.png`；`word/word-altchunk.ts` 在 `maxUncompressedBytes` 预算内对内部 `w:altChunk` 部件（静态 HTML/XHTML、`text/plain` 与内嵌 DOCX）执行只读静态正文提取或嵌入文档挂载（剥离脚本与样式，绝不访问外部目标）；其余矢量绘图节点归类为 `drawing`，正文直接内联 `[drawing figures/<K>/image.png]`；未解析 XML / 兼容性 / 外部 `altChunk` 节点归类为 `unresolved`（记录 `meta/objects/body/unresolved/<n>/record.json`）。
 - 有可读系列的图表附带绘图地址。正文按系列条数、行宽与预览预算提供小表，较大的图表列出数据行数。`word/word-projector.ts` 按该对象的 `attributes.chart` 生成网格，`word/word-resources.ts` 导出 CSV、TSV 时从源图恢复表格数据。
 - 原始 DOCX 的 `audio`、`video` 和 `media` 内部关系在源图中形成 `media` 清单。正文与分批窗口对单个原件给出 `media/<K>.<ext>`，多个原件共用 `media/index.txt` 导航，原件叶的文字视图列出部件名、大小和导出格式。
@@ -55,6 +56,8 @@ Word 阅读、表格单元格和便携 HTML、Markdown 使用同一行内投影�
 | `binary/fields/`、`meta/objects/binary/` | DOC 的字段指令、缓存结果与存储证据 |
 
 [word-routes.ts](../../src/word/word-routes.ts) 将源图中的 `body/` 与各故事键映射到公开路径，并从公开路径定位源对象。表格、插图记录使用 `meta/tables/<K>/record.json` 和 `meta/figures/<K>/record.json`。图片与单独的对象预览按故事分配插图序号。有结构记录的画布、图表、SmartArt 和二进制组合图使用各自的绘图序号。[word-image-routes.ts](../../src/word/word-image-routes.ts) 将插图序号关联到相应的源对象。`bookmarks.txt` 和索引使用同一份书签列表。
+
+[字段阅读](../../src/office/office-field-readings.ts) 将相同目标的超链接合并，保留可见文字、位置和出现次数。表单优先显示字段别名与当前值。正文的未决标记说明对象类型和 `issues.txt` 入口，问题明细按来源给出记录路径。预览的详情与恢复依据由同一个对象记录提供。分页、图片与链接的源编号仍在结构记录和源映射中。
 
 ## DOC 组合图
 

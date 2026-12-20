@@ -13,14 +13,20 @@ const ENTRY_CHARACTERS = 160;
 
 export function unitTitle(lines: readonly string[], start: number, end: number, heading?: (line: number) => boolean) {
   let first = { text: '', line: 0 };
-  let fragment = first;
+  let fragment = first, fence = '';
   for (let n = start; n <= Math.min(lines.length, end); n++) {
     const raw = lines[n - 1]!.replace(HEADING_NOTATION, '').trim();
+    if (fence) {
+      if (raw === fence) fence = '';
+      continue;
+    }
+    const flow = /^(`{3,})mermaid$/u.exec(raw);
+    if (flow) { fence = flow[1]!; continue; }
     if (!raw || UNIT_MARKER.test(raw) || /^\[.*\b(?:pages|slides)\/\d+\/image\.png.*\]$/u.test(raw)
-      || /^\[(?:figure|image|table|notes|embedded|graphics|visual-only page|no native text|masked graphics|\d+ (?:large )?(?:graphic|image|vector region)s?)\b/iu.test(raw)) continue;
+      || /^\[(?:figure|image|table|notes|embedded|graphics|animation|connections|schematic|visual-only page|no native text|masked graphics|\d+ (?:large )?(?:graphic|image|vector region)s?)\b/iu.test(raw)) continue;
     const titled = heading?.(n);
     if (first.line && !titled) continue;
-    const text = stripInlineMarkup(raw).text.trim();
+    const text = stripInlineMarkup(raw, undefined, true).text.trim();
     if (!text) continue;
     if (titled) return { text, line: n };
     // Some diagrams place each letter or a single axis label on a separate line.

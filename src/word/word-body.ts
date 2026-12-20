@@ -1,3 +1,4 @@
+import { externalReadingStory } from './word-story-reading.js';
 import type { LineBlock, TableContinuationContext } from '../grid-types.js';
 import { mergeRanges } from '../reading-facts.js';
 import type { ImageResource, LineRange, ResourceAlert, ResourceReference, TextResource } from '../resource-types.js';
@@ -128,7 +129,7 @@ export async function projectDocxBody(pkg: WordPackage, request: WordReadingRequ
     totalUnits += graph.objects.length + plain.paragraphs + plain.texts;
     const counts = wordAccounting(graph, batch.coverage);
     for (const story of batch.coverage.textReadingBoundary.stories) {
-      if (story.outsideBodyReadingCharacterCount || story.outsideBodyResponsibilityCount) externalStories.add(story.id);
+      if (externalReadingStory(story)) externalStories.add(story.id);
     }
     counts.responsibilityCount = (counts.responsibilityCount ?? 0) + plain.texts;
     counts.represented = (counts.represented ?? 0) + plain.texts;
