@@ -181,6 +181,7 @@ export function inspectWmf(data: Buffer, onText?: (record: WmfTextRecord) => voi
           activeFont.usedByText = true;
           activeFont.textRecordCount++;
           const raw = data.subarray(pos + 8, pos + 8 + count);
+          onText?.({ pos, fontOffset: selected.offset, font: activeFont, bytes: raw });
           if (activeFont.canonicalSymbol || activeFont.charset === GDI_CHARSET_SYMBOL) collectSymbolBytes(activeFont, raw);
           else collectUnicodePoints(activeFont, decodeGdiText(raw, activeFont.charset, activeFont.faceName));
         }

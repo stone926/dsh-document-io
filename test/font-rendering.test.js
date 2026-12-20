@@ -13,6 +13,7 @@ import { sharedFontCatalog } from '../dist/font/font-catalog.js';
 import { extractTtcFace, inspectFontBuffer, parseCmap, sfntTableBuffers, validateFontContainer } from '../dist/font/font-sfnt.js';
 import { rasterizeWindowsMetafileWithFonts, windowsMetafileBackend } from '../dist/office/office-gdiplus.js';
 import { inspectMetafileFonts } from '../dist/office/office-metafile-inspect.js';
+import { displayWmf } from '../dist/office/office-wmf-charset.js';
 import { rasterizeMetafileSvg, renderMetafileToSvg } from '../dist/office/office-metafile-svg.js';
 import { SvgFontResolver } from '../dist/office/office-metafile-svg-shared.js';
 import { nativePdfRasterHealth, renderNativePdfPage } from '../dist/pdf/pdfium-raster.js';
@@ -78,6 +79,36 @@ function wmfExtTextOut(x, y, rawBytes, opts = 0, dxs = []) {
   dxs.forEach((dx, i) => payload.writeInt16LE(dx, 8 + padded + i * 2));
   return wmfRecord(0x0a32, payload);
 }
+
+test('WMF single-glyph text uses the drawing system charset only with consistent packets and spacing', async () => {
+  function packet(x, bytes) {
+    const raw = Buffer.alloc(8);
+    raw.writeUInt16LE(bytes.length);
+    raw.set(bytes, 2);
+    raw.writeInt16LE(200, 4);
+    raw.writeInt16LE(x, 6);
+    return wmfRecord(0x0521, raw);
+  }
+  const drawing = ({ system = 134, step = 160, extra = [], charset = 0 } = {}) => buildPlaceableWmf([
+    wmfCreateFont(Buffer.from('Times New Roman'), -160, charset), wmfRecord(0x012d, Buffer.alloc(2)),
+    packet(40, [82]), packet(140, [58]), packet(200, [0xb4, 0xfa]), packet(200 + step, [0xb1, 0xed]),
+    packet(200 + step * 2, [0xcc, 0xfe]), packet(200 + step * 3, [0xbb, 0xf9]), ...extra,
+    wmfCreateFont(Buffer.from('System'), 16, system),
+  ]);
+  const source = drawing(), original = Buffer.from(source);
+  const copy = displayWmf(source);
+  assert.deepEqual(source, original);
+  assert.equal(inspectMetafileFonts(copy).usedFonts[0].charset, 134);
+  assert.equal(inspectMetafileFonts(source).usedFonts[0].charset, 0);
+  const { svg } = await renderMetafileToSvg(copy, 600, 200);
+  assert.match(svg, /代.*表.*烃.*基/u);
+  for (const options of [{ system: 0 }, { system: 128 }, { step: 95 }, { charset: 2 },
+    { extra: [packet(920, [0xe9])] }, { extra: [packet(920, [65, 66])] },
+    { extra: [wmfExtTextOut(920, 200, Buffer.from('Text'))] }]) {
+    const input = drawing(options);
+    assert.equal(displayWmf(input), input);
+  }
+});
 
 function buildMinimalTtf(familyName, codePoints, symbolCmap = false, fsType = 0) {
   const head = Buffer.alloc(54);

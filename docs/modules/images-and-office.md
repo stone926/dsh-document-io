@@ -26,7 +26,7 @@
 - [worksheet-range-input.ts](../../src/xlsx/worksheet-range-input.ts) 按工作簿来源格式和选区校验名称、序号、可见性与原件摘要。XLS 使用 [biff-visibility.ts](../../src/xlsx/biff-visibility.ts) 在原格式副本上修改选中表和相关行列的可见性位，保留 BIFF 记录偏移和缓存值。XLSX 使用 [worksheet-reveal.ts](../../src/xlsx/worksheet-reveal.ts) 按工作表关系处理隐藏行列和筛选。两者均记录渲染输入和实际渲染副本的摘要。
 - 内嵌 PNG、JPEG、WebP 与 GIF 按原始容器和实际 MIME 识别。裁剪、方向调整与转码按需加载 Sharp。图像导出使用原始资产或指定格式的渲染结果。
 - [PDF 位图提取](../../src/pdf/pdfium-figure.ts)按源像素尺寸解码，页面呈现使用裁剪和叠放后的画面。提取器按页对象、尺寸和编码字节唯一匹配图像流，[蒙版解码](../../src/pdf/pdf-native-raster-mask.ts)为同像素网格的 1 位或 8 位灰度软蒙版恢复直通透明度，受原图流和蒙版字节预算约束。具有 [Matte 声明](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf#page=356)的 8 位 DeviceRGB 与 DeviceGray 图像按各分量的底色和透明度反解原色，输出到 PNG 的 RGB 通道。
-- `read_image` 交付单帧内嵌图与保存预览时检查透明通道。附件编码线程根据边长至多 192 像素的采样图，按相邻像素的不透明度差统计透明边缘处的明暗笔画，透明度均匀时按可见像素加权，为透明区域选择白、灰或深色背景。`label.background` 与图片说明记录实际使用的底色。动画、存储资产和导出使用各自的源图或渲染路径。
+- `read_image` 交付单帧内嵌图与保存预览时检查透明通道。附件编码线程根据边长至多 192 像素的采样图，按相邻像素的不透明度差统计透明边缘处的明暗笔画，透明度均匀时按可见像素加权，为透明区域选择白、灰或深色背景。明暗两类边缘的权重均超过总边缘的 5% 或 8 个不透明像素的等效值时使用灰底。`label.background` 与图片说明记录实际使用的底色。动画、存储资产和导出使用各自的源图或渲染路径。
 
 ## PDF 页图与图元渲染
 
@@ -35,6 +35,8 @@
 - **WMF / EMF 静态预览**：`office/office-metafile.ts` 与 `office/office-static-image.ts` 校验标准/可放置 WMF（含前导 `META_SETMAPMODE(MM_ISOTROPIC/MM_ANISOTROPIC)` 及有界 `META_ESCAPE` 注释/PostScript 直通记录 `0x000F`/`0x0025`/`0x0026`）与 EMF（含递归校验嵌入 WMF 流的 `EMR_COMMENT_WINDOWS_METAFILE` 公有注释）；Windows x64/ARM64 上由 Office 子进程经可选 Koffi 绑定调用 GDI+（配合 `office/office-gdi-fonts.ts` 进程私有字体注册与缺失符号字体重写）；其他平台或显式选择 `metafile-svg` 时转为有界 SVG 经 Sharp 栅格化。BMP 由纯 TypeScript（`office/office-bitmap.ts`）解码。
 
 DOC 和 PPT 的 [OfficeArt 图元文件](../../src/office/office-metafile-blip.ts) 保存源摘要与画框。画框为正、边界可表示且宽高比与显示尺寸一致时，解析器按 WMF 声明长度隔离记录，核对结束位置，登记尾部字节和最大记录长度差异。对连续的 EMF 注释分块 核对块数、长度、剩余量和校验字，记录 EMF 异或取反或整个 WMF 的字和为零。重组内容通过独立 EMF 校验后进入播放流程。普通记录可使用 OfficeArt 边界构造可放置 WMF。
+
+[WMF 字符集检查](../../src/office/office-wmf-charset.ts)读取小图中逐字绘制的 `META_TEXTOUT`。系统字体记录使用简体中文字符集，文字使用 ANSI 字体，所有字符包与单个字形相符且字距支持逐字绘制时，渲染副本中的相关字体采用图内的简体中文字符集。GDI+ 和 SVG 共用该副本。原始字节、摘要和记录坐标仍取自源图。
 
 [EMF 预览副本](../../src/office/office-metafile.ts) 核对文件长度和末尾记录。至多 16 MiB、尾部恰好 20 字节、调色板为空且 `SizeLast` 为零时，预览副本使用末尾记录的长度补全该字段，随后校验完整记录链。预览计划在 `previewRepair` 保存字段名、偏移和补全值，在原图记录中保存源文件散列。该类预览长边上限为 2048 像素，同时受图像预算限制。
 

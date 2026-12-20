@@ -4,6 +4,7 @@ import { decodeBitmap } from './office-bitmap.js';
 import type { MetafileFontReport } from './office-gdi-fonts.js';
 import { emfPreviewData, placeableWmf, WindowsMetafileRenderer } from './office-metafile.js';
 import { rasterizeMetafileSvg } from './office-metafile-svg.js';
+import { displayWmf } from './office-wmf-charset.js';
 import type { StaticImageReady } from './office-static-image.js';
 import { requireSharp } from '../image/sharp-runtime.js';
 
@@ -23,7 +24,10 @@ export async function staticImageInput(data: Buffer, plan: StaticImageReady, max
   aborted(signal);
   const options: SharpOptions = { limitInputPixels: maxPixels, failOn: 'warning', pages: 1, animated: false };
   const load = () => requireSharp({ stage: 'render' }, signal);
-  const metafile = () => (plan.provenance.previewRepair ? emfPreviewData(data) : data).subarray(0, plan.metafileEnd);
+  const metafile = () => {
+    const source = (plan.provenance.previewRepair ? emfPreviewData(data) : data).subarray(0, plan.metafileEnd);
+    return plan.provenance.sourceFormat === 'WMF' ? displayWmf(source) : source;
+  };
   try {
     if (plan.backend === 'bmp') {
       const sharp = load();

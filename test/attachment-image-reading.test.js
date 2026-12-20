@@ -48,6 +48,12 @@ test('a large fill cannot hide a contrasting border or a thin stroke on a transp
   }
 });
 
+test('a short black connection surrounded by white shapes stays distinct on transparent backgrounds', async () => {
+  const png = await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">
+    <rect x="4" y="4" width="55" height="50" fill="white"/><path d="M5 60.5H16" stroke="black"/></svg>`)).png().toBuffer();
+  assert.equal((await encodeAttachmentImage(png, 'image/png', limits, true)).background, 'gray');
+});
+
 test('alpha candidates include grayscale, indexed PNG, GIF and both forms of WebP, and exclude animated or opaque bitstreams', async () => {
   const rgba = await sample(0).png().toBuffer();
   const indexed = await sample(0).png({ palette: true }).toBuffer();

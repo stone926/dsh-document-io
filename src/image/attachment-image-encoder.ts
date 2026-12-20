@@ -39,7 +39,12 @@ async function chooseBackground(pipeline: Sharp): Promise<ImageBackground | unde
     if (!transparent) return;
     const edges = exposed > 0;
     const weight = edges ? exposed : visible;
-    if ((edges ? brightEdges : lights) > weight * .15) return (edges ? darkEdges : darks) > weight * .15 ? 'gray' : 'dark';
+    // Even a short wire can be the only link between two large gates.
+    // Use a neutral matte when the minority still has distinct edges.
+    const light = edges ? brightEdges : lights, dark = edges ? darkEdges : darks;
+    const minor = edges ? Math.min(8 * 255, weight * .05) : weight * .15;
+    if (light > minor && dark > minor) return 'gray';
+    if (light > weight * .15) return 'dark';
     return 'white';
   } finally { preview.destroy(); }
 }
