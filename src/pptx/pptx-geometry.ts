@@ -1,3 +1,4 @@
+import { dimensions, frame, type Frame } from '../office/drawingml-frame.js';
 import { A, P, child, get, isNamespace, isXml, xmlInteger } from './pptx-xml.js';
 import { SHAPE_TAGS, masterPlaceholder, matchingPlaceholder, placeholderOf, shapeNonvisual, shapeTreeElement } from './pptx-placeholders.js';
 import type { PptxBox, PptxShapeNode, PptxShapeTransform } from './pptx-types.js';
@@ -5,10 +6,7 @@ import type { XmlNode } from '../word/word-xml.js';
 import { plainImageBlip } from '../office/office-image-crop.js';
 
 type Matrix = readonly [number, number, number, number, number, number];
-type Dimensions = readonly [number, number, number, number];
-type Frame = readonly [...Dimensions, rotation: number, flipH: boolean, flipV: boolean];
 const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
-const TURN = 360 * 60_000;
 
 function translation(x: number, y: number): Matrix {
   return [1, 0, 0, 1, x, y];
@@ -24,21 +22,6 @@ function aboutCenter(width: number, height: number, degrees: number, flipH: bool
   const angle = degrees * (Math.PI / 180), cosine = Math.cos(angle), sine = Math.sin(angle);
   const a = cosine * sx, b = sine * sx, c = -sine * sy, d = cosine * sy;
   return [a, b, c, d, x - a * x - c * y, y - b * x - d * y];
-}
-
-function dimensions(offset: XmlNode | undefined, extent: XmlNode | undefined): Dimensions | null {
-  const x = xmlInteger(get(offset, 'x')), y = xmlInteger(get(offset, 'y'));
-  const width = xmlInteger(get(extent, 'cx')), height = xmlInteger(get(extent, 'cy'));
-  return x !== undefined && y !== undefined && width !== undefined && height !== undefined && width >= 0 && height >= 0
-    ? [x, y, width, height] : null;
-}
-
-function frame(node: XmlNode): Frame | null {
-  const values = dimensions(child(node, A, 'off'), child(node, A, 'ext'));
-  const rotation = xmlInteger(get(node, 'rot') ?? '0');
-  const flipH = get(node, 'flipH'), flipV = get(node, 'flipV');
-  return values && rotation !== undefined ? [...values, ((rotation % TURN + TURN) % TURN) / 60_000,
-    flipH === '1' || flipH === 'true', flipV === '1' || flipV === 'true'] : null;
 }
 
 function transform(shape: XmlNode): XmlNode | undefined {

@@ -961,7 +961,7 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
     const drawingLines = graph ? relationLines(graph, { width: ctx.width }) : diagramLines(object, ctx);
     if (drawingLines) {
       const lines = boundedText(drawingLines.join('\n'), ctx);
-      const result = textResource(lines, ctx, graph ?? object.attributes.binaryDiagram);
+      const result = textResource(lines, ctx, graph ?? object.attributes.vectorLayout ?? object.attributes.binaryDiagram);
       if (lines.length && (hasSourceXml(object) || object.attributes.binaryDiagram) && object.attributes.drawingLocator) {
         result.alerts.push({ code: 'WORD_DRAWING_PREVIEW', severity: 'info', message: 'Isolated drawing available for visual verification.',
           params: { route: wordObjectImageRoute(object), ...(!!object.attributes.binaryDiagram && { schematic: true }) }, lines: [{ start: 1, end: lines.length }] });

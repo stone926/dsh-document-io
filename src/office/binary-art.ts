@@ -225,6 +225,7 @@ export function drawingProperties(stream: ArtStream, shape: ArtRecord,
 
 const arrows = [undefined, 'triangle', 'stealth', 'diamond', 'oval', 'arrow'];
 export function binaryLineEnd(value?: number) { return arrows[value ?? 0]; }
+export function lineEndIndex(type?: string) { return arrows.indexOf(type === 'none' ? undefined : type); }
 
 export function drawingConnectors(shapes: readonly { id: number; source: string; hidden: boolean; props: ArtProperties }[],
   rules: readonly Buffer[], labels?: ReadonlyMap<number, string>) {

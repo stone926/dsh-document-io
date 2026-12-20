@@ -3,8 +3,9 @@ import { emptyVectorImage, VML_SHAPES, vmlStyle } from './word-vml.js';
 import { simpleShape } from './word-simple-shapes.js';
 import { vmlLayout } from './word-vml-layout.js';
 import { inkTransform } from '../office/ink.js';
-import { readConnector, shapeGraph, type ShapeConnector, type ShapeNode } from '../office/shape-graph.js';
-import { A, child, get, xmlInteger } from '../pptx/pptx-xml.js';
+import { WPS, wordCanvas, wordShapeId } from './word-canvas.js';
+import { shapeGraph } from '../office/shape-graph.js';
+import { child, get } from '../pptx/pptx-xml.js';
 import { isWord } from './word-package.js';
 import { DRAWING_NAMESPACES, MARKUP_COMPATIBILITY, VML_NAMESPACE } from './word-graph-builder.js';
 import type { Attributes, BuildIssue, BuildObject, BuildRepresentation, DrawingReader, StoryState, WalkContext, WordGraphBuilder } from './word-graph-builder.js';
@@ -14,7 +15,7 @@ import { wholePictureFrame, wordPictureCrop, wordPictureCropContext } from './wo
 import type { WordPictureTransform } from './word-types.js';
 
 const SHAPE_NAMESPACES: ReadonlySet<string> = new Set([
-  'http://schemas.microsoft.com/office/word/2010/wordprocessingShape',
+  WPS,
   'http://schemas.openxmlformats.org/drawingml/2006/main', 'http://purl.oclc.org/ooxml/drawingml/main',
 ]);
 const CHART_NAMESPACES: ReadonlySet<string> = new Set([
@@ -172,34 +173,7 @@ export interface EmbeddedJob { object: BuildObject; evidence: EmbeddedEvidence[]
 export interface ChartJob { object: BuildObject; part: string }
 export interface DiagramJob { object: BuildObject; part: string }
 
-// The selected drawing branch supplies the binding IDs. Text is taken later
-// from admitted story projections, never from unfiltered XML runs.
-function wordCanvas(elements: readonly XmlNode[]) {
-  const nodes: ShapeNode[] = [], connectors: ShapeConnector[] = [];
-  for (const node of elements) {
-    if (node.local !== 'wsp' || !SHAPE_NAMESPACES.has(node.ns)) continue;
-    const rawId = wordShapeId(node);
-    const id = rawId && rawId > 0 ? rawId : -(nodes.length + connectors.length + 1);
-    const sourceObject = id > 0 ? 'shape-' + id : 'anonymous-' + -id;
-    const properties = child(node, node.ns, 'spPr');
-    const binding = child(node, node.ns, 'cNvCnPr');
-    const group = node.parent?.local === 'wgp' ? wordShapeId(node.parent) : undefined;
-    if (binding) connectors.push({ ...readConnector(sourceObject, binding, properties), group });
-    else {
-      // Nested groups can have independent local scales and rotations.
-      const transform = node.parent?.local !== 'wgp' ? child(properties, A, 'xfrm') : undefined;
-      const origin = child(transform, A, 'off'), size = child(transform, A, 'ext');
-      const x = xmlInteger(get(origin, 'x')), y = xmlInteger(get(origin, 'y'));
-      const w = xmlInteger(get(size, 'cx')), h = xmlInteger(get(size, 'cy'));
-      const box = x !== undefined && y !== undefined && w && h && w > 0 && h > 0
-        ? [x, y, x + w, y + h] as const : undefined;
-      nodes.push({ id, sourceObject, group, geometry: get(child(properties, A, 'prstGeom'), 'prst'), ...(box && { box }) });
-    }
-  }
-  return connectors.length ? { nodes, connectors } : undefined;
-}
-
-function accountedCanvas(canvas: NonNullable<ReturnType<typeof wordCanvas>>, elements: readonly XmlNode[]) {
+function accountedCanvas(canvas: NonNullable<ReturnType<typeof wordCanvas>['canvas']>, elements: readonly XmlNode[]) {
   const ids = new Set(canvas.nodes.map(n => n.id));
   if (ids.size !== canvas.nodes.length || canvas.nodes.some(n => n.id <= 0 || !n.geometry)
     || canvas.connectors.some(edge => !edge.start || !edge.end)) return false;
@@ -230,10 +204,6 @@ function canvasPreview(element: XmlNode): XmlNode | undefined {
   };
   const source = runs(element), preview = runs(pict);
   return source.length && source.length === preview.length && source.every((text, i) => text === preview[i]) ? pict : undefined;
-}
-
-function wordShapeId(node: XmlNode) {
-  return xmlInteger(get(child(node, node.ns, 'cNvPr'), 'id'));
 }
 
 const W14 = 'http://schemas.microsoft.com/office/word/2010/wordml';
@@ -328,11 +298,11 @@ export class WordDrawings implements DrawingReader {
       builder.representation(object, simple);
       return true;
     }
-    const canvas = wordCanvas(elements);
+    const { canvas, layout: sketch } = wordCanvas(elements);
     const object = builder.drawing(element, story, builder.fieldParent(story, parent), ctx, null);
     this.opaquePlacement(builder, object, element, parent);
     const preview = canvas && canvasPreview(element);
-    const layout = !canvas && !ctx.excluded && placements && vmlLayout(element, object, placements);
+    const layout = !canvas && !ctx.excluded && (sketch ?? (placements && vmlLayout(element, object, placements)));
     const represented = residuals.every(r => r.kind === 'vector-shape')
       && (layout && !layout.partial || canvas && accountedCanvas(canvas, elements));
     if (represented) {

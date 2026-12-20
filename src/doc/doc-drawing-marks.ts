@@ -3,7 +3,7 @@ import { relativePosition, type OfficeBox } from '../office/office-reading-order
 import { lineDescription } from '../office/shape-connections.js';
 import { counted } from '../office/shape-labels.js';
 import type { DocDiagram, DocPrimitive } from './doc-drawing-geometry.js';
-import { axisGrid, gridStrokes, pathShape } from './doc-drawing-traces.js';
+import { axisGrid, gridStrokes, hatching, pathShape } from './doc-drawing-traces.js';
 
 function lineDetails(item: DocPrimitive) {
   const head = binaryLineEnd(item.line?.start), tail = binaryLineEnd(item.line?.end);
@@ -91,7 +91,7 @@ function location(item: DocPrimitive, diagram: DocDiagram) {
 function concentric(diagram: DocDiagram, used: Set<DocPrimitive>) {
   const rings = diagram.items.filter(item => item.kind === 'ellipse' && item.line && item.fill === undefined)
     .map(point).sort((a, b) => a.w - b.w);
-  if (rings.length < 3 || rings.length > 12) return;
+  if (rings.length < 2 || rings.length > 12) return;
   const inner = rings[0]!;
   if (rings.some((p, i) => p.w <= 0 || Math.abs(p.w - p.h) > p.w * .02
     || Math.hypot(p.x - inner.x, p.y - inner.y) > inner.w * .025
@@ -99,7 +99,9 @@ function concentric(diagram: DocDiagram, used: Set<DocPrimitive>) {
   for (const ring of rings) used.add(ring.item);
   const styles = rings.map(p => p.item.line!.dash ? 'dashed' : 'solid');
   const order = new Set(styles).size === 1 ? styles[0] : 'inner to outer · ' + styles.join(', ');
-  return rings.length + ' concentric circles (' + order + ')';
+  const where = location(rings.at(-1)!.item, diagram);
+  const detail = [where, order !== 'solid' && order].filter(Boolean).join(', ');
+  return rings.length + ' concentric circles' + (detail ? ' (' + detail + ')' : '');
 }
 
 export function drawingMarks(diagram: DocDiagram, axes?: { horizontal: DocPrimitive; vertical: DocPrimitive }, shown?: ReadonlySet<DocPrimitive>) {
@@ -107,6 +109,8 @@ export function drawingMarks(diagram: DocDiagram, axes?: { horizontal: DocPrimit
   const used = grid?.strokes ?? new Set<DocPrimitive>();
   if (shown) for (const item of shown) used.add(item);
   const features = pairedMarks(diagram, used);
+  const hatch = !axes && !grid && hatching(diagram.items, used);
+  if (hatch) features.push(hatch);
   const rings = concentric(diagram, used);
   if (rings) features.unshift(rings);
   if (grid) features.unshift(grid.text);
@@ -127,6 +131,9 @@ export function drawingMarks(diagram: DocDiagram, axes?: { horizontal: DocPrimit
       case 'line': {
         kind = lineDetails(item).text;
         const { w, h } = point(item);
+        if (kind === 'slanted line' && Math.min(w, h) <= Math.max(w, h) * .01) {
+          kind = w > h ? 'near-horizontal line' : 'near-vertical line';
+        }
         if (kind.endsWith(' line') && w <= diagram.width / 8 && h <= diagram.height / 8) {
           kind = 'short ' + kind;
         }
@@ -146,11 +153,11 @@ export function drawingMarks(diagram: DocDiagram, axes?: { horizontal: DocPrimit
     const locations = items.map(item => location(item, diagram));
     const common = new Set(locations).size === 1 && locations[0];
     const short = name + (items.length > 1 ? ' ×' + items.length : '');
-    if (items.length <= 2) {
-      features.push(...counted(locations.map(position => position ? position + ' ' + name : name)));
-    } else {
-      features.push((common ? common + ' ' : '') + short);
-    }
+    const arrow = items[0]!.kind === 'line' && name.includes('arrow ');
+    const located = (label: string, position?: string | false) => !position ? label
+      : arrow ? label + ' (' + position + ')' : position + ' ' + label;
+    if (items.length <= 2) features.push(...counted(locations.map(position => located(name, position))));
+    else features.push(located(short, common));
     if (items[0]!.kind === 'path' && items.some(item => {
       const { w, h } = point(item);
       return w >= diagram.width / 3 || h >= diagram.height / 3;
@@ -159,6 +166,7 @@ export function drawingMarks(diagram: DocDiagram, axes?: { horizontal: DocPrimit
       focus.push(trend && common && common !== 'center' ? common + ' ' + trend : trend || short);
     }
     else if (items.length >= 3 && (items[0]!.line?.end || items[0]!.line?.start || items[0]!.kind === 'ellipse')) focus.push(short);
+    else if (!axes && arrow) focus.push(located(short, common));
   }
   return { features, focus };
 }

@@ -75,6 +75,44 @@ export function gridStrokes(shapes: DocPrimitive[]) {
   };
 }
 
+// A run of equally spaced oblique strokes beside a long straight line.
+// Describe the pattern only, without interpreting it as a wall or floor.
+export function hatching(items: DocPrimitive[], used: Set<DocPrimitive>) {
+  const plain = items.filter(i => i.kind === 'line' && i.line && !i.line.dash && !i.line.start && !i.line.end && !used.has(i));
+  const candidates = [];
+  for (const vertical of [false, true]) {
+    const base = plain.filter(({ bounds: [x, y, r, b] }) => vertical ? x === r && y !== b : y === b && x !== r);
+    if (base.length !== 1) continue;
+    const line = base[0]!, [x, y, r, b] = line.bounds;
+    const from = vertical ? Math.min(y, b) : Math.min(x, r), length = vertical ? Math.abs(b - y) : Math.abs(r - x);
+    const at = vertical ? x : y;
+    const ticks: { item: DocPrimitive; a: number; dx: number; dy: number }[] = [];
+    for (const item of plain) {
+      if (item.line!.color !== line.line!.color || item.line!.width !== line.line!.width) continue;
+      const [l, t, u, v] = item.bounds;
+      let [a, c, d, e] = vertical ? [t, l, v, u] : [l, t, u, v];
+      if (Math.abs(e - at) < Math.abs(c - at)) [a, c, d, e] = [d, e, a, c];
+      const dx = d - a, dy = e - c;
+      if (a >= from && a <= from + length && Math.abs(c - at) <= Math.abs(dy) * .12
+        && Math.abs(dx) >= .25 * Math.abs(dy) && Math.abs(dy) >= .25 * Math.abs(dx)
+        && Math.abs(dy) > item.line!.width && Math.hypot(dx, dy) < length / 4) ticks.push({ item, a, dx, dy });
+    }
+    if (ticks.length < 5) continue;
+    ticks.sort((a, b) => a.a - b.a);
+    const first = ticks[0]!, span = ticks.at(-1)!.a - first.a, step = span / (ticks.length - 1);
+    if (span < length / 2 || ticks.some((tick, i) => Math.abs(tick.dx / first.dx - 1) > .08
+      || Math.abs(tick.dy / first.dy - 1) > .08 || i && Math.abs((tick.a - ticks[i - 1]!.a) / step - 1) > .18)) continue;
+    const side = vertical ? first.dy < 0 ? 'left of' : 'right of' : first.dy < 0 ? 'above' : 'below';
+    const text = ticks.length + ' hatch marks ' + side + (vertical ? ' vertical line' : ' horizontal line');
+    candidates.push({ text, line, ticks });
+  }
+  if (candidates.length !== 1) return;
+  const { line, ticks, text } = candidates[0]!;
+  used.add(line);
+  for (const tick of ticks) used.add(tick.item);
+  return text;
+}
+
 // A ruled plot may use its two arrows as the left and bottom borders.
 // Require full spans, uniform spacing and the same major line interval
 // on both axes. Short ticks and a separate trace stay outside the grid.

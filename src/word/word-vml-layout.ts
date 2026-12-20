@@ -1,13 +1,12 @@
 import { mapOfficeArtBounds, type OfficeArtTransform } from '../office/binary-art.js';
 import type { OfficeBox } from '../office/office-reading-order.js';
-import type { DocDiagram, DocPrimitive } from '../doc/doc-drawing-geometry.js';
+import type { DocPrimitive } from '../doc/doc-drawing-geometry.js';
 import { child, get } from '../pptx/pptx-xml.js';
 import { VML_NAMESPACE as V, type BuildObject } from './word-graph-builder.js';
 import { coordinate, pair, points, vmlLine, vmlOff, vmlReflections, vmlShapeType, vmlStyle, VML_SHAPES } from './word-vml.js';
 import { vmlPath } from './word-vml-path.js';
 import type { XmlNode } from './word-xml.js';
-
-export interface VmlLayout extends DocDiagram { partial?: true }
+import type { VectorLayout } from './word-types.js';
 
 function transform(node: XmlNode, outer: OfficeBox): OfficeArtTransform | undefined {
   const origin = pair(get(node, 'coordorigin') ?? '0,0'), size = pair(get(node, 'coordsize'));
@@ -78,7 +77,7 @@ function lineItem(node: XmlNode, style: Map<string, string>, id: number, parent:
 // Store measurements in the same directed local twips as binary drawings.
 // Owner identity comes from the actual XML occurrence. Office shape names
 // and numeric spids are frequently duplicated across these nested groups.
-export function vmlLayout(root: XmlNode, drawing: BuildObject, children: ReadonlyMap<XmlNode, BuildObject>): VmlLayout | undefined {
+export function vmlLayout(root: XmlNode, drawing: BuildObject, children: ReadonlyMap<XmlNode, BuildObject>): VectorLayout | undefined {
   const [group, extra] = root.children;
   if (!group || extra || group.ns !== V || group.local !== 'group') return;
   const outer = localFrame(vmlStyle(group), true), frame = outer && transform(group, outer);

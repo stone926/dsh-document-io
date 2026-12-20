@@ -25,7 +25,7 @@ export const DRAWING_NAMESPACES: ReadonlySet<string> = new Set([
   'http://schemas.openxmlformats.org/drawingml/2006/picture', 'http://purl.oclc.org/ooxml/drawingml/picture',
   VML_NAMESPACE, 'urn:schemas-microsoft-com:office:office',
 ]);
-const WORD_CANVAS = 'http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas';
+export const WORD_CANVAS = 'http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas';
 const SUPPORTED_NAMESPACES: ReadonlySet<string> = new Set([...WORD_NAMESPACES, ...OMML_NAMESPACES, ...DRAWING_NAMESPACES, MARKUP_COMPATIBILITY]);
 
 export type Attributes = Record<string, unknown>;

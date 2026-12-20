@@ -298,6 +298,45 @@ test('Word canvas keeps anonymous endpoints, explicit arrows and independent bra
   assert.equal(detail.raw.edges[0].label, undefined);
 });
 
+test('canvas sketches map group coordinates and show only visible geometry without inventing bindings', async () => {
+  const graphic = `<w:p><w:r><w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+      xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+      xmlns:s="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+      xmlns:c="http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas"
+      xmlns:g="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup">
+    <wp:inline><wp:extent cx="635000" cy="317500"/><a:graphic><a:graphicData><c:wpc>
+      <g:wgp><g:grpSpPr><a:xfrm flipH="1"><a:off x="0" y="0"/><a:ext cx="635000" cy="317500"/>
+        <a:chOff x="20" y="42"/><a:chExt cx="100" cy="50"/></a:xfrm></g:grpSpPr>
+        <s:wsp><s:cNvPr id="123456789"/><s:cNvCnPr/><s:spPr><a:xfrm><a:off x="40" y="52"/><a:ext cx="60" cy="0"/></a:xfrm>
+          <a:prstGeom prst="line"/><a:ln><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:tailEnd type="triangle"/></a:ln></s:spPr></s:wsp>
+        <s:wsp><s:cNvPr id="2"/><s:spPr><a:xfrm><a:off x="20" y="42"/><a:ext cx="10" cy="20"/></a:xfrm>
+          <a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="c10000"/></a:solidFill><a:ln><a:noFill/></a:ln></s:spPr></s:wsp>
+        <s:wsp><s:cNvPr id="3"/><s:spPr><a:xfrm><a:off x="30" y="62"/><a:ext cx="5" cy="5"/></a:xfrm>
+          <a:prstGeom prst="ellipse"/><a:noFill/><a:ln><a:noFill/></a:ln></s:spPr></s:wsp>
+      </g:wgp>
+    </c:wpc></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+  const options = { uri: route => 'docio://canvas/' + route, lineWidth: 150 };
+  const detail = async xml => {
+    const graph = await build(xml);
+    const view = projectWord(graph, options);
+    const result = projectWordResource(graph, 'drawings/1/reading.txt', options);
+    const text = [...view.lines, ...result.lines].join('\n');
+    assert.doesNotMatch(text, /123456789|mermaid/);
+    return { text, data: result.raw };
+  };
+  const { text, data } = await detail(graphic);
+  assert.match(text, /arrow ←/);
+  assert.doesNotMatch(text, /ellipse|unresolved|Unbound/);
+  assert.deepEqual(data.items[0].bounds, [800, 100, 200, 100]);
+  assert.equal(data.items[1].fill, 0xc10000);
+  const broken = await detail(graphic.replace('cx="100"', 'cx="0"'));
+  assert.match(broken.text, /1 unbound stroke/);
+  assert.doesNotMatch(broken.text, /←|→/);
+  const partial = await detail(graphic.replace('<s:cNvCnPr/>', '<s:cNvCnPr><a:stCxn id="2" idx="1"/></s:cNvCnPr>'));
+  assert.match(partial.text, /unknown endpoint/);
+  assert.equal(partial.data.unresolved[0].start.id, 2);
+});
+
 test('a selected VML picture keeps InkML trace and transformation evidence from its own alternate', async () => {
   const alt = `<w:p><w:r><mc:AlternateContent>
    <mc:Choice Requires="wpi" xmlns:wpi="http://schemas.microsoft.com/office/word/2010/wordprocessingInk">

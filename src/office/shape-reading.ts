@@ -103,12 +103,14 @@ function mermaid(source: ShapeGraph, original: Index, width: number, slide?: num
 
 function summary(graph: ShapeGraph, index: Index, slide = false) {
   const explicit = graph.edges.filter(e => !e.inferred).length;
+  const free = graph.unresolved.filter(e => !e.start && !e.end).length;
+  const partial = graph.unresolved.length - free;
   const loose = !slide && index.other.filter(n => n.text).length;
   const flow = graph.nodes.some(node => index.endpoints.has(node.id) && node.geometry !== 'flowChartConnector' && node.geometry?.startsWith('flowChart'));
   return [flow ? 'flowchart' : 'diagram', index.endpoints.size && index.endpoints.size + (slide ? ' ' : ' connected ') + (index.endpoints.size === 1 ? 'node' : 'nodes'),
     explicit && explicit + (slide && explicit === graph.edges.length ? ' ' : ' explicit ') + (explicit === 1 ? 'edge' : 'edges'), graph.edges.length > explicit && (graph.edges.length - explicit) + ' inferred',
     index.labels.size && index.labels.size + (index.labels.size === 1 ? ' inferred label' : ' inferred labels'), loose && loose + (loose === 1 ? ' independent text box' : ' independent text boxes'),
-    graph.unresolved.length && graph.unresolved.length + ' unresolved'].filter((value): value is string => !!value);
+    free && free + (free === 1 ? ' unbound stroke' : ' unbound strokes'), partial && partial + ' unresolved'].filter((value): value is string => !!value);
 }
 
 // Row and within-row positions are local to the diagram. They let a reader

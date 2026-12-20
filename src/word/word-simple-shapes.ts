@@ -1,5 +1,5 @@
 import { colorWord } from '../font/font-theme.js';
-import { binaryLineEnd } from '../office/binary-art.js';
+import { binaryLineEnd, lineEndIndex } from '../office/binary-art.js';
 import { lineDescription } from '../office/shape-connections.js';
 import { counted } from '../office/shape-labels.js';
 import { A, child, get, xmlInteger } from '../pptx/pptx-xml.js';
@@ -8,8 +8,8 @@ import { isWord } from './word-package.js';
 import { points, vmlLine, vmlOff, vmlShapeType, vmlStyle } from './word-vml.js';
 import { attr, someNode, type XmlNode } from './word-xml.js';
 import type { Segment } from './word-projection-core.js';
+import { WPS } from './word-canvas.js';
 
-const WPS = 'http://schemas.microsoft.com/office/word/2010/wordprocessingShape';
 const on = (value?: string) => value === '1' || value === 'true';
 const EMU_PER_POINT = 12700;
 const EMU_PER_TWIP = EMU_PER_POINT / 20;
@@ -78,7 +78,7 @@ function drawingML(node: XmlNode) {
   if (fill?.children.length || fill && fill.local !== 'srgbClr' && !['tx1', 'windowText'].includes(get(fill, 'val') ?? '')) return;
   const dx = on(get(transform, 'flipH')) ? -w : w, dy = on(get(transform, 'flipV')) ? -h : h;
   const ends = ['headEnd', 'tailEnd'].map(n => get(child(pen, A, n), 'type') ?? 'none');
-  if (ends.some(e => !['none', 'triangle', 'arrow', 'stealth', 'oval', 'diamond'].includes(e))) return;
+  if (ends.some(e => lineEndIndex(e) < 0)) return;
   const { text } = lineDescription([0, 0, dx, dy], ends[0], ends[1]);
   const dash = (get(child(pen, A, 'prstDash'), 'val') ?? 'solid') !== 'solid';
   return shape(text, w / EMU_PER_POINT, h / EMU_PER_POINT, fill?.local === 'srgbClr' ? get(fill, 'val') : undefined, dash);

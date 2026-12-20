@@ -3,6 +3,9 @@ import type { PublishedResource, ResourceAlert, ResourceReference, TextResource 
 import type { StaticImageBackend } from '../office/office-static-image.js';
 import type { OfficeImageCrop } from '../office/office-image-crop.js';
 import type { ImageMediaType } from '../image/image-delivery.js';
+import type { DocDiagram } from '../doc/doc-drawing-geometry.js';
+
+export interface VectorLayout extends DocDiagram { partial?: true }
 
 export interface WordObject {
   sourceId: string; kind: string; storyId: string; parentId: string | null; route: string;

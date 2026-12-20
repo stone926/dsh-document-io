@@ -6,15 +6,14 @@ import { counted, packed, quoted } from '../office/shape-labels.js';
 import { displayRoute } from '../resource-uri.js';
 import { stripInlineMarkup } from '../view/search-projection.js';
 import { wordObjectPath } from './word-routes.js';
-import type { WordObject } from './word-types.js';
-import type { VmlLayout } from './word-vml-layout.js';
+import type { VectorLayout, WordObject } from './word-types.js';
 import { drawingAxes, type CaptionFrame as Frame } from './word-drawing-axes.js';
 import { drawingPanels } from './word-drawing-panels.js';
 import { plottedPoints } from './word-drawing-plots.js';
 import { segmentBands } from './word-drawing-bands.js';
 
 export function drawingLayout(object: WordObject) {
-  return (object.attributes.vectorLayout ?? object.attributes.binaryDiagram) as VmlLayout | undefined;
+  return (object.attributes.vectorLayout ?? object.attributes.binaryDiagram) as VectorLayout | undefined;
 }
 
 export function diagramCaption(text: string) {
@@ -134,7 +133,7 @@ function panelReading(diagram: DocDiagram, frames: Frame[], width: number) {
   return { lines, brief, geometry, summary };
 }
 
-export function schematicReading(diagram: VmlLayout, names: ReadonlyMap<number, string>, width: number) {
+export function schematicReading(diagram: VectorLayout, names: ReadonlyMap<number, string>, width: number) {
   const frames = drawingFrames(diagram, names);
   const bands = !diagram.partial && segmentBands(diagram, frames);
   if (bands) {

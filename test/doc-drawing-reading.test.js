@@ -7,6 +7,23 @@ const path = (...commands) => ({ kind: 'path', line: { width: 1, color: 0 }, bou
 const read = (items, captions = []) => schematicReading({ items, width: 1000, height: 1000 }, new Map(captions), 300);
 const frame = (id, left, top) => ({ kind: 'textbox', id, textBox: 'box', bounds: [left, top, left + 60, top + 60] });
 
+test('regular hatching, concentric outlines and arrows are visible independently of the full list of strokes', () => {
+  const ticks = Array.from({ length: 8 }, (_, i) => line([i * 100 + 150, 800, i * 100 + 110, 850]));
+  const base = line([0, 800, 1000, 800]);
+  const rings = [10, 60].map(r => ({ ...line([170 - r, 500 - r, 170 + r, 500 + r]), kind: 'ellipse' }));
+  const result = read([...ticks, base, ...rings, line([790, 450, 960, 452], { end: 1 }), line([210, 560, 470, 559])]);
+  assert.match(result.brief, /2 concentric circles \(left\) · 8 hatch marks below horizontal line · arrow → \(right\)/);
+  assert.match(result.geometry, /near-horizontal line/);
+  assert.doesNotMatch(result.geometry, /slanted line/);
+  const vertical = [base, ...ticks].map(({ bounds: [l, t, r, b] }) => line([t, l, b, r]));
+  assert.match(read(vertical).geometry, /right of vertical line/);
+  const irregular = ticks.slice();
+  irregular.splice(3, 1);
+  for (const rest of [irregular, ticks.map(t => line(t.bounds, { end: 1 })), [...ticks, line([0, 200, 800, 200])]]) {
+    assert.doesNotMatch(read([...rest, base]).geometry, /hatch/);
+  }
+});
+
 test('segmented bands use a measured scale, row-local labels and original preview references', () => {
   const spans = [line([0, 100, 800, 100]), line([800, 300, 600, 300]), line([0, 300, 200, 300]),
     line([0, 500, 100, 500]), line([300, 500, 400, 500]), line([700, 500, 800, 500])];

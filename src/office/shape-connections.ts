@@ -70,7 +70,8 @@ export function connectedLines(lines: string[], edges: ShapeEdge[], ref: (id?: n
 export function unboundLines(edges: ShapeConnector[], width: number, colors: boolean) {
   const parts = edges.map(edge => {
     const relation = arrowRelation(edge.head, edge.tail);
-    const type = relation === '--' ? 'line' : relation === '<->' ? 'two-way arrow' : 'arrow';
+    const type = edge.segment ? lineDescription(edge.segment, edge.head, edge.tail).text
+      : relation === '--' ? 'line' : relation === '<->' ? 'two-way arrow' : 'arrow';
     return [...attributes(edge, colors ? edge.stroke : undefined), type].join(' ');
   });
   const lines: string[] = [];
