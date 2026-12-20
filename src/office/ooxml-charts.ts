@@ -1,6 +1,6 @@
 import { alignCategorySeries, cellPoints, chartTable, dimension, formatCachedValue, recordDimension,
-  type Column, type Points } from './chart-series.js';
-import { analysisFor, axisFacts, axisPosition, chartExSubtotals, seriesFacts, type ChartAnalysis, type ChartAxis,
+  type CategorySeries, type Column, type Points } from './chart-series.js';
+import { analysisFor, axisFacts, chartExSubtotals, seriesFacts, type ChartAnalysis, type ChartAxis,
   type ChartDimension, type ChartSeriesFacts } from './chart-analysis.js';
 import { DEFAULT_CONFIG, positiveConfigValue } from '../config.js';
 import { A, C, CX, child, children, descendants, get, isNamespace, xmlInteger } from '../pptx/pptx-xml.js';
@@ -403,7 +403,7 @@ function chartColumns(
   date1904: boolean,
   resolveFormula?: OoxmlChartFormulaResolver,
 ): { columns: Column[]; hasCategoryAxis: boolean; usedFormulaFallback: boolean } | undefined {
-  const catInputs: { name: string; cat?: Points; val: Points }[] = [];
+  const catInputs: CategorySeries[] = [];
   const pointColumns: Column[] = [];
   let pointRows = 1;
   let usedFormulaFallback = false;
@@ -424,7 +424,7 @@ function chartColumns(
         const points = res.points;
         pointRows = Math.max(pointRows, points.count + 1);
         if (pointRows * (pointColumns.length + catInputs.length + 2) > maxCells) return undefined;
-        pointColumns.push({ name: `${labelBase} (${label})`, points });
+        pointColumns.push({ binding: { field, series: index }, name: `${labelBase} (${label})`, points });
       }
     } else {
       const catField = child(node, C, 'cat');
@@ -436,7 +436,7 @@ function chartColumns(
       if (valRes.fromFormula) usedFormulaFallback = true;
       if (catRes) recordDimension(item, seriesDimension('cat', node, catRes, resolveFormula));
       recordDimension(item, seriesDimension('val', node, valRes, resolveFormula));
-      catInputs.push({ name, cat: catRes?.points, val: valRes.points });
+      catInputs.push({ binding: { field: 'val', series: index }, name, cat: catRes?.points, val: valRes.points });
     }
   }
 
@@ -548,7 +548,7 @@ function extractChartExData(
   const region = child(plot, CX, 'plotAreaRegion');
   const chartTypes: string[] = [];
   const facts: ChartSeriesFacts[] = [];
-  const catSeries: { name: string; cat?: Points; val: Points }[] = [];
+  const catSeries: CategorySeries[] = [];
 
   for (const [index, series] of children(region, CX, 'series').entries()) {
     const layoutId = get(series, 'layoutId');
@@ -563,9 +563,9 @@ function extractChartExData(
       ...(subtotals.length && { subtotals }) };
     for (const field of dataset.dimensions) recordDimension(item, field);
     facts.push(item);
-    catSeries.push({ name, cat: dataset.cat, val: dataset.val });
+    catSeries.push({ binding: { field: 'val', series: facts.length - 1 }, name, cat: dataset.cat, val: dataset.val });
     if (dataset.size) {
-      catSeries.push({ name: `${name} (Size)`, cat: dataset.cat, val: dataset.size });
+      catSeries.push({ binding: { field: 'size', series: facts.length - 1 }, name: `${name} (Size)`, cat: dataset.cat, val: dataset.size });
     }
   }
   if (!catSeries.length) return undefined;
@@ -579,7 +579,7 @@ function extractChartExData(
   return {
     ...table,
     hasCategoryAxis: true,
-    analysis: { series: facts, date1904 },
+    analysis: { series: facts, date1904, columns: columns.map(column => column.binding) },
     chartTypes: chartTypes.length ? chartTypes : ['chartEx'],
     ...(axes.length ? { axes } : {}),
     ...(usedFormulaFallback ? { valueSource: 'formula-fallback' as const } : {}),
@@ -597,35 +597,7 @@ export function ooxmlChartTitle(
   return extractTxTitle(child(title, ns, 'tx'), ns, formatParagraph, resolveFormula);
 }
 
-export function formatOoxmlChartSummary(
-  data: Pick<OoxmlChartData, 'chartTypes' | 'grouping' | 'axes' | 'analysis'> | undefined,
-): string {
-  if (!data) return '';
-  const parts: string[] = [];
-  if (data.chartTypes?.length) {
-    const typeText = data.chartTypes.join('+');
-    const groupPrefix = data.chartTypes.length === 1 && (data.grouping === 'stacked' || data.grouping === 'percentStacked')
-      ? `${data.grouping} `
-      : '';
-    parts.push(`${groupPrefix}${typeText}`);
-  }
-  const axes = data.axes ?? [];
-  const valueAxes = axes.filter(axis => axis.role === 'value');
-  const bound = new Set(data.analysis?.series.flatMap(item => item.axes));
-  const ids = new Set<string>(), repeated = new Set<string>();
-  for (const axis of axes) if (axis.id) (ids.has(axis.id) ? repeated : ids).add(axis.id);
-  for (const axis of axes) {
-    if (axis.role === 'value' && axis.id && bound.has(axis.id) && !repeated.has(axis.id)
-      && (!axis.cross || (bound.has(axis.cross) && ids.has(axis.cross) && !repeated.has(axis.cross)))) continue;
-    const prefix = axis.role === 'category' || axis.role === 'date' ? 'X'
-      : axis.role === 'series' ? 'Z' : valueAxes.length === 1 ? 'Y'
-      : [axis.id && '#' + axis.id, axisPosition(axis)].filter(Boolean).join(' ') || 'value';
-    if (axis.title && axis.unit) parts.push(`${prefix}: ${axis.title} (${axis.unit})`);
-    else if (axis.title) parts.push(`${prefix}: ${axis.title}`);
-    else if (axis.unit) parts.push(`${prefix}: ${axis.unit}`);
-  }
-  return parts.join('; ');
-}
+export { formatOoxmlChartSummary } from './chart-axes.js';
 
 export function ooxmlChartData(root: XmlNode, options: OoxmlChartOptions = {}): OoxmlChartData | undefined {
   const maxCells = positiveConfigValue(options.maxChartCells, DEFAULT_CONFIG.maxRangeCells);
@@ -669,7 +641,7 @@ export function ooxmlChartData(root: XmlNode, options: OoxmlChartOptions = {}): 
   return {
     ...table,
     hasCategoryAxis,
-    analysis: { ...analysisFor(child(root, C, 'chart'), new Set(series.map(item => item.group)), facts), date1904 },
+    analysis: { ...analysisFor(child(root, C, 'chart'), new Set(series.map(item => item.group)), facts), date1904, columns: columns.map(column => column.binding) },
     chartTypes,
     ...(grouping ? { grouping } : {}),
     ...(axes.length ? { axes } : {}),

@@ -33,7 +33,7 @@ export function wordWorkerConfig(config: DocumentConfig): WordWorkerConfig {
       maxInputBytes: config.maxInputBytes, maxArtifactBytes: config.maxArtifactBytes,
       maxNestingDepth: config.maxNestingDepth, maxArchiveEntries: config.maxArchiveEntries ?? DEFAULT_CONFIG.maxArchiveEntries,
       maxUncompressedBytes: config.maxUncompressedBytes ?? DEFAULT_CONFIG.maxUncompressedBytes,
-      maxImagePixels: config.maxImagePixels,
+      maxImagePixels: config.maxImagePixels, readMaxLineLength: config.readMaxLineLength, maxChartCells: config.maxRangeCells,
     },
     maxImageBytes: config.maxImageBytes,
     metafileRenderer: true,

@@ -88,6 +88,7 @@ export interface Segment {
   tableBlock?: { sourceId: string; ancestors: string[]; table?: WordProjectedTable };
   inlineMarker?: { text: string };
   diagram?: 'text' | 'mermaid';
+  chart?: import('../office/chart-reading.js').ChartMatrixData;
 }
 
 export interface WordResourceOccurrence {

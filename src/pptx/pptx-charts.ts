@@ -41,6 +41,7 @@ export function chartTable(
     reconstruction: { method: 'chart-series-data' }, geometryTrusted: false, valueOrigin: data.valueSource,
   });
   const { analysis, axes, chartTypes, grouping, formulas } = data;
-  table.chart = { analysis, axes, chartTypes, grouping, formulas };
+  table.chart = { embedded: true, title: ooxmlChartTitle(root, paragraph => paragraphText(paragraph), options?.resolveFormula),
+    analysis, axes, chartTypes, grouping, formulas };
   return { table, data };
 }

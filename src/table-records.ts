@@ -1,3 +1,4 @@
+import { annotationPieces } from './resource-projection-utils.js';
 import { DocumentError } from './errors.js';
 import { tableCellRecord } from './cell-records.js';
 import { mergeSweep } from './merge-sweep.js';
@@ -57,7 +58,7 @@ export function renderTableRecords(options: TableRecordOptions) {
   };
   for (const text of options.preamble ?? []) {
     const line = tableVisibleText(text);
-    append(line.length <= maxLineChars ? line : line.slice(0, maxLineChars - 1) + '…', 0, []);
+    for (const part of annotationPieces(line, maxLineChars)) append(part, 0, []);
   }
   const prefix = lines.length, prefixBytes = bytes;
   const simple = !merges.length && !options.forceRecords;

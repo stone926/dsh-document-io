@@ -443,7 +443,7 @@ export class PptxSlideReader {
       if (!table && chartSheet) this.warnings.add(`PPTX_EMBEDDED_DOCUMENT_UNAVAILABLE: slide ${slide.page} ${sourceObject} (chart cache has no readable values).`);
       else if (!table) this.optionalUnavailable(slide.page, 'chart cache', sourceObject);
       else Object.assign(table, { relatedPart: part, xmlFragment });
-      return { box: node.box, items: [marker(label, !table), ...(table ? [this.table(slide, table)] : []), ...previews] };
+      return { box: node.box, items: [table ? this.table(slide, table) : marker(label), ...previews] };
     }
     if (kind === 'word-table') {
       const table = await this.embeddedWords.fragment(root, source, sha256, slide.page, node.box, locator, this.warnings);
@@ -529,18 +529,19 @@ export class PptxSlideReader {
         resolveFormula: fallback.resolveFormula,
       });
       const table = extracted?.table;
-      const summary = chartSummary(extracted?.data);
+      if (table) {
+        table.relatedPart = part;
+        return { box: node.box, items: [this.table(slide, table)] };
+      }
       const sourceNotes: string[] = [];
-      if (extracted?.data.valueSource === 'formula-fallback') sourceNotes.push('from embedded workbook');
-      else if (!table && root) {
+      if (root) {
         const formulas = collectOoxmlChartFormulas(root);
         if (formulas.length) sourceNotes.push(`refs: ${formulas.slice(0, 3).join(', ')}`);
         if (fallback.sourceWorkbookPart) sourceNotes.push(`workbook ${basenameOfTarget(fallback.sourceWorkbookPart)}`);
       }
       const extraSuffix = sourceNotes.length ? `; ${sourceNotes.join('; ')}` : '';
-      const marker = this.marker(slide, node, 'chart', `[chart${title ? ': ' + title : ''}${summary ? '; ' + summary : ''}${extraSuffix}]`, !table);
-      if (table) table.relatedPart = part;
-      return { box: node.box, items: table ? [marker, this.table(slide, table)] : [marker] };
+      const marker = this.marker(slide, node, 'chart', `[chart${title ? ': ' + title : ''}; values unavailable${extraSuffix}]`);
+      return { box: node.box, items: [marker] };
     }
     const diagramId = diagramRelationship(element);
     if (diagramId) {

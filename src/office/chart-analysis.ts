@@ -1,7 +1,7 @@
-import { C, CX, child, children, get, xmlInteger } from '../pptx/pptx-xml.js';
+import { A, C, CX, child, children, descendants, get, xmlInteger } from '../pptx/pptx-xml.js';
 import type { XmlNode } from '../word/word-xml.js';
 
-type Settings = Record<string, string>;
+export type ChartSettings = Record<string, string>;
 
 export interface ChartAxis {
   id?: string;
@@ -34,16 +34,23 @@ export interface ChartSeriesFacts {
   index?: string;
   source?: 'cache' | 'literal' | 'cells';
   axes: string[];
-  labels?: Settings;
-  pointLabels?: Settings[];
-  trendlines?: Settings[];
-  errors?: Settings[];
+  labels?: ChartSettings;
+  pointLabels?: ChartSettings[];
+  trendlines?: ChartSettings[];
+  errors?: ChartSettings[];
   subtotals?: number[];
   missing?: number;
   empty?: number;
 }
 
+export interface ChartColumn {
+  field: string;
+  /** Position in the parsed series list. Category columns can be shared. */
+  series?: number;
+}
+
 export interface ChartAnalysis {
+  columns?: ChartColumn[];
   blanks?: string;
   date1904?: boolean;
   features?: string[];
@@ -61,9 +68,9 @@ export function axisFacts(node: XmlNode): Partial<ChartAxis> {
   };
 }
 
-function settings(node: XmlNode | undefined, names: string[]): Settings | undefined {
+function settings(node: XmlNode | undefined, names: string[]): ChartSettings | undefined {
   if (!node) return;
-  const fields: Settings = {};
+  const fields: ChartSettings = {};
   for (const name of names) {
     const field = child(node, C, name);
     if (!field) continue;
@@ -94,7 +101,15 @@ export function seriesFacts(group: XmlNode, series: XmlNode, name: string, kind:
   const errors = children(series, C, 'errBars').map(errorSettings);
   const groupLabels = child(group, C, 'dLbls');
   const labels = child(series, C, 'dLbls') ?? groupLabels;
-  const pointLabels = children(labels, C, 'dLbl').map(node => settings(node, ['idx', ...labelFields]) ?? {});
+  const pointLabels = children(labels, C, 'dLbl').map(node => {
+    const point = settings(node, ['idx', ...labelFields]) ?? {};
+    const tx = child(node, C, 'tx');
+    const rich = child(tx, C, 'rich');
+    const text = rich ? Array.from(descendants(rich, A, 't'), element => element.text).join('')
+      : child(child(child(child(tx, C, 'strRef'), C, 'strCache'), C, 'pt'), C, 'v')?.text;
+    if (text) point.caption = text;
+    return point;
+  });
   const effective = { ...settings(groupLabels, labelFields), ...settings(labels, labelFields) };
   return { kind, name, index: val(series, 'idx'), grouping: val(group, 'grouping'), axes,
     ...(Object.keys(effective).length && { labels: effective }),
@@ -115,89 +130,4 @@ export function analysisFor(chart: XmlNode | undefined, groups: Iterable<XmlNode
     for (const name of ['hiLowLines', 'upDownBars', 'dropLines']) if (child(group, C, name)) features.add(name);
   }
   return { series, blanks: val(chart, 'dispBlanksAs'), ...(features.size && { features: [...features] }) };
-}
-
-function describe(settings: Settings): string {
-  return Object.entries(settings).map(([key, value]) => key + '=' + value).join(' ');
-}
-
-const enabled = (value?: string) => value === '1' || value === 'true';
-
-function trendText({ trendlineType, dispEq, dispRSqr, ...rest }: Settings) {
-  const display = [enabled(dispEq) && 'equation', enabled(dispRSqr) && 'R²'].filter(Boolean);
-  return [trendlineType, 'trend', describe(rest), display.length && 'show ' + display.join(' + ')].filter(Boolean).join(' ');
-}
-
-function errorText(fields: Settings, percent: boolean) {
-  const { errDir, errBarType, errValType, val } = fields;
-  const sign = errBarType === 'both' ? '±' : errBarType === 'plus' ? '+' : errBarType === 'minus' ? '−' : '';
-  if (!sign || !val || errValType !== 'fixedVal' || !Number.isFinite(Number(val))) return 'error ' + describe(fields);
-  return [errDir?.toUpperCase(), 'error', sign + val,
-    percent && '(' + sign + Number((Number(val) * 100).toPrecision(12)) + ' pp)'].filter(Boolean).join(' ');
-}
-
-const positionNames: Record<string, string> = { l: 'left', r: 'right', t: 'top', b: 'bottom' };
-export function axisPosition(axis: ChartAxis) {
-  return axis.position && (Object.hasOwn(positionNames, axis.position) ? positionNames[axis.position] : axis.position);
-}
-export function axisName(axis: ChartAxis) {
-  return [axis.id && '#' + axis.id, axisPosition(axis),
-    axis.title, axis.unit, axis.format && axis.format !== 'General' && axis.format,
-    axis.role === 'date' && 'date', axis.logBase && 'log ' + axis.logBase, axis.reversed && 'reversed'].filter(Boolean).join(' ');
-}
-
-// References are resolved inside the plot, never by axis declaration order.
-export function chartDetailLines(data: { analysis?: ChartAnalysis; axes?: ChartAxis[] }): string[] {
-  const analysis = data.analysis;
-  if (!analysis) return [];
-  const byId = new Map<string, ChartAxis | null>();
-  for (const axis of data.axes ?? []) if (axis.id) byId.set(axis.id, byId.has(axis.id) ? null : axis);
-  const lines: string[] = [];
-  const flags = [analysis.blanks && 'blanks=' + analysis.blanks, ...(analysis.features ?? [])].filter(Boolean);
-  const multiple = new Set(analysis.series.map(item => item.kind)).size > 1;
-  // A shared axis is chart context. Leave multi-axis bindings and broken
-  // cross references on their individual series, where the distinction matters.
-  const valueAxes = (data.axes ?? []).filter(a => a.role === 'value');
-  const axis = valueAxes.length === 1 && !multiple ? valueAxes[0] : undefined;
-  const common = axis?.id && byId.get(axis.id) && analysis.series.length > 1 &&
-    analysis.series.every(item => item.axes.includes(axis.id!) && (!axis.cross ||
-      (axis.cross !== axis.id && byId.get(axis.cross) && item.axes.includes(axis.cross)))) ? axis : undefined;
-  if (common) {
-    const name = axisName({ ...common, id: undefined });
-    if (name) flags.push('value axis ' + name);
-  }
-  if (flags.length) lines.push('[' + flags.join(' · ') + ']');
-  for (const [i, item] of analysis.series.entries()) {
-    const parts: string[] = [];
-    const ids = new Set(item.axes);
-    let percentY = false;
-    for (const id of ids) {
-      const axis = byId.get(id);
-      if (!axis || (axis.cross && (!byId.get(axis.cross) || !ids.has(axis.cross) || axis.cross === axis.id))) {
-        parts.push('axis #' + id + ' unresolved');
-      } else if (axis.role === 'value' || axis.role === 'date' || axis.reversed || axis.logBase) {
-        if (axis !== common) parts.push(axisName(axis));
-        if (axis.role === 'value' && (axis.position === 'l' || axis.position === 'r') && /^0(?:\.0+)?%$/u.test(axis.format ?? '')) {
-          percentY = true;
-        }
-      }
-    }
-    if (!item.axes.length && multiple && !['pie', 'doughnut', 'ofPie'].includes(item.kind)) parts.push('axis unknown');
-    for (const dimension of item.dimensions ?? []) {
-      const diff = dimension.differences;
-      if (!diff?.length) continue;
-      parts.push(dimension.field + ' cache/cell mismatch ' + diff.slice(0, 3).map(p => '#' + p.index + ' ' + p.cache + '/' + p.cell).join(', ')
-        + (diff.length > 3 ? ' (+' + (diff.length - 3) + ')' : ''));
-    }
-    if (item.labels) parts.push('labels ' + describe(item.labels));
-    for (const label of item.pointLabels ?? []) parts.push('label ' + describe(label));
-    for (const trend of item.trendlines ?? []) parts.push(trendText(trend));
-    for (const error of item.errors ?? []) parts.push(errorText(error, percentY && error.errDir === 'y'));
-    if (item.subtotals?.length) parts.push('subtotal indices ' + item.subtotals.join(','));
-    if (item.missing) parts.push(item.missing + ' missing');
-    if (item.empty) parts.push(item.empty + ' empty');
-    if (!parts.length) continue;
-    lines.push('[' + [item.name || 'Series ' + (i + 1), multiple && (item.grouping === 'stacked' || item.grouping === 'percentStacked') && item.grouping, item.kind, item.source, ...parts].filter(Boolean).join(' · ') + ']');
-  }
-  return lines.map(line => line.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, ' '));
 }

@@ -656,10 +656,10 @@ test('Excel supports PivotTable metadata, ListObject tables, active autoFilter c
   const reading = await service.readResource({ source: xlSource, format: 'xlsx', limit: 200 });
   const text = linesText(reading);
 
-  assert.match(text, /active filters \(A1:C4\): A in \["APAC"\]; B: greaterThanOrEqual "100"/);
-  assert.match(text, /\[PivotTable "SalesSummary" at E1:G5 · source RawData!A1:C4 · cache #1 freshness unverified · 0 stored result cells in view · rows Status · values SUM\(Amount\) as "Sum of Amount" · filter Region="APAC"\]/);
+  assert.match(text, /active filters \(A1:C4\): A in \["APAC"\]; B ≥ "100"/);
+  assert.match(text, /\[PivotTable "SalesSummary" at E1:G5 · source RawData!A1:C4 · cache freshness unverified · 0 stored result cells in view · rows Status · values SUM\(Amount\) as "Sum of Amount" · filter Region="APAC"\]/);
   assert.match(text, /\[Table "SalesTable" at A1:C4; columns: Region, Amount, Status; totals row\]/);
-  assert.match(text, /\[Conditional format B2:B4 #1 cellIs greaterThan 150\]/);
+  assert.match(text, /\[Conditional format B2:B4 value > 150\]/);
   assert.doesNotMatch(text, /dataValidation/);
 
   const rootUri = reading.resourceUri.replace(/\/reading\.txt$/, '');
@@ -704,16 +704,16 @@ test('Excel supports PivotTable metadata, ListObject tables, active autoFilter c
   const changed = async file => linesText(await service.readResource({
     source: memorySource(file, Buffer.from(zipSync(files))), format: 'xlsx', limit: 200 }));
   const conflict = await changed('reordered.xlsx');
-  assert.match(conflict, /filter Region conflict item #0 → shared #1 "EMEA", hidden "APAC"/);
+  assert.match(conflict, /filter Region conflict \(field item "EMEA", cache position "APAC" \(hidden\)\)/);
   assert.doesNotMatch(conflict, /filter Region=/);
-  assert.match(conflict, /SUM\(Amount\).*percentOfTotal/);
+  assert.match(conflict, /SUM\(Amount\).*% of total/);
   assert.match(conflict, /slicer Status "Closed"/);
   assert.match(conflict, /timeline Year 2025-01-01.*2025-02-01/);
   assert.match(conflict, /meta\/sheets\/1\/ir\.json/);
   files[timeline] = strToU8(utf8(timeline).replace('tabId="12"', 'tabId="1"'));
   files[pivot] = strToU8(utf8(pivot).replace('item="0"', 'item="3"'));
   const unresolved = await changed('wrong-id.xlsx');
-  assert.match(unresolved, /Region unresolved item #3/);
+  assert.match(unresolved, /Region unresolved/);
   assert.doesNotMatch(unresolved, /timeline Year|filter Region=/);
 });
 

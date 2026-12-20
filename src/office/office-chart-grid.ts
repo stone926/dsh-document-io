@@ -2,25 +2,12 @@ import { projectTable } from '../grid.js';
 import type { GridOptions, TableIR, TableCell } from '../grid-types.js';
 import { gridCoverageAlert } from '../reading-semantics.js';
 import type { TextResource } from '../resource-types.js';
-
-interface Series extends Partial<NonNullable<TableIR['chart']>> {
-  columns: string[];
-  rows: string[][];
-  valueSource?: string;
-}
-
-function isSeries(raw: unknown): raw is Series {
-  const series = raw as Partial<Series> | null;
-  const columns = series?.columns;
-  return Array.isArray(columns) && columns.length > 0 && columns.every(name => typeof name === 'string')
-    && Array.isArray(series?.rows) && series.rows.length > 0 && series.rows.every(row =>
-      Array.isArray(row) && row.length <= columns.length && row.every(value => typeof value === 'string'));
-}
+import { hasChartMatrix } from './chart-reading.js';
 
 // A chart's series are already formatted by the OOXML parser. Keep the full
 // strings here, including fields that were shortened or escaped for display.
 function chartTableData(raw: unknown, source: string): TableIR | undefined {
-  if (!isSeries(raw)) return;
+  if (!hasChartMatrix(raw)) return;
   const cells: TableCell[] = [];
   for (const [row, fields] of [raw.columns, ...raw.rows].entries()) {
     for (const [col, text] of fields.entries()) {
@@ -28,7 +15,8 @@ function chartTableData(raw: unknown, source: string): TableIR | undefined {
     }
   }
   return { data: { num_rows: raw.rows.length + 1, num_cols: raw.columns.length, table_cells: cells },
-    chart: { axes: raw.axes, analysis: raw.analysis, chartTypes: raw.chartTypes ?? [], grouping: raw.grouping, formulas: raw.formulas },
+    chart: { title: raw.title, embedded: raw.embedded, axes: raw.axes, analysis: raw.analysis,
+      chartTypes: raw.chartTypes ?? [], grouping: raw.grouping, formulas: raw.formulas },
     sourceObject: source, reconstruction: { method: 'chart-series-data' },
     cellHeaderPolicy: 'explicit', valueOrigin: raw.valueSource };
 }

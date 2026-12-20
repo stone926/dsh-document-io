@@ -1,20 +1,18 @@
 import type { ResourceAlert } from './resource-types.js';
 import { displayRoute } from './resource-uri.js';
-import { annotationLine, conditionalLines, pivotLines } from './xlsx/worksheet-annotations.js';
-import { diagramReading } from './office/diagram-reading.js';
-import { linePieces } from './resource-projection-utils.js';
+import { annotationLine, conditionalLines, formatOperator, pivotLines } from './xlsx/worksheet-annotations.js';
+import { portableDiagrams, worksheetDrawings } from './xlsx/worksheet-drawings.js';
+import { annotationPieces } from './resource-projection-utils.js';
 import type { WorkbookCell, WorkbookIR, WorksheetIR, WorksheetObject, TableIR, TableCell, Rectangle, GridLimits, GridOptions,
   GridLocation, LineBlock, WorksheetDrawingAnchor, WorksheetReading } from './grid-types.js';
-import { relationLines } from './office/shape-reading.js';
-import { shapeGraph } from './office/shape-graph.js';
 import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError } from './errors.js';
 import { hasStoredValue, quoteCell, quotedTextRecord, worksheetCellPortable, worksheetCellRecord, worksheetPortableValue } from './cell-records.js';
 import { mergeSweep } from './merge-sweep.js';
 import { renderTableRecords, tableVisibleText } from './table-records.js';
 import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableContextRows, tableHeaderLayout, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
-import { chartDetailLines } from './office/chart-analysis.js';
-import { chartLookupValue, formatOoxmlChartSummary, parseChartFormulaRange } from './office/ooxml-charts.js';
+import { chartPreview, chartReading, hasChartMatrix, portableChart, TABLE_PREVIEW_BYTES, TABLE_PREVIEW_ROWS } from './office/chart-reading.js';
+import { chartLookupValue, parseChartFormulaRange } from './office/ooxml-charts.js';
 import { worksheetRangeSegment } from './selection.js';
 import { RECALCULATED_WORKBOOK, worksheetAuditRoute, worksheetCellRoute, worksheetChartRoute, worksheetDataRoute } from './xlsx/workbook-routes.js';
 import { isColHidden, rowHiddenKind, sheetHiddenMeta, type SheetHiddenMeta } from './xlsx/workbook-hidden.js';
@@ -378,7 +376,7 @@ function summarizeAutoFilter(filter: unknown): string | undefined {
   if (!Array.isArray(cols) || !cols.length) return undefined;
   const parts: string[] = [];
   for (const col of cols.slice(0, 6)) {
-    const label = col.column ?? `col#${col.colId + 1}`;
+    const label = col.column ?? `column ${col.colId + 1}`;
     if (col.values?.length || col.blank) {
       const items = [
         ...(col.values ?? []).slice(0, 4).map(v => quoteCell(v)),
@@ -388,9 +386,9 @@ function summarizeAutoFilter(filter: unknown): string | undefined {
       parts.push(`${label} in [${items.join(', ')}${more}]`);
     } else if (col.custom?.length) {
       const joiner = col.customAnd ? ' AND ' : ' OR ';
-      parts.push(`${label}: ${col.custom.map(c => `${c.operator ?? '='} ${quoteCell(c.val ?? '')}`).join(joiner)}`);
+      parts.push(col.custom.map(c => `${label} ${formatOperator(c.operator)} ${quoteCell(c.val ?? '')}`).join(joiner));
     } else if (col.dynamicType) {
-      parts.push(`${label}: ${col.dynamicType}`);
+      parts.push(`${label} ${formatOperator(col.dynamicType)}`);
     } else if (col.top10) {
       parts.push(`${label}: ${col.top10.top === false ? 'bottom' : 'top'} ${col.top10.val ?? 10}${col.top10.percent ? '%' : ''}`);
     }
@@ -471,17 +469,9 @@ function worksheetRecords(
   const revealSelected = Boolean(selection.sheet && (selection.range || hiddenMeta.isHiddenSheet));
   const keepObject = (hidden?: boolean) => contentMode === 'all'
     || (contentMode === 'hidden' ? hiddenMeta.isHiddenSheet || Boolean(hidden) : revealSelected || !hidden);
-  const shapeSets = (sheet?.objects ?? []).flatMap(item => {
-    const shapes = item.drawing?.textShapes?.filter(shape => keepObject(shape.hidden));
-    return shapes?.length ? [shapes] : [];
-  });
-  const drawings = shapeSets.flatMap(shapes => {
-    const linked = shapes.some(shape => shape.connector);
-    return shapes.filter(shape => !shape.connector && (!linked || !shape.shapeId) && shape.paragraphs.length);
-  });
+  const { drawings, relations, diagrams } = worksheetDrawings(sheet?.objects, options, keepObject);
   const pictures = (sheet?.objects?.flatMap(item => item.drawing?.pictures ?? []) ?? []).filter(item => keepObject(item.hidden));
   const charts = sheet?.objects?.flatMap(item => item.drawing?.charts ?? []) ?? [];
-  const diagrams = (sheet?.objects?.flatMap(item => item.drawing?.diagrams ?? []) ?? []).filter(item => keepObject(item.hidden));
   const offerPreview = (item: WorksheetDrawingAnchor, line: number) => {
     if (sheet?.sourceChartSheet || item.hidden || item.anchor === 'absolute') return;
     const estimated = item.anchor === 'one-cell';
@@ -491,20 +481,19 @@ function worksheetRecords(
     (reading.drawingPreviews ??= []).push({ line, route, estimated });
   };
   const embeddedObjects = sheet?.objects?.flatMap(item => item.embeddedDocument ? [item.embeddedDocument] : []) ?? [];
-  let startLine: number;
-  let endLine: number;
+  const maxLine = options.maxLineChars ?? 2000;
+  let startLine = 0, endLine = 0;
   const selectionDetails = omitSheetMarker
     ? attributes.filter(attr => attr !== `range ${selection.range} selected` && attr !== sheet?.state)
     : [];
-  if (omitSheetMarker) {
-    startLine = 0;
-    endLine = 0;
-  } else {
+  if (!omitSheetMarker) {
     const extent = sheet?.sourceChartSheet ? 'chart sheet' : range ?? (sheet?.objects?.length ? 'no cell records' : 'empty');
     const marker = `[Sheet ${index}/${total} ${quoteCell(name)} ${extent}`
       + (attributes.length ? `; ${attributes.join('; ')}]` : ']');
-    startLine = append(marker, `sheet:${index}:summary`, [{ sheet: name, range, coordinateSpace: 'worksheet-cell' }]);
-    endLine = startLine;
+    for (const part of annotationPieces(marker, maxLine)) {
+      endLine = append(part, `sheet:${index}:summary`, [{ sheet: name, range, coordinateSpace: 'worksheet-cell' }]);
+      startLine ||= endLine;
+    }
   }
   const trackAppend: AppendRecord = (line, id, locations) => {
     const lineNo = append(line, id, locations);
@@ -513,23 +502,20 @@ function worksheetRecords(
   };
   const reading: WorksheetReading = { index, name, startLine, endLine, range, rows: [], merges: [], hasFormulas: false };
   if (sheet?.state === 'hidden' || sheet?.state === 'veryHidden') reading.visibility = sheet.state;
-  const maxLine = options.maxLineChars ?? 2000;
   const maxCell = cellRecordLimit(options);
   let drawingCuts = 0;
-  for (const [scope, shapes] of shapeSets.entries()) {
-    const connectors = shapes.flatMap(shape => shape.connector ? [{ ...shape.connector, ...(shape.hidden && { hidden: true as const }),
-      ...(shape.paragraphs.length && { label: shape.paragraphs.join(' ') }) }] : []);
-    if (!connectors.length) continue;
-    const graph = shapeGraph(shapes.flatMap(shape => !shape.connector && shape.shapeId ? [{
-      id: shape.shapeId, sourceObject: 'shape-' + shape.shapeId, range: shape.range,
-      geometry: shape.geometry, group: shape.group, ...(shape.hidden && { hidden: true as const }), text: shape.paragraphs.join(' '),
-    }] : []), connectors);
-    for (const [i, line] of relationLines(graph, { width: maxLine }).entries()) {
-      const item = quotedTextRecord('', line, maxLine, dataPath);
-      if (item.cut) drawingCuts++;
-      reading.endLine = trackAppend(item.cut ? item.text : line, `sheet:${index}:graph:${scope + 1}:${i + 1}`,
-        [{ sheet: name, coordinateSpace: 'worksheet-drawing-anchor' }]);
+  const drawingLine = (text: string, key: string, range?: string) => {
+    let first: number | undefined;
+    const value = tableVisibleText(text).replaceAll('\n', ' ');
+    for (const part of annotationPieces(value, maxLine)) {
+      reading.endLine = trackAppend(part, key,
+        [{ sheet: name, range, coordinateSpace: 'worksheet-drawing-anchor' }]);
+      first ??= reading.endLine;
     }
+    return first ?? reading.endLine;
+  };
+  for (const [scope, lines] of relations.entries()) {
+    for (const [i, line] of lines.entries()) drawingLine(line, `sheet:${index}:graph:${scope + 1}:${i + 1}`);
   }
   for (const [shapeIndex, shape] of drawings.entries()) {
     const anchor = shape.range ? ` ${shape.range}` : shape.anchor === 'absolute' ? ' (absolute anchor)' : ' (cell anchor unavailable)';
@@ -575,7 +561,6 @@ function worksheetRecords(
       for (const item of pictures.slice(0, 8)) if (!item.figureRoute) offerPreview(item, reading.endLine);
     }
   }
-  const pipeCell = (value: string) => value.replace(/\r\n?|\n/g, ' ').replaceAll('|', '\\|').trim();
   for (const [chartIndex, chart] of charts.entries()) {
     if (!keepObject(chart.hidden)) continue;
     const anchor = sheet?.sourceChartSheet ? '' : chart.range ? ` ${chart.range}` : chart.anchor === 'absolute' ? ' (absolute anchor)' : '';
@@ -583,69 +568,32 @@ function worksheetRecords(
     const titlePart = titleText ? ` ${quoteCell(titleText)}` : '';
     const hiddenPart = chart.hidden ? '; hidden' : '';
     const hasData = Boolean(chart.columns?.length && chart.rows?.length);
-    const summary = hasData ? formatOoxmlChartSummary({
-      chartTypes: chart.chartTypes ?? [],
-      grouping: chart.grouping,
-      axes: chart.axes, analysis: chart.analysis,
-    }) : '';
-    const summaryPart = summary ? `; ${summary}` : '';
-    const sourcePart = chart.valueSource === 'formula-fallback'
-      ? '; from worksheet cells'
-      : !hasData && chart.formulas?.length
-        ? `; refs: ${chart.formulas.slice(0, 3).join(', ')}`
-        : '';
-    const data = hasData ? summaryPart : '; no cached chart values';
     const inCells = hasData && chartAlreadyInCells(chart, projected, (r, c) => contentMode === 'all' || revealSelected
       || (contentMode === 'visible' && !rowHiddenKind(hiddenMeta, r) && !isColHidden(hiddenMeta, c)));
-    const details = chartDetailLines(chart);
-    const defer = hasData && (inCells || chart.rows!.length > 40 || details.length > 8
-      || [chart.columns!, ...chart.rows!].some(row => row.reduce((n, v) => n + pipeCell(v).length + 3, 1) > maxLine)
-      || details.some(line => line.length > maxLine));
+    const { details, table, summary, count } = chartPreview(chart, maxLine, inCells);
+    const sourcePart = !hasData && chart.formulas?.length ? `; refs: ${chart.formulas.slice(0, 3).join(', ')}` : '';
+    const defer = hasData && !table.length;
+    const data = hasData ? (summary ? `; ${summary}` : '') + (defer && !inCells ? `; ${count} rows` : '') : '; no cached chart values';
     const chartGrid = defer ? '; ' + worksheetChartRoute(index, chartIndex + 1, selection.range, prefix) : '';
     const header = `[Chart ${chartIndex + 1}${anchor}${titlePart}${hiddenPart}${data}${sourcePart}${chartGrid}]`;
-    const compactHeader = '[Chart ' + (chartIndex + 1) + chartGrid + ']';
-    reading.endLine = trackAppend(header.length <= maxLine ? header : compactHeader, `sheet:${index}:chart:${chartIndex + 1}:header`,
-      [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
+    const id = `sheet:${index}:chart:${chartIndex + 1}:`;
+    const chartStart = drawingLine(header, id + 'header', chart.range);
     if (!hasData) { offerPreview(chart, reading.endLine); continue; }
-    const chartStart = reading.endLine;
-    if (details.length > 8) continue;
-    for (const [n, detail] of details.entries()) {
-      reading.endLine = trackAppend(detail.length <= maxLine ? detail : detail.slice(0, maxLine - 1) + '…',
-        'sheet:' + index + ':chart:' + (chartIndex + 1) + ':detail:' + n,
-        [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
-    }
+    for (const [n, detail] of details.entries()) drawingLine(detail, id + 'detail:' + n, chart.range);
     if (defer) continue;
     const columnLine = reading.endLine + 1;
-    const cols = chart.columns!;
-    const headRow = `| ${cols.map(pipeCell).join(' | ')} |`;
-    const sepRow = `| ${cols.map(() => '---').join(' | ')} |`;
-    reading.endLine = trackAppend(headRow.length <= maxLine ? headRow : headRow.slice(0, Math.max(1, maxLine - 1)) + '…',
-      `sheet:${index}:chart:${chartIndex + 1}:columns`,
-      [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
-    reading.endLine = trackAppend(sepRow.length <= maxLine ? sepRow : sepRow.slice(0, Math.max(1, maxLine - 1)) + '…',
-      `sheet:${index}:chart:${chartIndex + 1}:separator`,
-      [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
-    for (const [rowIndex, rowValues] of chart.rows!.entries()) {
-      const rowLine = `| ${rowValues.map(pipeCell).join(' | ')} |`;
-      reading.endLine = trackAppend(rowLine.length <= maxLine ? rowLine : rowLine.slice(0, Math.max(1, maxLine - 1)) + '…',
-        `sheet:${index}:chart:${chartIndex + 1}:row:${rowIndex + 1}`,
-        [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
+    for (const [i, line] of table.entries()) {
+      const suffix = i === 0 ? 'columns' : i === 1 ? 'separator' : 'row:' + (i - 1);
+      reading.endLine = trackAppend(line, id + suffix, [{ sheet: name, range: chart.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
     }
     (reading.chartContexts ??= []).push({ startLine: chartStart, endLine: reading.endLine,
       tableWindow: { firstRowLine: columnLine - chartStart, lastRowLine: reading.endLine - chartStart, headerLines: 1 } });
   }
-  for (const [diagIndex, diagram] of diagrams.entries()) {
-    const anchor = diagram.range ? ` ${diagram.range}` : diagram.anchor === 'absolute' ? ' (absolute anchor)' : '';
-    const projection = diagramReading(diagram, { ...options, mermaidMaxLineChars: maxLine,
-      label: `Diagram ${diagIndex + 1}${anchor}`, hidden: diagram.hidden });
+  for (const [diagIndex, { diagram, projection }] of diagrams.entries()) {
     const id = `sheet:${index}:diagram:${diagIndex + 1}:`;
     for (const [n, text] of [projection.header, ...projection.lines].entries()) {
       const suffix = n ? (projection.mermaid ? 'mermaid:' : 'point:') + n : 'header';
-      const value = tableVisibleText(text).replaceAll('\n', ' ');
-      for (const { start, end, prefix } of linePieces(value, maxLine)) {
-        reading.endLine = trackAppend(prefix + value.slice(start, end), id + suffix,
-          [{ sheet: name, range: diagram.range, coordinateSpace: 'worksheet-drawing-anchor' }]);
-      }
+      drawingLine(text, id + suffix, diagram.range);
       if (!n && projection.visual) offerPreview(diagram, reading.endLine);
     }
   }
@@ -1014,14 +962,16 @@ export function projectTable(table: TableIR, options: GridOptions = {}) {
   const headerLayout = tableHeaderLayout(table);
   const headerRequiresRecords = columns === 1 ? headerLayout === 'first-row' || headerLayout === 'other'
     : headerLayout === 'none' || headerLayout === 'other';
+  const chart = table.chart && chartReading(table.chart);
   const cellRecords = new Map([...sheet.records].map(([key, record]) => {
     const cell = record.cell as TableCell;
-    return [key, { row: record.row, col: record.col, text: record.text ?? '',
+    const value = record.text ?? '';
+    return [key, { row: record.row, col: record.col, text: chart?.cell(record.row, record.col, value) ?? value,
       headerScope: cell.headerScope,
       atomic: record.text === cell.text ? cell.readingAtoms : undefined }];
   }));
   const result = renderTableRecords({ rows, columns, cells: cellRecords, merges: sheet.merges,
-    preamble: table.chart && chartDetailLines(table.chart),
+    preamble: chart && [chart.caption, ...chart.details],
     forceRecords: headerRequiresRecords || repaired || issues.length > 0, maxLineChars: config.maxLineChars ?? 2000,
     maxCellCharacters: config.maxCellCharacters, maxViewBytes: config.maxViewBytes, maxMergeChecks: config.maxMergeChecks,
     cellPath: options.cellPath });
@@ -1048,7 +998,7 @@ export function projectTable(table: TableIR, options: GridOptions = {}) {
         locations: [{ table: sheet.name, rows: [row, row], columns: cols, coordinateSpace: 'table-local' }] });
     }
     bytes += Buffer.byteLength(lines[line - 1]!) + 1;
-    if (!repaired && !issues.length && (row > 40 || bytes > 8192) && previewEnd === lines.length) {
+    if (!repaired && !issues.length && (row > TABLE_PREVIEW_ROWS || bytes > TABLE_PREVIEW_BYTES) && previewEnd === lines.length) {
       let previous = line - 1;
       while (previous > 0 && attribution[previous - 1]?.row === row) previous--;
       previewEnd = Math.max(previous, line === 1 ? 1 : 0);
@@ -1056,7 +1006,7 @@ export function projectTable(table: TableIR, options: GridOptions = {}) {
     }
   }
   return { lines, text: lines.length ? `${lines.join('\n')}\n` : '', format, warnings,
-    preview: { lines: lines.slice(0, previewEnd), shownRows, rows, columns },
+    preview: { lines: lines.slice(0, previewEnd), shownRows, rows, columns, chartCaption: chart?.caption },
     index: { totalLines: lines.length, blocks },
     tableRows: attribution, tableWindow, cuts,
     coverage: { ...contract, ...headerCoverage, projection: `table-${format}`, displayEscaping: true,
@@ -1214,12 +1164,14 @@ export function exportWorkbookPortable(raw: WorkbookIR, options: GridOptions = {
     const outsideMerges = box ? sheet.merges.filter(merge => !contains(box, merge.firstRow, merge.firstCol) && intersect(box, merge)) : [];
     const columns = box ? box.lastCol - box.firstCol + 1 : 0;
     const usePipeTable = format === 'markdown' && !!box && !spans.length && !outsideMerges.length && columns <= 256;
-    const drawings = sheet.sheet?.objects?.flatMap(item => item.drawing?.textShapes ?? []) ?? [];
+    const drawingView = worksheetDrawings(sheet.sheet?.objects, options);
+    const { drawings } = drawingView;
     const charts = sheet.sheet?.objects?.flatMap(item => item.drawing?.charts ?? []) ?? [];
     if (format === 'markdown') {
       if (output.length) append('');
       append(`## ${escapeMdHeading(sheet.name)}`);
       append('');
+      for (const line of portableDiagrams(drawingView, format)) append(line);
       for (const shape of drawings) {
         const nonEmpty = shape.paragraphs.filter(p => p.trim());
         if (!nonEmpty.length) continue;
@@ -1230,21 +1182,12 @@ export function exportWorkbookPortable(raw: WorkbookIR, options: GridOptions = {
         }
         append('');
       }
-      for (const chart of charts) {
-        if (!chart.columns?.length || !chart.rows?.length) continue;
-        const heading = chart.title ?? chart.name ?? 'Chart';
-        const loc = chart.range ? ` (${chart.range})` : '';
-        append(`### ${escapeMdHeading(heading)}${loc}`);
-        append('');
-        append(`| ${chart.columns.map(cell => cell.replace(/\r\n?|\n/g, ' ').replaceAll('|', '\\|')).join(' | ')} |`);
-        append(`| ${chart.columns.map(() => '---').join(' | ')} |`);
-        for (const rowValues of chart.rows) {
-          append(`| ${rowValues.map(cell => cell.replace(/\r\n?|\n/g, ' ').replaceAll('|', '\\|')).join(' | ')} |`);
-        }
-        append('');
+      for (const chart of charts) if (hasChartMatrix(chart)) {
+        for (const line of portableChart(chart, format, chart.name, chart.range)) append(line);
       }
     } else {
       append(`<section><h2>${html(sheet.name)}</h2>`);
+      for (const line of portableDiagrams(drawingView, format)) append(line);
       if (drawings.some(shape => shape.paragraphs.some(p => p.trim()))) {
         append('<aside class="sheet-drawings">');
         for (const shape of drawings) {
@@ -1255,14 +1198,8 @@ export function exportWorkbookPortable(raw: WorkbookIR, options: GridOptions = {
         }
         append('</aside>');
       }
-      for (const chart of charts) {
-        if (!chart.columns?.length || !chart.rows?.length) continue;
-        const heading = chart.title ?? chart.name ?? 'Chart';
-        append(`<figure class="sheet-chart"><figcaption>${html(heading)}</figcaption><table><thead><tr>${chart.columns.map(cell => `<th>${html(cell)}</th>`).join('')}</tr></thead><tbody>`);
-        for (const rowValues of chart.rows) {
-          append(`<tr>${rowValues.map(cell => `<td>${html(cell)}</td>`).join('')}</tr>`);
-        }
-        append('</tbody></table></figure>');
+      for (const chart of charts) if (hasChartMatrix(chart)) {
+        for (const line of portableChart(chart, format, chart.name, chart.range)) append(line);
       }
       append('<table>');
     }

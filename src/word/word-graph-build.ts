@@ -8,8 +8,9 @@ import { wordPackageMedia } from '../office/ooxml-media.js';
 import { createHash } from 'node:crypto';
 import { SHARP_UNAVAILABLE } from '../image/sharp-runtime.js';
 import { integer, WordContext } from './word-context.js';
-import { chartDetailLines } from '../office/chart-analysis.js';
-import { formatOoxmlChartSummary, ooxmlChartData, ooxmlChartTitle, collectOoxmlChartFormulas, type OoxmlChartData } from '../office/ooxml-charts.js';
+import { DEFAULT_CONFIG } from '../config.js';
+import { chartPreview } from '../office/chart-reading.js';
+import { ooxmlChartData, ooxmlChartTitle, collectOoxmlChartFormulas, type OoxmlChartData } from '../office/ooxml-charts.js';
 import { resolveEmbeddedChartWorkbookFormula } from '../office/ooxml-chart-fallback.js';
 import { diagramCompanion, enrichOoxmlDiagramWithDrawing, ooxmlDiagramOutline } from '../office/ooxml-diagrams.js';
 import { materializeWordAltChunks } from './word-altchunk.js';
@@ -37,6 +38,7 @@ import { DocumentError, MEMORY_EXHAUSTED } from '../errors.js';
 export type WordBuildLimits = WordPackageLimits & WordImageLimits & {
   maxWordObjects?: number;
   maxChartCells?: number;
+  readMaxLineLength?: number;
   maxChartFallbackBytes?: number;
   maxDiagramNodes?: number;
   maxDiagramConnections?: number;
@@ -523,21 +525,10 @@ function materializeGraphText(builder: WordGraphBuilder, extra: Materialized, or
   materializeWordEquations(builder, extra);
 }
 
-function formatWordChartText(title: string, data: OoxmlChartData, route: string): string {
-  const cell = (value: string) => value.replace(/\r\n?|\n/gu, ' ').replaceAll('|', '\\|').trim();
-  const summary = formatOoxmlChartSummary(data);
-  const parts = [title ? `chart: ${title}` : 'chart'];
-  if (summary) parts.push(summary);
-  parts.push(wordObjectPath(route));
-  const head = '[' + parts.join('; ') + ']';
-  const lines = [
-    head,
-    ...chartDetailLines(data),
-    `| ${data.columns.map(cell).join(' | ')} |`,
-    `| ${data.columns.map(() => '---').join(' | ')} |`,
-    ...data.rows.map(row => `| ${row.map(cell).join(' | ')} |`),
-  ];
-  return lines.join('\n');
+function formatWordChartText(title: string, data: OoxmlChartData, route: string, width: number): string {
+  const { caption, details, table, count } = chartPreview({ ...data, title, embedded: true }, width);
+  const size = table.length ? '' : `; ${count} rows`;
+  return [caption.slice(0, -1) + size + '; ' + wordObjectPath(route) + ']', ...details, ...table].join('\n');
 }
 
 async function materializeWordChartsAndDiagrams(
@@ -583,7 +574,7 @@ async function materializeWordChartsAndDiagrams(
       });
       if (data) {
         job.object.attributes.chart = {
-          ...(title ? { title } : {}),
+          ...(title ? { title } : {}), embedded: true,
           columns: data.columns,
           rows: data.rows,
           chartTypes: data.chartTypes,
@@ -595,7 +586,7 @@ async function materializeWordChartsAndDiagrams(
           ...(fallback.sourceWorkbookPart ? { sourceWorkbookPart: fallback.sourceWorkbookPart } : {}),
         };
         job.object.attributes.disposition = 'represented';
-        builder.representation(job.object, formatWordChartText(title, data, job.object.route));
+        builder.representation(job.object, formatWordChartText(title, data, job.object.route, limits.readMaxLineLength ?? DEFAULT_CONFIG.readMaxLineLength));
         continue;
       }
       const formulas = collectOoxmlChartFormulas(root);
@@ -636,7 +627,7 @@ async function materializeWordChartsAndDiagrams(
       if (outline.points.length) {
         job.object.attributes.diagram = outline;
         job.object.attributes.disposition = 'represented';
-        const reading = diagramReading(outline, { ...limits, preview: job.object.attributes.drawingLocator
+        const reading = diagramReading(outline, { ...limits, mermaidMaxLineChars: limits.readMaxLineLength, preview: job.object.attributes.drawingLocator
           ? displayRoute(wordObjectImageRoute(job.object), 'read_image') : undefined });
         if (reading.mermaid) job.object.attributes.diagramMermaid = true;
         builder.representation(job.object, [reading.header, ...reading.lines].join('\n'));

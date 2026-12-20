@@ -46,6 +46,27 @@ export function* linePieces(line: string, max: number, continued = false) {
   yield { start, end: line.length, prefix };
 }
 
+// Generated annotations consist of clauses and short resource paths.
+// Prefer a clause boundary, then whitespace, before splitting a long token.
+export function* annotationPieces(text: string, width: number) {
+  let start = 0;
+  const continuation = width > 24 ? '[continued] ' : '';
+  while (start < text.length) {
+    let prefix = start ? continuation : '';
+    if (prefix && text.length - start <= width && text.length - start + prefix.length > width) prefix = '';
+    const end = start + width - prefix.length;
+    if (end >= text.length) { yield prefix + text.slice(start); return; }
+    const sample = text.slice(start, end + 1);
+    const clause = Math.max(sample.lastIndexOf('; '), sample.lastIndexOf('· '));
+    const cut = clause >= sample.length / 3 ? clause + 1 : sample.lastIndexOf(' ');
+    let next = start + (cut > 0 ? cut : width - prefix.length);
+    if (/^[\uDC00-\uDFFF]$/u.test(text[next]!)) next--;
+    if (next <= start) fail('TOO_LARGE', 'The configured line budget cannot hold a complete Unicode character.');
+    yield prefix + text.slice(start, next);
+    start = next + Number(text[next] === ' ');
+  }
+}
+
 interface WrappedFacts { extents?: LineExtent[]; located?: Pick<ResourceReference, 'lines'>[]; atomicLines?: Set<number> }
 export function safeLines(lines: string[], max: number, blocks: LineBlock[] = [], facts: WrappedFacts = {}) {
   const result = [], starts = [1], unsplittable = new Set<string>();

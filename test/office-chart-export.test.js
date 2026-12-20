@@ -20,6 +20,16 @@ test('Office series expose an address and export unescaped chart data including 
     assert.equal(parent.isError, false, JSON.stringify(parent.error));
     const route = ext === 'xlsx' ? 'sheets/1/charts/1' : parent.content[0].text.match(/(?:(?:slides|sheets)\/1\/)?(?:drawings|tables|charts)\/1(?=[; \]])/u)?.[0];
     assert.ok(route, parent.content[0].text);
+    assert.match(parent.content[0].text, /1 missing .*Q2 "west"/);
+    assert.match(parent.content[0].text, /\| Category \| Units \|/);
+    for (const format of ['markdown', 'html']) {
+      const rendered = await h.call('export', { file_path: path, format });
+      assert.equal(rendered.isError, false, JSON.stringify(rendered.error));
+      const text = await readFile(rendered.value.directory.mainFilePath, 'utf8');
+      assert.match(text, /Quarterly sales/);
+      assert.match(text, /1 missing/);
+      assert.match(text, format === 'html' ? /<th>Category<\/th><th>Units<\/th>/ : /\| Category \| Units \|/);
+    }
     const file_path = 'docio://' + path + '/versions/1/' + route;
     const grid = await h.call('read', { file_path });
     assert.match(grid.content[0].text, /Q3 \\\| 北 \| 101/);
@@ -67,11 +77,11 @@ test('chart continuation distinguishes a replayed column heading from new data',
   await writeFile(join(h.directory, 'jump.xlsx'), chartFiles().xlsx);
   await h.call('read', { file_path: 'jump.xlsx' });
   const file_path = 'docio://jump.xlsx/versions/1/sheets/1/charts/1';
-  const jump = await h.call('read', { file_path, lines:'4-5', limit:1 });
+  const jump = await h.call('read', { file_path, lines:'5-6', limit:1 });
   assert.equal(jump.isError, false, JSON.stringify(jump.error));
-  assert.match(jump.content[0].text, /Context L1: .*Units/);
-  assert.deepEqual(jump.value.lines.map(l => l.number), [4]);
+  assert.match(jump.content[0].text, /Context L3: .*Category.*Units/);
+  assert.deepEqual(jump.value.lines.map(l => l.number), [5]);
   const next = await h.call('read', jump.value.window.next);
   assert.equal(next.isError, false, JSON.stringify(next.error));
-  assert.deepEqual(next.value.lines.map(l => l.number), [5]);
+  assert.deepEqual(next.value.lines.map(l => l.number), [6]);
 });

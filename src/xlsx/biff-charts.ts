@@ -1,6 +1,6 @@
 import type { Rectangle, WorksheetDrawingChart, WorksheetIR } from '../grid-types.js';
 import type { ChartAxis, ChartSeriesFacts } from '../office/chart-analysis.js';
-import { alignCategorySeries, cellPoints, chartTable, dimension, recordDimension, type Column, type Points } from '../office/chart-series.js';
+import { alignCategorySeries, cellPoints, chartTable, dimension, recordDimension, type CategorySeries, type Column, type Points } from '../office/chart-series.js';
 import { createWorkbookFormulaResolver, parseChartFormulaRange, type OoxmlChartFormulaResolver } from '../office/ooxml-charts.js';
 import { DocumentError } from '../errors.js';
 import { parseChartRecords, type SeriesSource } from './biff-chart-records.js';
@@ -26,7 +26,7 @@ export function chartSheet(book: BinaryWorkbook, sheet: BinarySheet): Partial<Wo
 
 function chartData(saved: SavedChart, chart: WorksheetDrawingChart, resolve: OoxmlChartFormulaResolver, max: number, date1904: boolean) {
   const axes: ChartAxis[] = [], facts: ChartSeriesFacts[] = [];
-  const categories: { name: string; cat?: Points; val: Points }[] = [], coordinates: Column[] = [];
+  const categories: CategorySeries[] = [], coordinates: Column[] = [];
   const text = (value?: string, ref?: string) => value || (ref && resolve(ref, 1)?.values[0]);
   for (const label of saved.labels) {
     const title = text(label.value, label.ref);
@@ -73,21 +73,23 @@ function chartData(saved: SavedChart, chart: WorksheetDrawingChart, resolve: Oox
         if (i === 2 && kind !== 'bubble') continue;
         const data = points(series, [2, 1, 3][i]!, field, item);
         if (!data) return;
-        coordinates.push({ name: base + ' (' + label + ')', points: data });
+        coordinates.push({ binding: { field, series: facts.length - 1 }, name: base + ' (' + label + ')', points: data });
       }
     } else {
       const cat = points(series, 2, 'cat', item);
       const val = points(series, 1, 'val', item);
       if (!val || !cat && series.refs.has(2)) return;
-      categories.push({ name, cat, val });
+      categories.push({ binding: { field: 'val', series: facts.length - 1 }, name, cat, val });
     }
   }
   if (!facts.length) return;
   const cols = categories.length ? alignCategorySeries(categories, max) : [];
   if (!cols) return;
-  const table = chartTable(cols.concat(coordinates), max);
+  const columns = cols.concat(coordinates);
+  const table = chartTable(columns, max);
   if (!table) return;
-  Object.assign(chart, table, { chartTypes: [...kinds], analysis: { series: facts, date1904, blanks: saved.blanks },
+  Object.assign(chart, table, { chartTypes: [...kinds], analysis: { series: facts, date1904, blanks: saved.blanks,
+    columns: columns.map(column => column.binding) },
     grouping: facts.every(f => f.grouping === facts[0]!.grouping) ? facts[0]!.grouping : undefined,
     valueSource: facts.some(f => f.dimensions?.some(d => d.source === 'cells')) ? 'formula-fallback' : undefined });
   return true;

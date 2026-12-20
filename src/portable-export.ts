@@ -1,6 +1,7 @@
 import type { ResourceState, TextResource, ResourceReference, ExtractedStructure } from './resource-types.js';
 import type { WorkbookIR, TableIR } from './grid-types.js';
 import { parseResourceUri } from './resource-registry.js';
+import { portableChart, tableChartMatrix } from './office/chart-reading.js';
 import { exportWorkbookPortable } from './grid.js';
 import { readEbookRaw } from './ebook/ebook-evidence.js';
 import { escapeHtml } from './resource-projection-utils.js';
@@ -8,6 +9,12 @@ import type { DocumentResources } from './document-resources.js';
 import { tableHtml } from './resource-projection.js';
 import { canRenderTableAsMarkdown, escapePortableMarkdown, isMarkdownFenceClose, matchMarkdownFenceOpen, tableMarkdown } from './portable-text.js';
 import { REPEATED_FIGURE_MAPPING } from './pptx/pptx-repeated-figures.js';
+
+function portableTable(table: TableIR, format: 'markdown' | 'html') {
+  const chart = tableChartMatrix(table);
+  if (chart) return [...portableChart(chart, format)].join('\n');
+  return format === 'markdown' && canRenderTableAsMarkdown(table) ? tableMarkdown(table) : tableHtml(table);
+}
 
 export interface PortableImageAsset {
   route: string;
@@ -206,8 +213,7 @@ export async function portableResource(
   const raw = resource.raw as ExtractedStructure | undefined;
   const targetFormat = format === 'markdown' ? 'markdown' : 'html';
   if (raw?.data?.table_cells) {
-    const body = targetFormat === 'markdown' && canRenderTableAsMarkdown(raw as TableIR)
-      ? tableMarkdown(raw as TableIR) : tableHtml(raw!);
+    const body = portableTable(raw as TableIR, targetFormat);
     const tail = images.map(image => targetFormat === 'html' ? `\n${imageFigureHtml(image)}` : `\n\n${imageMarkdown(image)}\n`).join('');
     return body + tail;
   }
@@ -236,8 +242,7 @@ export async function portableResource(
     const marker = resource.lines[block.startLine - 1]!;
     const context = /structure unverified|view="image"|read_image|visual only|image cells?|overlay/u.test(marker)
       ? marker.replace(/^\[table [^;]+; /u, '[table ') : undefined;
-    const html = targetFormat === 'html' || !canRenderTableAsMarkdown(tableRaw);
-    const body = html ? tableHtml(tableRaw) : tableMarkdown(tableRaw);
+    const body = portableTable(tableRaw, targetFormat);
     const markup = targetFormat === 'html'
       ? `<section>${context ? `<p>${escapeHtml(context)}</p>` : ''}${body}</section>`
       : `${context ? `${escapePortableMarkdown(context)}\n\n` : ''}${body}`;

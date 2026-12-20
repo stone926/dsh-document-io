@@ -1,3 +1,6 @@
+import { pipeReadingCell } from '../table-records.js';
+import { markdownTableRow, markdownTableSeparator } from '../table-semantics.js';
+import { chartMatrix, hasChartMatrix } from '../office/chart-reading.js';
 import type { DocDiagram } from '../doc/doc-drawing-geometry.js';
 import { readingOrder, type OfficeBox } from '../office/office-reading-order.js';
 import { stripInlineMarkup } from '../view/search-projection.js';
@@ -398,6 +401,12 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     const sourceText = content(admitted)!;
     const displayText = math ? sourceText : omitWordSoftHyphens(sourceText);
     let text = escapeWordText(displayText);
+    if (ctx.portable && object.kind === 'drawing' && hasChartMatrix(attr.chart)) {
+      const full = chartMatrix(attr.chart);
+      const pipe = (row: string[]) => markdownTableRow(row.map(value => pipeReadingCell(value)));
+      const body = [full.caption, ...full.details, pipe(full.columns), markdownTableSeparator(full.columns.length), ...full.rows.map(pipe)];
+      return [{ text: '\n' + body.join('\n') + '\n', ids: [object.sourceId], generated: true, chart: attr.chart }];
+    }
     if (attr.diagramMermaid === true && object.kind === 'drawing' && !excluded(object)) {
       return diagramParts(text.split('\n'), object);
     }

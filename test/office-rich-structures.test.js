@@ -4,7 +4,7 @@ import test from 'node:test';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { Config, resolveConfig } from '../dist/config.js';
 import { DocumentService } from '../dist/document-service.js';
-import { chartDetailLines } from '../dist/office/chart-analysis.js';
+import { chartReading, chartMatrix } from '../dist/office/chart-reading.js';
 import { formatOoxmlChartSummary, ooxmlChartData, ooxmlChartTitle } from '../dist/office/ooxml-charts.js';
 import { ooxmlDiagramOutline } from '../dist/office/ooxml-diagrams.js';
 import { renderConnectionsMermaid, renderDiagramMermaid } from '../dist/mermaid-projection.js';
@@ -209,7 +209,7 @@ test('Word projects chartEx with drawing image route, process SmartArt as Mermai
   assert.match(text, /Approved: \[x\] Rejected: \[ \]/u);
   assert.match(text, /Date: 2026-05-15/u);
   assert.match(text, /Legacy: \[x\] Option: High/u);
-  assert.match(text, /\[chart: Margin Bridge; waterfall; Y: Rate \(millions\); drawings\/1\]/u);
+  assert.match(text, /\[chart: Margin Bridge; waterfall; Y: Rate \(millions\); cached values; drawings\/1\]/u);
   assert.match(text, /\| Start \| 12\.5% \|/u);
   const exportData = await service.exportResource({ source, format: 'docx', exportFormat: 'csv',
     resourceUri: reading.root + '/drawings/1/reading.txt' });
@@ -305,7 +305,7 @@ test('Excel projects chartEx, SmartArt Mermaid, richData cell images, and direct
   const reading = await service.readResource({ source, format: 'xlsx', limit: 200 });
   const text = reading.lines.map(l => l.text).join('\n');
 
-  assert.match(text, /\[Chart 1 C2:F8 "Margin Bridge"; waterfall; Y: Rate \(millions\)\]/u);
+  assert.match(text, /\[Chart 1 C2:F8 "Margin Bridge"; waterfall; Y: Rate \(millions\); cached values\]/u);
   assert.match(text, /\| Start \| 12\.5% \|/u);
   const exportData = await service.exportResource({ source, format: 'xlsx', exportFormat: 'csv',
     resourceUri: reading.root + '/sheets/1/charts/1/reading.txt' });
@@ -349,16 +349,19 @@ test('axis identity survives reordering, missing data and repeated categories ke
     </c:chart></c:chartSpace>`), { resolveFormula: () => ({ values: ['0','109','',''] }) });
   const left = axis(2,'l'), right = axis(3,'r');
   const original = await combo(left,right);
-  const details = chartDetailLines(original);
-  assert.deepEqual(details, chartDetailLines(await combo(right,left)));
+  const { summary, details, rows } = chartMatrix(original);
+  assert.deepEqual(details, chartReading(await combo(right,left)).details);
   assert.deepEqual(original.rows, [['A','0','0.1'],['A','99',''],['B','','0.3'],['C','','']]);
-  assert.match(details[0], /blanks=gap/);
-  assert.match(details[1], /Amount .*#2 left.*cache\/cell mismatch #1 99\/109.*linear trend show equation \+ R².*1 missing.*1 empty/);
-  assert.match(details[2], /Rate .*#3 right 0%.*Y error ±0\.02 \(±2 pp\)/);
+  assert.deepEqual(rows, [['A','0','10%'],['A','99',''],['B','','30%'],['C','','']]);
+  assert.match(summary, /gaps for blanks/);
+  assert.match(details[0], /Amount .*left axis.*linear trend \(equation \+ R² shown\).*cache\/cell mismatch A \(point 2\) \(99 vs 109\).*1 missing \(B\).*1 empty \(C\)/);
+  assert.match(details[1], /Rate .*right axis \(%\).*Y error ±2 pp/);
+  assert.doesNotMatch(details.join(' '), /#\d|axis unresolved|showVal/);
   assert.deepEqual(original.analysis.series[0].dimensions[1].points, [[0,'0'],[1,'99'],[3,'']]);
-  const invalid = chartDetailLines(await combo(left,left));
-  assert.match(invalid[1], /axis #2 unresolved/);
-  assert.match(invalid[2], /axis #3 unresolved/);
+  const invalid = chartMatrix(await combo(left,left));
+  assert.match(invalid.details[0], /axis unresolved/);
+  assert.match(invalid.details[1], /axis unresolved/);
+  assert.equal(invalid.rows[0][2], '0.1');
 });
 
 test('timing preserves concurrent child nodes, triggers and references without inventing click steps', async () => {

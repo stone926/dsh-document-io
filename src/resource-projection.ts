@@ -471,12 +471,20 @@ function projectTableEntry(params: {
   const html = tableHtml(table, raw.tables);
   resources.push([`meta/${directory}/table.html`, { type: 'text', lines: split(html), selection: `table ${id} HTML`, representation: 'table-html', raw: tableEvidence,
     references: previewIndex ? [{ ...previewIndex, inline: false, role: 'evidence' }, ...previews] : [], alerts: [], processedUnits: 1, totalUnits: 1 }]);
-  const { marker, body, hasPath } = tableReadingMarker(table, grid, directory, tableLoss, slide);
+  const preview = tableReadingMarker(table, grid, directory, tableLoss, slide);
+  const { body, hasPath } = preview;
+  const caption = grid.preview.chartCaption;
+  const combined = caption && body[0] === caption && grid.preview.shownRows === grid.preview.rows && !tableLoss
+    ? caption.slice(0, -1) + '; ' + directory + ']' : undefined;
+  const inline = combined && combined.length <= maxLineChars;
+  const marker = inline ? combined : preview.marker;
   const compact = presentation && marker.length > maxLineChars;
   const { rows, columns } = grid.preview;
   const generated: LineReplacement = {
     end: entry.endLine, lines: [compact ? `[table ${id}; ${rows}x${columns}]` : marker],
-    markerOffset: 0, tableFormat: grid.format, tableWindow: grid.tableWindow,
+    markerOffset: 0, tableFormat: grid.format,
+    tableWindow: inline ? { ...grid.tableWindow, firstRowLine: grid.tableWindow.firstRowLine - 1,
+      lastRowLine: grid.tableWindow.lastRowLine - 1 } : grid.tableWindow,
   };
   replacement.set(entry.startLine, generated);
   const tableReference = ref(uri(route), `Table ${id} full grid`, 'grid');
@@ -484,7 +492,7 @@ function projectTableEntry(params: {
   else if (hasPath) bind(tableReference, entry.startLine);
   else bind({ ...tableReference, inline: false, role: 'evidence' }, entry.startLine);
   for (const preview of previews) bind({ ...preview }, entry.startLine);
-  for (const line of body) generated.lines.push(line);
+  for (const line of inline ? body.slice(1) : body) generated.lines.push(line);
 }
 
 function rebuildProjectedLines(params: {

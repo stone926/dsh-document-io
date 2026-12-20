@@ -1,4 +1,4 @@
-import type { ChartDimension, ChartSeriesFacts } from './chart-analysis.js';
+import type { ChartColumn, ChartDimension, ChartSeriesFacts } from './chart-analysis.js';
 import type { OoxmlChartFormulaResolver, ResolvedChartFormulaValues } from './ooxml-charts.js';
 
 const NUMERIC_TEXT = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/u;
@@ -10,7 +10,15 @@ export interface Points {
   formatCode?: string;
 }
 
+export interface CategorySeries {
+  name: string;
+  cat?: Points;
+  val: Points;
+  binding: ChartColumn;
+}
+
 export interface Column {
+  binding: ChartColumn;
   name: string;
   points: Points;
 }
@@ -23,7 +31,7 @@ function stripFormatLiterals(formatCode: string): string {
     .replace(/\[[^\]]*\]/gu, '');
 }
 
-function isPercentFormat(formatCode: string | undefined): boolean {
+export function isPercentFormat(formatCode: string | undefined): boolean {
   if (!formatCode) return false;
   const cleaned = stripFormatLiterals(formatCode);
   return cleaned.includes('%') && !/[ydhHsS]/u.test(cleaned);
@@ -64,26 +72,33 @@ function formatExcelDate(serial: number, formatCode: string, date1904: boolean):
   return `${yyyy}-${mm}-${dd}`;
 }
 
-function formatPercent(value: number, formatCode: string): string {
-  const cleaned = stripFormatLiterals(formatCode);
-  const dot = cleaned.indexOf('.');
-  let decimals: number | undefined;
-  if (dot >= 0) {
-    const frac = cleaned.slice(dot + 1).match(/^[0#]+/u)?.[0] ?? '';
-    decimals = Math.min(6, frac.length);
-  }
-  const scaled = value * 100;
-  if (decimals !== undefined) {
-    return `${Number(scaled.toFixed(decimals))}%`;
-  }
-  return `${Number(scaled.toPrecision(12))}%`;
+// Move the decimal point in the saved number. Formatting a small ratio to
+// the axis tick precision would turn meaningful nonzero points into zero.
+export function percentMagnitude(value: string): string | undefined {
+  const raw = value.trim();
+  if (!NUMERIC_TEXT.test(raw) || !Number.isFinite(Number(raw))) return;
+  const [mantissa, exponent] = raw.replace(/^[+-]/u, '').split(/[eE]/u);
+  const [whole, fraction = ''] = mantissa!.split('.');
+  const digits = whole! + fraction;
+  const shift = Number(exponent ?? '0');
+  if (!Number.isInteger(shift) || Math.abs(shift) > 324) return;
+  const position = whole!.length + shift + 2;
+  const integral = (position <= 0 ? '0' : digits.slice(0, position).padEnd(position, '0')).replace(/^0+(?=\d)/u, '');
+  const fractionDigits = (position < 0 ? '0'.repeat(-position) : '') + digits.slice(Math.max(position, 0));
+  let end = fractionDigits.length;
+  while (end && fractionDigits[end - 1] === '0') end--;
+  const tail = fractionDigits.slice(0, end);
+  return (raw.startsWith('-') ? '-' : '') + integral + (tail ? '.' + tail : '');
 }
 
 export function formatCachedValue(raw: string, formatCode: string | undefined, date1904: boolean): string {
   if (!formatCode || !raw || !NUMERIC_TEXT.test(raw.trim())) return raw;
   const num = Number(raw.trim());
   if (!Number.isFinite(num)) return raw;
-  if (isPercentFormat(formatCode)) return formatPercent(num, formatCode);
+  if (isPercentFormat(formatCode)) {
+    const percent = percentMagnitude(raw);
+    return percent === undefined ? raw : percent + '%';
+  }
   if (isDateFormat(formatCode)) return formatExcelDate(num, formatCode, date1904) ?? raw;
   return raw;
 }
@@ -95,7 +110,7 @@ function samePoints(a: Points, b: Points): boolean {
 }
 
 export function alignCategorySeries(
-  catSeries: { name: string; cat?: Points; val: Points }[],
+  catSeries: CategorySeries[],
   maxCells: number,
 ): Column[] | undefined {
   // Fast path: all series share identical category arrays or have no categories.
@@ -110,12 +125,12 @@ export function alignCategorySeries(
     }
   }
   if (uniform) {
-    const columns: Column[] = [{ name: '', points: sharedCat ?? { count: 0, values: new Map() } }];
+    const columns: Column[] = [{ name: '', binding: { field: sharedCat ? 'cat' : 'ordinal' }, points: sharedCat ?? { count: 0, values: new Map() } }];
     let rows = (sharedCat?.count ?? 0) + 1;
     for (const item of catSeries) {
       rows = Math.max(rows, item.val.count + 1);
       if (rows * (columns.length + 1) > maxCells) return undefined;
-      columns.push({ name: item.name, points: item.val });
+      columns.push({ name: item.name, binding: item.binding, points: item.val });
     }
     return columns;
   }
@@ -149,10 +164,10 @@ export function alignCategorySeries(
       const value = item.val.values.get(i);
       if (value !== undefined) aligned.set(row, value);
     }
-    columns.push({ name: item.name, points: { count: rows, values: aligned } });
+    columns.push({ name: item.name, binding: item.binding, points: { count: rows, values: aligned } });
   }
   for (const column of columns) column.points.count = rows;
-  return [{ name: '', points: { count: rows, values: captions } }, ...columns];
+  return [{ name: '', binding: { field: 'cat' }, points: { count: rows, values: captions } }, ...columns];
 }
 
 export function dimension(field: string, points: Points, source: ChartDimension['source'],

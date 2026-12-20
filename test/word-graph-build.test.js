@@ -266,7 +266,7 @@ test('Word projects embedded OOXML charts and SmartArt diagrams using shared par
   const options = { uri: route => `docio://fixture/${route}`, lineWidth: 160 };
   const result = projectWord(graph, options);
   const joined = result.lines.join('\n');
-  assert.ok(joined.includes('[chart: Word Sales; bar; drawings/1]'));
+  assert.ok(joined.includes('[chart: Word Sales; bar; cached values; drawings/1]'));
   assert.ok(joined.includes('| Jan | 10 |'));
   assert.ok(joined.includes('| Feb | 25 |'));
   assert.ok(joined.includes('[diagram · drawings/2]'));
