@@ -89,21 +89,13 @@ export function pngPredictor(filter: number, left: number, above: number, diagon
   }
 }
 
-export function pngAlphaRows(bytes: Buffer, maxPixels: number): { width: number; height: number; rows: Uint8Array } | undefined {
-  if (bytes.length < 33 || bytes.readUInt32BE(0) !== 0x89504e47 || bytes.readUInt32BE(4) !== 0x0d0a1a0a
-    || bytes[24] !== 8 || bytes[28] !== 0 || (bytes[25] !== 4 && bytes[25] !== 6)) return;
-  const image = inspectPngContainer(bytes);
-  if (!image || image.frames !== 1 || image.defaultIsFirstFrame !== undefined || (image.orientation ?? 1) !== 1) return;
-  const { width, height } = image;
-  if (width * height > maxPixels) return;
+export function inflatePngRows(bytes: Buffer, length: number) {
   const compressed: Buffer[] = [];
   for (let offset = 8; offset < bytes.length;) {
     const chunk = pngChunk(bytes, offset)!;
     if (chunk.type === 'IDAT') compressed.push(bytes.subarray(chunk.start, chunk.end));
     offset = chunk.next;
   }
-  const channels = bytes[25] === 4 ? 2 : 4;
-  const stride = 1 + width * channels, length = stride * height;
   let pixels: Buffer;
   try {
     const input = Buffer.concat(compressed);
@@ -115,6 +107,20 @@ export function pngAlphaRows(bytes: Buffer, maxPixels: number): { width: number;
     if (exhausted) throw exhausted;
     return;
   }
+  return pixels;
+}
+
+export function pngAlphaRows(bytes: Buffer, maxPixels: number): { width: number; height: number; rows: Uint8Array } | undefined {
+  if (bytes.length < 33 || bytes.readUInt32BE(0) !== 0x89504e47 || bytes.readUInt32BE(4) !== 0x0d0a1a0a
+    || bytes[24] !== 8 || bytes[28] !== 0 || (bytes[25] !== 4 && bytes[25] !== 6)) return;
+  const image = inspectPngContainer(bytes);
+  if (!image || image.frames !== 1 || image.defaultIsFirstFrame !== undefined || (image.orientation ?? 1) !== 1) return;
+  const { width, height } = image;
+  if (width * height > maxPixels) return;
+  const channels = bytes[25] === 4 ? 2 : 4;
+  const stride = 1 + width * channels;
+  const pixels = inflatePngRows(bytes, stride * height);
+  if (!pixels) return;
   const rows = new Uint8Array(height), alpha = new Uint8Array(width);
   for (let y = 0; y < height; y++) {
     const filter = pixels[y * stride]!;

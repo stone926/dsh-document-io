@@ -59,6 +59,8 @@ export interface PptxText {
   text: string;
   prov: PptxProvenance[];
   sourceObject?: string;
+  /** The visible shape owning a payload with a separate source location. */
+  placedShape?: string;
   generated?: boolean;
   diagramMembers?: number[];
   diagram?: 'connections' | 'connection-note' | 'outline';

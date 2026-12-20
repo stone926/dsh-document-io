@@ -99,8 +99,9 @@ function shapeTextMap(sourcePart: string, texts: readonly PptxText[]): Map<numbe
   const prefix = `${sourcePart}#shape-`;
   const grouped = new Map<number, string[]>();
   for (const item of texts) {
-    if (item.generated || item.content_layer !== 'body' || !item.sourceObject?.startsWith(prefix)) continue;
-    const match = /^(\d+)(?:\/|$)/.exec(item.sourceObject.slice(prefix.length));
+    const source = item.placedShape ?? item.sourceObject;
+    if (item.generated || item.content_layer !== 'body' || !source?.startsWith(prefix)) continue;
+    const match = /^(\d+)(?:\/|$)/.exec(source.slice(prefix.length));
     if (!match) continue;
     const id = Number(match[1]);
     const value = (item.readingText ?? item.text).trim();

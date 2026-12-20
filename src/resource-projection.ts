@@ -51,7 +51,7 @@ const ALERT_LINE_RANGE_CAP = 64;
 const TABLE_RECORD_OVERHEAD = 64;
 const TABLE_IMAGE_CODES = ['TABLE_VISUAL_ONLY', 'TABLE_IMAGE_CELLS'];
 const TABLE_LAYER_CODES = ['TABLE_OVERLAY_SHAPES', 'TABLE_OVERLAP_DETECTED'];
-const TABLE_LOSS_CODES = ['TABLE_SPAN_OVERLAP_REPAIRED', 'TABLE_STRUCTURE_UNVERIFIED', 'TABLE_FORMULA_CELLS_ATTACHED'];
+const TABLE_STRUCTURE_LOSS = ['TABLE_SPAN_OVERLAP_REPAIRED', 'TABLE_STRUCTURE_UNVERIFIED'];
 const INLINE_KNOWN_LOSS = 'Inline source objects were not fully extracted; local markers identify the affected source blocks.';
 function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof projectTable>, route: string, unverified: boolean, slide?: number) {
   const { rows, columns, shownRows, lines: body } = grid.preview;
@@ -60,8 +60,9 @@ function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof proje
   const formulaOverlay = table.formulaOverlaySources?.length ?? 0;
   const visualOverlay = Boolean(table.visualOverlays?.length || table.overlappingTables?.length);
   const reconstructed = table.reconstruction?.method === 'positioned-overlay-grid';
+  const positioned = !reconstructed && table.formulaCells;
   const shortened = shownRows < rows;
-  if (table.reconstruction?.method !== 'chart-series-data' && grid.format === 'pipe' && !shortened && !unverified && !table.visualOnly && !imageCells && !visualOverlay && !grid.cuts && rows <= 10) {
+  if (table.reconstruction?.method !== 'chart-series-data' && grid.format === 'pipe' && !shortened && !unverified && !positioned && !formulaOverlay && !table.visualOnly && !imageCells && !visualOverlay && !grid.cuts && rows <= 10) {
     return { marker: `[table ${dimensions}]`, body, hasPath: false };
   }
   const attributes = [grid.preview.cases ? grid.preview.cases + ' cases' : dimensions];
@@ -70,6 +71,7 @@ function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof proje
     attributes.push(shownRows ? `rows 1-${shownRows} of ${rows} shown${resume}` : `0 of ${rows} rows shown`);
   }
   if (unverified && !reconstructed) attributes.push('structure unverified');
+  if (positioned) attributes.push(positioned + (positioned === 1 ? ' formula' : ' formulas') + ' by position');
   if (formulaOverlay && slide) attributes.push(formulaOverlay + ' positioned ' + (formulaOverlay === 1 ? 'formula outside' : 'formulas outside') + ' the grid');
   if (table.cellImageRoute === route + '/' + IMAGE_RESOURCE_LEAF) {
     attributes.push('read_image for crops');
@@ -410,7 +412,7 @@ function projectTableEntry(params: {
   const rootTableAlerts = tableAlerts.filter(item => item.code !== 'TABLE_STRUCTURE').map(item => ({ ...item }));
   alerts.push(...rootTableAlerts);
   if (isPresentation(format)) tableAlertsBySourceLine.set(entry.startLine, rootTableAlerts);
-  const tableLoss = tableAlerts.some(item => TABLE_LOSS_CODES.includes(item.code));
+  const tableLoss = tableAlerts.some(item => TABLE_STRUCTURE_LOSS.includes(item.code) && !item.params?.positionedFormulaOverlay);
   const childLines: string[] = [];
   const cellReferences = cellImages?.rows(grid.tableRows);
   const tableReferences: ResourceReference[] = cellReferences ? distinctReferences([...cellReferences.values()].flat()) : [];
@@ -469,7 +471,7 @@ function projectTableEntry(params: {
   const preview = tableReadingMarker(table, grid, directory, tableLoss, slide);
   const { body, hasPath } = preview;
   const caption = grid.preview.chartCaption;
-  const combined = caption && body[0] === caption && grid.preview.shownRows === grid.preview.rows && !tableLoss
+  const combined = caption && body[0] === caption && grid.preview.shownRows === grid.preview.rows && !tableLoss && !table.formulaCells && !table.formulaOverlaySources?.length
     ? caption.slice(0, -1) + '; ' + directory + ']' : undefined;
   const sameAddress = table.cellImageRoute === directory + '/' + IMAGE_RESOURCE_LEAF;
   const combineSource = sameAddress && preview.marker.length <= maxLineChars && grid.tableRows[0]?.row === 0

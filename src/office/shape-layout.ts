@@ -27,7 +27,7 @@ export function nearbyText(bound: ShapeNode[], independent: ShapeNode[]) {
     if (!placed(n) || !boxes.length) return n.text.length <= 16 && !n.box;
     const short = n.text.length <= 7;
     const reach = (short ? 40 : 16) * pt;
-    return n.box[2] >= left - reach && n.box[0] <= right + reach && n.box[3] >= top - 7 * pt && (n.box[1] <= bottom + 7 * pt || y(n) <= bottom + 16 * pt)
+    return n.box[2] >= left - reach && n.box[0] <= right + reach && n.box[3] >= top - 7 * pt && (n.box[1] <= bottom + 7 * pt || y(n) <= bottom + (n.geometry === 'pic' ? 24 : 16) * pt)
       && n.box[2] - n.box[0] <= Math.max(110 * pt, (right - left) * .72)
       && n.box[3] - n.box[1] <= 70 * pt;
   });

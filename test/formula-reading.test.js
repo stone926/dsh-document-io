@@ -32,6 +32,15 @@ test('spacing at edges and punctuation is separated from spacing inside expressi
   assert.equal(delimitedFormula(l`x \text{设} $y$`),l`x \text{设} $y$`);
 });
 
+test('connective words stay in prose around absolute values but the contents of a norm stay mathematical', () => {
+  assert.equal(inlineFormula(l`\text{又}∵\mspace{6mu}\left|x\right|\mspace{6mu}=|y|`), l`又 $∵ \left|x\right| =|y|$`);
+  assert.equal(inlineFormula(l`\text{即}\mspace{6mu}|x-y|=0,`), l`即 $|x-y|=0$,`);
+  assert.equal(inlineFormula(l`\text{以}\vec{a}\text{代入，}\text{得}`), l`以 $\vec{a}$ 代入，得`);
+  for (const value of [l`\left|\text{得分}\right|`, l`|\text{又}|`, l`\left|\text{又}`, l`\frac{\text{得}}{2}`]) {
+    assert.equal(inlineFormula(value), '$' + value + '$');
+  }
+});
+
 test('a timing target ends on a complete mathematical boundary', () => {
   const prefix = l`\lim_{n\to\infty} \frac{n^2+1}{n^2+2}`;
   assert.equal(formulaCaption('$' + prefix + '=' + 'x'.repeat(100) + '$'), '$' + prefix + '$ …');

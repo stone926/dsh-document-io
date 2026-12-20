@@ -3,6 +3,7 @@ import { emfEquationReading } from '../office/office-emf-equation.js';
 import { wmfEquationReading, wmfMathType } from '../office/office-wmf-reading.js';
 import { timingMarker } from './pptx-timing-reading.js';
 import { timingSubjects } from './pptx-timing-subjects.js';
+import { nameGraphFigures } from './pptx-graph-figures.js';
 import { slideConnections } from '../office/shape-reading.js';
 import { binaryCrop } from '../office/binary-art.js';
 import type { OriginalPptOlePlacement } from './legacy-ppt-ole.js';
@@ -166,9 +167,10 @@ export class BinarySlideReader {
         else items.push(preview);
       }
       const projected = object?.text && object.equation && !object.partial && standaloneFormula(object.text);
+      if (projected && !shape.hidden && !labels.has(id)) labels.set(id, projected);
       if (object?.text && placement) items.push(addText({ text: object.text, label: object.equation ? 'paragraph' : 'object_marker',
         ...(projected && projected !== object.text && { readingText: projected }),
-        generated: !object.equation, content_layer: layer, sourceObject: placement.sourceId,
+        generated: !object.equation, content_layer: layer, sourceObject: placement.sourceId, placedShape: source,
         prov: previewPicture ? [{ ...prov[0]!, previewPicture, method: object.method }] : prov,
         ...(previewPicture && { previewText: true as const }),
         ...(object.partial && { visualDetail: true as const }) }));
@@ -198,6 +200,7 @@ export class BinarySlideReader {
     const graph = binaryConnections(shapes, rules, labels);
     if (graph) {
       page.shapeGraph = graph;
+      nameGraphFigures(graph, structure);
       for (const [index, { text, diagram, diagramMembers }] of slideConnections(graph, number, this.config.readMaxLineLength).entries()) {
         marker(text, 'connections:' + index, undefined, diagram ?? 'connection-note', diagramMembers);
       }

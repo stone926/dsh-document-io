@@ -11,11 +11,11 @@ const word = /^[\p{Script=Han}，、。！？：； ]+$/u;
 const punct = /^[,，。:：;；、.?？]/u;
 const edge = /[，。！？：；、,.?]$/u;
 const relation = /^(?:leq?|geq?|in|notin|to|neq?|approx|sim|cdot|times|pm|mp|div)$/u;
-const boundary = /^(?:在|令|使|若|当|设|为|则|而|或|和|与|且|求|的|由|取|有|从|对|到)$/u;
+const boundary = /^(?:在|令|使|若|当|设|为|则|而|或|和|与|且|求|的|由|取|有|从|对|到|又|即|以|得|故|可|易)$/u;
 
 function units(text: string) {
   if (text.length > 65536 || !/\\(?:text\{|mspace\{|quad|qquad|[,;: ])/u.test(text)
-    || /[\r\n$&]|\\(?:begin|end|middle|limits|nolimits)\b|\\left(?![(\[])|\\right(?![)\]])|\\\\/u.test(text) || MATH_GAP_LABEL.test(text)) return;
+    || /[\r\n$&]|\\(?:begin|end|middle|limits|nolimits)\b|\\left(?![(\[|])|\\right(?![)\]|])|\\\\/u.test(text) || MATH_GAP_LABEL.test(text)) return;
   let tokens: Token[];
   try { tokens = formulaTokens(text); }
   catch (error) {
@@ -23,7 +23,7 @@ function units(text: string) {
     throw error;
   }
   const parts: Part[] = [];
-  let depth = 0, pending = 0;
+  let depth = 0, bars = 0, plainBar = false, pending = 0;
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i]!, next = tokens[i + 1];
     if (pending) {
@@ -32,7 +32,7 @@ function units(text: string) {
       if (t.kind !== 'group') return;
       pending--;
     } else if (t.kind === 'command' && next?.kind === 'group') {
-      if (t.text === 'text' && !depth && !scripted(tokens, i + 2)) {
+      if (t.text === 'text' && !depth && !bars && !plainBar && !scripted(tokens, i + 2)) {
         const body = next.text.slice(1, -1), trimmed = body.trim();
         const prior = parts.at(-1)?.value ?? '';
         if (!/[_^=+\-*/<>]\s*$/u.test(prior) && !/^\s*[_^=+\-*/<>]/u.test(tokens[i + 2]?.text ?? '')
@@ -57,14 +57,21 @@ function units(text: string) {
       continue;
     } else if (t.kind === 'command' && commandArgumentCount(t.text)) return;
     if (t.kind === 'raw') {
-      for (const scalar of t.text) {
+      const previous = tokens[i - 1];
+      for (const [at, scalar] of Array.from(t.text).entries()) {
+        if (scalar === '|') {
+          if (!at && previous?.kind === 'command' && previous.text === 'left') bars++;
+          else if (!at && previous?.kind === 'command' && previous.text === 'right') {
+            if (--bars < 0) return;
+          } else plainBar = !plainBar;
+        }
         if ('([（'.includes(scalar)) depth++;
         if (')]）'.includes(scalar) && --depth < 0) return;
       }
     }
     parts.push({ kind: 'math', value: raw(t) });
   }
-  if (!pending && !depth) return parts;
+  if (!pending && !depth && !bars && !plainBar) return parts;
 }
 
 // The decoder retains its LaTeX. Only the body reading separates an
@@ -94,6 +101,8 @@ export function inlineFormula(text: string, delimiter: '$' | '$$' = '$'): string
       if (next?.kind === 'math' && math.trim() && !punct.test(next.value)) {
         const pad = /^\s/u.test(next.value) ? '' : ' ';
         if (end - i >= 4) math += '\\quad' + pad;
+        else if (end === i + 1 && /^\\mspace\{[1-6]mu\}$/u.test(part.value)
+          && (/[=<>∵∴]$/u.test(math) || /^[=<>]/u.test(next.value) || relation.test(next.value.slice(1)) && next.value.startsWith('\\'))) math += pad;
         else if (edge.test(math) && part.value !== '\\quad' && part.value !== '\\qquad') math += pad;
         else for (let at = i; at < end; at++) math += parts[at]!.value;
       } else if (next?.kind === 'prose' && prose) {

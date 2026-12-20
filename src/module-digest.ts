@@ -8,7 +8,7 @@ import { distRoot } from './package-root.js';
 // Development builds split worker implementations across domain and shared modules.
 // Production builds carry their code in the worker entries at the root.
 const imageContainers = [
-  'image/{gif,jpeg,original,png,webp}-image', 'image/image-{delivery,exif}', 'image/png-animation',
+  'image/{gif,jpeg,original,png,webp}-image', 'image/image-{delivery,exif}', 'image/png-animation', 'image/png-top',
   'image/media-containers',
 ];
 const images = [...imageContainers, 'image/sharp-{installation,runtime}', 'package-identity'];
@@ -20,7 +20,7 @@ const officeGrid = [
 const officeContainers = [
   ...officeGrid,
   'cfb/cfb-*', 'office/{legacy-*,ooxml-*,embedded-office-artifacts,embedded-document-payload}',
-  'pptx/legacy-*', 'xlsx/legacy-*', 'office/{binary-art,binary-hyperlink,chart-*,diagram-reading,shape-*,formula-*,object-caption,object-coverage}', 'mermaid-projection', 'zip-inflate', 'xml-feed', 'opc-paths',
+  'pptx/legacy-*', 'xlsx/legacy-*', 'office/{binary-art,binary-hyperlink,chart-*,diagram-reading,shape-*,formula-*,latex-picture,object-caption,object-coverage}', 'mermaid-projection', 'zip-inflate', 'xml-feed', 'opc-paths',
 ];
 const wordAndOffice = [
   ...officeContainers, ...images, 'recovery-policy', 'word-worker', 'office-worker', 'word/word-*', 'doc/doc-*',

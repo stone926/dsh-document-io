@@ -293,6 +293,38 @@ test('PPTX exposes visual layers beside a table and keeps numeric overlay rows a
     [['ppt/slides/first.xml#shape-23', 'custom-path']]);
 });
 
+test('saved formula images require matching local tag evidence and merge across runs without losing preview access', async t => {
+  const parts = unzipSync(file());
+  const source = value => `\\documentclass{article}&#10;\\usepackage{amsmath}&#10;\\begin{document}&#10;$${value}$&#10;\\end{document}`;
+  const picture = (id, x, y, name, latex, extra = '') => `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="Picture ${id}"
+    title="IguanaTex Bitmap Display" descr="${source(latex)}"/><p:cNvPicPr/><p:nvPr><p:custDataLst><p:tags r:id="${name}"/>${extra}</p:custDataLst></p:nvPr></p:nvPicPr>
+    <p:blipFill><a:blip r:embed="image"/><a:stretch/></p:blipFill><p:spPr><a:xfrm>${bounds(x, y, 16, 8)}</a:xfrm></p:spPr></p:pic>`;
+  const text = `<p:sp><p:nvSpPr><p:cNvPr id="6"/></p:nvSpPr><p:spPr><a:xfrm>${bounds(10, 50, 200, 20)}</a:xfrm></p:spPr>
+    <p:txBody><a:bodyPr wrap="none"/><a:p><a:r><a:t>从  </a:t></a:r><a:r><a:t>  到    .</a:t></a:r></a:p></p:txBody></p:sp>`;
+  parts['ppt/slides/first.xml'] = strToU8(slide(text + picture(7, 60, 54, 'one', 'M_1') + picture(8, 150, 54, 'two', 'M_2')
+    + picture(9, 100, 140, 'one', 'wrong') + picture(10, 100, 175, 'remote', 'external')
+    + picture(11, 100, 210, 'one', 'M_1', '<p:tags r:id="two"/>') + table(20, 280)
+    + picture(21, 340, 320, 'two', 'M_2')));
+  parts['ppt/slides/_rels/first.xml.rels'] = strToU8(rels(['one', 'tags', '../tags/a.xml'], ['two', 'tags', '../tags/b.xml'],
+    ['image', 'image', '../media/picture.png'], ['remote', 'tags', 'https://invalid.example/tags', 'External']));
+  for (const [part, formula] of [['a', 'M_1'], ['b', 'M_2']]) {
+    parts[`ppt/tags/${part}.xml`] = strToU8(`<p:tagLst xmlns:p="${P}"><p:tag name="LATEXADDIN" val="${source(formula)}"/></p:tagLst>`);
+  }
+  const { app, args } = await service(t, Buffer.from(zipSync(parts)));
+  const model = await app.readResource({ ...args, page: 1, limit: 88 });
+  const result = model.lines.map(l => l.text).join('\n');
+  assert.match(result, /从 \$M_1\$ 到 \$M_2\$\./);
+  assert.doesNotMatch(result, /Iguana|documentclass|external|wrong|structure unverified/);
+  assert.match(result, /1 formula by position/);
+  assert.equal(result.match(/\[figure slides/g)?.length, 3);
+  const crop = await app.readResource({ ...args, resourceUri: model.root + '/slides/1/tables/1', limit: 12 });
+  assert.match(crop.lines.map(line => line.text).join('\n'), /\$M_2\$/);
+  assert.ok(crop.references.some(ref => ref.label === 'Saved formula previews by cell'));
+  const evidence = await app.readResource({ ...args, resourceUri: model.root + '/meta/slides/1/tables/1/record.json', limit: 200 });
+  const previews = JSON.parse(evidence.lines.map(line => line.text).join('\n')).formulaPreviews;
+  assert.deepEqual(previews.map(({ row, column, resource }) => [row, column, resource]), [[1, 1, 'slides/1/figures/6/image.png']]);
+});
+
 test('PPTX binds independent equations to literal gaps in a single line and locates unresolved text overlays', async t => {
   const parts = unzipSync(file());
   const positioned = (id, x, y, width, height, content) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}"/></p:nvSpPr>

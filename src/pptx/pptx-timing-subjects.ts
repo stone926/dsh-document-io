@@ -109,9 +109,10 @@ export function timingSubjects(timing: SlideTiming, page: PptxPage, structure: P
     if (subject && !subject.hidden && !subject.unresolved) return subject;
   };
   for (const item of structure.texts) {
-    const subject = locate(item.sourceObject);
+    const source = item.placedShape ?? item.sourceObject;
+    const subject = locate(source);
     if (item.content_layer === 'body' && !item.generated && !item.diagram) {
-      const key = sourceKey(item.sourceObject);
+      const key = sourceKey(source);
       const order = key && orders.get(key);
       let index = order ? shapes[order - 1]?.parent : undefined;
       // Parent orders always precede their children. Collect only visible

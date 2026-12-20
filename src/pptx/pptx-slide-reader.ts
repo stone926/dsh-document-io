@@ -8,6 +8,7 @@ import { diagramSubjects, timingSubjects, type DiagramSubjects } from './pptx-ti
 import { slideTiming } from './pptx-timing.js';
 import { diagramReading } from '../office/diagram-reading.js';
 import { diagramColors } from './pptx-diagram-colors.js';
+import { nameGraphFigures } from './pptx-graph-figures.js';
 import { slideConnections } from '../office/shape-reading.js';
 import { mediaPath, type MediaPart } from '../image/media-containers.js';
 import { officeMedia } from '../office/ooxml-media.js';
@@ -30,6 +31,7 @@ import type { PptxEmbeddedDocumentReading, PptxOleDocuments } from './pptx-ole-d
 import { isEquationProgram, type PptxOleMath } from './pptx-ole-math.js';
 import { hiddenSlide, PptxPackage, pptxRelationshipKind } from './pptx-package.js';
 import { paragraphSections, type ParagraphFallback } from './pptx-paragraph-order.js';
+import { pictureLatex } from './pptx-latex-pictures.js';
 import { PptxPictures } from './pptx-pictures.js';
 import { orderSlideBlocks, positionMath, type PositionedReading } from './pptx-positioned-math.js';
 import { leafPptxShapes, originalPptOleEvidence, originalPptOleMathText, positionOriginalPptOle, similarPptxObjectBounds,
@@ -222,7 +224,7 @@ export class PptxSlideReader {
 
   private appendOrdered(slide: Slide, blocks: Block[], items: PptxItem[], top = false): void {
     const placed: Block[] = [];
-    for (const block of blocks) {
+    for (const block of top ? blocks : positionMath(blocks)) {
       if (top && block.title) {
         for (const item of block.items ?? []) items.push(item);
       } else placed.push(block);
@@ -627,6 +629,7 @@ export class PptxSlideReader {
       const math = this.compatibility.mathObject(node.element);
       if (math) {
         const formula = this.text(slide, 'paragraph', '$' + math.text + '$', node.box, math.sourceId);
+        formula.placedShape = shapeLocator(slide, node);
         const preview = isXml(node.element, P, 'pic') ? this.pictureBlock(slide, node).items?.[0] as PptxPicture | undefined : undefined;
         if (preview) {
           preview.equationPreview = math.complete ? 'complete' : 'partial';
@@ -641,7 +644,23 @@ export class PptxSlideReader {
           if (children.length) block = { box: node.box ?? union(children.map(child => child.box)), children };
         }
       } else if (isXml(node.element, P, 'graphicFrame')) block = await this.frameBlock(slide, node);
-      else if (isXml(node.element, P, 'pic')) block = this.pictureBlock(slide, node);
+      else if (isXml(node.element, P, 'pic')) {
+        block = this.pictureBlock(slide, node);
+        const picture = block.items?.[0];
+        if (picture?.label === 'picture' && block.items?.length === 1 && !picture.modelPreview && !node.hidden) {
+          const saved = await pictureLatex(node.element, slide.relationships, this.pictures, relation =>
+            this.optionalXml(slide.page, relation, 'equation tags', 'tagLst'));
+          if (saved) {
+            const text = this.text(slide, 'paragraph', saved.text, node.box, picture.sourceObject + '/latex');
+            text.prov[0]!.savedFormula = { part: saved.part, picture: picture.self_ref, cropped: saved.cropped };
+            picture.equationPreview = 'complete';
+            slide.equationPreviews.set(text, picture.self_ref);
+            block.items = [text];
+            if (saved.text.startsWith('$') && saved.text.endsWith('$')) block.formula = text;
+            else block.text = text;
+          }
+        }
+      }
       else block = this.textBlock(slide, node);
       const binding = this.compatibility.embeddedObject(node.element);
       if (node.hidden && block) {
@@ -723,7 +742,10 @@ export class PptxSlideReader {
           if (text.text !== projection) text.readingText = projection;
           block.formula = text;
         } else if (text && !math && !standalone && !binding && isXml(node.element, P, 'sp')) {
-          block.text = text;
+          const withSlots = block.items?.filter((item): item is PptxText =>
+            item.label === 'paragraph' && !item.generated && / {4,}\S/u.test(item.text));
+          if (withSlots && withSlots.length > 1) block.paragraphs = withSlots;
+          else block.text = withSlots?.[0] ?? text;
         }
         block.node = node;
         blocks.push(block);
@@ -933,6 +955,7 @@ export class PptxSlideReader {
       const graph = record.shapeGraph;
       let represented = false;
       if (graph) {
+        nameGraphFigures(graph, structure);
         const entries = slideConnections(graph, page, this.config.readMaxLineLength);
         if (entries.some(entry => entry.complete)) {
           const links = new Set(graph.edges.map(edge => edge.sourceObject));

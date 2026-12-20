@@ -13,6 +13,7 @@ import { orientedStaticImageDimensions, planStaticImage, rasterImageProvenance, 
 import { encodeStaticPng, staticImageInput } from '../office/office-static-png.js';
 import { inspectOriginalImage, type OriginalImageInfo } from '../image/original-image.js';
 import { EMBEDDED_IMAGE_RENDERER_UNAVAILABLE, PICTURE_ASSET_HEADER_BYTES, PICTURE_ASSETS, PICTURE_MANIFEST, isStaticPng } from '../image/picture-resources.js';
+import { indexedPngTop } from '../image/png-top.js';
 import { pngAlphaRows, pngChunk } from '../image/png-image.js';
 import type { PptxPicture } from './pptx-types.js';
 import { A, P, R, child, get, qattr, relativeRectangle } from './pptx-xml.js';
@@ -213,6 +214,25 @@ export class PptxPictures {
     } catch (error) { readError(error, this.signal); return false; }
   }
 
+  private topCrop(bytes: Buffer, crop: OfficeImageCrop) {
+    if (crop[0] || crop[1] || crop[2] || crop[3] <= 0 || bytes.length < 33 || bytes[25] !== 3) return;
+    const width = bytes.readUInt32BE(16), height = bytes.readUInt32BE(20);
+    if (!width || !height) return;
+    const area = planOfficeImageCrop(width, height, crop, this.limits);
+    if (!area || area.height !== area.cropHeight || area.width !== width) return;
+    return indexedPngTop(bytes, area.cropHeight, this.limits);
+  }
+
+  croppedRows(relationshipId: string, relations: Relations, crop: OfficeImageCrop) {
+    const part = this.part(relations.get(relationshipId));
+    const size = part && this.archive.size(part);
+    if (!part || !size || size > Math.min(this.sourceLimit, PARAGRAPH_PREVIEW_BYTES)) return;
+    let data: Buffer;
+    try { data = this.archive.readSync(part, size); }
+    catch (error) { readError(error, this.signal); return; }
+    return this.topCrop(data, crop)?.ink;
+  }
+
   paragraphRows(relationshipId: string, relations: Relations) {
     const part = this.part(relations.get(relationshipId));
     if (!part) return;
@@ -279,6 +299,14 @@ export class PptxPictures {
   }
 
   private async prepare(data: Buffer, hash: string, { crop, fillRect, part }: Source): Promise<Picture | Extract<Result, { reason: string }>> {
+    const clipped = crop && !fillRect && this.topCrop(data, crop);
+    if (clipped) {
+      const { width, height, png, originalHeight } = clipped;
+      return { bytes: png, output: { mimeType: 'image/png', width, height }, evidence: {
+        ...rasterImageProvenance(data, 'PNG', 'image/png', width, originalHeight, hash, 'validated-container'),
+        imageKind: 'static-png', backend: 'indexed-png-rows',
+      } };
+    }
     const original = crop || fillRect ? undefined : originalWithinBudget(data, this.limits);
     if (original) return originalPicture(data, hash, original);
     const options = { metafileRenderer: this.metafileRenderer, allowResizeRaster: true, signal: this.signal };

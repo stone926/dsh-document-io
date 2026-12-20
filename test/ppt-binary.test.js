@@ -70,15 +70,19 @@ test('saved WMF math requires explicit text, baseline and glyph evidence', () =>
 
 test('equation placement uses a one-to-one set of non-overlapping boxes and source gaps', () => {
   const setup = () => [
-    { binaryBox: [0, 0, 100, 30], text: { text: 'Compare   and    .', prov: [{}], sourceObject: 'label' } },
-    { binaryBox: [66, 5, 86, 31], formula: { text: 'Y', prov: [{}], sourceObject: 'second', previewText: true } },
-    { binaryBox: [20, 5, 50, 30], formula: { text: 'X', prov: [{}], sourceObject: 'first' } },
+    { binaryBox: [0, 0, 100, 30], text: { text: 'Compare   and    .', content_layer: 'body', prov: [{}], sourceObject: 'label' } },
+    { binaryBox: [66, 5, 86, 31], formula: { text: 'Y', content_layer: 'body', prov: [{}], sourceObject: 'second', previewText: true } },
+    { binaryBox: [20, 5, 50, 30], formula: { text: 'X', content_layer: 'body', prov: [{}], sourceObject: 'first' } },
   ];
   const [block, more] = positionMath(setup());
   assert.equal(more, undefined);
-  assert.equal(block.text.readingText, 'Compare X and Y .');
+  assert.equal(block.text.readingText, 'Compare X and Y.');
   assert.equal(block.text.previewText, true);
   assert.deepEqual(block.text.prov[0].readingPosition.formulas.map(x => x.sourceObject), ['first', 'second']);
+  const hidden = setup();
+  hidden[2].formula.content_layer = 'hidden';
+  assert.equal(positionMath(hidden).length, 3);
+  assert.equal(hidden[0].text.readingText, undefined);
   for (const left of [43, -10]) {
     const choices = setup();
     choices[1].binaryBox[0] = left;
@@ -192,7 +196,7 @@ test('WMF equation comments bind one bounded MathType or Design Science payload 
 });
 
 test('native equation overlays resolve short slots and multiple paragraphs only with unambiguous row geometry', () => {
-  const text = value => ({ text: value, sourceObject: 'shape', prov: [{}] });
+  const text = value => ({ text: value, content_layer: 'body', sourceObject: 'shape', prov: [{}] });
   const overlay = (x, y, value) => ({ binaryBox: [x, y, x + 20, y + 20], formula: text(value) });
   const compact = { binaryBox: [0, 0, 100, 30], text: text('参数  和  的取值') };
   assert.deepEqual(positionMath([compact, overlay(64, 4, 'b'), overlay(23, 5, 'a')]), [compact]);

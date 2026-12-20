@@ -16,6 +16,7 @@
 
 - `read_image` 与 PNG 导出共享 [页选择](../../src/view/pages.ts)。已闭合区间在请求入口展开。末尾的 `N-` 以起始页和前面已选的页码传递，在 PDFium 获取物理页数、Word 获取布局页数或 Office 获取源幻灯片数后确定末页。OfficeKit 直绘部分后缀时复用调用前检查过的输入，返回图像的页号、顺序与总数逐项核验。
 
+- [索引色 PNG 裁切](../../src/image/png-top.ts)核对非交错静态图的容器、调色板、压缩流和过滤行。仅裁去底部的幻灯片图片可复用可见行的原始过滤字节，按源调色板和透明度生成 PNG。源过滤数据、输出文件与可见像素分别核对预算。
 - 虚拟图像叶统一使用 `image.png` 路由；模型查看受 `renderDpi`（`read_image` 的 `dpi` 可按次指定 24–600）、单图上限（`maxImageBytes`、`maxImagePixels`）及宿主附件服务 `imageLimits`（消息图数、消息总字节、单图限制）共同约束，任一项超限即原子拒绝。
 - 原生多图结果以总览头块与逐图 `[位置/尺寸/相对路径标签, 图像块]` 交替输出。模型程序的 `read_image` 绑定接收一个 `Image`；多图批次在同一轮选区解析、渲染、来源核验和预算检查后，由 [image-overview.ts](../../src/host/image-overview.ts) 送入附件编码工作线程。[overview.ts](../../src/image/overview.ts) 按渲染顺序从左到右逐行排列，标注页、幻灯片或工作表与选区，保持比例，按单图尺寸、像素和字节限制交付总览。`panels` 保存原图地址与标签。单图和 PNG 导出使用各自的原始图像路径。
 - [表格图片](../../src/pptx/pptx-table-images.ts)按 DrawingML 的 `srcRect` 和 [`fillRect`](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.fillrectangle?view=openxml-3.0.1) 计算源图可见范围。多个图格来自同一部件、各边与本格对应边界的偏差在四分之一格内且表格无报告的叠加层时，表格图像地址提供该内嵌原图。正文用 `[crop]` 保留各格位置。单格图像按部件与裁切参数复用图像地址，文字与图片同时保留。

@@ -54,7 +54,7 @@ function shapeName({ geometry }: ShapeNode): string {
   return geometry && Object.hasOwn(geometryNames, geometry) ? geometryNames[geometry]! : 'shape';
 }
 function caption(node: ShapeNode): string {
-  return [node.text?.trim(), node.range, node.hidden && 'hidden'].filter(Boolean).join(' · ');
+  return [node.text?.trim() || node.figure && 'figure ' + node.figure, node.range, node.hidden && 'hidden'].filter(Boolean).join(' · ');
 }
 // Choose a reading orientation from connected neighbours. Long return
 // edges and extra title boxes should not rotate an otherwise vertical tree.
@@ -105,9 +105,9 @@ function summary(graph: ShapeGraph, index: Index, slide = false) {
   const explicit = graph.edges.filter(e => !e.inferred).length;
   const loose = !slide && index.other.filter(n => n.text).length;
   const flow = graph.nodes.some(node => index.endpoints.has(node.id) && node.geometry !== 'flowChartConnector' && node.geometry?.startsWith('flowChart'));
-  return [flow ? 'flowchart' : 'diagram', index.endpoints.size && index.endpoints.size + (slide ? ' nodes' : ' connected nodes'),
-    explicit && explicit + (slide && explicit === graph.edges.length ? ' edges' : ' explicit edges'), graph.edges.length > explicit && (graph.edges.length - explicit) + ' inferred',
-    index.labels.size && index.labels.size + ' inferred labels', loose && loose + ' independent text boxes',
+  return [flow ? 'flowchart' : 'diagram', index.endpoints.size && index.endpoints.size + (slide ? ' ' : ' connected ') + (index.endpoints.size === 1 ? 'node' : 'nodes'),
+    explicit && explicit + (slide && explicit === graph.edges.length ? ' ' : ' explicit ') + (explicit === 1 ? 'edge' : 'edges'), graph.edges.length > explicit && (graph.edges.length - explicit) + ' inferred',
+    index.labels.size && index.labels.size + (index.labels.size === 1 ? ' inferred label' : ' inferred labels'), loose && loose + (loose === 1 ? ' independent text box' : ' independent text boxes'),
     graph.unresolved.length && graph.unresolved.length + ' unresolved'].filter((value): value is string => !!value);
 }
 

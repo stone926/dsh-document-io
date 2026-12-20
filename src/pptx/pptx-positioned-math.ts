@@ -1,3 +1,4 @@
+import { placedDisplays } from './pptx-formula-layout.js';
 import { readingOrder } from '../office/office-reading-order.js';
 import { union } from './pptx-geometry.js';
 import { child, children, get, A, P } from './pptx-xml.js';
@@ -23,16 +24,26 @@ function contains(target: PositionedReading, inner: PptxBox): boolean {
   return outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] + descent >= inner[3];
 }
 
-function literalGaps(shape: PptxShapeNode, reading: PptxText): RegExpMatchArray[] {
+function literalGaps(shape: PptxShapeNode, reading: PptxText) {
   const body = child(shape.element, P, 'txBody');
-  const [paragraph, extra] = children(body, A, 'p');
-  const [run, other] = children(paragraph, A, 'r');
+  const paragraphs = children(body, A, 'p'), at = reading.prose?.paragraph ?? 1;
+  const paragraph = paragraphs[at - 1];
   const bodyProperties = child(body, A, 'bodyPr');
-  if (!paragraph || !run || other || extra || get(bodyProperties, 'wrap') !== 'none'
+  if (!paragraph || reading.readingText || reading.alignedColumns || reading.partlyOccluded
       || get(bodyProperties, 'vert') && get(bodyProperties, 'vert') !== 'horz'
-      || paragraph.children.some(node => !['pPr', 'r', 'endParaRPr'].includes(node.local))
-      || child(run, A, 't')?.text !== reading.text) return [];
-  return Array.from(reading.text.matchAll(/(?<=\S) {4,}(?=\S)/gu));
+      || paragraph.children.some(node => !['pPr', 'r', 'endParaRPr'].includes(node.local))) return [];
+  const runs = children(paragraph, A, 'r');
+  if (!runs.length || runs.map(run => child(run, A, 't')?.text ?? '').join('') !== reading.text) return [];
+  if (paragraphs.length > 1) {
+    if (!reading.prose) return [];
+    const gaps = Array.from(reading.text.matchAll(/ {4,}(?=\S)/gu));
+    return gaps.length > 1 ? gaps : [];
+  }
+  const em = reading.prose?.emuPerEm;
+  const single = em && shape.box && height(shape.box) <= 1.8 * em;
+  const gaps = Array.from(reading.text.matchAll(single ? /(?<=\S) {3,}(?=\S)/gu : /(?<=\S) {4,}(?=\S)/gu));
+  if (get(bodyProperties, 'wrap') !== 'none' && !single && (!em || gaps.length < 2)) return [];
+  return gaps;
 }
 
 const height = (b: PptxBox) => b[3] - b[1];
@@ -55,7 +66,7 @@ function matchRows<T extends PositionedReading>(target: T, overlays: T[]) {
   if (gapCount !== overlays.length) {
     // Short runs can be ordinary interword spacing. Only separate the two
     // widths if every retained gap is at least twice as wide as the others.
-    if (!group || gapCount < overlays.length) return;
+    if (!group || !target.binaryBox || gapCount < overlays.length) return;
     const widths = rows.flatMap(row => row.gaps.map(gap => gap[0].length)).sort((a, b) => b - a);
     const narrowest = widths[overlays.length - 1]!;
     if (narrowest < 2 * widths[overlays.length]!) return;
@@ -72,7 +83,14 @@ function matchRows<T extends PositionedReading>(target: T, overlays: T[]) {
     if (!prose.sourceObject) return;
     const entries = ordered.slice(cursor, cursor + gaps.length);
     cursor += entries.length;
-    if (target.binaryBox) {
+    if (!target.binaryBox && target.node && prose.prose) {
+      const count = children(child(target.node.element, P, 'txBody'), A, 'p').length;
+      if (!count) return;
+      const step = height(box(target)!) / count;
+      const y = box(target)![1] + (prose.prose.paragraph - 0.5) * step;
+      if (entries.some(item => Math.abs(centerY(item) - y) > step / 2)) return;
+    }
+    if (target.binaryBox || entries.length > 1) {
       const top = Math.max(...entries.map(entry => box(entry)![1]));
       const bottom = Math.min(...entries.map(entry => box(entry)![3]));
       const shortest = Math.min(...entries.map(entry => height(box(entry)!)));
@@ -87,9 +105,10 @@ function matchRows<T extends PositionedReading>(target: T, overlays: T[]) {
 }
 
 export function positionMath<T extends PositionedReading>(blocks: readonly T[]): T[] {
-  const formulas = blocks.filter(block => block.formula && box(block));
+  const visible = (item: PptxText) => item.content_layer === 'body' && !item.partlyOccluded;
+  const formulas = blocks.filter(block => block.formula && visible(block.formula) && box(block));
   if (!formulas.length || blocks.length > 1024) return [...blocks];
-  const targets = blocks.filter(block => (block.text || block.paragraphs) && box(block));
+  const targets = blocks.filter(block => (block.text && visible(block.text) || block.paragraphs?.every(visible)) && box(block));
   const byTarget = new Map<T, T[]>();
   for (const formula of formulas) {
     const bounds = box(formula)!;
@@ -104,7 +123,12 @@ export function positionMath<T extends PositionedReading>(blocks: readonly T[]):
   for (const [target, overlays] of byTarget) {
     const matches = matchRows(target, overlays);
     if (!matches) {
-      const source = target.text?.sourceObject;
+      if (target.node && target.text && placedDisplays(target.node, target.text,
+        overlays.map(placed => ({ item: placed.formula!, box: box(placed)! })))) {
+        for (const entry of overlays) consumed.add(entry);
+        continue;
+      }
+      const source = target.text?.sourceObject ?? target.paragraphs?.[0]?.sourceObject;
       if (source) for (const entry of overlays) entry.formula!.positionedOverText = source.replace(/\/paragraph-\d+$/u, '');
       continue;
     }
@@ -112,12 +136,15 @@ export function positionMath<T extends PositionedReading>(blocks: readonly T[]):
       let end = 0, projected = '';
       for (const [index, gap] of gaps.entries()) {
         const entry = entries[index]!;
-        projected += prose.text.slice(end, gap.index!) + ' ' + (entry.formula!.readingText ?? entry.formula!.text) + ' ';
+        const before = prose.text.slice(end, gap.index!);
+        if (/^[.。！？，；、,:;!?]/u.test(before)) projected = projected.trimEnd();
+        projected += before + (gap.index && !/[。！？，；、]$/u.test(before) ? ' ' : '') + (entry.formula!.readingText ?? entry.formula!.text) + ' ';
         end = gap.index! + gap[0].length;
         if (entry.formula!.previewText) prose.previewText = true;
         consumed.add(entry);
       }
-      prose.readingText = projected + prose.text.slice(end);
+      const tail = prose.text.slice(end);
+      prose.readingText = (/^[.。！？，；、,:;!?]/u.test(tail) ? projected.trimEnd() : projected) + tail;
       prose.prov[0]!.readingPosition = {
         method: 'positioned-formulas-in-literal-gaps',
         formulas: entries.map(({ formula }, index) => ({

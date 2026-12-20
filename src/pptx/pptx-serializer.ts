@@ -137,10 +137,12 @@ function inlineDiagram(page: PptxPage, items: readonly PptxItem[], suppressed: R
   const candidates = new Map<string, PptxText[]>();
   for (const item of items) {
     if (item.label !== 'paragraph' || item.content_layer !== 'body' || item.generated || item.marker
-      || !item.sourceObject?.startsWith(prefix) || item.partlyOccluded || item.positionedOverText
+      || item.partlyOccluded || item.positionedOverText
       || item.alignedColumns || item.visualDetail || item.previewText || suppressed.has(item.self_ref)) continue;
-    const end = item.sourceObject.indexOf('/', prefix.length);
-    const key = end < 0 ? item.sourceObject : item.sourceObject.slice(0, end);
+    const source = item.placedShape ?? item.sourceObject;
+    if (!source?.startsWith(prefix)) continue;
+    const end = source.indexOf('/', prefix.length);
+    const key = end < 0 ? source : source.slice(0, end);
     if (!labels.has(key)) continue;
     const rows = candidates.get(key) ?? [];
     rows.push(item);

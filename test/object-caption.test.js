@@ -24,6 +24,17 @@ test('object captions reject technical labels, distinguish generated description
   assert.equal(pictureCaption({ description: unsafe }).text, unsafe);
 });
 
+test('caption filters remove selection-pane names, preview programs and damaged metadata without erasing authored titles', () => {
+  for (const name of ['直接连接符 273', '直接箭头连接符 133', '流程图: 联系 83', 'PA-文本框 11', '文字方塊 8',
+    '矩形: 圆角 19', 'Arrow: Right 4', 'Freeform: Shape 102', 'CustomShape 5', 'Line 43_SpCnt 2', 'IMG_256',
+    '未标题-2', 'preview', 'IguanaTex Bitmap Display', String.raw`\documentclass{article} $x$`, 'A0123BCDEF'.repeat(5),
+    '图示, 示意图\n描述已自动生成', 'â\u0080\u009cå\u008c\u0097è\u0088ª']) assert.equal(objectCaption(name), undefined, name);
+  for (const title of ['图的搜索算法', '2026 年度', 'N = 1024', '北航航空学院 LOGO', 'Earth #2044468584', 'Slide 11 overview',
+    '同一表达式 (x + 2) * 4']) assert.equal(objectCaption(title), title);
+  assert.deepEqual(pictureCaption({ description: '时序图  中度可信度描述已自动生成' }), { kind: 'auto alt', text: '时序图' });
+  assert.deepEqual(pictureCaption({ title: 'Mission 3', description: 'IMG_256' }), { kind: 'alt', text: 'Mission 3' });
+});
+
 test('the same caption survives quote and bracket escaping, search offsets and asset substitution in both portable formats', async () => {
   const caption = pictureCaption({ description: 'Scale [1] "Δt" <br> & #23' });
   const head = 'figure slides/1/figures/1';

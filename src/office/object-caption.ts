@@ -1,25 +1,44 @@
 // Names created by Office identify a shape in the selection pane. They do
 // not describe its content. Apply this only to metadata, never body text.
-const automatic = /^(?:picture|image|source image|figure|shape|object|embedded object|ole object|equation|textbox|text box|text|auto\s*shape|placeholder|3d\s*(?:模型|model)|sound|(?:left|right)\s*(?:brace|bracket)|(?:straight|elbow|curved)\s*(?:arrow\s*)?connector|(?:down|up|left|right)\s*arrow|line arrow|title|subtitle|rectangle|rounded rectangle|oval|group|line|freeform|connector|chart|table|smartart|diagram|graphic|audio|video|media|content placeholder|slide number placeholder|图片|图像|图形|文本框|标题|副标题|矩形|圆角矩形|椭圆|直线|组合|组|自选图形|[左右](?:大括号|括号|方括号)|[上下左右]箭头|肘形连接符|直线连接符|声音|对象|图表|图示|表格|占位符|内容占位符|幻灯片编号占位符|媒体|音频|视频)[\s_#-]*\d+(?:\.[A-Za-z0-9]{2,5})?$/iu;
+const english = /^(?:picture|image|source image|figure|shape|object|embedded object|ole object|equation|text ?box|text|auto\s*shape|customshape|3d\s*(?:模型|model)|sound|(?:left|right)\s*(?:brace|bracket)|(?:straight|elbow|curved)\s*(?:arrow\s*)?connector|(?:down|up|left|right)\s*arrow|arrow:\s*(?:right|down|up|left)|line arrow|title|subtitle|(?:rounded )?rectangle|rectangle:\s*rounded corners|oval|isosceles triangle|hexagon|arc|group|line|freeform(?::\s*shape)?|connector|chart|table|smartart|diagram|graphic|audio|video|media|wordart|ink|frame|(?:(?:title|content|slide number|text|picture|date|footer) )?placeholder)$/iu;
+const chinese = /^(?:图片|图像|图形|形状|文本框|文字方塊|标题|標題|副标题|矩形|圆角矩形|椭圆|直线|组合|组|自选图形|[左右](?:大括号|中括号|括号|方括号)|[上下左右]{1,2}(?:弧形)?箭头|(?:肘形|直线|直接|曲线)(?:箭头)?连接符|声音|对象|图表|图示|表格|內容版面配置區|(?:内容|幻?灯片编号|页脚|图片|文本|竖排文字|日期)?占位符|媒体|音频|视频|画布|资源|任意多边形|墨迹|平行四边形|菱形|梯形|等腰三角形|直角三角形|五边形|圆柱[体形]|立方体|正方形|弧形?|空心弧|半闭框|剪去(?:同侧角|对角)的矩形|任意形状|(?:圆角矩形|矩形|椭圆形|云形)标注)$/u;
+const subtype = /^(?:任意多边形:\s*形状|矩形:\s*(?:圆角|圆顶角|剪去左右顶角|一个圆顶角，剪去另一个顶角)|箭头:\s*(?:圆角)?(?:[上下左右]{1,2}(?:弧形)?|五边形|V 形)|连接符:\s*(?:肘形|曲线|直线)|流程图:\s*(?:联系|接点|决策|过程|文档|多文档|可选过程|延期|终止|数据|准备|手动输入)|对话气泡:\s*(?:圆角矩形|矩形|椭圆形)|星形:\s*五角|爆炸形:\s*\d+ pt|圆:\s*空心)$/u;
+
+function officeName(text: string) {
+  if (text.length > 128) return false;
+  const name = text.replace(/^PA-/u, '').replace(/[\u200b\ufeff]/gu, '').replaceAll('：', ':');
+  const suffix = /[\s_#-]*\d+(?:\.[A-Za-z0-9]{2,5}|_SpCnt[\s_#-]*\d+)?$/u.exec(name);
+  if (!suffix) return false;
+  const stem = name.slice(0, suffix.index);
+  return english.test(stem) || chinese.test(stem) || subtype.test(stem);
+}
 
 const filename = /^[^\\/\n]+\.(?:png|jpe?g|gif|bmp|tiff?|emf|wmf|svg|webp|avif|ico|eps|jfif)$/iu;
-const placeholder = /^(?:image|picture|logo|figure|photo|object|embedded object|ole object|equation|嵌入对象|对象|公式|see (?:the )?source image|wps|文本|图片|图像|背景图案|图片占位符|(?:微信图片|截图|WeChatIMG)[\s_-]*\d+[\d_副本-]*)$/iu;
+const placeholder = /^(?:image|picture|logo|figure|photo|preview|object|embedded object|ole object|equation|嵌入对象|对象|公式|see (?:the )?source image|wps|文本|图片|图像|背景图案|图片占位符|(?:微信图片|截图|WeChatIMG)[\s_-]*\d+[\d_副本-]*)$/iu;
 const internal = /^(?:[a-z]:[\\/]|\\\\|\/(?:\w+\/)+|(?:file|data|https?):|www\.|(?:word|xl|ppt)\/media\/|(?:\.\.?\/)+|KSO_WM_|id:\s*\d+;|\w+=(?:https?%|http:|https:)|(?:%[a-f\d]{2}){2})/iu;
-const automaticAlt = /(?:描述已自动生成|自动生成的描述|description (?:has been )?automatically generated|ai-generated content may be incorrect|AI\s*生成的内容可能不正确)[.。]?\s*$/iu;
+const automaticAlt = /(?:(?:(?:低|中|高)度可信度)?描述已自动生成|自动生成的描述|description (?:has been )?automatically generated|ai-generated content may be incorrect|AI\s*生成的内容可能不正确)[.。]?\s*$/iu;
 
 function metadata(value: string) {
+  // C1 controls inside multibyte sequences indicate a misdecoded
+  // description. Keep its original bytes in metadata, omit the bad label.
+  if (/[\u0080-\u009f]/u.test(value) && /[\u00c2-\u00f4][\u0080-\u00bf]/u.test(value)) return;
   const text = value.replace(/^(?:说明|描述|description)\s*[:：]\s*/iu, '')
     .replace(/[\s\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu, ' ').trim();
-  if (!text || automatic.test(text) || /^(?:#?\d+|\{?[0-9a-f-]{32,38}\}?|rId\d+|_x0000_\w+)$/iu.test(text)) return;
+  if (!text || officeName(text) || /^(?:#?\d+|\{?[0-9a-f-]{32,38}\}?|rId\d+|_x0000_\w+)$/iu.test(text)) return;
   if (/^(?:屏幕录制\s*|screen recording\s*)?\d{4}[-_.]\d{2}[-_.]\d{2}[\s_-]+\d{2}[-_:]?\d{2}[-_:]?\d{2}(?:\.\w{2,4})?$/iu.test(text)) return;
   if (internal.test(text) || placeholder.test(text) || filename.test(text)) return;
+  if (/^(?:[a-f0-9]{32,}|(?:img|dsc|未标题|未命名|untitled)[_ -]?\d+|屏幕剪辑|screen clipping|line arrow straight|IguanaTex (?:Bitmap|Vector) Display|(?:screenshot|屏幕快照) \d{4}[-./]\d{2}[-./]\d{2} .+)$/iu.test(text)
+    || /^\\documentclass\b/u.test(text)) return;
   if (/^[A-Z\d_@\]\[{}!$%()`^~]{20,32}$/u.test(text) && /\d/u.test(text) && /[^\w].*[^\w]/u.test(text)) return;
   return text;
 }
 
 export function objectCaption(...choices: (string | undefined)[]): string | undefined {
   for (const candidate of choices) {
-    const text = candidate && metadata(candidate.replace(automaticAlt, ''));
+    if (!candidate) continue;
+    const generated = automaticAlt.test(candidate);
+    const text = metadata(candidate.replace(automaticAlt, ''));
+    if (generated && text && /^(?:图片包含\s*)?(?:图示|图形|形状|图表|示意图|图片)(?:[,，]\s*(?:图示|示意图|图片))*$/u.test(text)) continue;
     if (text) return text;
   }
 }
