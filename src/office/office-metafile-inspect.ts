@@ -193,17 +193,20 @@ export function inspectWmf(data: Buffer, onText?: (record: WmfTextRecord) => voi
   return { format: 'wmf', hasText, hasGlyphIndexText, hasEmfPlusText: false, fonts, usedFonts: fonts.filter(f => f.usedByText) };
 }
 
-function inspectEmf(data: Buffer): MetafileFontSummary {
+interface EmfFont { font: MetafileFontUsage; offset: number }
+type EmfVisitor = (pos: number, type: number, bytes: number, selected?: EmfFont) => void;
+
+export function inspectEmf(data: Buffer, visit?: EmfVisitor): MetafileFontSummary {
   if (data.length < 108 || data.readUInt32LE(0) !== 1 || data.toString('latin1', 40, 44) !== ' EMF') {
     return { format: 'emf', hasText: false, hasGlyphIndexText: false, hasEmfPlusText: false, fonts: [], usedFonts: [] };
   }
   const header = data.readUInt32LE(4);
   const end = Math.min(data.length, data.readUInt32LE(48));
   const registry = new Map<string, MetafileFontUsage>();
-  const gdiFonts = new Map<number, MetafileFontUsage>();
+  const gdiFonts = new Map<number, EmfFont>();
   const emfPlusFonts = new Map<number, MetafileFontUsage>();
-  const stack: (MetafileFontUsage | undefined)[] = [];
-  let activeFont: MetafileFontUsage | undefined;
+  const stack: (EmfFont | undefined)[] = [];
+  let selected: EmfFont | undefined;
   let hasText = false;
   let hasGlyphIndexText = false;
   let hasEmfPlusText = false;
@@ -213,6 +216,7 @@ function inspectEmf(data: Buffer): MetafileFontSummary {
     const type = data.readUInt32LE(pos);
     const size = data.readUInt32LE(pos + 4);
     if (size < 8 || pos + size > end) break;
+    visit?.(pos, type, size, selected);
     if (type === 82 && pos + 104 <= pos + size) {
       const ihFont = data.readUInt32LE(pos + 8);
       const weight = data.readInt32LE(pos + 28);
@@ -241,27 +245,28 @@ function inspectEmf(data: Buffer): MetafileFontSummary {
         registry.set(key, usage);
       }
       usage.fontRecordOffsets.push(pos);
-      gdiFonts.set(ihFont, usage);
+      gdiFonts.set(ihFont, { font: usage, offset: pos });
     } else if (type === 37 && pos + 12 <= pos + size) {
       const ihObject = data.readUInt32LE(pos + 8);
       if (ihObject >= 0x80000000) {
-        if (ihObject >= 0x8000000a && ihObject <= 0x80000011) activeFont = undefined;
+        if (ihObject >= 0x8000000a && ihObject <= 0x80000011) selected = undefined;
       } else if (gdiFonts.has(ihObject)) {
-        activeFont = gdiFonts.get(ihObject);
+        selected = gdiFonts.get(ihObject);
       }
     } else if (type === 40 && pos + 12 <= pos + size) {
       gdiFonts.delete(data.readUInt32LE(pos + 8));
     } else if (type === 33) {
-      stack.push(activeFont);
+      stack.push(selected);
     } else if (type === 34 && pos + 12 <= pos + size) {
       const saved = data.readInt32LE(pos + 8);
       if (saved < 0) {
-        for (let i = 0; i < -saved && stack.length; i++) activeFont = stack.pop();
+        for (let i = 0; i < -saved && stack.length; i++) selected = stack.pop();
       } else if (saved > 0 && saved <= stack.length) {
-        activeFont = stack[saved - 1];
+        selected = stack[saved - 1];
         stack.length = saved - 1;
       }
     } else if ((type === 83 || type === 84) && pos + 76 <= pos + size) {
+      const activeFont = selected?.font;
       const chars = data.readUInt32LE(pos + 44);
       const offString = data.readUInt32LE(pos + 48);
       const options = data.readUInt32LE(pos + 52);

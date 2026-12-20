@@ -1,4 +1,5 @@
 import type { DocumentConfig } from '../service-types.js';
+import { emfEquationReading } from '../office/office-emf-equation.js';
 import { wmfEquationReading, wmfMathType } from '../office/office-wmf-reading.js';
 import { graphSummary } from '../office/shape-graph.js';
 import { binaryCrop } from '../office/binary-art.js';
@@ -54,16 +55,18 @@ export class BinarySlideReader {
       audit.status = math.status;
       audit.evidence = math.evidence;
       if (!text && previewPart) {
-        const bytes = this.directory.figures.equationWmf(previewPart);
+        const bytes = this.directory.figures.equationMetafile(previewPart);
         const formula = bytes && wmfMathType(bytes);
         if (formula) {
           audit.preview = { ...formula, part: previewPart };
           return { text: '$' + formula.text + '$', equation: true, preview: true, method: 'saved-wmf-mtef' };
         }
-        const reading = bytes && wmfEquationReading(bytes);
+        const emf = bytes && emfEquationReading(bytes);
+        const reading = emf ?? (bytes && wmfEquationReading(bytes, true));
         if (reading) {
           audit.preview = { ...reading, part: previewPart };
-          if (reading.text) return { text: reading.text, equation: true, preview: true };
+          if (reading.text) return { text: reading.text, equation: true, preview: true,
+            method: emf ? 'saved-emf-text' : reading.layout ? 'saved-wmf-equation-layout' : 'saved-wmf-text' };
           const decoder = math.evidence.decoder as { provenance?: { mathematicalContent?: string } } | undefined;
           if (reading.blank && decoder?.provenance?.mathematicalContent === 'empty-source') {
             audit.status = 'empty';
@@ -73,8 +76,7 @@ export class BinarySlideReader {
       }
       if (!text || !verifiedEquation) this.warnings.add((text ? 'MATH_OBJECT_PARTIAL' : 'MATH_OBJECT_NOT_DECODED')
         + ': slide ' + page + ' ' + sourceId + ' contains unresolved source equation data.');
-      if (text) return { text: '$' + text + '$', partial: !verifiedEquation, equation: true };
-      return;
+      return { text: text ? '$' + text + '$' : '', partial: !verifiedEquation, equation: true };
     }
     const child = await this.embedded.readOriginal({
       data, program, sourceId, relatedPart, relationshipId: 'object-' + entry.id,
@@ -156,9 +158,9 @@ export class BinarySlideReader {
         if (object?.preview) previewPicture = preview.self_ref;
         else items.push(preview);
       }
-      if (object && placement && !object.empty) items.push(addText({ text: object.text, label: object.equation ? 'paragraph' : 'object_marker',
+      if (object?.text && placement) items.push(addText({ text: object.text, label: object.equation ? 'paragraph' : 'object_marker',
         generated: !object.equation, content_layer: layer, sourceObject: placement.sourceId,
-        prov: previewPicture ? [{ ...prov[0]!, previewPicture, method: object.method ?? 'saved-wmf-text' }] : prov,
+        prov: previewPicture ? [{ ...prov[0]!, previewPicture, method: object.method }] : prov,
         ...(previewPicture && { previewText: true as const }),
         ...(object.partial && { visualDetail: true as const }) }));
       else if (placement && !picture) items.push(addText({ text: '[embedded object · unreadable]', label: 'object_marker',

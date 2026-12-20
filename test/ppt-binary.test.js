@@ -279,3 +279,19 @@ test('anchored equation fragments stay on their line instead of splitting contin
   assert.equal(ordered[1], b);
   assert.deepEqual(orderSlideBlocks([right, d, a]), [a, d, right]);
 });
+
+test('a MathType WMF rule needs a selected solid pen, two horizontal endpoints and a unique layout', () => {
+  const pen = [0x2fa, 0, 1, 0, 0, 0], select = [0x12d, 0], move = [0x214, 40, 10], line = [0x213, 40, 40];
+  const glyphs = [font(40), [0x12d, 1], [0xa32, 24, 15, 1, 0, 97], [0xa32, 80, 15, 1, 0, 98]];
+  const frame = (...parts) => wmf([...header, ...parts, ...glyphs]);
+  const valid = frame(pen, select, move, line);
+  assert.equal(wmfEquationReading(valid), undefined);
+  const read = wmfEquationReading(valid, true);
+  assert.equal(read.text, '$\\frac{a}{b}$');
+  assert.equal(read.rules[0].y, 40);
+  assert.equal(read.layout, true);
+  for (const operations of [
+    [pen, move, line], [pen, select, move], [pen, select, move, [0x213, 39, 40]], [pen, select, move, line, move, line],
+    [pen, select, move, line, [0x20b, 0, 0]], [[0x2fa, 1, 1, 0, 0, 0], select, move, line],
+  ]) assert.equal(wmfEquationReading(frame(...operations), true), undefined);
+});

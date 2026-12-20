@@ -163,7 +163,12 @@ export function orderSlideBlocks<T extends SlideBlock>(blocks: T[]): T[] {
         while (end < line.length) {
           const a = box(line[end - 1]!)!, b = box(line[end]!)!;
           const gap = b[0] - a[2];
-          if (gap > Math.min(height(a), height(b)) / 2 || -gap * 2 >= Math.min(a[2] - a[0], b[2] - b[0])) break;
+          const scale = Math.min(height(a), height(b));
+          // A short left label and a centered display equation can have
+          // a wider gutter than two inline fragments.
+          const label = !line[end - 1]!.formula && line[end]!.formula && a[2] - a[0] <= 2 * scale
+            && b[2] - b[0] >= 3 * scale && Math.abs(centerY(line[end - 1]!) - centerY(line[end]!)) <= scale / 6;
+          if (gap > scale * (label ? 2.5 : 0.5) || -gap * 2 >= Math.min(a[2] - a[0], b[2] - b[0])) break;
           end++;
         }
         if (end - start > 1) {

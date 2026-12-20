@@ -75,7 +75,7 @@ export class BinaryImages {
   equationPreview(blip: SourceBlip) {
     if (binaryCrop(blip.props) !== undefined || !this.store.wmfFrame(blip.key)) return;
     if ((this.store.size(blip.key) ?? Infinity) > this.maxBytes) return;
-    const data = this.store.equationWmf(blip.key);
+    const data = this.store.equationMetafile(blip.key);
     if (!data) return;
     const reading = wmfEquationReading(data);
     if (reading) return { ...reading, data };

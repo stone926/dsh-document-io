@@ -1,3 +1,4 @@
+import { placedEquation, type MathRule, type PositionedEquation } from './office-metafile-equation.js';
 import { decodeGdiText, GDI_CHARSET_SYMBOL } from '../font/font-charset.js';
 import { decodeSymbol, isPuaCode } from '../font/symbol-maps.js';
 import { inspectWmf, type WmfTextRecord } from './office-metafile-inspect.js';
@@ -29,15 +30,35 @@ function chunk(data: Buffer, record: WmfTextRecord) {
     ...(font.canonicalSymbol && bytes.length === 1 && { symbolByte: bytes[0]! }) };
 }
 
-// A saved MathType preview is a source of positioned characters. Reject
-// paths, clipped/glyph-index playback and multiple baselines at full size.
 // Text records can be grouped by font rather than in visual reading order.
-export function wmfEquationReading(data: Buffer) {
+// The optional layout grammar accepts a single solid black pen at handle 0
+// and paired MOVETO/LINETO before the first font, with no mapping changes.
+export function wmfEquationReading(data: Buffer, structured = false): PositionedEquation<ReturnType<typeof chunk>> | undefined {
   try {
     if (data.length > 65536 || standardWmfFrame(data, reject).windowPhases !== 1) return;
     let count = 0, marker = false, aligned = false;
+    const rules: MathRule[] = [];
+    let width = 0, fontSeen = false, selected = false;
+    let start: { left: number; y: number; pos: number } | undefined;
     visitWmf(data, 0, reject, (pos, type, words) => {
-      if (type === 0xa32) {
+      if (start && type !== 0x213) reject();
+      if (type === 0x2fb) fontSeen = true;
+      if (width && [0x103, 0x20b, 0x20c].includes(type)) reject();
+      if (structured && !fontSeen && type === 0x2fa) {
+        if (width || words < 8 || data.readUInt16LE(pos + 6) || data.readUInt32LE(pos + 12)) reject();
+        width = data.readInt16LE(pos + 8);
+        if (width <= 0) reject();
+      } else if (width && !fontSeen && type === 0x12d) {
+        if (words !== 4 || data.readUInt16LE(pos + 6)) reject();
+        selected = true;
+      } else if (width && !fontSeen && type === 0x1f0) reject();
+      else if (selected && !fontSeen && type === 0x214 && words === 5) {
+        start = { left: data.readInt16LE(pos + 8), y: data.readInt16LE(pos + 6), pos };
+      } else if (start && type === 0x213) {
+        if (words !== 5 || start.y !== data.readInt16LE(pos + 6) || rules.length >= 16) reject();
+        rules.push({ ...start, right: data.readInt16LE(pos + 8), width });
+        start = undefined;
+      } else if (type === 0xa32) {
         if (!aligned || words < 7 || data.readUInt16LE(pos + 12) || ++count > 256) reject();
       } else if (!modes.has(type)) reject();
       else if (type === 0x12e) aligned = words >= 4 && data.readUInt16LE(pos + 6) === 24;
@@ -48,27 +69,12 @@ export function wmfEquationReading(data: Buffer) {
         if (size >= 8 && data.toString('latin1', pos + 10, pos + 18) === 'MathType') marker = true;
       }
     });
-    if (!marker) return;
+    if (!marker || start || width && (!count || !rules.length)) return;
     if (!count) return { text: '', scripts: false, runs: [], blank: true };
     const runs: ReturnType<typeof chunk>[] = [];
     inspectWmf(data, record => runs.push(chunk(data, record)));
     if (runs.length !== count) return;
-    runs.sort((a, b) => a.x - b.x);
-    const base = runs.reduce((a, b) => b.height > a.height ? b : a);
-    let text = '', scripts = false;
-    for (const [i, run] of runs.entries()) {
-      if (i > 0 && runs[i - 1]!.x === run.x) return;
-      if (run.y === base.y) text += run.text;
-      else {
-        const offset = (run.y - base.y) / base.height;
-        if (!i || run.height >= base.height * 0.85 || Math.abs(offset) < 0.12 || Math.abs(offset) > 0.75) return;
-        const tag = offset > 0 ? 'sub' : 'sup';
-        scripts = true;
-        const end = '</' + tag + '>';
-        text = (text.endsWith(end) ? text.slice(0, -end.length) : text + '<' + tag + '>') + run.text + end;
-      }
-    }
-    if (text.trim()) return { text, scripts, runs };
+    return placedEquation(runs, rules, structured);
   } catch (error) {
     if (error !== invalid) throw error;
   }

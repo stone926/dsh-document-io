@@ -920,7 +920,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
       visual.set(page, spans);
     }
     for (const [index, ranges] of previews) {
-      alerts.push(alert('PPT_PREVIEW_TEXT', 'Text from saved equation previews, including any scripts based on placement.', 'info',
+      alerts.push(alert('PPT_PREVIEW_TEXT', 'Text from saved equation previews. Formula layout follows the glyph and line positions.', 'info',
         { unit: { kind: 'slide', index }, lines: mergeRanges(ranges) }));
     }
     for (const [index, ranges] of visual) {
