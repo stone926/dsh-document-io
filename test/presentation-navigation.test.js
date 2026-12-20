@@ -480,6 +480,44 @@ test('lossless slide continuations preserve literal and normalized regex search 
   assert.deepEqual(hits('y}=\\lim'), []);
 });
 
+test('symbol search uses balanced math across generated continuations with the original hit span', () => {
+  const lines = ['outside \\Phi · $\\Phi(x)+', '[continued] \\lambda = \\infty', '[continued] +\\Phi(y)$ \\Phi'];
+  const block = { startLine: 1, endLine: 3, label: 'paragraph', contentLayer: 'body' };
+  const reading = leaf(lines, { format: 'pptx', searchContext: { blocks: [block] } });
+  const hits = (word, start = 1, end = 3) => [...createSearch(reading, word)(start, end)].filter(Boolean)
+    .map(h => [h.number, h.endNumber, h.kind, Array.from(h.text).slice(h.position, h.position + h.length).join('')]);
+  assert.deepEqual(hits('Φ'), [[1, undefined, 'math-symbol', '\\Phi'], [3, undefined, 'math-symbol', '\\Phi']]);
+  assert.deepEqual(hits('outside Φ'), []);
+  assert.deepEqual(hits('λ = ∞', 2, 2), [[2, undefined, 'math-symbol', '\\lambda = \\infty']]);
+  assert.deepEqual(hits('Φ(x)+λ'), [[1, 2, 'math-symbol', '\\Phi(x)+\\lambda']]);
+  assert.deepEqual(hits('∞+Φ(y)'), [[2, 3, 'math-symbol', '\\infty+\\Phi(y)']]);
+  assert.deepEqual(hits('∞+Φ(y)', 1, 2), []);
+  reading.headingStarts.add(2);
+  assert.deepEqual(hits('Φ'), []);
+  reading.headingStarts.clear();
+  reading.units = { spans: [{ startLine: 1, endLine: 2 }, { startLine: 3, endLine: 3 }] };
+  assert.deepEqual(hits('∞'), []);
+  delete reading.units;
+  reading.searchContext.blocks = [{ ...block, endLine: 2 }, { ...block, startLine: 3 }];
+  assert.deepEqual(hits('λ'), []);
+  reading.searchContext.blocks = [block];
+  lines[1] = 'other \\lambda';
+  assert.deepEqual(hits('λ'), []);
+});
+
+test('timing actions and diagram lines search through generated continuations within one record', async () => {
+  const { fieldReading } = await import('../dist/document-fields.js');
+  const event = '[on click · entrance · show (1 ms) + blinds in (horizontal) (500 ms) · together]';
+  const { lines, blocks } = fieldReading('animation timing', [event, 'table 1', 'table 2'],
+    { readMaxLineLength: 64, maxArtifactBytes: 8192 });
+  const reading = leaf(lines, { format: 'pptx', route: 'slides/2/timing.txt', searchContext: { blocks } });
+  const hits = query => [...createSearch(reading, query)(1)].filter(Boolean);
+  const [step] = hits('show (1 ms) + blinds in');
+  assert.deepEqual([step.number, step.endNumber, step.text], [1, 2, event]);
+  assert.deepEqual(hits('together] table 1'), []);
+  assert.deepEqual(hits('table 1 table 2'), []);
+});
+
 test('heuristic slide search rejects competing structural breaks and incompatible geometry', () => {
   const cases = [
     (b, r) => { r.lines[0] += '。'; },

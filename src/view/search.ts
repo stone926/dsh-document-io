@@ -1,4 +1,4 @@
-import { mathQuery, mathVariant } from './search-math.js';
+import { mathQuery, mathVariant, type MathQuery } from './search-math.js';
 import { CONTINUATION_PREFIX } from '../inline-markup.js';
 import { cellMatchKey, type CellMatch, type CellLocation } from './cell-matches.js';
 import { documentField } from '../document-fields.js';
@@ -156,6 +156,30 @@ function generatedContinuation(frozen: FrozenReading, line: number, block?: Line
     && frozen.lines[line - 1]?.startsWith(CONTINUATION_PREFIX) === true;
 }
 
+// Allow a delimiter on another display line to validate a math command.
+// Only use generated continuations of this block. The surrounding text is
+// context, never part of the match or the displayed excerpt.
+function mathContext(frozen: FrozenReading, first: number, last: number, block?: LineBlock) {
+  if (!block || block.startLine === block.endLine) return;
+  let start = first, end = last, size = 0;
+  const linked = (n: number) => generatedContinuation(frozen, n, block)
+    && !frozen.headingStarts.has(n) && sameUnit(frozen, n - 1, n);
+  while (start > 1 && start > block.startLine && linked(start)) {
+    size += frozen.lines[start - 2]!.length;
+    if (end - start + 1 >= MAX_JOIN_LINES || size > 32768) return;
+    start--;
+  }
+  while (end < frozen.lines.length && end < block.endLine && linked(end + 1)) {
+    size += frozen.lines[end]!.length;
+    if (end - start + 1 >= MAX_JOIN_LINES || size > 32768) return;
+    end++;
+  }
+  if (start === first && end === last) return;
+  const part = (from: number, to: number) => frozen.lines.slice(from - 1, to)
+    .map((s, i) => from + i === start ? s : s.slice(CONTINUATION_PREFIX.length)).join('');
+  return { before: part(start, first - 1), after: part(last + 1, end) };
+}
+
 function regexLines(frozen: FrozenReading, start: number, last: number, get: (n: number) => SearchLine,
   regex: Extract<ViewPlan['operation'], { kind: 'regex' }>): SearchHit | undefined {
   const lines: JoinLine[] = [];
@@ -185,6 +209,7 @@ function matchAcrossLines(
   foldedPattern: string,
   foldedNoInvisible: string,
   patternHasInvisible: boolean,
+  symbols?: MathQuery,
 ): SearchHit | undefined {
   const first = getProjection(startNumber);
   if (!first.joinable || !first.joinText) return undefined;
@@ -216,7 +241,7 @@ function matchAcrossLines(
     extraChars += separator.length + rightTrimmed.length;
     currentProj = nextProj;
     lastLine = nextLine;
-    if (extraChars >= foldedPattern.length + 16) break;
+    if (extraChars >= foldedPattern.length + 16 && !(symbols && generatedContinuation(frozen, lastLine + 1, currentProj.block))) break;
   }
 
   if (lineRanges.length < 2) return undefined;
@@ -224,9 +249,9 @@ function matchAcrossLines(
   const firstEnd = lineRanges[0]!.end;
   const firstFoldedEnd = searchKey(joined.slice(0, firstEnd)).length;
 
-  const tryMatch = (candidateText: string, pat: string, map?: readonly number[]) => {
+  const tryMatch = (candidateText: string, pat: string, map?: readonly number[], math = false) => {
     const folded = searchKey(candidateText);
-    const limit = Math.min(folded.length, map ? searchKey(stripLayoutInvisible(joined.slice(0, firstEnd)).text).length : firstFoldedEnd);
+    const limit = math ? folded.length : Math.min(folded.length, map ? searchKey(stripLayoutInvisible(joined.slice(0, firstEnd)).text).length : firstFoldedEnd);
     let searchFrom = 0;
     while (searchFrom < limit) {
       const idx = folded.indexOf(pat, searchFrom);
@@ -235,7 +260,8 @@ function matchAcrossLines(
       const rawEnd = Math.max(rawStart + 1, utf16OffsetInSource(candidateText, idx + pat.length));
       const start = map?.[rawStart] ?? rawStart;
       const end = map?.[rawEnd] ?? rawEnd;
-      if (start < firstEnd && end > lineRanges[1]!.start) return { start, end, ignoredControls: Boolean(map) };
+      if (start >= firstEnd) return;
+      if (end > lineRanges[1]!.start) return { start, end, ignoredControls: Boolean(map), math };
       searchFrom = idx + 1;
     }
     return undefined;
@@ -245,6 +271,11 @@ function matchAcrossLines(
   if (!hit && !patternHasInvisible && foldedNoInvisible) {
     const stripped = stripLayoutInvisible(joined);
     if (stripped.map) hit = tryMatch(stripped.text, foldedNoInvisible, stripped.map);
+  }
+  if (!hit && symbols && first.block && lineRanges.every(({ line }) => getProjection(line).block === first.block
+      && (line === startNumber || generatedContinuation(frozen, line, first.block)))) {
+    const alias = mathVariant({ text: joined, kind: 'exact' }, symbols, mathContext(frozen, startNumber, lastLine, first.block));
+    if (alias) hit = tryMatch(alias.text, foldedPattern, alias.map, true);
   }
   if (!hit) return undefined;
 
@@ -266,7 +297,7 @@ function matchAcrossLines(
   }
   const displayStart = first.joinMap?.[hit.start] ?? hit.start;
   const kind: SearchMatchKind = matchedLines.slice(0, -1).some(range => range.dehyphenated) ? 'dehyphenated'
-    : hit.ignoredControls ? 'layout-controls'
+    : hit.math ? 'math-symbol' : hit.ignoredControls ? 'layout-controls'
     : matchedLines.some(range => getProjection(range.line).joinKind === 'ruby-base') ? 'ruby-base' : 'exact';
   return {
     number: startNumber, endNumber: last.line, kind, text: display,
@@ -307,8 +338,10 @@ export function createSearch(frozen: FrozenReading, pattern: string, filter?: Pi
       frozen.searchContext?.softHyphens?.[lineNumber],
       block?.startLine === lineNumber ? block.sourceFurniture : undefined,
     );
-    if (symbols && (symbols.script || raw.includes('\\') && raw.includes('$'))) {
-      const extra = lines.variants.flatMap(variant => mathVariant(variant, symbols) ?? []);
+    if (symbols && (symbols.script || raw.includes('\\'))) {
+      const context = symbols.commands.size && lines.joinable && raw.includes('\\')
+        ? mathContext(frozen, lineNumber, lineNumber, block) : undefined;
+      const extra = lines.variants.flatMap(variant => mathVariant(variant, symbols, context) ?? []);
       if (extra.length) lines.variants.push(...extra);
     }
     const projected = { ...lines, block };
@@ -369,7 +402,7 @@ export function createSearch(frozen: FrozenReading, pattern: string, filter?: Pi
       if (firstHit) continue;
 
       if (!regex && !filter?.field && projection.joinable) {
-        const multi = matchAcrossLines(frozen, number, last, getProjection, foldedPattern, foldedNoInvisible, patternHasInvisible);
+        const multi = matchAcrossLines(frozen, number, last, getProjection, foldedPattern, foldedNoInvisible, patternHasInvisible, symbols);
         if (multi) {
           yield multi;
         }

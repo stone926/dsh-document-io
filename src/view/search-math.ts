@@ -16,16 +16,18 @@ export function mathQuery(pattern: string) {
   return commands.size || script ? { commands, script: !!script, braces: !!script?.[2], hyphen: /[_^]\{?-/u.test(pattern) } : undefined;
 }
 
-type MathQuery = NonNullable<ReturnType<typeof mathQuery>>;
+export type MathQuery = NonNullable<ReturnType<typeof mathQuery>>;
 
-export function mathVariant(source: MappedText, { commands, script, braces, hyphen }: MathQuery): MappedText | undefined {
+export function mathVariant(source: MappedText, { commands, script, braces, hyphen }: MathQuery,
+  context?: { before: string; after: string }): MappedText | undefined {
   const { text, map } = source;
   if (source.kind !== 'exact' || source.clipped) return;
-  const formulas = commands.size && text.includes('$') && text.includes('\\');
+  const full = context ? context.before + text + context.after : text;
+  const formulas = commands.size && full.includes('$') && text.includes('\\');
   if (!formulas && !script) return;
   let open = '', accepted = 0;
   const parts: { start: number; end: number; glyph: string }[] = [];
-  if (formulas) for (const match of text.matchAll(/\\(?:[a-zA-Z]+|.)|\${1,2}/gu)) {
+  if (formulas) for (const match of full.matchAll(/\\(?:[a-zA-Z]+|.)|\${1,2}/gu)) {
     const [value] = match;
     if (value.startsWith('$')) {
       if (!open) open = value;
@@ -35,7 +37,8 @@ export function mathVariant(source: MappedText, { commands, script, braces, hyph
       }
     } else if (open) {
       const glyph = commands.get(value.slice(1));
-      if (glyph) parts.push({ start: match.index!, end: match.index! + value.length, glyph });
+      const start = match.index! - (context?.before.length ?? 0);
+      if (glyph && start >= 0 && start + value.length <= text.length) parts.push({ start, end: start + value.length, glyph });
     }
   }
   parts.length = accepted;

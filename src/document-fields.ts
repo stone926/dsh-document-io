@@ -31,17 +31,21 @@ export function fieldReading(selection: string, entries: Iterable<string | Field
   const lines: string[] = [], blocks: NonNullable<TextResource['blocks']> = [];
   const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]+/gu, ' ');
   for (const entry of entries) {
-    itemCount += typeof entry === 'string' ? 1 : entry.occurrences ?? 1;
-    const label = typeof entry === 'string' ? '' : clean(entry.prefix);
-    const line = label + clean(typeof entry === 'string' ? entry : entry.content);
-    for (const { start, end, prefix } of linePieces(line, config.readMaxLineLength)) {
+    const plain = typeof entry === 'string', startLine = lines.length + 1;
+    itemCount += plain ? 1 : entry.occurrences ?? 1;
+    const label = plain ? '' : clean(entry.prefix);
+    const line = label + clean(plain ? entry : entry.content);
+    for (const { start, end, prefix } of linePieces(line, config.readMaxLineLength, false, plain)) {
       const part = prefix + line.slice(start, end);
       bytes += Buffer.byteLength(part) + 1;
       if (bytes > config.maxArtifactBytes) fail('TOO_LARGE', 'Document field text exceeds the reading budget.');
       const number = lines.push(part);
       const fieldStart = prefix.length + Math.max(0, label.length - start);
-      if (fieldStart) blocks.push({ startLine: number, endLine: number, fieldStart, ...(fieldStart >= part.length && { generated: true }) });
+      if (!plain && fieldStart) blocks.push({ startLine: number, endLine: number, fieldStart, ...(fieldStart >= part.length && { generated: true }) });
     }
+    // Timing, diagram and bookmark rows have no field prefix. A wrapped
+    // row is one searchable record, separate from its neighbours.
+    if (plain) blocks.push({ startLine, endLine: lines.length });
   }
   if (!lines.length) {
     lines.push('[No ' + selection + ' extracted]');

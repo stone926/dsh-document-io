@@ -140,15 +140,17 @@ export function actionGroups(format: Descriptions) {
   return { together, simultaneous, sharedActions };
 }
 
-export function* simultaneousLines(prefix: string, action: string, targets: string[]) {
+export function* simultaneousLines(prefix: string, action: string, targets: string[], width = Infinity) {
   const header = prefix + '[' + action + ' · together]';
   const list = targets.join(', ');
+  // Keep the click unit stable. Short batches are still eligible for
+  // factoring with adjacent clicks before the field renderer wraps them.
   if (header.length + list.length < 144) {
     yield header + ' ' + list;
     return;
   }
   const lines: string[] = [];
-  packed(lines, prefix + '  ', targets, 128, ', ');
+  packed(lines, prefix + '  ', targets, Math.min(128, width), ', ');
   yield header;
   yield* lines;
 }

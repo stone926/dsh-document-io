@@ -3,6 +3,7 @@ import test from 'node:test';
 import { slideTiming } from '../dist/pptx/pptx-timing.js';
 import { diagramSubjects, timingSubjects } from '../dist/pptx/pptx-timing-subjects.js';
 import { timingMarker, timingLines } from '../dist/pptx/pptx-timing-reading.js';
+import { fieldReading } from '../dist/document-fields.js';
 import { readXmlTree, XmlBudget } from '../dist/word/word-xml.js';
 
 const drawing = 'http://schemas.openxmlformats.org/drawingml/2006/';
@@ -151,6 +152,30 @@ test('identical single-click steps share one description only within a sequentia
   assert.match(reading, /on click · entrance · \+800 ms · "Retry"/u);
   timing.nodes[0].kind = 'par';
   assert.doesNotMatch([...timingLines(timing)].join('\n'), /Each click/u);
+});
+
+test('narrow timing leaves keep click numbers, entire duration tokens and independent simultaneous targets', () => {
+  const timing = { nodes: [{ ordinal: 1, kind: 'seq', role: 'mainSeq' }], subjects: {}, effects: 8 };
+  for (let i = 0; i < 4; i++) {
+    const parent = timing.nodes.length + 1;
+    timing.nodes.push({ ordinal: parent, parent: 1, kind: 'par' });
+    for (let j = 0; j < 2; j++) {
+      const ordinal = timing.nodes.length + 1, target = String(4000 + i * 2 + j);
+      timing.subjects[target] = { kind: 'shape', label: (j ? 'Second ' : 'First ') + 'position ' + i };
+      timing.nodes.push({ ordinal, parent, kind: 'par', role: j ? 'withEffect' : 'clickEffect', presetClass: 'entr', preset: 'entr/3' },
+        { ordinal: ordinal + 1, parent: ordinal, kind: 'animEffect', effect: 'fade', transition: 'in', duration: '500', target });
+    }
+  }
+  const steps = [...timingLines(timing, 64)];
+  assert.deepEqual(steps, [...timingLines(timing)]);
+  assert.match(steps.join('\n'), /Each click.*fade in \(500 ms\)[\s\S]+4\. together · "First position 3", "Second position 3"/);
+  const event = '[on click · entrance · show (1 ms) + blinds in (horizontal) (500 ms) · together]';
+  for (let width = 48; width <= 68; width++) {
+    const { lines } = fieldReading('animation timing', [event], { readMaxLineLength: width, maxArtifactBytes: 8192 });
+    assert.equal(lines.map(s => s.replace(/^\[continued\] /u, '')).join(''), event);
+    for (const value of ['blinds', 'horizontal', '(500 ms)', 'together']) assert.ok(lines.some(s => s.includes(value)));
+    assert.ok(lines.every(s => s.length <= width));
+  }
 });
 
 test('only a single unrotated layout segment gives the motion a direction', async () => {

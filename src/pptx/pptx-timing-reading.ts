@@ -234,7 +234,7 @@ function action(n: TimingNode) {
 
 interface ClickStep { prefix: string; description: string; target: string; text: string; preset?: string }
 
-function* timingEntries(timing: SlideTiming): Generator<string | ClickStep> {
+function* timingEntries(timing: SlideTiming, width: number): Generator<string | ClickStep> {
   const slide = timing.transition;
   if (slide) {
     const change = [slide.kind && words(slide.kind), slide.speed === 'med' ? 'medium' : slide.speed].filter(Boolean).join(' ');
@@ -279,7 +279,7 @@ function* timingEntries(timing: SlideTiming): Generator<string | ClickStep> {
     if (batch) {
       const start = batch.click ? 'on click' : join([...label(), 'with previous']);
       const event = join([start, !common && batch.category, !common && batch.actions]);
-      const lines = [...simultaneousLines(prefix, event, batch.targets)];
+      const lines = [...simultaneousLines(prefix, event, batch.targets, width)];
       if (sequence && batch.click && !common && lines.length === 1) {
         yield { prefix, description: join(['Each click', batch.category, batch.actions]), preset: batch.preset,
           target: 'together · ' + batch.targets.join(', '), text: lines[0]! };
@@ -317,10 +317,10 @@ function* timingEntries(timing: SlideTiming): Generator<string | ClickStep> {
 
 // Factor a consecutive sequence of identical, explicitly click-driven
 // actions. A one-line simultaneous batch still consumes only one click.
-export function* timingLines(timing: SlideTiming): Generator<string> {
+export function* timingLines(timing: SlideTiming, width = Infinity): Generator<string> {
   let prior: ClickStep | undefined, count = 0;
   const pending: ClickStep[] = [];
-  for (const entry of timingEntries(timing)) {
+  for (const entry of timingEntries(timing, width)) {
     if (typeof entry === 'string' || entry.prefix !== prior?.prefix || entry.description !== prior.description || entry.preset !== prior.preset) {
       for (const step of pending) yield step.text;
       pending.length = 0;

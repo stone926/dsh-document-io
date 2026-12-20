@@ -126,7 +126,7 @@ export function presentationFields(raw: PptxStructure, config: DocumentConfig, s
   const result: [string, PublishedResource][] = [];
   for (const page of Object.values(raw.pages ?? {})) {
     if (page.timing) result.push(['slides/' + page.page_no + '/timing.txt', {
-      ...fieldReading('animation timing', timingLines(page.timing), config), raw: page.timing,
+      ...fieldReading('animation timing', timingLines(page.timing, config.readMaxLineLength), config), raw: page.timing,
     }]);
     if (!page.shapeGraph || !hasSlideRelations(page.shapeGraph)) continue;
     const graph = page.shapeGraph;

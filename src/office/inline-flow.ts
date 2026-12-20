@@ -6,6 +6,28 @@ const inlineTags = new RegExp(INLINE_TAG_SOURCE + String.raw`|</span>|&(?:amp|lt
 const marked = /<(mark|span|u|s|sup|sub|em|strong)(?: [^<>\n]{1,60})?>[^<\n]+<\/\1>/gu;
 const asciiWord = /[\da-z]/iu;
 
+// Keep words and short parenthesised units together when they fit. The
+// space at a break belongs to the original text and stays on that line.
+export function wordBoundary(text: string, start: number, end: number, clauses = false) {
+  if (end >= text.length || end <= start + 1) return end;
+  if (clauses) {
+    const sample = text.slice(start, end);
+    const clause = Math.max(sample.lastIndexOf(' · '), sample.lastIndexOf(' + '));
+    if (clause > sample.length / 2 && sample.length - clause > 3) return start + clause + 3;
+  }
+  const open = text.slice(Math.max(start, end - 30), end).lastIndexOf('(');
+  if (open >= 0) {
+    const offset = Math.max(start, end - 30) + open;
+    const unit = text.slice(offset, offset + 32).match(/^\([^()\n]{1,30}\)/u)?.[0];
+    if (unit && offset + unit.length > end && text[offset - 1] === ' ' && offset > (start + end) / 2) return offset;
+  }
+  if (asciiWord.test(text[end - 1]!) && asciiWord.test(text[end]!)) {
+    const space = start + text.slice(start, end).lastIndexOf(' ');
+    if (space > start + (end - start) / 2) return space + 1;
+  }
+  return end;
+}
+
 // Keep the saved characters, including spaces: a continuation is joined
 // without inserting another space. Short highlighted phrases stay intact.
 export function* inlineFlow(text: string, width: number, initial = ''): Generator<string> {
@@ -21,10 +43,7 @@ export function* inlineFlow(text: string, width: number, initial = ''): Generato
     if (formula) end = formula(start, end);
     if (!formula && end - start >= 2 && end < text.length &&
         (/[（【《〈「『“‘(]/u.test(text[end - 1]!) || /[，。；：？！、）】》〉」』”’]/u.test(text[end]!))) end--;
-    if (end < text.length && !formula && asciiWord.test(text[end - 1]!) && asciiWord.test(text[end]!)) {
-      const space = start + text.slice(start, end).lastIndexOf(' ');
-      if (space > start + (end - start) / 2) end = space + 1;
-    }
+    if (!formula) end = wordBoundary(text, start, end);
     while (mark && mark.index! + mark[0].length <= end) mark = marks.next().value;
     if (mark && mark.index! > start && mark.index! < end && mark[0].length <= room) end = mark.index!;
     while (tag && tag.index! + tag[0].length <= end) tag = tags.next().value;
