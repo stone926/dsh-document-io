@@ -34,8 +34,9 @@
 | 配置与容量边界 | 为什么全量暴露 UI 配置、移除静默封顶、以及区分用户预算与协议边界 | [配置与容量边界](design/configuration.md) |
 | 运行时与宿主 | 宿主授权、作用域工具覆写、快照所有权、并发取消与内容寻址提交 | [运行时与宿主](design/runtime.md) |
 | 阅读投影与交互 | 窗口包络、版本化续读、搜索/大纲一致行号、表格与图片证据投影 | [阅读投影](design/readings.md) |
+| 非文本与资源披露 | 对象的主要入口、媒体原件、按实际交付决定提示时机 | [非文本与资源披露](design/document-resources.md) |
 | 格式解析与保真 | 容器识别、编码恢复、稀疏工作簿与电子书的严格证据准入 | [源格式与保真](design/source-fidelity.md) |
 | PDF 与 Office 边界 | PDFium 跨平台 ABI、字形/PUA 排序、OfficeKit 队列与错误脱敏 | [PDF 与 Office 的读取边界](design/pdf-and-office.md) |
-| Word 源图与编号 | 流式有界构图、JSONL 模板存储、ECMA-376 编号与 DOC 书签绑定 | [Word 的源位置、编号与投影](design/word.md) |
-| Worker 与二进制解析 | 进程隔离协议、CFB 修复证明、PPT 活动链、OMML/MTEF/AxMath 词法边界 | [Worker 解析](design/worker.md) |
+| Word 源图与编号 | 流式有界构图、JSONL 模板存储、ECMA-376 编号与 DOC 记录定位 | [Word 的源位置、编号与投影](design/word.md) |
+| Worker 与二进制解析 | 进程隔离协议、CFB 修复证明、原生 DOC/PPT/XLS 与公式词法边界 | [Worker 解析](design/worker.md) |
 | 验证与测试边界 | 宿主集成合同、隔离发布包验收、跨进程并发与私有语料脱敏 | [验证边界](design/verification.md) |
