@@ -4,7 +4,7 @@ import { expandPdfTabs } from './pdf-native-source.js';
 
 const reservedPageMarker = /^[\s\u0085\u001c-\u001f]*\[page [0-9]+\][\s\u0085\u001c-\u001f]*$/u;
 const reservedPanelMarker = /^\s*\[panel [0-9]+\]\s*$/u;
-const reservedFigureMarker = /^\s*\[(?:figure [0-9]+ text|figure text, see pages\/[0-9]+\/image\.png|end figure text)\]\s*$/u;
+const reservedFigureMarker = /^\s*\[(?:figure labels · pages\/[0-9]+|end figure labels)\]\s*$/u;
 const wrapUnits = /\[(?:\?0x[0-9A-F]{2,8}|U\+[0-9A-F]{4,6}|blank|graphic)\]|[^\p{M}\u200d]\p{M}*(?:\u200d[^\p{M}\u200d]\p{M}*)*|[\p{M}\u200d]+/gu;
 
 function* pdfWrapUnits(text: string, capacity: number): Generator<string> {

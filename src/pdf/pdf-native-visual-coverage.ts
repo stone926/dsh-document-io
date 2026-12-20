@@ -4,11 +4,12 @@ import type { PdfLayout } from './pdf-native-layout.js';
 import type { PdfDiagnosticAlert } from './pdf-native-diagnostics.js';
 import type { PdfRasterRegion } from './pdf-native-raster-regions.js';
 import type { PdfiumBox, PdfiumCharacter, PdfiumImageObject, PdfiumPage } from './pdfium-engine.js';
-import { IMAGE_RESOURCE_LEAF } from '../resource-uri.js';
+import { relativePosition } from '../office/office-reading-order.js';
 
 export interface PdfVisualCoverage {
   sparseOverImagePercent?: number;
   embeddedVisualCount?: number;
+  imagePosition?: string;
   scannedTextLayer?: true;
   vectorDiagramCount?: number;
 }
@@ -43,8 +44,8 @@ export function pdfSparseTextNote(_page: number, percent: number): string {
   return '[Image ' + percent + '% · sparse text]';
 }
 
-export function pdfVisualGraphicsNote(_page: number, count: number): string {
-  return '[' + count + ' large graphic' + (count === 1 ? '' : 's') + ']';
+export function pdfVisualGraphicsNote(count: number, position?: string): string {
+  return count > 1 ? '[' + count + ' large images]' : position ? '[image · ' + position + ']' : '[large image]';
 }
 
 function boxArea(box: PdfiumBox): number {
@@ -55,8 +56,9 @@ function contains(frame: PdfiumBox, box: PdfiumBox) {
   return frame[0] <= box[0] && frame[1] <= box[1] && frame[2] >= box[2] && frame[3] >= box[3];
 }
 
-export function pdfFigureStart(page: number, figure: number, composite?: boolean) {
-  return composite ? '[figure text, see pages/' + page + '/' + IMAGE_RESOURCE_LEAF + ']' : '[figure ' + figure + ' text]';
+export const PDF_FIGURE_END = '[end figure labels]';
+export function pdfFigureStart(page: number) {
+  return '[figure labels · pages/' + page + ']';
 }
 
 export interface PdfFigureRegion { bbox: PdfiumBox; start: number; end: number; composite?: true }
@@ -188,7 +190,7 @@ export function analyzePdfVisualCoverage(
         centers.push([(ch.bbox[0] + ch.bbox[2]) / 2, (ch.bbox[1] + ch.bbox[3]) / 2]);
       }
     }
-    let embeddedVisualCount = 0;
+    let embeddedVisualCount = 0, position: string | undefined;
     for (const image of images) {
       const [x0, y0, x1, y1] = image.bbox;
       const w = x1 - x0, h = y1 - y0;
@@ -201,9 +203,10 @@ export function analyzePdfVisualCoverage(
         if (cx > x0 + 2 && cx < x1 - 2 && cy > y0 + 2 && cy < y1 - 2) inside++;
       }
       if (centers.length > 0 && inside / centers.length >= 0.45) continue;
-      embeddedVisualCount++;
+      if (++embeddedVisualCount === 1) position = relativePosition(image.bbox, page);
     }
     if (embeddedVisualCount > 0) result.embeddedVisualCount = embeddedVisualCount;
+    if (embeddedVisualCount === 1 && position) result.imagePosition = position;
   }
 
   return Object.keys(result).length ? result : undefined;

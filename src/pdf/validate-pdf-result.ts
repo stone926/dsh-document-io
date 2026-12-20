@@ -16,7 +16,7 @@ import { PdfFigureValidation } from './pdf-native-figure-validation.js';
 import { PDF_FIGURE_LABELS } from './pdf-native-figure-labels.js';
 import { PdfPanelValidation } from './pdf-native-panel-validation.js';
 import { pdfRasterRegionNote } from './pdf-native-raster-regions.js';
-import { MAX_PDF_VECTOR_REGIONS, pdfFigureStart, pdfSparseTextNote, PDF_VECTOR_NOTE_REASON, PDF_VISUAL_GRAPHICS_CODE, PDF_VISUAL_ONLY_MARKER, pdfVectorDiagramAlert, pdfVectorDiagramNote, pdfVisualGraphicsNote } from './pdf-native-visual-coverage.js';
+import { MAX_PDF_VECTOR_REGIONS, PDF_FIGURE_END, pdfFigureStart, pdfSparseTextNote, PDF_VECTOR_NOTE_REASON, PDF_VISUAL_GRAPHICS_CODE, PDF_VISUAL_ONLY_MARKER, pdfVectorDiagramAlert, pdfVectorDiagramNote, pdfVisualGraphicsNote } from './pdf-native-visual-coverage.js';
 import { pdfTableCellCovers, pdfTableCellProjector, renderPdfTableRow, tableCoversSource, type PdfTableCells, type PdfTableCellSpans } from './pdf-native-ruled-table.js';
 import { validCffGlyphEvidence, validPdfCffRecovery, validPdfFontRecovery, validPdfGlyphSource, validatePdfDeclarationCoverage, validatePdfDeclarations } from './pdf-declaration-validation.js';
 import { decodeSymbol, isPuaCode, symbolFontTable, symbolMarker } from '../font/symbol-maps.js';
@@ -145,7 +145,7 @@ function validatePdfPageHeaderNotes(
   if (rasterNote !== undefined) headerNotes.push({ reason: 'masked-raster-regions', text: rasterNote });
   if (source.visualCoverage !== undefined) {
     requireProtocol(object(source.visualCoverage) && page !== undefined);
-    const { sparseOverImagePercent, embeddedVisualCount } = source.visualCoverage;
+    const { sparseOverImagePercent, embeddedVisualCount, imagePosition } = source.visualCoverage;
     if (sparseOverImagePercent !== undefined) {
       requireProtocol(typeof sparseOverImagePercent === 'number' && Number.isSafeInteger(sparseOverImagePercent)
         && sparseOverImagePercent >= 1 && sparseOverImagePercent <= 100);
@@ -153,7 +153,9 @@ function validatePdfPageHeaderNotes(
     } else if (embeddedVisualCount !== undefined) {
       requireProtocol(rasterNote === undefined && typeof embeddedVisualCount === 'number'
         && Number.isSafeInteger(embeddedVisualCount) && embeddedVisualCount >= 1 && embeddedVisualCount <= 256);
-      headerNotes.push({ reason: 'visual-graphics-note', text: pdfVisualGraphicsNote(page, embeddedVisualCount) });
+      requireProtocol(imagePosition === undefined || embeddedVisualCount === 1 && typeof imagePosition === 'string'
+        && /^(?:(?:top|bottom)(?: left| right)?|left|right|center)$/u.test(imagePosition));
+      headerNotes.push({ reason: 'visual-graphics-note', text: pdfVisualGraphicsNote(embeddedVisualCount, imagePosition) });
     } else {
       requireProtocol(false);
     }
@@ -193,6 +195,7 @@ function validatePdfPage(params: {
   if (entry.images !== undefined) {
     requireProtocol(Array.isArray(entry.images)
       && entry.images.every(item => object(item) && Array.isArray(item.bbox) && item.bbox.length === 4 && item.bbox.every(Number.isFinite)
+        && (item.beside === undefined || typeof item.beside === 'string' && item.beside.length <= 48 && !/[\p{C}\[\]]/u.test(item.beside))
         && [item.pixelWidth, item.pixelHeight].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)));
   }
   requireProtocol(lines[next - 1] === `[page ${page}]`);
@@ -289,7 +292,7 @@ function validatePdfPage(params: {
       requireProtocol(!openFigure && !panelValidation && frames?.[nextFigure] && mapping.figure === nextFigure + 1
         && canonicalJson(mapping.bbox) === canonicalJson(frames[nextFigure]) && mapping.coordinateOrigin === 'TOPLEFT'
         && mapping.unit === 'pdf-point' && (mapping.composite === undefined || mapping.composite === true)
-        && lines[line - 1] === pdfFigureStart(page, nextFigure + 1, mapping.composite === true));
+        && lines[line - 1] === pdfFigureStart(page));
       if (mapping.labelSourceRange !== undefined) {
         requireProtocol(mapping.composite === true);
         rawLines ??= pdfSourceLines(source.text);
@@ -299,7 +302,7 @@ function validatePdfPage(params: {
       figureLines = 0;
     }
     else if (mapping.origin === 'generated' && mapping.reason === 'figure-text-end') {
-      requireProtocol(openFigure && figureLines >= 2 && mapping.figure === nextFigure && lines[line - 1] === '[end figure text]');
+      requireProtocol(openFigure && figureLines >= 2 && mapping.figure === nextFigure && lines[line - 1] === PDF_FIGURE_END);
       if (figureValidation) {
         for (const n of figureValidation.finish()) {
           requireProtocol(!ordinarySourceLines.has(n) && !mergedSourceLines.has(n));

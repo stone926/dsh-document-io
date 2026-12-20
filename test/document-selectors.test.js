@@ -767,10 +767,11 @@ test('PDF figure resources preserve source pixel dimensions, content and extract
   const page = await h.call('read', { file_path });
   assert.match(page.content[0].text, /pages\/1\/figures\b/);
   const index = await h.call('read', { file_path: figures + 'index.txt' });
-  assert.match(index.content[0].text, /31×23 px/);
+  assert.match(index.content[0].text, /pages\/1\/figures\/1 · bottom · 31×23 px/);
+  assert.doesNotMatch(index.content[0].text, /image\.png/);
   const meta = await h.call('read', { file_path: base + 'meta/pages/1/figures/1/record.json' });
   assert.match(meta.content[0].text, /"clippedBounds"/);
-  const asset = await h.call('read_image', { file_path: figures + '1/image.png' });
+  const asset = await h.call('read_image', { file_path: figures + '1' });
   assert.equal(asset.isError, false, JSON.stringify(asset.error));
   assert.match(asset.content[0].text, /embedded image, 31x23 px/);
   assert.equal(asset.content[1].type, 'image');

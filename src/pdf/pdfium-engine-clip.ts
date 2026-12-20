@@ -8,6 +8,7 @@ import { pdfiumFilledRule, pdfiumStrokedFrame, pdfiumStrokedHorizontalRule, unco
 import { paintsVectorPath, readPdfiumVectorPath, unionVectorBoxes, type PdfiumArrowhead, type PdfiumVectorPrimitive } from './pdfium-engine-vector.js';
 
 export interface PdfiumImageObject {
+  beside?: string;
   bbox: PdfiumBox;
   pixelWidth: number;
   pixelHeight: number;

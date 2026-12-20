@@ -28,7 +28,7 @@ import { pdfPortableText } from './pdf-portable-text.js';
 import { jsonLines } from '../resource-payloads.js';
 import { loadPdfReading, pdfReadingChunks, pdfReadingDigest, splitPdfReading } from './pdf-reading-artifact.js';
 import type { PdfReadingWindow } from './pdf-reading-artifact.js';
-import { IMAGE_RESOURCE_LEAF, IMAGE_RESOURCE_LEAF_PATTERN, resourceUri, splitRouteBases, storedImageRoute, type ContentMode } from '../resource-uri.js';
+import { IMAGE_RESOURCE_LEAF, resourceUri, splitRouteBases, storedImageRoute, type ContentMode } from '../resource-uri.js';
 import { buildPdfContentLines, buildPdfTextView, pdfHiddenLinesInRange, pdfHiddenSummary } from './pdf-content-views.js';
 import { buildPdfIndex, compactSourceMapLines, type CompactSourceMapEntry } from '../resource-index.js';
 import { PDF_VECTOR_NOTE_REASON } from './pdf-native-visual-coverage.js';
@@ -101,7 +101,7 @@ function extractPdfLineMetadata(map: SourceMap): { blocks?: LineBlock[]; softHyp
       blocks.push({ startLine: entry.line, endLine: entry.line, generated: true });
     }
     if (entry.reason === 'figure-text-start' && entry.figure !== undefined) {
-      openFigure = { startLine: entry.line, figure: entry.figure, label: entry.composite ? 'figure text' : `figure ${entry.figure}` };
+      openFigure = { startLine: entry.line, figure: entry.figure, label: 'figure labels' };
     } else if (entry.reason === 'figure-text-end' && openFigure && entry.figure === openFigure.figure) {
       blocks.push({ startLine: openFigure.startLine, endLine: entry.line - 1, mapping: 'pdf-figure', label: openFigure.label });
       openFigure = undefined;
@@ -161,7 +161,7 @@ const PDF_IMAGE_NOTE_REASONS = new Set(['masked-raster-regions', 'sparse-text-ov
 
 export function bindPdfImageNote(line: string, source: SourceMapLine, address: string): string {
   if (source.origin !== 'generated' || !source.reason || !PDF_IMAGE_NOTE_REASONS.has(source.reason)) return line;
-  return line.replace(new RegExp(`(?:[Ss]ee )?pages/${source.page}/${IMAGE_RESOURCE_LEAF_PATTERN}`), () => address);
+  return line.replace(new RegExp(`(?:[Ss]ee )?pages/${source.page}(?=\\])`), () => address);
 }
 
 function exportedPdfLine(line: string, source: SourceMapLine, includeAssets: boolean, assetLinkPrefix: string): string {

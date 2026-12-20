@@ -59,6 +59,41 @@ function alphaBox(bytes: Uint8Array, width: number, height: number, bits: number
   if (transparent && left < right && top < bottom) return [left / width, top / height, right / width, bottom / height];
 }
 
+function grayMask(image: PDFRawStream) {
+  const mask = resolveObject(image.dict, 'SMask');
+  if (!(mask instanceof PDFRawStream) || pdfName(resolveObject(mask.dict, 'Subtype')) !== 'Image'
+    || pdfName(resolveObject(mask.dict, 'ColorSpace')) !== 'DeviceGray') return;
+  if (!readObject(mask.dict, 'Decode')) return mask;
+  const decode = resolveObject(mask.dict, 'Decode');
+  if (decode instanceof PDFArray && decode.size() === 2 && pdfInteger(decode.lookup(0)) === 0 && pdfInteger(decode.lookup(1)) === 1) return mask;
+}
+
+// The original bitmap API skips the separate soft mask. Reattach its
+// samples only when they use the original pixel grid and straight alpha.
+export function imageOpacity(images: Set<PDFRawStream>, raw: Uint8Array, width: number, height: number) {
+  let matched: PDFRawStream | undefined;
+  const source = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
+  for (const image of images) {
+    if (size(image, 'Width') !== width || size(image, 'Height') !== height || !source.equals(image.getContents())) continue;
+    if (matched) return;
+    matched = image;
+  }
+  if (!matched || readObject(matched.dict, 'Mask') || readObject(matched.dict, 'ImageMask')) return;
+  const mask = grayMask(matched);
+  if (!mask || readObject(mask.dict, 'Matte') || readObject(mask.dict, 'SMask') || readObject(mask.dict, 'Mask')
+    || size(mask, 'Width') !== width || size(mask, 'Height') !== height || mask.getContents().length > maxMaskBytes) return;
+  const bits = size(mask, 'BitsPerComponent'), stride = Math.ceil(width * bits / 8);
+  if ((bits !== 8 && bits !== 1) || stride * height > maxMaskBytes) return;
+  const samples = decodedDeclarationStream(mask, stride * height);
+  if (samples.length !== stride * height) return;
+  if (bits === 8) return samples;
+  const pixels = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) pixels[y * width + x] = samples[y * stride + (x >> 3)]! & (128 >> (x & 7)) ? 255 : 0;
+  }
+  return pixels;
+}
+
 export class PdfRasterMasks {
   private readonly cache = new WeakMap<PDFRawStream, PdfRasterMask | null>();
   private remaining = maxPageBytes;
@@ -76,9 +111,8 @@ export class PdfRasterMasks {
   private decode(image: PDFRawStream): PdfRasterMask | undefined {
     const width = size(image, 'Width'), height = size(image, 'Height');
     if (!width || !height || readObject(image.dict, 'Decode') || readObject(image.dict, 'Mask')) return;
-    const mask = resolveObject(image.dict, 'SMask');
-    if (!(mask instanceof PDFRawStream) || pdfName(resolveObject(mask.dict, 'Subtype')) !== 'Image'
-      || pdfName(resolveObject(mask.dict, 'ColorSpace')) !== 'DeviceGray' || readObject(mask.dict, 'Decode')) return;
+    const mask = grayMask(image);
+    if (!mask) return;
     const components = paintComponents(image, width, height);
     if (components < 0) return;
     const paintBytes = (components ? width * components : 1) * height;

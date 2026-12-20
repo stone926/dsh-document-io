@@ -38,7 +38,7 @@ function covered(box: PdfiumBox, area: PdfiumBox) {
   return box[0] >= area[0] - 1 && box[1] >= area[1] - 1 && box[2] <= area[2] + 1 && box[3] <= area[3] + 1;
 }
 
-function excerpt(box: PdfiumBox, characters: PdfiumCharacter[], replacements: ReadonlyMap<number, string>, link: boolean) {
+export function selectedText(box: PdfiumBox, characters: PdfiumCharacter[], replacements: ReadonlyMap<number, string>, link: boolean) {
   const [left, top, right, bottom] = box;
   let offset = 0, text = '', gap = false, previous: PdfiumBox | undefined, first: PdfiumBox | undefined;
   for (const glyph of characters) {
@@ -91,7 +91,7 @@ export function pageVisualIndex(page: PdfiumPage, placements: Placement[] | unde
     let last: PdfiumBox | undefined;
     for (const quad of quads) {
       if (!quad || !covered(quad, box)) break;
-      const part = excerpt(quad, characters, replacements, link);
+      const part = selectedText(quad, characters, replacements, link);
       if (!part) break;
       if (last && (quad[1] < last[1] - 1 || quad[1] < last[3] - 1 && quad[0] < last[2] - 1)) break;
       pieces.push(part);

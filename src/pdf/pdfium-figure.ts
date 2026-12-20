@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import type { Ptr } from '@embedpdf/engine-runtime';
 import { DEFAULT_CONFIG } from '../config.js';
 import { DocumentError } from '../errors.js';
+import { imageOpacity } from './pdf-native-raster-mask.js';
+import { openPdfDeclarationSource, type PdfImageSources } from './pdf-native-declaration-source.js';
+import { preservePdfSourceFailure, readObject } from './pdf-native-declaration-objects.js';
 import { pageTextGeometry } from './pdfium-engine-clip.js';
 import { openPdfiumDocumentHandle, pdfiumPageGeometry, readPdfiumSource } from './pdfium-engine-document.js';
 import { addPointer, pdfRasterStage, type PdfiumRuntime } from './pdfium-engine-runtime.js';
@@ -12,7 +15,23 @@ import type { DocumentConfig } from '../service-types.js';
 
 const invalid = () => new DocumentError('DOCUMENT_RENDER_FAILED', 'The PDF image could not be decoded independently. Read the page image for its composited appearance.', pdfRasterStage);
 
-function pixels(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr, config: Partial<DocumentConfig>) {
+function opacity(runtime: PdfiumRuntime, object: Ptr, images: PdfImageSources, width: number, height: number) {
+  const { api } = runtime;
+  const size = api.FPDFImageObj_GetImageDataRaw(object, runtime.nullPointer, 0);
+  if (!size || size > 16 * 1024 ** 2 || !Array.from(images.streams).some(image =>
+    image.getContents().length === size && readObject(image.dict, 'SMask'))) return;
+  const buffer = runtime.alloc(size, pdfRasterStage);
+  try {
+    if (api.FPDFImageObj_GetImageDataRaw(object, buffer, size) !== size) return;
+    return imageOpacity(images.streams, runtime.mem.readBytes(buffer, size), width, height);
+  } catch (error) {
+    preservePdfSourceFailure(error);
+  } finally {
+    runtime.free(buffer);
+  }
+}
+
+function pixels(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr, config: Partial<DocumentConfig>, images?: PdfImageSources) {
   const { api } = runtime;
   if (!api.FPDFImageObj_GetImagePixelSize(object, scratch, addPointer(scratch, 4))) throw invalid();
   const view = runtime.view(scratch, 8);
@@ -27,7 +46,8 @@ function pixels(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr, config: Parti
     if (api.FPDFBitmap_GetWidth(bitmap) !== width || api.FPDFBitmap_GetHeight(bitmap) !== height) throw invalid();
     const format = api.FPDFBitmap_GetFormat(bitmap), stride = api.FPDFBitmap_GetStride(bitmap);
     const inputChannels = format === 1 ? 1 : format === 2 ? 3 : format === 3 || format === 4 ? 4 : 0;
-    const channels = format === 4 ? 4 : 3;
+    const alpha = images && format !== 4 ? opacity(runtime, object, images, width, height) : undefined;
+    const channels = format === 4 || alpha ? 4 : 3;
     const pointer = api.FPDFBitmap_GetBuffer(bitmap);
     if (!pointer || !inputChannels || stride < width * inputChannels || stride > width * inputChannels + 3) throw invalid();
     const raw = runtime.mem.readBytes(pointer, stride * height);
@@ -39,7 +59,7 @@ function pixels(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr, config: Parti
         data[output++] = raw[format === 1 ? at : at + 2]!;
         data[output++] = raw[format === 1 ? at : at + 1]!;
         data[output++] = raw[at]!;
-        if (channels === 4) data[output++] = raw[at + 3]!;
+        if (channels === 4) data[output++] = alpha ? alpha[row * width + x]! : raw[at + 3]!;
       }
     }
     return { data, width, height, channels } as const;
@@ -52,6 +72,9 @@ export async function extractPdfFigure(source: string, outputDir: string, page: 
   const { runtime, pageCount } = document;
   let bitmap: ReturnType<typeof pixels>;
   try {
+    const declarations = await openPdfDeclarationSource(bytes);
+    const images: PdfImageSources = { streams: new Set() };
+    const declared = declarations?.pageCount === pageCount && declarations.readPage(page, images);
     bitmap = document.withPage(page, handle => {
       const scratch = runtime.alloc(32, pdfRasterStage);
       try {
@@ -60,7 +83,8 @@ export async function extractPdfFigure(source: string, outputDir: string, page: 
         pageTextGeometry(runtime, handle, scratch, box, rotation, false, undefined, undefined,
           (object, index) => { if (index === figure) found = object; });
         if (!found) throw new DocumentError('DOCUMENT_RESOURCE_NOT_FOUND', 'Unknown PDF figure on this page.', pdfRasterStage);
-        return pixels(runtime, found, scratch, config);
+        const matched = declared && !images.hasInline && declared.pageId.split(' ')[0] === String(runtime.api.EPDFPage_GetObjectNumber(handle));
+        return pixels(runtime, found, scratch, config, matched ? images : undefined);
       } finally { runtime.free(scratch); }
     });
   } finally { document.close(); }

@@ -363,7 +363,7 @@ test('analyzes sparse-text full-page scans, OCR text layers, and embedded body v
     [{ text: 'A', bbox: [20, 40, 30, 50], fontName: 'Helvetica', fontSize: 12, generated: false, unicodeMapError: false }],
     1, [],
   );
-  assert.deepEqual(diagram, { embeddedVisualCount: 1 });
+  assert.deepEqual(diagram, { embeddedVisualCount: 1, imagePosition: 'center' });
 });
 
 test('inline filled contours mark a bounded text gap and keep authored graphic tokens distinct', () => {
@@ -615,8 +615,8 @@ test('bounds figure text with visible framed imagery while keeping the caption o
   const { audit } = decodePdfPua(text, page.characters);
   const rows = [...projectNativePdfPage(text, 1, pdfProjectionPolicy({}), audit, layout, undefined, false,
     undefined, undefined, page.characters, undefined, undefined, page.width, figures)];
-  assert.deepEqual(rows.map(([value]) => value), ['[page 1]', '[figure 1 text]', 'A model response',
-    'Coordinates next', '[end figure text]', 'Figure caption']);
+  assert.deepEqual(rows.map(([value]) => value), ['[page 1]', '[figure labels · pages/1]', 'A model response',
+    'Coordinates next', '[end figure labels]', 'Figure caption']);
   assert.equal(framedPdfFigures({ ...page, imageObjects: [] }, layout), undefined);
 });
 

@@ -46,12 +46,12 @@ test('composite PDF labels use the containing form, preserve captions and publis
     assert.equal(page.isError, false, JSON.stringify(page.error));
     const text = page.content[0].text;
     if (!Object.keys(config).length) {
-      assert.match(text, /Main heading\n3: \[figure text, see pages\/1\/image\.png\]\n4: Left panel\n5: Right panel/);
-      assert.match(text, /6: x = \(1\/3\) T\n7: \[end figure text\]\n8: Figure 7\. Caption outside the illustration\.\n9: Body after figure\./);
+      assert.match(text, /Main heading\n3: \[figure labels · pages\/1\]\n4: Left panel\n5: Right panel/);
+      assert.match(text, /6: x = \(1\/3\) T\n7: \[end figure labels\]\n8: Figure 7\. Caption outside the illustration\.\n9: Body after figure\./);
       const exported = await host.call('export', { file_path, format: 'text' });
       assert.equal(exported.isError, false, JSON.stringify(exported.error));
       const body = await readFile(exported.value.file.path, 'utf8');
-      assert.ok(body.includes('[figure text, page image omitted]'));
+      assert.ok(body.includes('[figure labels · page image omitted]'));
       assert.ok(body.includes('Caption outside the illustration.'));
       const hit = await host.call('read', { file_path, pages: '1', find: { text: '(1/3) T' } });
       assert.match(hit.content[0].text, /6: x = \(1\/3\) T/);
@@ -60,11 +60,11 @@ test('composite PDF labels use the containing form, preserve captions and publis
       assert.match(map.content[0].text, /"spans":\[\[3,0,3\],\[4,0,1\],\[5,0,1\],\[6,0,1\]\]/);
     } else {
       assert.doesNotMatch(text, /\(1\/3\)/);
-      if (config.second === false) assert.doesNotMatch(text, /figure text/);
+      if (config.second === false) assert.doesNotMatch(text, /figure labels/);
       assert.match(text, /Figure 7\. Caption outside the illustration\./);
     }
   }
-  const literal = '[figure text, see pages/3/image.png]';
+  const literal = '[figure labels · pages/3]';
   const [escaped] = projectPdfLineText(literal, pdfProjectionPolicy({}), false);
   assert.equal(escaped.value, '\\' + literal);
   assert.ok(escaped.rules.includes('reserved-figure-marker'));

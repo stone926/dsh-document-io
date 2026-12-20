@@ -25,6 +25,7 @@ import type { PdfLineMapping } from './pdf-native-projection.js';
 import { decodePdfPuaFragment, pdfPuaPolicy } from './pdf-native-pua.js';
 import { annotationPlacements, pageVisualIndex } from './pdf-native-annotation-anchors.js';
 import type { PdfVisualIndex } from './pdf-structure.js';
+import { positionedImages } from './pdf-native-image-labels.js';
 import { pdfPageText } from './pdf-native-page-text.js';
 import { pdfRasterRegions } from './pdf-native-raster-regions.js';
 import { collectHorizontalStyleRules } from './pdf-native-inline-styles.js';
@@ -266,6 +267,7 @@ async function extractSinglePdfPage(
     ? {
       ...(visualCoverage.sparseOverImagePercent !== undefined ? { sparseOverImagePercent: visualCoverage.sparseOverImagePercent } : {}),
       ...(visualCoverage.embeddedVisualCount !== undefined ? { embeddedVisualCount: visualCoverage.embeddedVisualCount } : {}),
+      ...(visualCoverage.imagePosition && { imagePosition: visualCoverage.imagePosition }),
     }
     : undefined;
   const horizontalStyleRules = collectHorizontalStyleRules(native.filledRules, native.strokedHorizontalRules, arrows.shafts);
@@ -301,7 +303,8 @@ async function extractSinglePdfPage(
   return {
     page: number,
     rawJson,
-    images: native.imageObjects,
+    images: placements?.get(number)?.some(item => item.type === 'Redact') ? native.imageObjects
+      : positionedImages(native, characters, replacements),
     visual: pageVisualIndex(native, placements?.get(number), characters, replacements),
     diagJson,
     counts: diagnostics.counts,

@@ -3,7 +3,6 @@ import { PDF_MIN_LINE_WIDTH } from './pdf-native-policy.js';
 import { isPdfWhitespace } from './pdf-native-source.js';
 import type { PdfiumBox, PdfiumPage } from './pdfium-engine.js';
 import type { PdfiumMaskedPaint } from './pdfium-engine-objects.js';
-import { IMAGE_RESOURCE_LEAF } from '../resource-uri.js';
 
 export type PdfRasterRegion = PdfiumMaskedPaint & (
   { placement: 'above-text' } | { placement: 'next-to-text'; sourceLine: number }
@@ -13,7 +12,7 @@ export function pdfRasterRegionNote(page: number, above: number, adjacent: numbe
   const parts = [];
   if (above) parts.push(`${above} above`);
   if (adjacent) parts.push(`${adjacent} beside`);
-  const route = `pages/${page}/${IMAGE_RESOURCE_LEAF}`;
+  const route = `pages/${page}`;
   const note = `[Masked graphics ${parts.join(', ')} text. See ${route}]`;
   return note.length <= PDF_MIN_LINE_WIDTH ? note : `[Masked graphics near text. See ${route}]`;
 }

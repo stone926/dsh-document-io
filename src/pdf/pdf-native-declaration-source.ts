@@ -61,10 +61,12 @@ export interface PdfDeclarationPage {
   structureInspectionUnavailable?: true;
 }
 
+export interface PdfImageSources { streams: Set<PDFRawStream>; hasInline?: true }
+
 export interface PdfDeclarationSource {
   structure(config: PdfNativeConfig, attachments?: PDFRawStream[]): PdfStructure | undefined;
   pageCount: number;
-  readPage(pageNumber: number): PdfDeclarationPage | undefined;
+  readPage(pageNumber: number, images?: PdfImageSources): PdfDeclarationPage | undefined;
 }
 
 interface Resources { id: string; dictionary?: PDFDict }
@@ -154,11 +156,11 @@ export async function preparePdfDeclarations(bytes: Uint8Array): Promise<(() => 
       return {
         pageCount: pages.length,
         structure: (config, attachments) => readPdfStructure(catalog, pages, config, attachments),
-        readPage(pageNumber) {
+        readPage(pageNumber, images) {
           const page = pages[pageNumber - 1];
           if (!page) return;
           try {
-            return new DeclarationScan(page, fonts).read(structure);
+            return new DeclarationScan(page, fonts, images).read(structure);
           } catch (error) {
             preservePdfSourceFailure(error);
           }
@@ -188,7 +190,8 @@ class DeclarationScan {
   private conditionalDepth = 0;
   private hasRasterMasks = false;
 
-  constructor(private readonly page: SourcePage, private readonly fonts: PdfDeclarationFonts) {
+  constructor(private readonly page: SourcePage, private readonly fonts: PdfDeclarationFonts,
+    private readonly images?: PdfImageSources) {
     this.context = page.dictionary.context;
   }
 
@@ -274,6 +277,7 @@ class DeclarationScan {
           case 'BI':
             if (args.length) unusablePdfSource();
             lexer.skipInlineImage();
+            if (this.images) this.images.hasInline = true;
             this.paint(paints, 'image');
             break;
           case 'sh':
@@ -336,6 +340,7 @@ class DeclarationScan {
     const subtype = pdfName(resolveObject(object.dict, 'Subtype'));
     const conditional = !!readObject(object.dict, 'OC');
     if (subtype === 'Image') {
+      this.images?.streams.add(object);
       const mask = !conditional && !this.conditionalDepth && !this.marks.some(mark => mark.actual || mark.artifact)
         ? this.rasterMasks.read(object) : undefined;
       if (mask && raw instanceof PDFRef) {

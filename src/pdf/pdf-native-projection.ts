@@ -14,7 +14,7 @@ import type { PdfOffsetRange } from './pdf-native-source.js';
 import { pdfTableCellCovers, pdfTableCellProjector, pdfTableSourceRange, renderPdfTableRow, type PdfTableRow } from './pdf-native-ruled-table.js';
 import { pdfRasterRegionNote, type PdfRasterRegion } from './pdf-native-raster-regions.js';
 import { charactersBySourceLine, pdfInlineStyles, renderPdfInlineStyles, type PdfInlineStyle } from './pdf-native-inline-styles.js';
-import { pdfFigureStart, type PdfFigureRegion, pdfSparseTextNote, pdfVectorDiagramNote, PDF_VECTOR_NOTE_REASON, PDF_VISUAL_ONLY_MARKER, pdfVisualGraphicsNote, type PdfVisualCoverage } from './pdf-native-visual-coverage.js';
+import { PDF_FIGURE_END, pdfFigureStart, type PdfFigureRegion, pdfSparseTextNote, pdfVectorDiagramNote, PDF_VECTOR_NOTE_REASON, PDF_VISUAL_ONLY_MARKER, pdfVisualGraphicsNote, type PdfVisualCoverage } from './pdf-native-visual-coverage.js';
 import { PdfInlineGraphics } from './pdf-native-inline-graphics.js';
 import { PDF_NUMBER_JOIN_RULE } from './pdf-native-line-numbers.js';
 import { PDF_SCRIPT_JOIN_RULE, pdfSplitScriptJoiner, syntheticPdfSpace, unionPdfLineBounds,
@@ -113,7 +113,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
   if (visualCoverage?.sparseOverImagePercent !== undefined) {
     yield [pdfSparseTextNote(page, visualCoverage.sparseOverImagePercent), { page, origin: 'generated', reason: 'sparse-text-over-image' }];
   } else if (visualCoverage?.embeddedVisualCount && !rasterRegions?.length) {
-    yield [pdfVisualGraphicsNote(page, visualCoverage.embeddedVisualCount), { page, origin: 'generated', reason: 'visual-graphics-note' }];
+    yield [pdfVisualGraphicsNote(visualCoverage.embeddedVisualCount, visualCoverage.imagePosition), { page, origin: 'generated', reason: 'visual-graphics-note' }];
   }
   if (visualCoverage?.vectorDiagramCount) {
     yield [pdfVectorDiagramNote(page, visualCoverage.vectorDiagramCount), { page, origin: 'generated', reason: PDF_VECTOR_NOTE_REASON }];
@@ -204,7 +204,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
     const framed = figures?.[figure];
     if (framed?.start === ordinal) {
       const rows = framed.composite && layout && positionedFigureRows(layout.order.slice(ordinal, framed.end + 1), scriptLine, fractionRules);
-      yield [pdfFigureStart(page, figure + 1, framed.composite), { page, origin: 'generated', reason: 'figure-text-start',
+      yield [pdfFigureStart(page), { page, origin: 'generated', reason: 'figure-text-start',
         figure: figure + 1, ...(framed.composite && { composite: true }),
         ...(rows && { labelSourceRange: [sourceLine, sourceAt(framed.end) + 1] as PdfOffsetRange }),
         bbox: framed.bbox, coordinateOrigin: 'TOPLEFT', unit: 'pdf-point' }];
@@ -227,7 +227,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
           }
         }
         ordinal = framed.end;
-        yield ['[end figure text]', { page, origin: 'generated', reason: 'figure-text-end', figure: ++figure }];
+        yield [PDF_FIGURE_END, { page, origin: 'generated', reason: 'figure-text-end', figure: ++figure }];
         continue;
       }
     }
@@ -304,7 +304,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
         ...(declarationEvidence && { ...declarationEvidence, transformationScope: 'source-line-before-wrap' }) }];
     }
     if (framed?.end === ordinal) {
-      yield ['[end figure text]', { page, origin: 'generated', reason: 'figure-text-end', figure: ++figure }];
+      yield [PDF_FIGURE_END, { page, origin: 'generated', reason: 'figure-text-end', figure: ++figure }];
     }
   }
 }
