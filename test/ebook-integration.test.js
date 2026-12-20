@@ -251,6 +251,61 @@ test('nested ebook tables retain parent-cell order, independent grids, child ima
   assert.ok(html.indexOf('child B') < html.indexOf('after'));
 });
 
+test('unavailable book images retain searchable alternatives without rewriting literal text or nested cells', async t => {
+  const body = '<p>[figure figures/1] <span role="doc-footnote">see <img src="missing.png" alt="Side view"/></span>'
+    + '<ruby>猫<rt>ねこ</rt></ruby><img src="other.png" alt="Profile"/></p>'
+    + '<table><tr><td>[figure figures/3]<img src="3.png" alt="Third"/>'
+    + '<table><tr><td>Nested image <img src="4.png" alt="Fourth"/></td></tr></table>'
+    + '<img src="5.png" alt="Fifth"/><math><mi>x</mi></math></td></tr></table>';
+  const { root, route, read, service, args } = await setup(t, [body]);
+  const main = root.lines[0].text;
+  assert.ok(main.includes('\\[figure figures/1]'));
+  assert.ok(main.includes('[note: see [image unavailable · alt "Side view"]]'));
+  assert.ok(main.includes('[image unavailable · alt "Profile"]'));
+  assert.doesNotMatch(root.lines.map(row => row.text).join('\n'), /figures\/[245]/u);
+  assert.equal((await read(route('sections/1/reading.txt'))).lines[0].text, main);
+  const evidence = await service.exportResource({ ...args, resourceUri: route('meta/tables/1/record.json'), exportFormat: 'json' });
+  const table = JSON.parse(evidence.mainFiles.find(file => file.name === evidence.main).data);
+  const cell = table.data.table_cells[0];
+  assert.equal(cell.contentParts[0].text, '[figure figures/3][image unavailable · alt "Third"]');
+  assert.equal(cell.contentParts[2].text, '[image unavailable · alt "Fifth"]$x$');
+  assert.deepEqual(cell.readingAtoms.map(({ start, end }) => cell.text.slice(start, end)), [
+    '[image unavailable · alt "Third"]', '[table tables/2]', '[image unavailable · alt "Fifth"]', '$x$',
+  ]);
+  assert.ok(table.nestedTableData[0].data.table_cells[0].text.endsWith('[image unavailable · alt "Fourth"]'));
+});
+
+test('the first symbol identifies its asset and later inline uses retain text and the same reference', async t => {
+  const png = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'red' } }).png().toBuffer();
+  const icon = '<img src="icon.png" style="height:1em" alt="甲戌本"/>';
+  const { root, route, read } = await setup(t, [
+    '<p>正文' + icon + '（甲戌本）</p><p>甲' + icon + '第一批</p><p>乙' + icon + '第二批</p>',
+    '<p>丙' + icon + '第三批</p><p>丁<img src="other.png" style="height:1em" alt="甲戌本"/></p>',
+  ], { 'OPS/icon.png': png, 'OPS/other.png': png });
+  assert.deepEqual(root.lines.map(line => line.text), [
+    '正文[figure figures/1]（甲戌本）', '甲〔甲戌本〕第一批', '乙〔甲戌本〕第二批',
+    '丙〔甲戌本〕第三批', '丁[figure figures/5 · alt "甲戌本"]',
+  ]);
+  const first = route('figures/1/image.png');
+  assert.deepEqual(root.references.filter(r => r.kind === 'image').map(r => r.uri), [first, route('figures/5/image.png')]);
+  const fragment = await read(route('sections/2/reading.txt'), { limit: 1 });
+  assert.deepEqual(fragment.references.filter(r => r.kind === 'image').map(r => r.uri), [first]);
+  assert.equal(root.facts.visualOnlyObjectCount, 5);
+  assert.equal(root.facts.uniqueVisualObjectCount, 1);
+});
+
+test('Markdown renders nested tables once and preserves generated emphasis beside literal tags', async t => {
+  const { service, args } = await setup(t, [
+    '<p><i>East<br/>West</i> &lt;i&gt;source&lt;/i&gt;</p>'
+      + '<table><tr><td>Before<table><tr><td>Inner</td></tr></table>After</td></tr></table>',
+  ]);
+  const result = await service.exportResource({ ...args, exportFormat: 'markdown' });
+  const md = result.mainFiles.find(file => file.name === result.main).data.toString();
+  assert.equal((md.match(/<table>/gu) ?? []).length, 2);
+  assert.equal((md.match(/Inner/gu) ?? []).length, 1);
+  assert.match(md, /<i>East<\/i>\n<i>West<\/i>.*&lt;i&gt;source/u);
+});
+
 test('links to omitted source anchors do not invent a readable destination at the start of the chapter', async t => {
   const { service, args, root } = await setup(t, ['<p><a href="#ignored">Omitted destination</a></p><p>Reading body</p><script id="ignored">source-only()</script>']);
   assert.ok(!root.references.some(reference => reference.status === 'available' && reference.label.startsWith('Omitted destination')));
@@ -335,7 +390,7 @@ test('semantic annotation tables expose their cell text and table resource in pu
 
 test('ebook table rows preserve explicit breaks and cut whole picture and annotation markers', async t => {
   const prefix = 'x'.repeat(1940);
-  const picture = '[figure figures/1; alt="Description of a butterfly wing"]';
+  const picture = '[image unavailable · alt "Description of a butterfly wing"]';
   const note = '[note: seasonal pattern in the wings]';
   const chapter = '<table><tr><td>North<br/>South<br/></td><td>A &lt;br&gt; B</td></tr></table>'
     + '<table><tr><td>' + prefix + '<img src="wing.png" alt="Description of a butterfly wing"/> trailing text</td>'
@@ -377,7 +432,7 @@ test('pictures hidden by cell previews remain related to their own row and resol
   for (const resource of [root.resourceUri, route('sections/1/reading.txt'), route('tables/1/reading.txt')]) {
     const full = await read(resource);
     const record = full.lines.find(line => line.text.startsWith('r2c1='));
-    assert.ok(record.text.includes('[figure figures/1; ') && !record.text.includes('[figure figures/2') && !record.text.includes('[note'));
+    assert.ok(record.text.includes('[figure figures/1 · ') && !record.text.includes('[figure figures/2') && !record.text.includes('[note'));
     const window = await read(resource, { offset: record.number, limit: 1 });
     assert.deepEqual(window.references.filter(ref => ref.kind === 'image').map(ref => [ref.uri, ref.inline]),
       [[aliases[0], true], [aliases[1], false]]);

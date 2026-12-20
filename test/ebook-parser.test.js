@@ -23,7 +23,7 @@ async function parseFixture(t, bytes, format = 'epub', config = {}) {
 test('EPUB preserves list items, table spans/caption, formula structure, anchors, image alt and source links', async t => {
   const html = '<h1 id="c1">Heading</h1><p>E=mc<sup>2</sup>, H<sub>2</sub>O; <a href="#note">note</a></p><ul><li><p>first</p><ul><li>nested</li></ul></li><li>second</li></ul><math><mfrac><mi>a</mi><mi>b</mi></mfrac><mo>+</mo><msup><mi>x</mi><mn>2</mn></msup></math><table><caption>Useful table</caption><tr><th rowspan="2">Span</th><td>A</td></tr><tr><td>B</td></tr></table><figure><img src="pic.png" alt="Original alt"/><figcaption>Independent caption</figcaption></figure><p id="note">Footnote</p><script>NEVER_INCLUDE</script>';
   const { parsed } = await parseFixture(t, epubFixture({ html }));
-  for (const value of ['E=mc^{2}', 'H_{2}O', '- first\n  - nested\n- second', '(a)/(b)+(x)^{2}', 'Useful table', 'Original alt', 'Independent caption']) assert.ok(parsed.view.includes(value), value);
+  for (const value of ['E=mc^{2}', 'H_{2}O', '- first\n  - nested\n- second', '$\\frac{a}{b}+x^2$', 'Useful table', 'Original alt', 'Independent caption']) assert.ok(parsed.view.includes(value), value);
   assert.ok(!parsed.view.includes('NEVER_INCLUDE'));
   assert.equal(parsed.document.tables[0].data.table_cells[0].row_span, 2);
   assert.ok(parsed.document.sections[0].anchors.some(anchor => anchor.id === 'note'));
@@ -42,8 +42,8 @@ test('read-window readLimit does not truncate or reject a full electronic book',
 test('inline formulas in headings/tables and ordered list numbering retain meaning with control-removal evidence', async t => {
   const html = '<h1>Formula <math><mfrac><mn>1</mn><mn>2</mn></mfrac></math><img src="heading.png" alt="heading visual"/></h1><table><tr><td><math><mfrac><mn>1</mn><mn>2</mn></mfrac></math></td></tr></table><ol start="4"><li>Fourth</li><li value="8">Eighth</li><li>Ninth</li></ol><ol reversed><li>Two</li><li>One</li></ol><p>a\u202eb</p>';
   const { parsed } = await parseFixture(t, epubFixture({ html }));
-  assert.match(parsed.view, /Formula \[formula: \(1\)\/\(2\)\]\[figure figures\/1; alt="heading visual"\]/);
-  assert.equal(parsed.document.tables[0].data.table_cells[0].text, '[formula: (1)/(2)]');
+  assert.ok(parsed.view.includes('Formula $\\frac{1}{2}$[figure figures/1 · alt "heading visual"]'));
+  assert.equal(parsed.document.tables[0].data.table_cells[0].text, '$\\frac{1}{2}$');
   assert.match(parsed.view, /4\. Fourth\n8\. Eighth\n9\. Ninth/); assert.match(parsed.view, /2\. Two\n1\. One/);
   assert.equal(parsed.document.pictures[0].alt, 'heading visual');
   assert.ok(parsed.warnings.some(value => value.startsWith('EBOOK_CONTROL_CHARACTERS_REMOVED:')));

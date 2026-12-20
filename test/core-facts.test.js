@@ -589,7 +589,7 @@ test('a book reading stores section units, section alerts and occurrence-bound r
   assert.equal(leaf.units.spans[0].startLine, 1);
   assert.equal(leaf.units.spans[1].startLine, leaf.units.spans[0].endLine + 1);
   assert.equal(leaf.units.spans[1].startLine, lineOf('Closing'));
-  assert.equal(leaf.units.spans[1].endLine, lineOf('[formula:'));
+  assert.equal(leaf.units.spans[1].endLine, lineOf('$x$'));
   assert.ok(leaf.units.spans.every(span => typeof span.label === 'string'));
   assert.deepEqual(whole.units, { ...leaf.units, exact: false });
 
@@ -599,7 +599,7 @@ test('a book reading stores section units, section alerts and occurrence-bound r
   assert.deepEqual(active.map(alert => alert.unit), [{ kind: 'section', index: 3 }]);
   assert.deepEqual(active[0].params, { elements: 'iframe,script', scriptOnly: false });
   assert.equal(active[0].impact, 'degraded');
-  assert.deepEqual(alerts('EBOOK_FORMULA_UNVERIFIED').map(alert => alert.unit), [{ kind: 'section', index: 3 }]);
+  assert.deepEqual(alerts('EBOOK_FORMULA_UNVERIFIED'), []);
   assert.equal(alerts('EBOOK_IMAGE_PIXELS_DEFERRED')[0].unit, undefined);
   assert.deepEqual(whole.alerts.map(alert => alert.code).sort(), leaf.alerts.map(alert => alert.code).sort());
 
@@ -612,7 +612,7 @@ test('a book reading stores section units, section alerts and occurrence-bound r
     assert.equal(image.inline, true);
     assert.equal(image.uri, registry.uri(state.mount, route));
     assert.equal(whole.references.find(reference => reference.label === image.label).uri, `${whole.root}/${route}`);
-    const line = lineOf(`[figure ${route.slice(0, -'/image.png'.length)}; alt="${alt}"]`);
+    const line = lineOf(`[figure ${route.slice(0, -'/image.png'.length)} · alt "${alt}"]`);
     assert.ok(line > 0);
     assert.deepEqual(image.lines, [{ start: line, end: line }]);
   }

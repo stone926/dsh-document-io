@@ -69,7 +69,7 @@ function collapsePortableEntries(
     const lineNo = index + 1;
     const table = tables.get(lineNo);
     if (table) {
-      entries.push({ kind: 'table', markup: table.markup });
+      if (table.markup) entries.push({ kind: 'table', markup: table.markup });
       index = table.endLine - 1;
       continue;
     }
@@ -230,6 +230,7 @@ export async function portableResource(
     }, targetFormat);
   }
   const tables = new Map<number, PortableTable>();
+  const included = new Set<string>(), self = new Map<number, string>();
   const tableBlocks = new Map((resource.blocks ?? []).filter(block => block.mapping?.startsWith('source-table-'))
     .map(block => [block.startLine, block]));
   for (const reference of resource.references ?? []) {
@@ -243,6 +244,12 @@ export async function portableResource(
     const tableRaw = (table.raw ?? (evidence?.type !== 'image' && evidence?.ebookEvidence
       ? await readEbookRaw(owner.registry, state, evidence.ebookEvidence, signal) : undefined)) as TableIR | undefined;
     if (!tableRaw?.data?.table_cells) continue;
+    // An enclosing HTML table already renders its descendants in their
+    // source cells. Keep a separately selected child independently readable.
+    if (tableRaw.self_ref) self.set(block.startLine, tableRaw.self_ref);
+    for (const nested of (tableRaw as TableIR & { nestedTableData?: TableIR[] }).nestedTableData ?? []) {
+      if (nested.self_ref) included.add(nested.self_ref);
+    }
     const marker = resource.lines[block.startLine - 1]!;
     const context = /structure unverified|view="image"|read_image|visual only|image cells?|overlay/u.test(marker)
       ? marker.replace(/^\[table [^;]+; /u, '[table ') : undefined;
@@ -252,6 +259,7 @@ export async function portableResource(
       : `${context ? `${escapePortableMarkdown(context)}\n\n` : ''}${body}`;
     tables.set(block.startLine, { endLine: block.endLine, markup });
   }
+  for (const [line, id] of self) if (included.has(id)) tables.get(line)!.markup = '';
   const repeated = new Set((resource.blocks ?? []).filter(block => block.mapping === REPEATED_FIGURE_MAPPING).map(block => block.startLine));
   return renderPortableLines(resource.lines, targetFormat, images, tables, repeated);
 }

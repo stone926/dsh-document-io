@@ -1,3 +1,4 @@
+import { ebookImageAvailable, ebookImageOccurrence } from './ebook-figure-marks.js';
 import type { EbookDocument } from './ebook-parser.js';
 import type { EbookImageAsset } from './ebook-images.js';
 import { ebookWarningHasKnownLoss } from './ebook-warning-policy.js';
@@ -219,10 +220,13 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
   const byBlock = new Map(blocks.map(block => [block.blockId, block]));
   const pictures = new Map(prepared.map(picture => [picture.pictureIndex, picture]));
   const references = new Map<string, ResourceReference>();
+  const placed = new Map<number, { asset: PublishedResource; reference: ResourceReference }>();
   const tablePositions = tablePicturePositions(existingResources);
   const tableEvidence = new Map<TextResource, { occurrence: number; resourceUri: string | null }[]>();
   const sectionLines = new Map<number, Map<ResourceReference, LineRange[]>>();
   const remember = (reference: ResourceReference, block: LineBlock, range = lineRange(block.startLine, block.endLine)) => {
+    const previous = reference.lines?.at(-1);
+    if (previous?.start === range.start && previous.end === range.end) return;
     (reference.lines ??= []).push(range);
     for (const number of new Set(block.locations?.map(location => location.section).filter((section): section is number => section !== undefined))) {
       let values = sectionLines.get(number); if (!values) { values = new Map(); sectionLines.set(number, values); }
@@ -231,21 +235,20 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
   };
   const sharedImageResources = new Map<string, PublishedResource>();
   const mediaRoutes = new Map(raw.media?.map((item, i) => [mediaPath(item, i + 1), item]));
-  const isFigure = (picture: Record<string, unknown>) => picture.kind !== 'audio' && picture.kind !== 'video'
-    && picture.usage !== 'stylesheet' && picture.usage !== 'poster';
+  const isFigure = (picture: Record<string, unknown>) => ebookImageOccurrence(picture) && !picture.symbolOf && !!picture.resourceUri;
   for (const [index, picture] of raw.pictures.entries()) {
     const item = pictures.get(index), asset = picture.asset as EbookImageAsset | undefined;
     let reference: ResourceReference;
     const figureDir = `figures/${index + 1}`;
     const mediaRoute = typeof picture.mediaRoute === 'string' ? picture.mediaRoute : undefined;
     const original = mediaRoute && mediaRoutes.get(mediaRoute);
-    const available = Boolean((item?.artifact || item?.ebookSource) && item.evidenceKind === 'embedded-asset');
+    const available = ebookImageAvailable(item);
     if (mediaRoute && original && original.kind === picture.kind) {
       const address = uri(mediaRoute);
       reference = references.get(address) ?? { label: original.kind + ' file', kind: 'media',
         uri: address, status: 'available', reason: null, inline: true };
       picture.resourceUri = address;
-    } else if (item && (item.artifact || item.ebookSource) && item.evidenceKind === 'embedded-asset') {
+    } else if (item && available) {
       const route = `${figureDir}/${IMAGE_RESOURCE_LEAF}`;
       const address = uri(route);
       const imageKey = JSON.stringify([
@@ -268,12 +271,19 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
         });
         sharedImageResources.set(imageKey, imageResource);
       }
-      resources.push([route, imageResource]);
-      reference = {
-        label: `Image: ${String(picture.alt || picture.source || index + 1).slice(0, 100)}`,
-        kind: 'image', uri: address, status: 'available', reason: null, inline: true,
-      };
-      picture.resourceUri = address;
+      const first = typeof picture.symbolOf === 'number' ? placed.get(picture.symbolOf) : undefined;
+      if (first && first.asset === imageResource) {
+        reference = first.reference;
+      } else {
+        delete picture.symbolOf;
+        resources.push([route, imageResource]);
+        reference = {
+          label: `Image: ${String(picture.alt || index + 1).slice(0, 100)}`,
+          kind: 'image', uri: address, status: 'available', reason: null, inline: true,
+        };
+        placed.set(index + 1, { asset: imageResource, reference });
+      }
+      picture.resourceUri = reference.uri;
     } else {
       const media = ['audio', 'video'].includes(String(picture.kind)), label = `${media ? 'Media' : 'Image'} ${index + 1}`;
       const issues = picture.imageIssues as { code: string; message: string }[] | undefined;
@@ -284,6 +294,7 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
       section: picture.section ?? null,
       source: picture.source ?? null,
       alt: picture.alt ?? null,
+      ...(picture.symbolOf && reference.uri ? { route: displayRoute('figures/' + picture.symbolOf + '/image.png', 'read_image') } : {}),
       kind: picture.kind ?? 'img',
       ...(picture.usage ? { usage: picture.usage } : {}),
       evidence: original ? 'media-original' : available ? 'embedded-asset' : 'unavailable',
@@ -310,8 +321,8 @@ export function projectEbookResources(raw: EbookDocument, view: TextResource, pr
       if (block) remember(reference, block);
       continue;
     }
-    reference.inline = cell.inline;
-    cell.grid.references.push({ ...reference, lines: [cell.lines] });
+    if (!reference.lines?.length) reference.inline = cell.inline;
+    cell.grid.references.push({ ...reference, inline: cell.inline, lines: [cell.lines] });
     if (cell.data) {
       const evidence = tableEvidence.get(cell.data) ?? [];
       evidence.push({ occurrence: index + 1, resourceUri: reference.uri });

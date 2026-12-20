@@ -77,16 +77,12 @@ export interface PptxText {
   shapeName?: string;
   readingText?: string;
   positionedOverText?: string;
-  media?: {
-    kind: 'audio' | 'video';
+  media?: Omit<import('../office/object-caption.js').CaptionedMedia, 'unavailable'> & {
     name?: string;
-    external?: boolean;
     target?: string;
-    caption?: import('../office/object-caption.js').PictureCaption;
     previewPicture?: string;
     sourcePart?: string;
     unavailable?: import('../image/media-containers.js').MediaPart['unavailable'];
-    route?: string;
   };
 }
 

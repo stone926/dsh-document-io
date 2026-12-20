@@ -1,17 +1,19 @@
-import { displayRoute } from '../resource-uri.js';
+import { ebookOrnament, EbookVisuals, smallInlineGraphic } from './ebook-visual.js';
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { posix } from 'node:path';
 import type { EpubMediaCatalog } from './ebook-media.js';
 import type { EbookPacking } from './ebook-packing.js';
+import { readMathML } from './ebook-mathml.js';
+import { ebookLayout } from './ebook-layout.js';
 import { EbookArchive } from './ebook-archive.js';
 import { ebookEncodingFailure } from './ebook-text-encoding.js';
 import { prepareEbookMetadataXml } from './ebook-xml.js';
 import { EbookStyles, EbookStylesheetCache, inlineScript, isSmallerInlineStyle, styleHeading, styleIndented, type EbookStyle, type EbookStylesheet } from './ebook-styles.js';
 import { epubFontLookup, kindleFontLookup, projectEbookCharacters, type EbookCharacterRecord } from './ebook-character-recovery.js';
 import {
-  EBOOK_ATOMIC_LINE_LIMIT, EBOOK_CONTINUATION_MARKER, ebookMarker, ebookParagraph, ebookTableCell, escapeEbookInline, wrapEbookPieces, wrapEbookReading,
-  type EbookCellPiece, type EbookReadingPiece,
+  EBOOK_ATOMIC_LINE_LIMIT, EBOOK_CONTINUATION_MARKER, ebookMarker, ebookNestedMarker, ebookParagraph, ebookTableCell, escapeEbookInline, wrapEbookPieces, wrapEbookReading, wrapMarker,
+  type EbookCellPiece, type EbookReadingPiece, type PicturePosition,
 } from './ebook-reading.js';
 import type { RubyLineSpan } from '../resource-types.js';
 import { parse, serializeOuter, type DefaultTreeAdapterMap } from 'parse5';
@@ -45,7 +47,7 @@ export interface EbookDocument {
 export interface EbookNavigationEntry { href: string; text: string; depth: number; sourceHref: string; target?: EbookTarget }
 export interface EbookParseResult {
   document: EbookDocument; view: string;
-  index: { totalLines: number; blocks: { blockId: string; label: string; startLine: number; endLine: number; locations: EbookLocation[] }[]; rubyLines?: Record<number, RubyLineSpan[]> };
+  index: { totalLines: number; picturePositions?: PicturePosition[]; blocks: { blockId: string; label: string; startLine: number; endLine: number; locations: EbookLocation[] }[]; rubyLines?: Record<number, RubyLineSpan[]> };
   warnings: string[]; coverage: Record<string, unknown>;
 }
 function fail(message: string): never { throw new DocumentError('DOCUMENT_CORRUPT', message, { backend: 'node-ebook' }); }
@@ -318,7 +320,11 @@ function visualAlternative(node: Element): string {
   const explicit = attr(node, 'alt') || attr(node, 'aria-label');
   if (explicit) return explicit;
   if (['img', 'image'].includes(node.tagName)) return '';
-  if (node.tagName === 'svg') return normalized(nodeChildren(node).filter(child => element(child) && ['title', 'desc'].includes(child.tagName)).map(child => nodeText(child)).join(' '));
+  if (node.tagName === 'svg') {
+    const labels = nodeChildren(node).filter(child => element(child) && ['title', 'desc'].includes(child.tagName))
+      .map(child => normalized(nodeText(child))).filter(Boolean);
+    return [...new Set(labels)].join(' — ');
+  }
   return normalized(nodeText(node));
 }
 function nodeText(node: Node, omitAnnotations = false): string {
@@ -327,7 +333,7 @@ function nodeText(node: Node, omitAnnotations = false): string {
   if (element(node) && ['rt', 'rp', 'rtc'].includes(node.tagName)) return '';
   if (element(node) && node.tagName === 'ruby') return rubyData(node).groups.map(group => group.base + (group.readings.length ? `(${group.readings.join(' / ')})` : '')).join('');
   if (omitAnnotations && annotation(node)) return '';
-  if (element(node) && node.tagName === 'math') return mathText(node);
+  if (element(node) && node.tagName === 'math') return readMathML(node).text;
   if (element(node) && node.tagName === 'br') return '\n';
   if (element(node) && ['sup', 'sub'].includes(node.tagName)) return `${node.tagName === 'sup' ? '^' : '_'}{${nodeChildren(node).map(child => nodeText(child, omitAnnotations)).join('')}}`;
   if (element(node) && ['img', 'image'].includes(node.tagName)) return visualAlternative(node);
@@ -347,19 +353,6 @@ function rubyData(node: Element): EbookRuby {
   flush();
   return { source: serializeOuter(node), base: groups.map(group => group.base).join(''), readings: groups.flatMap(group => group.readings), groups };
 }
-function mathText(node: Node): string {
-  if (!element(node)) return 'value' in node && node.nodeName === '#text' ? node.value.trim() : '';
-  const parts = nodeChildren(node).filter(item => element(item) || 'value' in item && item.nodeName === '#text' && item.value.trim()).map(mathText);
-  if (node.tagName === 'mfrac' && parts.length === 2) return `(${parts[0]})/(${parts[1]})`;
-  if (node.tagName === 'msup' && parts.length === 2) return `(${parts[0]})^{${parts[1]}}`;
-  if (node.tagName === 'msub' && parts.length === 2) return `(${parts[0]})_{${parts[1]}}`;
-  if (node.tagName === 'msubsup' && parts.length === 3) return `(${parts[0]})_{${parts[1]}}^{${parts[2]}}`;
-  if (node.tagName === 'msqrt') return `sqrt(${parts.join('')})`;
-  if (node.tagName === 'mroot' && parts.length === 2) return `root(${parts[0]},${parts[1]})`;
-  if (node.tagName === 'annotation' || node.tagName === 'annotation-xml') return '';
-  return parts.join('');
-}
-
 const visualTags = new Set(['img', 'image', 'svg', 'audio', 'video']);
 const blockTags = new Set([
   'p', 'div', 'section', 'article', 'main', 'header', 'footer', 'aside', 'blockquote', 'pre',
@@ -367,29 +360,18 @@ const blockTags = new Set([
   'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
 ]);
 
-function formulaMarkers(node: Element): EbookReadingPiece[] {
-  const text = normalized(attr(node, 'alttext')) || normalized(mathText(node)) || '(no text alternative)';
-  return wrapEbookReading([{ text }], EBOOK_ATOMIC_LINE_LIMIT - '[formula: ]'.length, '')
-    .map(part => ebookMarker(`[formula: ${part}]`));
-}
-
-function visualMarker(kind: 'image' | 'inline image' | 'media', index: number, alt: string, media?: string): EbookReadingPiece {
-  const chars: string[] = [];
-  for (const character of normalized(alt)) {
-    if (chars.length === 160) { chars[159] = '…'; break; }
-    chars.push(character);
-  }
-  const label = chars.join('');
-  if (kind === 'media') {
-    return ebookMarker(`[${media ?? 'media ' + index}${label ? ` ${JSON.stringify(label)}` : ''}]`, [index]);
-  }
-  return ebookMarker(`[figure ${displayRoute('figures/' + index + '/image.png', 'read_image')}${label ? `; alt=${JSON.stringify(label)}` : ''}]`, [index]);
+function formulaMarkers(reading: ReturnType<typeof readMathML>): EbookReadingPiece[] {
+  const prefix = reading.alternative ? '[formula · alt ' : '$';
+  const close = reading.alternative ? ']' : '$';
+  const value = reading.alternative ? JSON.stringify(reading.text) : reading.text;
+  return wrapEbookReading([{ text: value }], EBOOK_ATOMIC_LINE_LIMIT - prefix.length - close.length, '')
+    .map(part => ebookMarker(prefix + part + close));
 }
 
 function inlineMarker(kind: 'note' | 'noteref' | 'small', pieces: EbookReadingPiece[]): EbookReadingPiece {
-  const body = ebookParagraph(pieces).map(piece => piece.marker ? piece.text : piece.text.replace(/\]/gu, '\\]'))
-    .join('').replaceAll('\n', ' ');
-  return ebookMarker(`[${kind}: ${body}]`, pieces.flatMap(piece => piece.pictures ?? []));
+  const body = ebookParagraph(pieces).map(piece => piece.marker ? piece
+    : { text: piece.text.replace(/\]/gu, '\\]').replaceAll('\n', ' ') });
+  return wrapMarker(`[${kind}: `, body, ']');
 }
 
 function framedNote(parts: EbookReadingPiece[]): EbookReadingPiece[] {
@@ -416,8 +398,10 @@ class Builder {
   readonly document: EbookDocument = { metadata: {}, sections: [], texts: [], tables: [], pictures: [] };
   readonly warnings = new Set<string>(); readonly lines: string[] = [];
   readonly blocks: EbookParseResult['index']['blocks'] = [];
+  readonly picturePositions: PicturePosition[] = [];
   readonly rubyLines: Record<number, RubyLineSpan[]> = {};
   private hasRubyLines = false;
+  private readonly visuals = new EbookVisuals();
   private readonly stylesheetBudget = (): never => budget('Electronic book stylesheet rule budget exceeded.');
   private readonly stylesheets: EbookStylesheetCache;
   private navigationDepthByHref?: Map<string, Map<string, number>>;
@@ -468,6 +452,9 @@ class Builder {
       if (this.viewBytes > this.lim.view || this.lineCount >= this.lim.lines) budget('Electronic book reading view exceeds its budget.');
       this.lines.push(wrapped.text);
       const number = this.lineCount;
+      for (const { occurrence, start } of wrapped.pictures ?? []) {
+        this.picturePositions.push([occurrence, number, start]);
+      }
       if (wrapped.rubySpans?.length) {
         this.rubyLines[number] = wrapped.rubySpans;
         this.hasRubyLines = true;
@@ -497,6 +484,8 @@ class Builder {
     const references: { node: Node; value: { blockId?: string; position?: EbookPosition } }[] = [], pictureNodes = new Map<Element, Record<string, unknown>>();
     const styles = new EbookStyles(this.lim.objects, this.stylesheetBudget, this.stylesheets);
     const navigationDepth = this.navigationDepthFor(href);
+    const mathSources = new Map<Element, string>();
+    const formulas = new Map<Element, ReturnType<typeof readMathML>>();
     const rubyNodes = new Map<Element, EbookRuby>();
     const styledNodes = new Map<Element, EbookStyledContent>();
     const duokanNotes = new Set<string>();
@@ -532,7 +521,7 @@ class Builder {
             section.links.push(value); references.push({ node, value });
           }
         }
-        if (node.tagName === 'math') { section.formulas.push({ source: serializeOuter(node), text: mathText(node) }); sectionIssue(section, 'EBOOK_FORMULA_UNVERIFIED'); this.warnings.add('EBOOK_FORMULA_UNVERIFIED: Formula text is retained without verified mathematical structure.'); }
+        if (node.tagName === 'math') mathSources.set(node, serializeOuter(node));
         if (node.tagName === 'ruby') { const value = rubyData(node); rubyNodes.set(node, value); section.ruby.push(value); }
         if (ignored.has(node.tagName) && !['head', 'style'].includes(node.tagName)) { sectionIssue(section, 'EBOOK_ACTIVE_CONTENT_OMITTED', node.tagName); this.warnings.add('EBOOK_ACTIVE_CONTENT_OMITTED: Active and embedded content was omitted; scripts and external resources were not executed or fetched.'); }
         if (visualTags.has(node.tagName)) {
@@ -542,26 +531,20 @@ class Builder {
         }
       }
     }
-    const imageMarkers = new Map<Element, { piece: EbookReadingPiece; index: number }>();
+    const imageMarkers = new Map<Element, { piece: () => EbookReadingPiece; index: number }>();
     const runningText = new WeakMap<Element, boolean>();
     for (const node of visualNodes) {
       const sources = visualReferences(node), alt = visualAlternative(node), kind = node.tagName;
       const style = styles.style(node).values;
-      const height = /^((?:\d*\.)?\d+)em$/iu.exec(style.height ?? '');
       const parent = node.parentNode;
       let inlineImage = false;
-      if (['img', 'image'].includes(kind) && height && Number(height[1]) > 0 && Number(height[1]) <= 1.5
-        && style['vertical-align'] && !/^(?:block|none|table|flex|grid)$/iu.test(style.display ?? '')
-        && parent && element(parent)) {
+      if (['img', 'image'].includes(kind) && parent && element(parent)) {
         if (!runningText.has(parent)) runningText.set(parent, nodeChildren(parent).some(child =>
           'value' in child && child.nodeName === '#text' && Boolean(child.value.trim())));
-        inlineImage = runningText.get(parent)!;
+        inlineImage = smallInlineGraphic(style, runningText.get(parent)!);
       }
       const isMedia = kind === 'audio' || kind === 'video';
       const mediaRoute = isMedia && this.media?.bind(section.href, sources, kind);
-      const external = sources.length && sources.every(path => /^(?:https?:)?\/\//iu.test(path.trim()));
-      const media = !isMedia || !this.media ? undefined : mediaRoute ? kind + ' ' + mediaRoute + ' · export only'
-        : kind + (external ? ' · external' : ' · original unavailable');
       const picture = {
         ...(mediaRoute && { mediaRoute }),
         source: sources[0] ?? '', ...(sources.length > 1 ? { sources } : {}), alt, kind,
@@ -572,7 +555,8 @@ class Builder {
       const index = this.document.pictures.length;
       this.document.pictures.push(picture);
       pictureNodes.set(node, picture);
-      imageMarkers.set(node, { index, piece: visualMarker(isMedia ? 'media' : inlineImage ? 'inline image' : 'image', index + 1, alt, media) });
+      imageMarkers.set(node, { index, piece: () => this.visuals.marker(node, picture, index + 1, attr(node, 'title'),
+        nodeText, n => staticHiddenReason(n) || Number(styles.style(n).values.opacity) === 0, this.lim.width) });
     }
     if (visualNodes.length) {
       this.warnings.add('EBOOK_VISUAL_CONTENT_OMITTED: Images and media use markers linked to source occurrences.');
@@ -585,6 +569,15 @@ class Builder {
       if (this.textBytes > this.lim.text) budget('Electronic book character evidence exceeds its byte budget.');
     });
     if (records.length) section.characterRecovery = records;
+    for (const [node, source] of mathSources) {
+      const reading = readMathML(node);
+      formulas.set(node, reading);
+      section.formulas.push({ source, text: reading.text });
+      if (reading.incomplete) {
+        sectionIssue(section, 'EBOOK_FORMULA_UNVERIFIED');
+        this.warnings.add('EBOOK_FORMULA_UNVERIFIED: Some formula structure is incomplete.');
+      }
+    }
     if (options.sourceOffsets?.length) {
       const starts = new Map<number, Node>(), textRanges: { start: number; end: number; node: Node }[] = [];
       for (const node of sourceOrder) {
@@ -655,7 +648,8 @@ class Builder {
     const hasBlockChild = new Set<Node>();
     for (let index = sourceOrder.length - 1; index >= 0; index--) {
       const node = sourceOrder[index]!;
-      if (nodeChildren(node).some(child => hasBlockChild.has(child) || element(child) && blockTags.has(child.tagName))) {
+      if (nodeChildren(node).some(child => hasBlockChild.has(child) || element(child) && blockTags.has(child.tagName) && child.tagName !== 'br'
+        && (child.tagName !== 'math' || attr(child, 'display') === 'block'))) {
         hasBlockChild.add(node);
       }
     }
@@ -735,7 +729,7 @@ class Builder {
       const visual = imageMarkers.get(node);
       if (visual) {
         if (collect) contributors.add(node);
-        return [visual.piece];
+        return [visual.piece()];
       }
       if (tag === 'ruby') {
         const data = records.length ? rubyData(node) : rubyNodes.get(node)!;
@@ -750,7 +744,7 @@ class Builder {
       if (tag === 'br') return [{ text: '\n' }];
       if (tag === 'math') {
         if (collect) contributors.add(node);
-        return formulaMarkers(node);
+        return formulaMarkers(formulas.get(node)!);
       }
       const isNote = annotation(node);
       const isNoteReference = noteReference(node);
@@ -760,24 +754,26 @@ class Builder {
       if (script) {
         const scriptBody = ebookParagraph(parts).map(part => ({ ...part, text: part.text.replaceAll('\n', ' ') }));
         const values = wrapEbookPieces(scriptBody, EBOOK_ATOMIC_LINE_LIMIT - 3, '');
-        parts = values.map(value => ebookMarker(`${script === 'super' ? '^' : '_'}{${value.text}}`, value.pictures));
+        parts = values.map(value => wrapMarker(script === 'super' ? '^{' : '_{', [value], '}'));
       } else if (!inNote && !isNote && !inScript && !blockTags.has(tag) && !parts.some(part => part.text.includes('\n'))
         && smaller(node, style)) {
         const small = inlineMarker('small', parts);
         if (small.text.length <= EBOOK_ATOMIC_LINE_LIMIT) parts = [small];
         else parts = wrapEbookPieces(ebookParagraph(parts), EBOOK_ATOMIC_LINE_LIMIT - 16, '')
-          .map(value => ebookMarker(`[small: ${value.text}]`, value.pictures));
+          .map(value => wrapMarker('[small: ', [value], ']'));
       }
       if (isNote) {
         const note = inlineMarker('note', parts);
         parts = note.text.length > EBOOK_ATOMIC_LINE_LIMIT ? framedNote(parts) : [note];
       }
-      if ((tag === 'i' || tag === 'em') && parts.every(part => !part.marker && !part.ruby && !part.text.includes('\n'))) {
-        const text = parts.map(part => part.text).join('');
-        const marked = `<${tag}>${escapeEbookInline(text.trim())}</${tag}>`;
-        if (marked.length <= EBOOK_ATOMIC_LINE_LIMIT) {
-          parts = [{ text: text.match(/^\s*/u)![0] }, ebookMarker(marked), { text: text.match(/\s*$/u)![0] }];
-        }
+      if ((tag === 'i' || tag === 'em') && parts.every(part => !part.marker && !part.ruby)) {
+        const lines = parts.map(part => part.text).join('').split('\n');
+        parts = lines.flatMap((text, i): EbookReadingPiece[] => {
+          const before = i ? [{ text: '\n' }] : [];
+          const marked = `<${tag}>${escapeEbookInline(text.trim())}</${tag}>`;
+          if (!text.trim() || marked.length > EBOOK_ATOMIC_LINE_LIMIT) return [...before, { text }];
+          return [...before, { text: text.match(/^\s*/u)![0] }, ebookMarker(marked), { text: text.match(/\s*$/u)![0] }];
+        });
       }
       if (isNoteReference) {
         const reference = inlineMarker('noteref', parts);
@@ -816,19 +812,42 @@ class Builder {
         if (inlineImage) append(inline(node, inNote));
         else {
           flush();
-          bind(node, this.add(section, 'picture', [visual.piece], `ebook:/pictures/${visual.index}`));
+          bind(node, this.add(section, 'picture', [visual.piece()], `ebook:/pictures/${visual.index}`));
         }
         return;
       }
       if (tag === 'br') { contributors.add(node); buffer.push({ text: '\n' }); return; }
       if (tag === 'math') {
-        flush();
-        bind(node, this.add(section, 'formula', formulaMarkers(node)));
+        const parent = node.parentNode;
+        if (attr(node, 'display') !== 'block' && parent && element(parent) && !['body', 'section', 'article', 'main'].includes(parent.tagName)) {
+          append(inline(node, inNote));
+        } else {
+          flush();
+          bind(node, this.add(section, 'formula', formulaMarkers(formulas.get(node)!)));
+        }
         return;
       }
       if (tag === 'table') {
         flush();
         if (isNote) standalone(node, 'note_start', ebookMarker('[note]'));
+        const layout = ebookLayout(node, staticHiddenReason);
+        if (layout) {
+          this.cells += layout.kind === 'container' ? 1 : 3 * layout.cells.length;
+          if (this.cells > this.lim.cells) budget('Electronic book table cell budget exceeded.');
+          if (layout.kind === 'container') {
+            walk(layout.cell, listDepth, inNote || isNote);
+            flush();
+          } else {
+            for (const row of layout.cells) {
+              const parts = row.map(cell => ebookParagraph(inline(cell, inNote || isNote, false, false)));
+              const body = parts.flatMap((part, i) => i ? [{ text: ' ' }, ...part] : part);
+              const id = this.add(section, 'formula', ebookParagraph(body, parts[0]!.length ? '' : '  '));
+              for (const cell of row) { bind(cell, id); bindRendered(cell, id); }
+            }
+          }
+          if (isNote) standalone(node, 'note_end', ebookMarker('[/note]'));
+          return;
+        }
         const blockId = this.table(section, node, (source, blockId) => {
           if (blockId && element(source) && source.tagName === 'table') nodeBlocks.set(source, blockId);
           bind(source, blockId); bindRendered(source, blockId, element(source) && source.tagName === 'table');
@@ -873,7 +892,8 @@ class Builder {
         return;
       }
       const style = styles.style(node);
-      let heading = tag === 'p' && normalized(nodeText(node)) ? styleHeading(style) : undefined;
+      const paragraph = tag === 'p' && normalized(nodeText(node));
+      let heading = paragraph && !ebookOrnament.test(paragraph) ? styleHeading(style) : undefined;
       if (heading && navigationDepth.size) {
         const pending = [node as Node];
         while (pending.length) {
@@ -1017,7 +1037,7 @@ class Builder {
           if (isNote) this.add(section, 'note_start', [ebookMarker('[note]')]);
           this.table(section, node, bind, render, depth + 1, { self_ref, row: cell.row, column: cell.column });
           if (isNote) this.add(section, 'note_end', [ebookMarker('[/note]')]);
-          return [{ text: `[Nested table ${childIndex + 1}]`, marker: true, table: childRef }];
+          return [{ text: ebookNestedMarker(childRef), marker: true, table: childRef }];
         }
         if (!nestedAncestors.has(node)) return render(node);
         let parts = nodeChildren(node).flatMap(content);
@@ -1035,7 +1055,7 @@ class Builder {
         return parts;
       };
       const pieces = content(cell.node).map(piece => ({ ...piece, text: clean(piece.text) }));
-      Object.assign(cell.data, ebookTableCell(pieces));
+      Object.assign(cell.data, ebookTableCell(pieces, this.picturePositions));
       this.textBytes += Buffer.byteLength(cell.data.text);
       if (this.textBytes > this.lim.text) budget('Electronic book table text exceeds its byte budget.');
     }
@@ -1055,7 +1075,8 @@ class Builder {
     const coverage = { processing: 'complete', unit: 'ebook-section', processedUnits: count, totalUnits: count, sourceCompleteness: 'not-verified', semanticQuality: hasKnownLoss ? 'known-loss' : 'not-verified', visualPixelsIncluded: false,
       ...(this.document.sections.some(section => section.spineOrdinal !== undefined) ? { originalSpineSections: this.document.sections.filter(section => section.spineOrdinal !== undefined).length, linkedResourceSections: this.document.sections.filter(section => section.supplemental).length } : {}),
       scope: 'EPUB package spine and actually linked manifest HTML resources, or MOBI/KF8 text sections; static HTML text and tables', limitations: ['Static type/class/id child/descendant CSS cascades preserve semantic styles; full CSS layout, conditional rules, pseudo-selectors and visibility are retained in source without rendering.', 'Fixed page numbers are not available.', 'External resources and active content are not fetched or executed.'] };
-    return { document: this.document, view: this.lines.length ? this.lines.join('\n') + '\n' : '', index: { totalLines: this.lineCount, blocks: this.blocks, ...(this.hasRubyLines ? { rubyLines: this.rubyLines } : {}) }, warnings: [...this.warnings], coverage };
+    return { document: this.document, view: this.lines.length ? this.lines.join('\n') + '\n' : '', index: { totalLines: this.lineCount, blocks: this.blocks,
+      ...(this.picturePositions.length ? { picturePositions: this.picturePositions } : {}), ...(this.hasRubyLines ? { rubyLines: this.rubyLines } : {}) }, warnings: [...this.warnings], coverage };
   }
 }
 

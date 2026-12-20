@@ -9,7 +9,7 @@ interface Rule { selector: string; parts: string[]; relations: string[]; specifi
 export interface EbookFontFace { family: string; descriptors: ReadonlyMap<string, string>; href: string }
 interface CompiledStylesheet { rules: Rule[]; unevaluated: string[]; faces: Omit<EbookFontFace, 'href'>[]; uncertainFonts: boolean }
 const inherited = new Set(['color', 'font-size', 'font-family', 'font-style', 'font-weight', 'line-height', 'text-align', 'text-indent', 'visibility', 'writing-mode', '-webkit-writing-mode', 'list-style-type']);
-const properties = new Set([...inherited, 'display', 'height', 'text-decoration', 'vertical-align', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left']);
+const properties = new Set([...inherited, 'display', 'opacity', 'height', 'width', 'text-decoration', 'vertical-align', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left']);
 const attribute = (node: Element, name: string) => node.attrs.find(item => item.name === name)?.value ?? '';
 
 function withoutComments(source: string) {

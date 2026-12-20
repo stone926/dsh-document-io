@@ -25,6 +25,7 @@ import {
 import { presentationFields, workbookFields } from './office/office-field-readings.js';
 import type { PptxStructure } from './pptx/pptx-types.js';
 import { EBOOK_SOURCES, unpackEbook } from './ebook/ebook-packing.js';
+import { ebookImageOccurrence, qualifyEbookFigures } from './ebook/ebook-figure-marks.js';
 import type { EbookDocument } from './ebook/ebook-parser.js';
 import { EBOOK_READING_REPRESENTATION } from './ebook/ebook-image-cache.js';
 import { EMBEDDED_IMAGE_RENDERER_UNAVAILABLE } from './image/picture-resources.js';
@@ -426,18 +427,26 @@ function projectTableEntry(params: {
   alerts.push(...rootTableAlerts);
   if (isPresentation(format)) tableAlertsBySourceLine.set(entry.startLine, rootTableAlerts);
   const tableLoss = tableAlerts.some(item => TABLE_LOSS_CODES.includes(item.code));
-  const children = isEbook(format) ? ((table as TableIR & { nestedTables?: { self_ref: string; row: number; column: number }[] }).nestedTables ?? []).flatMap(child => {
-    const match = /^#\/tables\/(\d+)$/.exec(child.self_ref);
-    if (!match) return [];
-    const childId = Number(match[1]) + 1;
-    const nestedRoute = `${base}/tables/${childId}`;
-    return [{
-      reference: ref(uri(nestedRoute), `Nested table ${childId}`, 'grid'),
-      line: `[table ${nestedRoute}; nested in r${child.row + 1}c${child.column + 1}]`,
-    }];
-  }) : [];
-  for (const [index, child] of children.entries()) child.reference.lines = [lineRange(grid.lines.length + index + 1)];
-  const tableReferences = children.map(child => child.reference);
+  const childLines: string[] = [];
+  const tableReferences: ResourceReference[] = [];
+  if (isEbook(format)) {
+    const nested = (table as import('./ebook/ebook-parser.js').EbookTable).nestedTables;
+    const positions = new Map<string, number>();
+    if (nested?.length) for (const [row, line] of grid.lines.entries()) {
+      for (const match of line.matchAll(/(?<!\\)\[table (tables\/\d+)\]/gu)) positions.set(match[1]!, row);
+    }
+    for (const child of nested ?? []) {
+      const match = /^#\/tables\/(\d+)$/u.exec(child.self_ref);
+      if (!match) continue;
+      const childId = Number(match[1]) + 1;
+      const nestedRoute = `${base ? base + '/' : ''}tables/${childId}`;
+      const reference = ref(uri(nestedRoute), `Nested table ${childId}`, 'grid');
+      const row = positions.get(nestedRoute) ?? -1;
+      if (row < 0) childLines.push(`[table ${nestedRoute} · r${child.row + 1}c${child.column + 1}]`);
+      reference.lines = [lineRange(row < 0 ? grid.lines.length + childLines.length : row + 1)];
+      tableReferences.push(reference);
+    }
+  }
   if (presentation && (table.visualOverlays?.length || table.overlappingTables?.length)) {
     tableReferences.push({ ...ref(uri(dataRoute), 'Table overlay source evidence', 'data'), inline: false });
   }
@@ -466,7 +475,7 @@ function projectTableEntry(params: {
     tableReferences.push({ ...ref(uri(base + '/reading.txt'), 'Slide text with positioned formulas'), inline: false, lines: gridLines });
     gridAlerts = gridAlerts.map(item => item.params?.positionedFormulaOverlay ? { ...item, lines: gridLines } : item);
   }
-  resources.push([route, { type: 'text', lines: [...grid.lines, ...children.map(child => child.line)], blocks: grid.index.blocks, tableFormat: grid.format, tableWindow: grid.tableWindow, selection: `table ${id}`, representation: 'table-cell-records', raw: tableEvidence, references: tableReferences, alerts: gridAlerts, processedUnits: 1, totalUnits: 1 }]);
+  resources.push([route, { type: 'text', lines: [...grid.lines, ...childLines], blocks: grid.index.blocks, tableFormat: grid.format, tableWindow: grid.tableWindow, selection: `table ${id}`, representation: 'table-cell-records', raw: tableEvidence, references: tableReferences, alerts: gridAlerts, processedUnits: 1, totalUnits: 1 }]);
   const evidence = book ? { lines: [] } : evidenceText(tableDataView);
   resources.push([dataRoute, { type: 'text', ...evidence, selection: `table ${id} data`, representation: 'table-ir', raw: tableDataView, references: previews, alerts: [], processedUnits: 1, totalUnits: 1 }]);
   const html = tableHtml(table, raw.tables);
@@ -607,10 +616,10 @@ function finalizeEbookProjection(
     const quality = view.semanticQuality === 'known-loss' || view.sourceAccounting.semanticQuality === 'known-loss' ? 'known-loss' : 'not-verified';
     view.semanticQuality = quality; view.sourceAccounting.semanticQuality = quality;
     view.sourceAccounting.savedPreviewAvailableCount = pictureResources.filter(picture => picture.evidenceKind === 'embedded-asset'
-      && book.pictures[picture.pictureIndex]?.usage !== 'stylesheet').length;
+      && ebookImageOccurrence(book.pictures[picture.pictureIndex]!)).length;
     const distinctKeys = new Set<string>();
     for (const [index, picture] of book.pictures.entries()) {
-      if (picture.usage === 'stylesheet') continue;
+      if (!ebookImageOccurrence(picture)) continue;
       const asset = picture.asset as { sourceSha256?: string } | undefined;
       distinctKeys.add(asset?.sourceSha256 ? `sha256:${asset.sourceSha256}` : `occurrence:${index}`);
     }
@@ -755,6 +764,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     }
     workbookCoverage = { layout: index.layout };
     const preparedByIndex = new Map(pictureResources.map(item => [item.pictureIndex, item]));
+    if (book) qualifyEbookFigures(book, original, index, preparedByIndex);
     const entries: FigureViewBlock[] = presentation && slidePage === undefined && !metadata.selectedSlides
       ? foldRepeatedFigures(index.blocks ?? [], raw, preparedByIndex, sourceSlideCount(alerts, metadata.pageCount ?? 0), maxLineChars)
       : index.blocks ?? [];
@@ -955,7 +965,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
     ...(rubyLines ? { rubyLines } : {}),
     references: distinctReferences(references), alerts, ...(units ? { units } : {}), processedUnits: 1, totalUnits: 1,
     raw: slideObjects?.structure(raw) ?? raw };
-  const pictureCount = book ? book.pictures.filter(picture => picture.usage !== 'stylesheet').length
+  const pictureCount = book ? book.pictures.filter(ebookImageOccurrence).length
     : presentation ? standaloneSlidePictureCount(raw) : (raw.pictures?.length ?? 0);
   if (!isWorkbook(state.format)) view.sourceAccounting = extractionAccounting(alerts,
     pictureCount + (raw.tables ?? []).reduce((count, table) => count + (table.imageCells?.length ?? 0), 0),
@@ -972,7 +982,7 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
   }
   if (book) {
     if (book.media?.length) resources.push(...packageMediaResources(book.media, uri,
-      { lineWidth: owner.config.readMaxLineLength, maxViewBytes: owner.config.maxArtifactBytes }));
+      { lineWidth: owner.config.readMaxLineLength, maxViewBytes: owner.config.maxArtifactBytes }, book.pictures));
     finalizeEbookProjection(book, raw, view, metadata, pictureResources, owner.config.readMaxLineLength, uri, resources, alerts);
   }
   if (presentation) {

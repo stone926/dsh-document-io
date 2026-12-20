@@ -13,7 +13,7 @@ import { shapeNumbering } from './ppt-binary-numbering.js';
 import { binaryParagraphs } from './ppt-binary-text.js';
 import { pictureCaption } from '../office/object-caption.js';
 import { delimitedFormula } from '../office/formula-reading.js';
-import { mediaMarker } from './pptx-media.js';
+import { mediaMarker } from '../office/object-caption.js';
 import { binaryTiming } from './ppt-binary-timing.js';
 import { originalPptOleMathText } from './pptx-ppt-source-ole.js';
 import { PptxOleMath } from './pptx-ole-math.js';

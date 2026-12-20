@@ -16,5 +16,5 @@ export const PDF_STYLE_TOKENS = {
 
 const pdfTags = [...new Set(Object.values(PDF_STYLE_TOKENS).flat().filter(token => token.startsWith('<')))].join('|');
 export const RESERVED_PDF_INLINE = new RegExp(pdfTags + String.raw`|<span>|\[(?:blank|graphic|red)\]`, 'giu');
-const decoration = /<(?:\/?(?:sub|sup|strong|em|u|s|mark)|(?:s|u) data-style="[^"<>]+"|mark data-highlight="[^"<>]+"|span data-(?:emphasis|color)="[^"<>]+")>/u;
+const decoration = /<(?:\/?(?:sub|sup|strong|em|i|u|s|mark)|(?:s|u) data-style="[^"<>]+"|mark data-highlight="[^"<>]+"|span data-(?:emphasis|color)="[^"<>]+")>/u;
 export const INLINE_TAG_SOURCE = pdfTags + '|' + decoration.source;

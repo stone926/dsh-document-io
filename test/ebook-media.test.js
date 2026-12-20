@@ -100,8 +100,8 @@ test('media budgets use input/artifact bounds; missing and invalid declared stre
 
 test('EPUB reads and original exports bind the first admitted local source and keep repeated occurrences', async t => {
   const h = await hostHarness(t), name = 'chapter.epub', body = '<html><body>'
-    + '<video src="video.mp4#t=0,1"></video><audio><source src="bad.mp3"/><source src="a%201.mp3"/></audio>'
-    + '<p>Repeat</p><video src="video.mp4"/><audio src="https://example.invalid/a.mp3"/>'
+    + '<video src="video.mp4#t=0,1" title="Opening"></video><audio title="Listening lesson"><source src="bad.mp3"/><source src="a%201.mp3"/></audio>'
+    + '<p>Repeat</p><video src="video.mp4" title="Closing"/><audio src="https://example.invalid/a.mp3"/>'
     + '<audio src="bad.mp3"/><video src="a%201.mp3"/></body></html>';
   const bytes = zipSync({ mimetype: Buffer.from('application/epub+zip'),
     'META-INF/container.xml': Buffer.from('<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>'),
@@ -120,6 +120,12 @@ test('EPUB reads and original exports bind the first admitted local source and k
   assert.match(text, /audio · original unavailable/u);
   assert.match(text, /video · original unavailable/u);
   assert.doesNotMatch(text, /media\/3|example\.invalid|media\/index|figures\//);
+  assert.match(text, /alt "Opening"/u);
+  assert.match(text, /alt "Closing"/u);
+  assert.match(text, /alt "Listening lesson"/u);
+  const index = await h.call('read', { file_path: file + 'media/index.txt' });
+  assert.match(index.content[0].text, /audio "Listening lesson"/u);
+  assert.doesNotMatch(index.content[0].text, /Opening|Closing/u);
   for (const [route, expected] of [['media/1.mp4', mp4()], ['media/2.mp3', mp3()]]) {
     const file_path = file + route;
     const handle = await h.call('read', { file_path });

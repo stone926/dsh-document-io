@@ -31,7 +31,7 @@ export function shortCaption(text: string, max: number) {
 }
 
 export interface PictureCaption {
-  kind: 'alt' | 'auto alt' | 'name';
+  kind: 'alt' | 'auto alt' | 'name' | 'labels';
   text: string;
 }
 
@@ -76,4 +76,18 @@ export function captionedMarker(head: string, caption?: PictureCaption, width = 
   return plain;
 }
 
-export const CAPTION_SUFFIX = String.raw` · (?:alt|auto alt|name) "(?:[^"\\\r\n]|\\.)*"`;
+export interface CaptionedMedia {
+  kind: 'audio' | 'video';
+  route?: string;
+  caption?: PictureCaption;
+  external?: boolean;
+  unavailable?: string;
+}
+
+export function mediaMarker(media: CaptionedMedia, width?: number): string {
+  const head = media.route ? `${media.kind} ${media.route} · export only`
+    : `${media.kind} · ${media.external ? 'external' : media.unavailable ?? 'original unavailable'}`;
+  return captionedMarker(head, media.caption, width);
+}
+
+export const CAPTION_SUFFIX = String.raw` · (?:alt|auto alt|name|labels) "(?:[^"\\\r\n]|\\.)*"`;

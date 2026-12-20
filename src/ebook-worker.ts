@@ -161,7 +161,7 @@ async function parse({ source, outputDir, format, config, fingerprint, resourceD
   }
   if (availableInReading) parsed.warnings.push('EBOOK_IMAGE_PIXELS_DEFERRED: Embedded image pixels are linked as separate resources; read their image URI to inspect them.');
   if (unavailable) {
-    parsed.warnings.push(`EBOOK_IMAGE_UNAVAILABLE: Image resources are unavailable for ${unavailable} occurrences; source evidence records the affected objects.`);
+    parsed.warnings.push(`EBOOK_IMAGE_UNAVAILABLE: ${unavailable} image occurrence${unavailable === 1 ? ' is' : 's are'} unavailable.`);
   }
   if (unavailableStylesheet) parsed.warnings.push(`EBOOK_STYLESHEET_IMAGE_UNAVAILABLE: ${unavailableStylesheet} stylesheet image reference(s) are unavailable; see ebook image evidence.`);
   if (mediaCount) parsed.warnings.push(`EBOOK_MEDIA_STATIC_PLACEHOLDER: ${mediaCount} audio/video occurrence(s) have no verified local original.`);
@@ -171,8 +171,8 @@ async function parse({ source, outputDir, format, config, fingerprint, resourceD
   };
   parsed.coverage.imageAssets = { occurrences: images.assets.length, available: availableKeys.size, issues: images.issues.length };
   const imageIssues = images.issues.filter(issue => !/^(?:font|media):/.test(issue.key)
-    && parsed.document.pictures[Number(issue.key)]?.usage !== 'stylesheet');
-  if (imageIssues.length) parsed.warnings.push(`EBOOK_IMAGE_EXTRACTION: ${imageIssues.length} image occurrence(s) need attention; see ebook image evidence.`);
+    && availableKeys.has(Number(issue.key)) && parsed.document.pictures[Number(issue.key)]?.usage !== 'stylesheet');
+  if (imageIssues.length) parsed.warnings.push(`EBOOK_IMAGE_EXTRACTION: ${imageIssues.length} image extraction issue${imageIssues.length === 1 ? '' : 's'} with available previews.`);
   for (const issue of images.issues.filter(issue => issue.key.startsWith('font:'))) parsed.warnings.push(`EBOOK_FONT_RESOURCE: ${issue.source}: ${issue.code}: ${issue.message}`);
   for (const issue of images.issues.filter(issue => issue.key.startsWith('media:'))) parsed.warnings.push(`EBOOK_MEDIA_RESOURCE: ${issue.source}: ${issue.code}: ${issue.message}`);
   const omitted = parsed.document.sections.filter(section => section.issueCodes?.includes(EBOOK_OMITTED_CONTENT));
@@ -197,7 +197,7 @@ async function parse({ source, outputDir, format, config, fingerprint, resourceD
     join(outputDir, 'line-index.json'),
     packing.index(parsed.index),
     remainingArtifactBytes,
-    new Set(['blocks', 'sources', 'stylePool']),
+    new Set(['blocks', 'sources', 'stylePool', 'picturePositions']),
   );
   await writeJsonStreamed(
     join(outputDir, 'ebook.json'),

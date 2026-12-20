@@ -41,9 +41,25 @@ function handle(file: MediaFile, limits: Limits): TextResource {
   return { ...common, alerts: [], lines, references: [], representation: 'embedded-media-original', selection: file.path, raw: file.item };
 }
 
-export function packageMediaResources(items: MediaPart[], uri: Uri, limits: Limits): Resource[] {
+class MediaCaptions {
+  private readonly captions = new Map<string, string | null>();
+
+  add(route: unknown, value: unknown) {
+    if (typeof route !== 'string' || !route || typeof value !== 'string' || !value) return;
+    this.captions.set(route, this.captions.has(route) && this.captions.get(route) !== value ? null : value);
+  }
+
+  file(item: MediaPart, index: number, slide?: number): MediaFile {
+    const path = mediaPath(item, index, slide);
+    return { item, path, ...(slide && { slides: [slide] }), caption: this.captions.get(path) ?? undefined };
+  }
+}
+
+export function packageMediaResources(items: MediaPart[], uri: Uri, limits: Limits, pictures: Record<string, unknown>[]): Resource[] {
   if (!items.length) return [];
-  const files = items.map((item, i) => ({ item, path: mediaPath(item, i + 1) }));
+  const captions = new MediaCaptions();
+  for (const picture of pictures) captions.add(picture.mediaRoute, picture.mediaCaption);
+  const files = items.map((item, i) => captions.file(item, i + 1));
   return [['media/index.txt', catalog(files, uri, limits)], ...files.filter(file => !file.item.unavailable).map((file): Resource => [file.path, handle(file, limits)])];
 }
 
@@ -58,19 +74,14 @@ export function wordMediaResource(items: MediaPart[], route: string, uri: Uri, l
 export function presentationMediaResources(raw: PptxStructure, uri: Uri, limits: Limits, page?: number): Resource[] {
   const resources: Resource[] = [];
   const byPart = new Map<string, MediaFile>();
-  const captions = new Map<string, string | null>();
+  const captions = new MediaCaptions();
   for (const { media, content_layer } of raw.texts ?? []) {
-    const route = media?.route, value = media?.caption?.text;
-    if (!route || !value || content_layer !== 'body') continue;
-    captions.set(route, captions.has(route) && captions.get(route) !== value ? null : value);
+    if (content_layer === 'body') captions.add(media?.route, media?.caption?.text);
   }
   for (const slide of Object.values(raw.pages ?? {})) {
     if (!slide.media?.length) continue;
     const number = slide.page_no;
-    const files = slide.media.map((item, i) => {
-      const path = mediaPath(item, i + 1, number);
-      return { item, path, slides: [number], caption: captions.get(path) ?? undefined };
-    });
+    const files = slide.media.map((item, i) => captions.file(item, i + 1, number));
     for (const file of files) {
       if (!file.item.unavailable) resources.push([file.path, handle(file, limits)]);
       const known = byPart.get(file.item.part);

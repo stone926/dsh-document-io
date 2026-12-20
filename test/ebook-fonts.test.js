@@ -55,7 +55,7 @@ test('EPUB projects only the active packaged font and exports the same reading w
     assert.equal(changes.length, 5);
     const operator = changes.find(change => change.mathToken === 'operator');
     assert.equal(operator.reading, mode === 'heuristic' ? '=' : '[unknown symbol]');
-    assert.ok(result.view.includes(`[formula: ${operator.reading}¼]`));
+    assert.ok(result.view.includes(mode === 'heuristic' ? '$=¼$' : '$\\text{[unknown symbol]}¼$'));
     assert.match(result.view, /Ambiguous \[unknown symbol\]/);
     const unresolved = changes.at(-1);
     assert.equal(unresolved.recovery.evidenceStatus, 'ambiguous');

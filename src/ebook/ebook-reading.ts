@@ -2,10 +2,13 @@ import { CONTINUATION_PREFIX as CONTINUED } from '../inline-markup.js';
 import type { TableReadingAtom } from '../grid-types.js';
 import type { RubyLineSpan } from '../resource-types.js';
 
+type PictureMark = { occurrence: number; start: number };
+export type PicturePosition = [occurrence: number, line: number, start: number];
+
 export interface EbookReadingPiece {
   text: string;
   marker?: true;
-  pictures?: number[];
+  pictures?: PictureMark[];
   ruby?: { base: string; reading: string };
 }
 
@@ -14,17 +17,35 @@ export interface EbookCellPiece extends EbookReadingPiece {
   boundary?: 'open' | 'close';
 }
 
-export function ebookMarker(text: string, pictures?: number[]): EbookReadingPiece {
+export function ebookMarker(text: string, pictures?: PictureMark[]): EbookReadingPiece {
   return { text, marker: true, ...(pictures?.length ? { pictures } : {}) };
 }
 
+export function ebookVisualMarker(text: string, occurrence: number) {
+  return ebookMarker(text, [{ occurrence, start: 0 }]);
+}
+
+function move(pictures: PictureMark[], shift: number) {
+  return pictures.map(({ occurrence, start }) => ({ occurrence, start: start + shift }));
+}
+
+export function wrapMarker(before: string, pieces: EbookReadingPiece[], after: string) {
+  const pictures: PictureMark[] = [];
+  let text = before;
+  for (const piece of pieces) {
+    if (piece.pictures) pictures.push(...move(piece.pictures, text.length));
+    text += piece.text;
+  }
+  return ebookMarker(text + after, pictures);
+}
+
 const RESERVED_START = new RegExp(
-  '^(?:\\s*\\[(?:page|slide|sheet|workbook|formula|table|image|floating image|glyph image|inline image|figure|media|textbox|labels|drawing'
+  '^(?:\\s*\\[(?:page|slide|sheet|workbook|formula|table|image|floating image|glyph image|inline image|figure|media|audio|video|textbox|labels|drawing'
   + '|comment|footnote|endnote|notes?|\\/note|small|code|\\/code|sidebar|\\/sidebar|continued|noteref|Nested table)\\b'
   + '|\\s*#{1,6}\\s|\\s*>)',
   'iu',
 );
-const INLINE_RESERVED = /\[(?=(?:note:|\/note\]|small:|figure |image \d|glyph image \d|inline image \d|media \d|formula:|noteref\b|Nested table \d|code\]|\/code\]|sidebar\]|\/sidebar\]))/giu;
+const INLINE_RESERVED = /\[(?=(?:note:|\/note\]|small:|figure |labels\]|image (?:unavailable|\d)|glyph image \d|inline image \d|media \d|(?:audio|video) |table tables\/\d|formula(?:[: ]|$)|noteref\b|Nested table \d|code\]|\/code\]|sidebar\]|\/sidebar\]))/giu;
 export function escapeEbookInline(text: string) {
   return text.replace(INLINE_RESERVED, '\\[').replace(/<(\/?(?:em|i)>)/giu, '\\<$1');
 }
@@ -70,7 +91,11 @@ export function ebookParagraph(parts: readonly EbookReadingPiece[], indent: stri
   return [{ text: indent }, ...joinLines(trimmed.slice(first, last + 1))];
 }
 
-export function ebookTableCell(parts: readonly EbookCellPiece[]) {
+export function ebookNestedMarker(ref: string) {
+  return '[table tables/' + (Number(ref.slice('#/tables/'.length)) + 1) + ']';
+}
+
+export function ebookTableCell(parts: readonly EbookCellPiece[], positions: PicturePosition[]) {
   const pieces = joinLines(normalizedLines(parts));
   const readingAtoms: TableReadingAtom[] = [];
   const nested = pieces.some(piece => piece.table);
@@ -89,8 +114,12 @@ export function ebookTableCell(parts: readonly EbookCellPiece[]) {
         group = undefined;
       }
     } else if (piece.marker) {
-      if (!group) readingAtoms.push({ start, end: offset, ...(piece.pictures ? { pictures: piece.pictures } : {}) });
-      else for (const occurrence of piece.pictures ?? []) (group.pictures ??= []).push(occurrence);
+      const atom = group ?? { start, end: offset };
+      for (const mark of piece.pictures ?? []) {
+        (atom.pictures ??= []).push(mark.occurrence);
+        positions.push([mark.occurrence, 0, start + mark.start]);
+      }
+      if (!group) readingAtoms.push(atom);
     }
     if (nested) {
       const previous = contentParts.at(-1);
@@ -113,7 +142,7 @@ interface WrappedEbookLine extends EbookReadingPiece {
 export function wrapEbookPieces(parts: readonly EbookReadingPiece[], width: number, continuation: string): WrappedEbookLine[] {
   const lines: WrappedEbookLine[] = [];
   let line = '', continued = false, startsWithMarker = false, hasVisible = false;
-  let pictures: number[] = [];
+  let pictures: PictureMark[] = [];
   let rubySpans: RubyLineSpan[] = [];
   const finish = (nextContinued: boolean) => {
     const escapedStart = Boolean(continuation && !startsWithMarker && RESERVED_START.test(line));
@@ -125,7 +154,7 @@ export function wrapEbookPieces(parts: readonly EbookReadingPiece[], width: numb
       : undefined;
     lines.push({
       text: `${prefix}${escaped}`,
-      ...(pictures.length ? { pictures } : {}),
+      ...(pictures.length ? { pictures: move(pictures, shift) } : {}),
       ...(shiftedRuby ? { rubySpans: shiftedRuby } : {}),
     });
     pictures = [];
@@ -151,7 +180,7 @@ export function wrapEbookPieces(parts: readonly EbookReadingPiece[], width: numb
       if (part.ruby) {
         rubySpans.push({ start, end: line.length, base: part.ruby.base, reading: part.ruby.reading });
       }
-      for (const occurrence of part.pictures ?? []) pictures.push(occurrence);
+      if (part.pictures) pictures.push(...move(part.pictures, start));
       continue;
     }
     const safePart = continuation ? escapeEbookInline(part.text) : part.text;

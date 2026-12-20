@@ -1,7 +1,7 @@
 import { pictureCaption } from '../office/object-caption.js';
 import { delimitedFormula } from '../office/formula-reading.js';
 import { MATH_GAP_LABEL } from '../office/office-math-gaps.js';
-import { mediaMarker } from './pptx-media.js';
+import { mediaMarker } from '../office/object-caption.js';
 import { slideInventory } from '../office/object-coverage.js';
 import { timingMarker } from './pptx-timing-reading.js';
 import { diagramSubjects, timingSubjects, type DiagramSubjects } from './pptx-timing-subjects.js';

@@ -16,13 +16,43 @@ async function reading(t, html, extra = {}, config = {}) {
   return parseEbook(source, 'epub', { ...DEFAULTS, ...config }, join(directory, 'resources'));
 }
 
+test('SVG names and visible labels complement one another without leaking definitions or hidden text', async t => {
+  const result = await reading(t, '<figure><svg xmlns="http://www.w3.org/2000/svg">'
+    + '<title>Conveyor</title><desc>Material flow</desc><defs><text>gradient</text></defs>'
+    + '<text>In<tspan display="none">junk</tspan>let</text><text opacity="0">off</text>'
+    + '<text><tspan style="visibility:hidden">hidden</tspan>Outlet</text></svg><figcaption>Plant 1</figcaption></figure>'
+    + '<figure><img src="pic.png" alt="Peak [A]"/><figcaption>Peak [A]</figcaption></figure>'
+    + '<p><img src="001.png" alt="001"/> and <img src="n.png" alt="7"/></p>');
+  assert.match(result.view, /\[figure figures\/1 · alt "Conveyor — Material flow"\] \[labels\] "Inlet · Outlet"\nPlant 1/u);
+  assert.match(result.view, /\[figure figures\/2\]\nPeak \[A\]\n\[figure figures\/3\] and \[figure figures\/4 · alt "7"\]/u);
+  assert.doesNotMatch(result.view, /junk|gradient|off|hidden/u);
+  assert.ok(result.document.pictures[0].inlineSvg.includes('gradient'));
+});
+
+test('ebook layout wrappers and aligned relations keep their order beside genuine and nested tables', async t => {
+  const html = '<table border="0"><tr><td><p><i>East<br/>West<br style="display:none"/>ern</i></p></td></tr></table>'
+    + '<table border="0"><tr><td>F<sub>1</sub></td><td>=</td><td>a + b</td></tr>'
+    + '<tr><td></td><td>≈</td><td>12</td></tr></table>'
+    + '<table border="0"><tr><th scope="col">Key</th><th>Value</th></tr>'
+    + '<tr><td>Median</td><td><math><mfrac><mi>q</mi><mn>2</mn></mfrac></math></td></tr></table>'
+    + '<table border="0"><tr><td>Key</td><td>=</td><td>A</td></tr><tr><td>Unit</td><td>?</td><td>1</td></tr></table>'
+    + '<table><caption>Grid</caption><tr><td><p>Content</p></td></tr></table>';
+  const result = await reading(t, html);
+  assert.ok(result.view.startsWith('<i>East</i>\n<i>Western</i>\nF_{1} = a + b\n  ≈ 12\n'));
+  assert.equal(result.document.tables.length, 3);
+  assert.equal(result.document.tables[0].data.table_cells[3].text, '$\\frac{q}{2}$');
+  assert.equal(result.document.tables[1].data.num_rows, 2);
+  assert.ok(!result.warnings.some(w => w.startsWith('EBOOK_FORMULA_UNVERIFIED')));
+  assert.ok(result.document.sections[0].formulas[0].source.includes('<mfrac>'));
+});
+
 test('audio and video retain ordered child sources without counting them as separate media', async t => {
   const parsed = await reading(t, '<audio><source src="sound.mp3" type="audio/mpeg"/><source src="sound.ogg" type="audio/ogg"/>Audio fallback</audio><video src="preferred.mp4"><source src="alternate.webm"/></video>');
   assert.equal(parsed.document.pictures.length, 2);
   assert.equal(parsed.document.pictures[0].source, 'sound.mp3');
   assert.deepEqual(parsed.document.pictures[0].sources, ['sound.mp3', 'sound.ogg']);
   assert.deepEqual(parsed.document.pictures[1].sources, ['preferred.mp4', 'alternate.webm']);
-  assert.deepEqual(parsed.view.trimEnd().split('\n'), ['[media 1 "Audio fallback"]', '[media 2]']);
+  assert.deepEqual(parsed.view.trimEnd().split('\n'), ['[audio · original unavailable · alt "Audio fallback"]', '[video · original unavailable]']);
 });
 
 test('verified Kindle selectors retain empty anchor and page-break boundaries without inventing chapter-top targets', async t => {
@@ -66,7 +96,7 @@ test('labelled image annotations retain inline boundaries and position, and stay
   const parsed = await reading(t, `<h2>回目${note}</h2><p>正文甲${note}正文乙<span class="small1">普通小字</span></p>`);
   assert.equal(parsed.document.sections[0].title, '回目');
   assert.equal(parsed.document.texts.length, 2);
-  assert.match(parsed.document.texts[1].text, /正文甲\[note: \[figure figures\/3; alt="甲戌本"\]\[figure figures\/4; alt="側批"\]批語\]正文乙普通小字/);
+  assert.match(parsed.document.texts[1].text, /正文甲\[note: \[figure figures\/3 · alt "甲戌本"\]\[figure figures\/4 · alt "側批"\]批語\]正文乙普通小字/);
   assert.equal(parsed.document.pictures.length, 4);
   assert.ok(parsed.document.pictures.every(picture => picture.blockId));
   assert.doesNotMatch(parsed.view, /\[note: 普通小字/);
@@ -139,7 +169,7 @@ test('list paragraphs retain separate source blocks and do not repeat the ordere
 
 test('explicit note references and inline image dimensions preserve distinct reading identities', async t => {
   const parsed = await reading(t, '<style>.glyph {height:1em;vertical-align:-0.1em}</style><p>Literal [note: x] and <img class="glyph" src="glyph.png" alt=""/> <a epub:type="noteref" href="#n"><sup><img src="note.png" alt="note"/></sup></a>.</p><aside epub:type="footnote" id="n"><p>Note text.</p></aside><p># Source heading</p><h1>Source heading</h1><pre>[/code]</pre>');
-  assert.match(parsed.view, /Literal \\\[note: x\] and \[figure figures\/1\] \[noteref: \^\{\[figure figures\/2; alt="note"\]\}\]\./u);
+  assert.match(parsed.view, /Literal \\\[note: x\] and \[figure figures\/1\] \[noteref: \^\{\[figure figures\/2 · alt "note"\]\}\]\./u);
   assert.match(parsed.view, /\\# Source heading\n# Source heading\n\[code\]\n\\\[\/code\]\n\[\/code\]/u);
   assert.equal(parsed.document.pictures[0].inlineImage, true);
   const [reference] = parsed.document.sections[0].links;
@@ -243,7 +273,7 @@ test('literal marker-shaped text stays distinct while image and note markers nev
   assert.equal(lines[0], '\\[image 1 "literal"]');
   assert.equal(lines[1], '\\[continued] literal');
   assert.equal(lines[2], '𠀀𠀀𠀀𠀀𠀀');
-  assert.equal(lines[3], '[continued] [figure figures/1; alt="引號 \\"］"]');
+  assert.equal(lines[3], '[continued] [figure figures/1 · alt "引號 \\"］"]');
   assert.equal(lines[4], '[continued] [note: 註解跨行標記不得拆開]');
   assert.equal(lines[5], '[continued] 尾巴');
   assert.equal(parsed.document.pictures[0].alt, '引號 "］');
@@ -316,10 +346,10 @@ test('nested tables keep independent grids, exact cell content parts, source ord
   const html = '<p><a href="#deep-cell">Jump</a></p><table id="outer"><caption id="outer-caption">Outer caption</caption><tr><td id="outer-cell">before[Nested table 2]<div><table id="inner"><caption id="inner-caption">Inner caption</caption><tr><td id="inner-cell">A<img id="inner-image" src="inner.png" alt="inside"/><table id="deep"><tr><td id="deep-cell">Deep<img id="deep-image" src="deep.png" alt="deep"/></td></tr></table>Z</td></tr></table></div>middle<table id="sibling"><tr><td>Sibling</td></tr></table>after<img id="outer-image" src="outer.png" alt="outside"/></td><td>other</td></tr></table><table id="following"><tr><td>Following</td></tr></table>';
   const parsed = await reading(t, html), tables = parsed.document.tables, section = parsed.document.sections[0];
   assert.deepEqual(tables.map(table => table.self_ref), ['#/tables/0', '#/tables/1', '#/tables/2', '#/tables/3', '#/tables/4']);
-  assert.equal(tables[0].data.table_cells[0].text, 'before[Nested table 2] [Nested table 2] middle[Nested table 4]after[figure figures/3; alt="outside"]');
-  assert.deepEqual(tables[0].data.table_cells[0].contentParts, [{ text: 'before[Nested table 2] ' }, { table: '#/tables/1' }, { text: ' middle' }, { table: '#/tables/3' }, { text: 'after[figure figures/3; alt="outside"]' }]);
-  assert.equal(tables[1].data.table_cells[0].text, 'A[figure figures/1; alt="inside"][Nested table 3]Z');
-  assert.equal(tables[2].data.table_cells[0].text, 'Deep[figure figures/2; alt="deep"]');
+  assert.equal(tables[0].data.table_cells[0].text, 'before[Nested table 2] [table tables/2] middle[table tables/4]after[figure figures/3 · alt "outside"]');
+  assert.deepEqual(tables[0].data.table_cells[0].contentParts, [{ text: 'before[Nested table 2] ' }, { table: '#/tables/1' }, { text: ' middle' }, { table: '#/tables/3' }, { text: 'after[figure figures/3 · alt "outside"]' }]);
+  assert.equal(tables[1].data.table_cells[0].text, 'A[figure figures/1 · alt "inside"][table tables/3]Z');
+  assert.equal(tables[2].data.table_cells[0].text, 'Deep[figure figures/2 · alt "deep"]');
   assert.deepEqual(tables[0].nestedTables, [{ self_ref: '#/tables/1', row: 0, column: 0 }, { self_ref: '#/tables/3', row: 0, column: 0 }]);
   assert.deepEqual(tables[2].parentTable, { self_ref: '#/tables/1', row: 0, column: 0 });
   const anchors = new Map(section.anchors.map(value => [value.id, value.blockId]));
