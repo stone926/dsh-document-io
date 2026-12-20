@@ -53,6 +53,6 @@ export class EquationReader {
     if (!(error instanceof EquationError)) throw error;
     this.warn(error.code, error.message, error.offset);
     this.failureStart = start;
-    return `${error.code} at byte ${error.offset}`;
+    return 'unreadable part' as const;
   }
 }

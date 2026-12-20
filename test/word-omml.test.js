@@ -117,7 +117,8 @@ test('malformed Word math metadata still exposes the source limitation', async (
   const source = textByRole(object, 'source-text');
   assert.equal(reading.sourceCoverage, 'partial');
   assert.equal(source.sourceCoverage, 'partial');
-  assert.match(reading.text, /uninterpreted lastRenderedPageBreak.*unexpected.*uninterpreted commentReference/s);
+  assert.match(reading.text, /unreadable part.*unexpected.*unreadable part/s);
+  assert.match(reading.diagnostics.map(d => d.message).join(' '), /uninterpreted lastRenderedPageBreak.*uninterpreted commentReference/s);
   assert.match(source.text, /lastRenderedPageBreak: unexpected/);
   assert.equal(output.issues[0].code, 'MATH_SOURCE_UNSUPPORTED');
 });
@@ -131,13 +132,14 @@ test('an explicit terminal text break separates consecutive display equations', 
   const [formula] = objectsOf(graph, 'equation');
   assert.equal(graph.representations.find(rep => rep.sourceId === formula.sourceId && rep.role === 'source-text').text, 'x');
   const unknownBreak = await materialize(run('x') + '<m:r><w:br w:type="page"/></m:r>');
-  assert.match(textByRole(unknownBreak.object, 'reading').text, /uninterpreted br/);
+  assert.match(textByRole(unknownBreak.object, 'reading').text, /unreadable part/);
+  assert.ok(textByRole(unknownBreak.object, 'reading').diagnostics.some(d => d.message === 'uninterpreted br'));
 });
 
 test('unknown OMML structures keep text, source locations and grouped diagnostics', async () => {
   const { object, output } = await materialize(`<m:future foo="1">${run('before')}${exponent(run('x'), run('2'))}</m:future><m:later>${run('after')}</m:later>`);
   const reading = textByRole(object, 'reading'), source = textByRole(object, 'source-text');
-  assert.match(reading.text, /\\text\{\[OMML uninterpreted future\]\}beforex\^2/);
+  assert.match(reading.text, /\\text\{\[unreadable part\]\}beforex\^2/);
   assert.equal(reading.sourceCoverage, 'partial');
   assert.equal(source.text, '[OMML future foo=1: before(x)^{2}][OMML later: after]');
   assert.equal(source.sourceCoverage, 'partial');
@@ -206,7 +208,7 @@ test('Word OMML exceeds the conversion nesting budget with bounded source text',
   const { object, output } = await materialize('<m:e>'.repeat(130) + run('x+1') + '</m:e>'.repeat(130));
   const reading = textByRole(object, 'reading');
   assert.deepEqual([reading.kind, reading.text, reading.sourceCoverage, reading.provenance.reason],
-    ['text', '[OMML nesting limit: x+1]', 'partial', 'MATH_CONVERSION_FAILED']);
+    ['text', '[unknown layout] x+1', 'partial', 'MATH_CONVERSION_FAILED']);
   assert.equal(object.attributes.disposition, 'unresolved');
   assert.equal(output.issues[0].message, 'OMML nesting exceeds the conversion budget');
 });
@@ -272,7 +274,8 @@ test('Word graph materializes OMML representations and diagnostics without a mat
   const issue = graph.issues.find(issue => issue.id === `${partial.sourceId}:issue:math_source_unsupported`);
   assert.deepEqual(reading.issueIds, [issue.id]);
   assert.deepEqual(issue.source.nodePath, partial.locator.nodePath);
-  assert.match(reading.text, /uninterpreted future/);
+  assert.match(reading.text, /unreadable part/);
+  assert.ok(reading.diagnostics.some(d => d.message === 'uninterpreted future'));
 });
 
 test('Word OMML ignores Word bookmark and proofing metadata markers without downgrading coverage', async () => {

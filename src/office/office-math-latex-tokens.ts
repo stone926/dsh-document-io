@@ -1,3 +1,5 @@
+import { MATH_GAP_LABEL } from './office-math-gaps.js';
+
 export const MATH_FUNCTIONS: ReadonlySet<string> = new Set(
   'sin cos tan cot sec csc sinh cosh tanh coth arcsin arccos arctan log ln exp lim limsup liminf max min sup inf det gcd ker dim arg deg hom Pr'.split(' '),
 );
@@ -113,7 +115,7 @@ export function nextNonspace(tokens: readonly Token[], index: number): Token | u
 }
 
 export function isDiagnosticTextGroup(group: GroupToken): boolean {
-  return DIAGNOSTIC_MARKER.test(group.text);
+  return MATH_GAP_LABEL.test(group.text) || DIAGNOSTIC_MARKER.test(group.text);
 }
 
 export function literalGroup(group: GroupToken, style: string): boolean {

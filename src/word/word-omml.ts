@@ -7,7 +7,12 @@ import { objectIssue, objectRepresentation, reportWordSymbolConflicts, wordSymbo
 import type { Materialized } from './word-symbols.js';
 import type { XmlNode } from './word-xml.js';
 
-type OmmlSourceText = ReturnType<typeof recursiveWordOmmlText>;
+function sourceText(root: XmlNode) {
+  const source = recursiveWordOmmlText(root);
+  return { ...source, reading: source.limitations.length ? recursiveWordOmmlText(root, true).text : source.text };
+}
+
+type OmmlSourceText = ReturnType<typeof sourceText>;
 
 export type WordOmmlResult =
   | { status: 'blocked'; error: string }
@@ -21,11 +26,11 @@ export function interpretWordOmml(root: XmlNode, context?: WordContext, paragrap
   } catch (error) {
     if (error instanceof OmmlSourceError) return { status: 'blocked', error: error.message.slice(0, 500) };
     if (error instanceof RangeError || error instanceof TypeError) {
-      return { status: 'fallback', error: error.message.slice(0, 500), source: recursiveWordOmmlText(root) };
+      return { status: 'fallback', error: error.message.slice(0, 500), source: sourceText(root) };
     }
     throw error;
   }
-  return { status: 'converted', conversion, source: recursiveWordOmmlText(root) };
+  return { status: 'converted', conversion, source: sourceText(root) };
 }
 
 export function applyWordOmml({ object, omml }: { object: BuildObject; omml: WordOmmlResult }, extra: Materialized): void {
@@ -76,7 +81,7 @@ export function applyWordOmml({ object, omml }: { object: BuildObject; omml: Wor
   objectRepresentation(extra, object, 'source-text', source.text, { kind: 'text',
     sourceCoverage: source.limitations.length ? 'partial' : 'accounted', provenance: source.provenance });
   if (reason) {
-    objectRepresentation(extra, object, 'reading', source.text, { kind: 'text', sourceCoverage: 'partial',
+    objectRepresentation(extra, object, 'reading', source.reading, { kind: 'text', sourceCoverage: 'partial',
       provenance: { ...source.provenance, reason } });
   } else if (converted) {
     reportWordSymbolConflicts(extra, object, [...converted.provenance.symbolMappings, ...converted.provenance.symbolUnmapped]);

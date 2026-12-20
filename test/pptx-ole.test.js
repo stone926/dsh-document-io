@@ -256,7 +256,7 @@ test('PPTX preserves partial formula diagnostics and leaves linked, mislabeled a
     { partial: mtef('p', true), icon: mtef('i'), foreign: mtef('v'), link: mtef('l'),
       broken: Buffer.from('invalid CFB'), 'wrong-kind': mtef('w'), unknown: embeddedStream('Unknown', Buffer.alloc(4096)) });
 
-  assert.match(view, /^\[Slide 1\]\nBefore\n\$p.*MTEF.*\$\n\[EquationPreview #\/pictures\/0\]/m);
+  assert.match(view, /^\[Slide 1\]\nBefore\n\$p\\text\{\[unreadable part\]\}\$\n\[EquationPreview #\/pictures\/0\]/m);
   assert.match(view, /\[equation object not decoded\]/);
   assert.equal(document.texts.filter(item => item.text.startsWith('$')).length, 1);
   assert.equal(document.pictures.length, 7);

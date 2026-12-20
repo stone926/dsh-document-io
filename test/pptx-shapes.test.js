@@ -152,8 +152,8 @@ test('PPTX projects intact OMML using Word and DrawingML font declarations and r
   const [shape] = shapeTree(root);
   const output = shapeParagraphs(shape.element, new DrawingTextStyles(SLIDE)).map(({ text }) => text);
   assert.deepEqual(output.slice(0, 2), ['$A\\to$', '$B\\to$']);
-  assert.match(output[2], /\[OMML uninterpreted future\].*\[U\+E076\].*x.*\[U\+E076\]/);
-  assert.match(output[3], /\[OMML unsupported Word run fonts\].*\[U\+F0AE\]/);
+  assert.match(output[2], /\[unreadable part\].*\[U\+E076\].*x.*\[U\+E076\]/);
+  assert.match(output[3], /\[unknown font\].*\[U\+F0AE\]/);
   assert.deepEqual(source.map(node => node.text), ['A\uF0AE', 'B\uF0AE', '\uE076x\uE076', '\uF0AE']);
   assert.deepEqual([compatibility.mathCount, compatibility.mathPartial], [4, 2]);
 

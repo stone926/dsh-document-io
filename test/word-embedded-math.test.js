@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { withRecoveryMode } from '../dist/recovery-policy.js';
 import { parseAxmathContents } from '../dist/word/word-axmath.js';
 import { readEmbeddedObject } from '../dist/word/word-embedded-object.js';
-import { projectWordResource } from '../dist/word/word-projector.js';
+import { projectWord, projectWordResource } from '../dist/word/word-projector.js';
 import { parseMtef } from '../dist/word/word-mtef.js';
 import { axChar, axmath, embeddedStream, mathTypeOle } from './embedded-equation-fixture.js';
 import { build, issueCodes, objectsOf, R } from './word-docx-fixture.js';
@@ -28,7 +28,8 @@ test('native MTEF decodes v3 template slots and preserves v5 future-record evide
   const unknown = bytes(102, 3, 0x61, 0x62, 0x63);
   const source = v5(v5Line(v5Char('p'), unknown, v5Char('q')));
   const found = parseMtef(source);
-  assert.match(found.text, /^p.*q$/);
+  assert.equal(found.text, 'p\\text{[unreadable part]}q');
+  assert.equal(found.diagnostics[0].recordTag, 102);
   assert.equal(found.sourceCoverage, 'partial');
   assert.equal(found.provenance.sourceFullyParsed, true);
   const offset = source.indexOf(unknown) + 2, payload = unknown.subarray(2);
@@ -36,10 +37,29 @@ test('native MTEF decodes v3 template slots and preserves v5 future-record evide
   const wrapped = mathTypeOle(source);
   const result = readEmbeddedObject(undefined, 'word/embeddings/eq.bin', wrapped.length, wrapped, digest(wrapped));
   assert.equal(result.isEquation, true);
+  assert.equal(result.formula, found.text);
   assert.equal(result.result.typeEvidence.hasEquationNative, true);
   assert.equal(result.result.provenance.uninterpretedRanges[0].streamOffset, 28 + offset);
   assert.equal(result.result.provenance.objectSha256, digest(wrapped));
   assert.equal(result.issue.code, 'EMBEDDED_MATH_PARTIAL');
+});
+
+test('partial objects keep the missing span in place and leave decoder details in evidence only', async () => {
+  const unknown = bytes(102, 1, 97);
+  const payload = mathTypeOle(v5(v5Line(v5Char('x'), unknown, v5Char('y'))));
+  const graph = await build(`<x:p><x:r><x:t>[MTEF record 102] #2044468584</x:t></x:r></x:p>
+    <x:p><x:r><x:object><o:OLEObject r:id="eq" ProgID="Equation.3"/></x:object></x:r></x:p>
+    <x:p><m:oMath><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num></m:f></m:oMath></x:p>`, {
+    rels: [['eq', R + 'oleObject', 'embeddings/eq.bin', false]], extra: { 'word/embeddings/eq.bin': payload },
+  });
+  const options = { uri: route => `docio://test.docx/${route}` };
+  const reading = projectWord(graph, options);
+  assert.deepEqual(reading.lines, ['[MTEF record 102] #2044468584', '$x\\text{[unreadable part]}y$', '$\\frac{1}{\\text{[missing denominator]}}$']);
+  assert.doesNotMatch(reading.html, /MTEF_|OMML|streamOffset|at byte/);
+  const issues = projectWordResource(graph, 'issues.txt', options);
+  assert.match(issues.lines.join('\n'), /unreadable part.*\n.*missing denominator/u);
+  assert.ok(issues.raw.issues.some(i => i.details?.diagnostics?.some(d => d.recordTag === 102)));
+  assert.deepEqual(reading.coverage.readingImpact.degraded, 2);
 });
 
 test('legacy adjacent brace and empty-operator limits pair rows in visual order only with complete evidence', () => {
@@ -79,7 +99,8 @@ test('MTEF separates a declared MTCode from optional font positions in both mode
   )));
   const read = mode => withRecoveryMode(mode, () => parseMtef(source));
   const strict = read('strict'), heuristic = read('heuristic');
-  assert.match(strict.text, /^4\\lambda.*font\\ position\\ 0x34/);
+  assert.match(strict.text, /^4\\lambda.*\[unknown symbol\]/);
+  assert.ok(strict.diagnostics.some(d => d.message.includes('font position 0x34')));
   assert.match(heuristic.text, /^4\\lambda\{\}🗐/);
   assert.deepEqual(strict.provenance.characterMappings.map(item => [item.fontPosition, item.recovery.derivation]),
     [[0x6c, 'conventional-mapping']]);
@@ -87,7 +108,8 @@ test('MTEF separates a declared MTCode from optional font positions in both mode
     [[0x6c, 'conventional-mapping'], [0x34, 'heuristic']]);
   assert.equal(strict.provenance.sha256, digest(source));
   assert.equal(heuristic.provenance.sha256, digest(source));
-  assert.match(heuristic.text, /MTCode\\ 0xF779/);
+  assert.match(heuristic.text, /\[unknown symbol\]/);
+  assert.ok(heuristic.diagnostics.some(d => d.message.includes('MTCode 0xF779')));
 });
 
 test('MTEF retains repeated one-point gaps that separate material inside a pile', () => {
@@ -146,7 +168,7 @@ test('MTEF merges repeated EF04 thick spaces cleanly, keeps em-dash bare in text
   const paren = packet(bytes(3, 1, 0, 0), v3Line(v3Char('n')), bytes(0));
   const v3WithTail = packet(bytes(3, 1, 1, 3, 0), v3Line(v3Char('f'), paren), bytes(0, 0x01, 0x00));
   const trailing = parseMtef(v3WithTail);
-  assert.equal(trailing.text, 'f(n)\\text{[MTEF\\ trailing\\ data]}');
+  assert.equal(trailing.text, 'f(n)\\text{[unreadable tail]}');
   assert.equal(trailing.diagnostics.length, 1);
   assert.equal(trailing.diagnostics[0].code, 'MTEF_TRAILING_DATA');
   assert.equal(trailing.diagnostics[0].equationBodyTextEnd, 'f(n)'.length);
@@ -155,7 +177,7 @@ test('MTEF merges repeated EF04 thick spaces cleanly, keeps em-dash bare in text
 test('empty AxMath retains its literal marker and its distinct source-completeness and fallback evidence', () => {
   const source = axmath();
   const decoded = parseAxmathContents(source);
-  assert.equal(decoded.text, '\\text{[AxMath empty equation]}');
+  assert.equal(decoded.text, '\\text{[empty formula]}');
   assert.equal(decoded.provenance.readability.inputSha256, digest(Buffer.from(decoded.text)));
   assert.equal(decoded.provenance.sourceFullyParsed, true);
   assert.equal(decoded.provenance.fallbackRequired, true);

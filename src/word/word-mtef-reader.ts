@@ -4,7 +4,7 @@ import { canonicalSymbolFont, decodeSymbol } from '../font/symbol-maps.js';
 import { EquationError, EquationReader, equationRange } from './word-equation-stream.js';
 import type { EquationFacts, EquationRange } from './word-equation-stream.js';
 
-export type MtefNode = { tag: 'unknown'; text: string } | { tag: 'line' | 'pile'; children: Node[] }
+export type MtefNode = { tag: 'unknown'; gap: import('../office/office-math-gaps.js').MathGap } | { tag: 'line' | 'pile'; children: Node[] }
   | { tag: 'gap' }
   | { tag: 'char'; code: number | null; face: number; fontPosition: number | null; functionStart?: boolean;
     fontCharacter?: string; legacySpace?: boolean; embellishments: Node[] }
@@ -87,7 +87,7 @@ export class MtefReader extends EquationReader {
           this.layoutNotes.push('Legacy two-row brace and adjoining upper/lower conditions at offsets ' + brace.start + ' and ' + start + ' form a cases layout.');
           result.push({ ...node, start: brace.start, end: this.pos });
         } else if (node) result.push({ ...node, start, end: this.pos });
-      } catch (error) { result.push({ tag: 'unknown', text: this.failure(error, start), start, end: this.pos }); }
+      } catch (error) { result.push({ tag: 'unknown', gap: this.failure(error, start), start, end: this.pos }); }
     }
     return result;
   }
@@ -114,7 +114,7 @@ export class MtefReader extends EquationReader {
       this.ranges.push({ ...equationRange(this.data, payloadOffset, size), recordStatus: 'skipped-record', recordTag: tag });
       this.warn('MTEF_UNKNOWN_RECORD', `Uninterpreted future record ${tag} (${size} bytes); its declared length was skipped and decoding continued.`, start,
         { recordStatus: 'skipped-record', recordTag: tag, payloadOffset, payloadByteLength: size });
-      return { tag: 'unknown', text: 'MTEF record ' + tag };
+      return { tag: 'unknown', gap: 'unreadable part' };
     }
     if (old && flags && tag >= 7 && tag <= 14) {
       const name = tag >= 10 ? 'typesize' : ['ruler', 'font', 'size'][tag - 7];

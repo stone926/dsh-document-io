@@ -90,6 +90,10 @@ function outsideTableMarker(alert: ResourceAlert, context: NoteContext): boolean
 export const wordMaterial = (alert: ResourceAlert) => alert.impact === 'blocking' || alert.impact === 'degraded';
 const pdfDecoding = reader('located', note => onImage(decodingPart(note)));
 const mathGap = reader('located', formulasPartial);
+
+export function partialFormulaAlert(code: string) {
+  return POLICIES.get(code)?.text === formulasPartial;
+}
 const mathUnread = reader('located', formulasUnread);
 const wordMathGap = reader('document', formulasPartial, wordMaterial);
 const fontGap = reader('located', note => {

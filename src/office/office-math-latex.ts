@@ -140,8 +140,7 @@ export function latexText(value: string, { enclosing = [], upright = false }: La
     const symbol = latexSymbolCommand(scalar);
     const styled = styledMathScalar(scalar, code, enclosing);
     const isPua = isPuaCode(code);
-    const projected = isPua ? `\\text{${symbolMarker(code)}}`
-      : isUnsupportedLatexScalar(scalar) ? `\\text{[OMML unresolved ${symbolMarker(code).slice(1, -1)}]}`
+    const projected = isPua || isUnsupportedLatexScalar(scalar) ? `\\text{${symbolMarker(code)}}`
       : symbol ? `\\${symbol}{}` : styled;
     if (projected === undefined && code > 127 && isTextLetter(scalar)) {
       flushUpright();

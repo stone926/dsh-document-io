@@ -2,7 +2,7 @@
   {
     "name":"v5 metadata-only source","format":"mtef","version":5,
     "bytes": "05 01 00 06 00 44 53 4d 54 36 00 00 13 57 69 6e 43 6f 64 65 50 61 67 65 73 00 11 01 53 79 6d 62 6f 6c 00 12 :4: 0a 00",
-    "text": "\\text{[MTEF empty equation]}",
+    "text": "\\text{[empty formula]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "empty-source",
     "sourceFullyParsed": true,
@@ -14,7 +14,7 @@
   {
     "name":"v5 truncated character after readable prefix","format":"mtef","version":5,
     "bytes": "05 01 00 06 00 44 53 4d 54 36 00 00 01 00 02 00 83 78 00 00 02 00 83",
-    "text": "x\\text{[MTEF\\_INVALID\\_DATA\\ at\\ byte\\ 23]}",
+    "text": "x\\text{[unreadable part]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": false,
@@ -27,7 +27,7 @@
   {
     "name":"v5 bounded nonzero tail","format":"mtef","version":5,
     "bytes": "05 01 00 06 00 44 53 4d 54 36 00 00 01 00 02 00 83 78 00 00 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f 30 31 32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f 40",
-    "text": "x\\text{[MTEF\\ trailing\\ data]}",
+    "text": "x\\text{[unreadable tail]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": false,
@@ -271,7 +271,7 @@
   {
     "name":"v5 kern-only equation","format":"mtef","version":5,
     "bytes": "05 01 00 06 00 44 53 4d 54 36 00 00 01 00 02 00 98 08 ef 02 00 98 08 ef 00 00",
-    "text": "\\text{[MTEF empty equation]}",
+    "text": "\\text{[empty formula]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "empty-source",
     "sourceFullyParsed": true,
@@ -331,7 +331,7 @@
   {
     "name":"v5 unsupported arc glyph","format":"mtef","version":5,
     "bytes": "05 01 00 06 00 44 53 4d 54 36 00 00 03 00 22 00 00 01 00 02 00 83 41 00 00 02 00 96 23 23 00 00",
-    "text": "\\text{[MTEF\\ arc\\ glyph\\ is\\ unverified]}{A ; ⌣}",
+    "text": "\\text{[unknown accent]}{A ; ⌣}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": true,
@@ -343,7 +343,7 @@
   {
     "name":"v5 arc with extra slot","format":"mtef","version":5,
     "bytes": "05 01 00 06 00 44 53 4d 54 36 00 00 03 00 22 00 00 01 00 02 00 83 41 00 00 02 00 96 22 23 01 00 02 00 83 78 :4:",
-    "text": "\\overset{\\frown}{A}\\text{[MTEF\\ extra\\ template\\ slots]}{x}",
+    "text": "\\overset{\\frown}{A}\\text{[extra terms]}{x}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": true,
@@ -427,7 +427,7 @@
   {
     "name":"v5 unsupported big-operator variation retains children","format":"mtef","version":5,
     "bytes": "05 01 00 06 00 44 53 4d 54 36 00 00 03 00 19 01 00 01 00 02 00 83 78 00 00 01 00 02 00 83 79 :4:",
-    "text": "\\text{[MTEF\\ template\\ 25\\ variation\\ 1]}{x ; y}",
+    "text": "\\text{[unknown layout]}{x ; y}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": true,
@@ -439,7 +439,7 @@
   {
     "name":"v5 unknown template options","format":"mtef","version":5,
     "bytes": "05 01 00 06 00 44 53 4d 54 36 00 00 03 00 0b 00 ff 01 00 02 00 83 61 00 00 01 00 02 00 83 62 :4:",
-    "text": "\\text{[MTEF\\ template\\ 11\\ unsupported\\ options\\ 255]}{a ; b}",
+    "text": "\\text{[unknown layout]}{a ; b}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": true,
@@ -451,7 +451,7 @@
   {
     "name":"v5 unknown equation option bit","format":"mtef","version":5,
     "bytes": "05 01 00 06 00 44 53 4d 54 36 00 80 01 00 02 00 83 61 00 00 00",
-    "text": "a\\text{[MTEF\\ equation\\ option\\ bits\\ 0x80]}",
+    "text": "a\\text{[unknown format]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": true,
@@ -463,7 +463,7 @@
   {
     "name":"v5 unknown record stops at its boundary","format":"mtef","version":5,
     "bytes": "05 01 00 06 00 44 53 4d 54 36 00 00 01 00 02 00 83 61 00 14 00 00",
-    "text": "a\\text{[MTEF\\_UNKNOWN\\_RECORD\\ at\\ byte\\ 19]}",
+    "text": "a\\text{[unreadable part]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": false,
@@ -489,7 +489,7 @@
   {
     "name":"v5 consecutive future records","format":"mtef","version":5,
     "bytes": "05 01 00 06 00 44 53 4d 54 36 00 00 66 0a 70 72 65 76 69 65 77 2d 41 00 96 0a 70 72 65 76 69 65 77 2d 42 00 01 00 02 00 83 78 00 00 00",
-    "text": "\\text{[MTEF\\ record\\ 102]}\\text{[MTEF\\ record\\ 150]}x",
+    "text": "\\text{[unreadable part]}\\text{[unreadable part]}x",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": true,
@@ -502,7 +502,7 @@
   {
     "name":"v5 future-record boundary rejects unreadable next tag","format":"mtef","version":5,
     "bytes": "05 01 00 06 00 44 53 4d 54 36 00 00 66 07 70 72 65 76 69 65 77 30 01 00 02 00 83 51 00 02 00 83 5a 00 00 00",
-    "text": "\\text{[MTEF\\_UNKNOWN\\_RECORD\\_BOUNDARY\\ at\\ byte\\ 12]}",
+    "text": "\\text{[unreadable part]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": false,
@@ -515,7 +515,7 @@
   {
     "name":"v5 future-record length overrun","format":"mtef","version":5,
     "bytes": "05 01 00 06 00 44 53 4d 54 36 00 00 66 50 61 62 63 00",
-    "text": "\\text{[MTEF\\_INVALID\\_DATA\\ at\\ byte\\ 14]}",
+    "text": "\\text{[unreadable part]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": false,
@@ -577,7 +577,7 @@
   {
     "name":"v3 unresolved MT Extra positions","format":"mtef","version":3,
     "bytes": "03 01 01 03 00 01 02 8b 61 00 02 8b 00 22 00 00",
-    "text": "\\text{[MTEF\\ font\\ position\\ 0x61]}\\text{[MTEF\\ font\\ position\\ 0x2200]}",
+    "text": "\\text{[unknown symbol]}\\text{[unknown symbol]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": true,
@@ -649,7 +649,7 @@
   {
     "name":"v3 unverified saved arrow direction","format":"mtef","version":3,
     "bytes": "03 01 01 03 00 03 13 00 00 01 02 83 61 00 00 02 86 90 21 00 00",
-    "text": "\\text{[MTEF\\ template\\ 119\\ variation\\ 0]}{a ; \\leftarrow}",
+    "text": "\\text{[unknown layout]}{a ; \\leftarrow}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": true,
@@ -661,7 +661,7 @@
   {
     "name":"v3 mismatched saved big-operator glyph","format":"mtef","version":3,
     "bytes": "03 01 01 03 00 03 1d 01 00 01 02 83 78 00 00 01 02 83 30 00 00 01 02 83 6e 00 00 02 86 0f 22 00 00",
-    "text": "\\text{[MTEF\\ template\\ 129\\ variation\\ 1]}{x ; 0 ; n ; \\prod{}}",
+    "text": "\\text{[unknown layout]}{x ; 0 ; n ; \\prod{}}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": true,
@@ -673,7 +673,7 @@
   {
     "name":"v3 missing big-operator slots","format":"mtef","version":3,
     "bytes": "03 01 01 03 00 03 1d 01 00 01 02 83 78 :4:",
-    "text": "\\text{[MTEF\\ template\\ 129\\ variation\\ 1]}{x}",
+    "text": "\\text{[unknown layout]}{x}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": true,
@@ -697,7 +697,7 @@
   {
     "name":"v3 unexpected extra big-operator slot","format":"mtef","version":3,
     "bytes": "03 01 01 03 00 03 1d 01 00 01 02 83 78 00 00 01 02 83 30 00 00 01 02 83 6e 00 00 02 86 11 22 01 02 83 7a :4:",
-    "text": "\\text{[MTEF\\ template\\ 129\\ variation\\ 1]}{x ; 0 ; n ; \\sum{} ; z}",
+    "text": "\\text{[unknown layout]}{x ; 0 ; n ; \\sum{} ; z}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": true,
@@ -733,7 +733,7 @@
   {
     "name":"v3 nonzero trailing source range","format":"mtef","version":3,
     "bytes": "03 01 01 03 00 0a 01 02 83 78 :5: 09 00",
-    "text": "x\\text{[MTEF\\ trailing\\ data]}",
+    "text": "x\\text{[unreadable tail]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": false,
@@ -844,7 +844,7 @@
   {
     "name":"v3 truncated font name","format":"mtef","version":3,
     "bytes": "03 01 01 03 00 08 03 00 4e 6f 20 74 65 72 6d 69 6e 61 74 6f 72",
-    "text": "\\text{[MTEF\\_INVALID\\_DATA\\ at\\ byte\\ 8]}",
+    "text": "\\text{[unreadable part]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": false,
@@ -857,7 +857,7 @@
   {
     "name":"v3 truncated character","format":"mtef","version":3,
     "bytes": "03 01 01 03 00 01 02 83",
-    "text": "\\text{[MTEF\\_INVALID\\_DATA\\ at\\ byte\\ 8]}",
+    "text": "\\text{[unreadable part]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": false,
@@ -870,7 +870,7 @@
   {
     "name":"v3 nested record depth limit","format":"mtef","version":3,
     "bytes": "03 01 01 03 00 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 02 83 78 :100:",
-    "text": "\\text{[MTEF\\_BUDGET\\_EXCEEDED\\ at\\ byte\\ 102]}",
+    "text": "\\text{[unreadable part]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": false,
@@ -896,7 +896,7 @@
   {
     "name":"AxMath DEL remains unresolved","format":"axmath",
     "bytes": "ff fe ff 1f 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 7c 00 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 ff fe ff 13 2a 00 41 00 4d 00 53 00 2f 00 4c 00 61 00 54 00 65 00 58 00 20 00 07 68 c6 51 70 65 66 5b 6c 51 0f 5f 57 5b 53 4f :392: 01 :22: 01 02 :4: 61 :13: 01 02 :4: 7f :13: 01 02 :4: 62 :17: 20 42 00 00 a0 41",
-    "text": "a\\text{[AxMath\\ unresolved\\ character\\ U+007F]}b",
+    "text": "a\\text{[U+007F]}b",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": true,
@@ -909,7 +909,7 @@
   {
     "name":"AxMath C1 control remains unresolved","format":"axmath",
     "bytes": "ff fe ff 1f 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 7c 00 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 ff fe ff 13 2a 00 41 00 4d 00 53 00 2f 00 4c 00 61 00 54 00 65 00 58 00 20 00 07 68 c6 51 70 65 66 5b 6c 51 0f 5f 57 5b 53 4f :392: 01 :22: 01 02 :4: 61 :13: 01 02 :4: 85 :13: 01 02 :4: 62 :17: 20 42 00 00 a0 41",
-    "text": "a\\text{[AxMath\\ unresolved\\ character\\ U+0085]}b",
+    "text": "a\\text{[U+0085]}b",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": true,
@@ -961,7 +961,7 @@
   {
     "name":"AxMath unknown symbol and retained template children","format":"axmath",
     "bytes": "ff fe ff 1f 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 7c 00 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 ff fe ff 13 2a 00 41 00 4d 00 53 00 2f 00 4c 00 61 00 54 00 65 00 58 00 20 00 07 68 c6 51 70 65 66 5b 6c 51 0f 5f 57 5b 53 4f :392: 01 :22: 01 02 :4: 78 :13: 01 99 04 :17: 01 99 01 :13: 01 :22: 01 02 :4: 61 :13: 01 02 :4: 62 :14: 01 02 :4: 79 :17: 20 42 00 00 a0 41",
-    "text": "x\\text{[AxMath\\ symbol\\ 0x499]}\\text{[AxMath\\ template\\ 0x199]}{ab}y",
+    "text": "x\\text{[unknown symbol]}\\text{[unknown layout]}{ab}y",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": true,
@@ -974,7 +974,7 @@
   {
     "name":"AxMath unknown childless record is skipped","format":"axmath",
     "bytes": "ff fe ff 1f 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 7c 00 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 ff fe ff 13 2a 00 41 00 4d 00 53 00 2f 00 4c 00 61 00 54 00 65 00 58 00 20 00 07 68 c6 51 70 65 66 5b 6c 51 0f 5f 57 5b 53 4f :392: 01 :22: 01 02 :4: 78 :13: 01 09 :18: 01 02 :4: 79 :17: 20 42 00 00 a0 41",
-    "text": "x\\text{[AxMath\\ record\\ 0x9]}y",
+    "text": "x\\text{[unreadable part]}y",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": true,
@@ -988,7 +988,7 @@
   {
     "name":"AxMath unknown record with children stops","format":"axmath",
     "bytes": "ff fe ff 1f 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 7c 00 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 ff fe ff 13 2a 00 41 00 4d 00 53 00 2f 00 4c 00 61 00 54 00 65 00 58 00 20 00 07 68 c6 51 70 65 66 5b 6c 51 0f 5f 57 5b 53 4f :392: 01 :22: 01 02 :4: 78 :13: 01 09 :14: 01 :22: 01 02 :4: 61 :14: 01 02 :4: 79 :17: 20 42 00 00 a0 41",
-    "text": "x\\text{[AXMATH\\_RECORD\\_UNSUPPORTED\\ at\\ byte\\ 543]}",
+    "text": "x\\text{[unreadable part]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": false,
@@ -1001,7 +1001,7 @@
   {
     "name":"AxMath malformed next marker stops at unknown record","format":"axmath",
     "bytes": "ff fe ff 1f 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 7c 00 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 ff fe ff 13 2a 00 41 00 4d 00 53 00 2f 00 4c 00 61 00 54 00 65 00 58 00 20 00 07 68 c6 51 70 65 66 5b 6c 51 0f 5f 57 5b 53 4f :392: 01 :22: 01 02 :4: 78 :13: 01 09 :18: 02 01 02 :4: 79 :17: 20 42 00 00 a0 41",
-    "text": "x\\text{[AXMATH\\_RECORD\\_UNSUPPORTED\\ at\\ byte\\ 543]}",
+    "text": "x\\text{[unreadable part]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": false,
@@ -1014,7 +1014,7 @@
   {
     "name":"AxMath truncated fraction keeps readable numerator","format":"axmath",
     "bytes": "ff fe ff 1f 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 7c 00 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 ff fe ff 13 2a 00 41 00 4d 00 53 00 2f 00 4c 00 61 00 54 00 65 00 58 00 20 00 07 68 c6 51 70 65 66 5b 6c 51 0f 5f 57 5b 53 4f :392: 01 :22: 01 02 :4: 61 :13: 01 80 :14: 02 :22: 01 02 :4: 78 :13:",
-    "text": "a\\frac{x\\text{[AXMATH\\_INVALID\\_DATA\\ at\\ byte\\ 602]}}{\\text{[AxMath\\ missing\\ template\\ slot]}}",
+    "text": "a\\frac{x\\text{[unreadable part]}}{\\text{[missing denominator]}}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": false,
@@ -1027,7 +1027,7 @@
   {
     "name":"AxMath truncated script preserves both slot roles","format":"axmath",
     "bytes": "ff fe ff 1f 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 7c 00 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 ff fe ff 13 2a 00 41 00 4d 00 53 00 2f 00 4c 00 61 00 54 00 65 00 58 00 20 00 07 68 c6 51 70 65 66 5b 6c 51 0f 5f 57 5b 53 4f :392: 01 :22: 01 02 :4: 61 :13: 01 af :14: 02 :22: 01 02 :4: 78 :13:",
-    "text": "a^{x\\text{[AXMATH\\_INVALID\\_DATA\\ at\\ byte\\ 602]}}_{\\text{[AxMath\\ missing\\ template\\ slot]}}",
+    "text": "a^{x\\text{[unreadable part]}}_{\\text{[missing subscript]}}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": false,
@@ -1040,7 +1040,7 @@
   {
     "name":"AxMath unknown root layout cannot search ahead","format":"axmath",
     "bytes": "ff fe ff 1f 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 7c 00 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 ff fe ff 13 2a 00 41 00 4d 00 53 00 2f 00 4c 00 61 00 54 00 65 00 58 00 20 00 07 68 c6 51 70 65 66 5b 6c 51 0f 5f 57 5b 53 4f :392: 01 :21: 01 01 02 :4: 78 :17: 20 42 00 00 a0 41",
-    "text": "\\text{[AXMATH\\_LAYOUT\\_UNSUPPORTED\\ at\\ byte\\ 500]}",
+    "text": "\\text{[unreadable part]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": false,
@@ -1053,7 +1053,7 @@
   {
     "name":"AxMath trailing zero is still uninterpreted","format":"axmath",
     "bytes": "ff fe ff 1f 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 7c 00 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 ff fe ff 13 2a 00 41 00 4d 00 53 00 2f 00 4c 00 61 00 54 00 65 00 58 00 20 00 07 68 c6 51 70 65 66 5b 6c 51 0f 5f 57 5b 53 4f :392: 01 :22: 01 02 :4: 78 :17: 20 42 00 00 a0 41 00",
-    "text": "x\\text{[AxMath\\ trailing\\ data]}",
+    "text": "x\\text{[unreadable tail]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": false,
@@ -1067,7 +1067,7 @@
   {
     "name":"AxMath trailing nonzero bytes","format":"axmath",
     "bytes": "ff fe ff 1f 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 7c 00 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 ff fe ff 13 2a 00 41 00 4d 00 53 00 2f 00 4c 00 61 00 54 00 65 00 58 00 20 00 07 68 c6 51 70 65 66 5b 6c 51 0f 5f 57 5b 53 4f :392: 01 :22: 01 02 :4: 78 :17: 20 42 00 00 a0 41 6a 75 6e 6b",
-    "text": "x\\text{[AxMath\\ trailing\\ data]}",
+    "text": "x\\text{[unreadable tail]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": false,
@@ -1081,7 +1081,7 @@
   {
     "name":"AxMath unknown spacing, Unicode and character style","format":"axmath",
     "bytes": "ff fe ff 1f 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 7c 00 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 ff fe ff 13 2a 00 41 00 4d 00 53 00 2f 00 4c 00 61 00 54 00 65 00 58 00 20 00 07 68 c6 51 70 65 66 5b 6c 51 0f 5f 57 5b 53 4f :392: 01 :22: 01 65 :4: 01 :13: 01 02 :4: 23 e1 :12: 01 19 04 :9: 08 :7: 01 02 :4: 61 :17: 20 42 00 00 a0 41",
-    "text": "\\text{[AxMath\\ spacing\\ variant]}\\text{[AxMath\\ unresolved\\ character\\ U+E123]}=\\text{[AxMath\\ unrecognized\\ node\\ style/flags]}a",
+    "text": "\\text{[unknown spacing]}\\text{[U+E123]}=\\text{[unknown format]}a",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": true,
@@ -1094,7 +1094,7 @@
   {
     "name":"AxMath unexpected template glyph","format":"axmath",
     "bytes": "ff fe ff 1f 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 7c 00 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 ff fe ff 13 2a 00 41 00 4d 00 53 00 2f 00 4c 00 61 00 54 00 65 00 58 00 20 00 07 68 c6 51 70 65 66 5b 6c 51 0f 5f 57 5b 53 4f :392: 01 :22: 01 88 :4: 79 :9: 01 :22: 01 02 :4: 78 :18: 20 42 00 00 a0 41",
-    "text": "\\sqrt{x}\\text{[AxMath\\ template\\ with\\ unexpected\\ character\\ data]}",
+    "text": "\\sqrt{x}\\text{[unreadable part]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": true,
@@ -1107,7 +1107,7 @@
   {
     "name":"AxMath empty source","format":"axmath",
     "bytes": "ff fe ff 1f 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 7c 00 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 ff fe ff 13 2a 00 41 00 4d 00 53 00 2f 00 4c 00 61 00 54 00 65 00 58 00 20 00 07 68 c6 51 70 65 66 5b 6c 51 0f 5f 57 5b 53 4f :392: 01 :26: 20 42 00 00 a0 41",
-    "text": "\\text{[AxMath empty equation]}",
+    "text": "\\text{[empty formula]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": true,
@@ -1120,7 +1120,7 @@
   {
     "name":"AxMath known template with wrong slot count","format":"axmath",
     "bytes": "ff fe ff 1f 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 7c 00 54 00 69 00 6d 00 65 00 73 00 20 00 4e 00 65 00 77 00 20 00 52 00 6f 00 6d 00 61 00 6e 00 ff fe ff 13 2a 00 41 00 4d 00 53 00 2f 00 4c 00 61 00 54 00 65 00 58 00 20 00 07 68 c6 51 70 65 66 5b 6c 51 0f 5f 57 5b 53 4f :392: 01 :22: 01 02 :4: 61 :13: 01 80 :14: 01 :22: 01 02 :4: 78 :14: 01 02 :4: 62 :17: 20 42 00 00 a0 41",
-    "text": "a\\text{[AXMATH\\_TEMPLATE\\_UNSUPPORTED\\ at\\ byte\\ 543]}",
+    "text": "a\\text{[unreadable part]}",
     "sourceCoverage": "partial",
     "mathematicalContent": "partial",
     "sourceFullyParsed": false,

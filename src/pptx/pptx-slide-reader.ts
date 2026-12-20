@@ -1,4 +1,5 @@
 import { pictureCaption } from '../office/object-caption.js';
+import { MATH_GAP_LABEL } from '../office/office-math-gaps.js';
 import { mediaMarker } from './pptx-media.js';
 import { slideInventory } from '../office/object-coverage.js';
 import { timingMarker } from './pptx-timing-reading.js';
@@ -696,7 +697,7 @@ export class PptxSlideReader {
         const text = block.items?.find((item): item is PptxText =>
           (item.label === 'paragraph' || item.label === 'list_item') && !item.generated);
         const standalone = !math && isXml(node.element, P, 'sp') && standalonePptxEquation(node);
-        if (text && (math?.complete || standalone && !standalone.empty && !/\\text\{\[(?:OMML|MTEF|AxMath)/u.test(text.text))) {
+        if (text && (math?.complete || standalone && !standalone.empty && !MATH_GAP_LABEL.test(text.text))) {
           block.formula = text;
         } else if (text && !math && !standalone && !binding && isXml(node.element, P, 'sp')) {
           block.text = text;

@@ -1,3 +1,4 @@
+import { mathGap, type MathGap } from '../office/office-math-gaps.js';
 import { latexText, mathFence, normalizeLatex, scriptBase } from '../office/office-math-latex.js';
 import { EquationError, EquationReader, equationHash, equationRange } from './word-equation-stream.js';
 import type { DecodedEquation, EquationFacts, EquationRange } from './word-equation-stream.js';
@@ -5,9 +6,8 @@ import type { DecodedEquation, EquationFacts, EquationRange } from './word-equat
 const slots = new Map([[0x80, 2], [0x88, 1], [0xad, 1], [0xae, 1], [0xaf, 2], [0xbf, 2], [0x151, 1], [0x155, 1]]);
 const symbols = new Map([[0x412, '+'], [0x413, '-'], [0x414, '\\cdot{}'], [0x415, '\\times{}'], [0x419, '='], [0x41d, '\\approx{}'], [0x428, '\\ll{}']]);
 const hex = (n: number) => '0x' + n.toString(16);
-const marker = (label: string) => '\\text{[' + latexText(label) + ']}';
 const utf16 = new TextDecoder('utf-16le', { fatal: true, ignoreBOM: true });
-type Node = { kind: number; start: number; glyph: number; color: number; style: number; flags: number; rows?: Node[][] } | { label: string };
+type Node = { kind: number; start: number; glyph: number; color: number; style: number; flags: number; rows?: Node[][] } | { label: MathGap };
 
 class AxReader extends EquationReader {
   count = 0;
@@ -64,7 +64,7 @@ class AxReader extends EquationReader {
           this.ranges.push({ ...equationRange(this.data, start, this.pos - start), recordStatus: 'skipped-record' });
           this.warn('AXMATH_RECORD_UNSUPPORTED', `Unsupported AxMath record ${hex(kind)}; its header was skipped and decoding continued.`, start,
             { recordStatus: 'skipped-record', recordKind: kind });
-          nodes.push({ label: 'AxMath record ' + hex(kind) });
+          nodes.push({ label: 'unreadable part' });
           continue;
         }
         nodes.push(node);
@@ -75,35 +75,46 @@ class AxReader extends EquationReader {
   latex(nodes: Node[]): string {
     const pieces: string[] = [];
     for (const node of nodes) {
-      if ('label' in node) { pieces.push(marker(node.label)); continue; }
+      if ('label' in node) { pieces.push(mathGap(node.label)); continue; }
       const { kind, glyph, start } = node;
-      const unknown = (label: string) => { this.warn('AXMATH_LATEX_PARTIAL', label, start); return marker(label); };
-      let extra = node.style || node.flags ? unknown('AxMath unrecognized node style/flags') : '';
+      const unknown = (label: string, gap: MathGap = 'unreadable part') => {
+        this.warn('AXMATH_LATEX_PARTIAL', label, start);
+        return mathGap(gap);
+      };
+      let extra = node.style || node.flags ? unknown('AxMath unrecognized node style/flags', 'unknown format') : '';
       let value: string;
       if ([1, 2, 6, 7].includes(kind)) {
         const scalar = String.fromCharCode(glyph);
+        const unresolvedCharacter = () => {
+          const code = 'U+' + glyph.toString(16).toUpperCase().padStart(4, '0');
+          this.warn('AXMATH_LATEX_PARTIAL', 'AxMath unresolved character ' + code, start);
+          return '\\text{[' + code + ']}';
+        };
         value = /[\p{Cc}\p{Cs}\p{Co}]/u.test(scalar)
-          ? unknown('AxMath unresolved character U+' + glyph.toString(16).toUpperCase().padStart(4, '0'))
+          ? unresolvedCharacter()
           : latexText(scalar, { upright: kind === 1 && /^[A-Za-z]$/.test(scalar) });
-      } else if (kind === 0x65) value = glyph || node.color || node.flags || node.style ? unknown('AxMath spacing variant') : '\\,';
+      } else if (kind === 0x65) value = glyph || node.color || node.flags || node.style ? unknown('AxMath spacing variant', 'unknown spacing') : '\\,';
       else if (kind >= 0x400) {
-        value = symbols.get(kind) ?? unknown('AxMath symbol ' + hex(kind));
+        value = symbols.get(kind) ?? unknown('AxMath symbol ' + hex(kind), 'unknown symbol');
         if (glyph) value += unknown('AxMath symbol with unexpected character data');
       } else {
         const rows = node.rows!.map(row => this.latex(row));
-        while (rows.length < (slots.get(kind) ?? 0)) rows.push(unknown('AxMath missing template slot'));
+        while (rows.length < (slots.get(kind) ?? 0)) rows.push(unknown('AxMath missing template slot',
+          kind === 0x80 ? rows.length === 0 ? 'missing numerator' : 'missing denominator'
+            : kind === 0xae || rows.length === 1 ? 'missing subscript'
+              : [0xad, 0xaf, 0xbf].includes(kind) ? 'missing superscript' : 'missing term'));
         if (glyph) extra += unknown('AxMath template with unexpected character data');
         switch (kind) {
           case 0x80: value = `\\frac{${rows[0]}}{${rows[1]}}`; break;
           case 0x88: value = `\\sqrt{${rows[0]}}`; break;
           case 0xad: case 0xae: case 0xaf:
-            value = pieces.length ? scriptBase(pieces.pop()!) : unknown('AxMath script has no preceding base');
+            value = pieces.length ? scriptBase(pieces.pop()!) : unknown('AxMath script has no preceding base', 'missing base');
             if (kind !== 0xae) value += `^{${rows[0]}}`;
             if (kind !== 0xad) value += `_{${rows[kind === 0xae ? 0 : 1]}}`;
             break;
           case 0xbf: value = `{}^{${rows[0]}}_{${rows[1]}}`; break;
           case 0x151: case 0x155: value = mathFence(kind === 0x151 ? '(' : '|', rows[0]!, kind === 0x151 ? ')' : '|'); break;
-          default: value = unknown('AxMath template ' + hex(kind)) + '{' + rows.join(' ; ') + '}';
+          default: value = unknown('AxMath template ' + hex(kind), 'unknown layout') + '{' + rows.join(' ; ') + '}';
         }
       }
       pieces.push(value + extra);
@@ -141,10 +152,10 @@ export function parseAxmathContents(data: Buffer): DecodedEquation {
   if (r.failureStart === undefined && r.pos !== data.length) {
     r.warn('AXMATH_TRAILING_DATA', 'Uninterpreted bytes after AxMath dimensions', r.pos);
     r.failureStart = r.pos;
-    nodes.push({ label: 'AxMath trailing data' });
+    nodes.push({ label: 'unreadable tail' });
   }
   let text = r.latex(nodes);
-  if (!text.trim()) { r.warn('AXMATH_EMPTY_OUTPUT', 'AxMath contains no decoded mathematical content', r.pos); text = '\\text{[AxMath empty equation]}'; }
+  if (!text.trim()) { r.warn('AXMATH_EMPTY_OUTPUT', 'AxMath contains no decoded mathematical content', r.pos); text = mathGap('empty formula'); }
   if (r.failureStart !== undefined) r.ranges.push(equationRange(data, r.failureStart));
   const readable = normalizeLatex(text), partial = r.diagnostics.length > 0;
   return { text: readable.text, diagnostics: r.diagnostics, sourceCoverage: partial ? 'partial' : 'accounted',

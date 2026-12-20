@@ -1,3 +1,4 @@
+import { ommlGap } from './office-math-gaps.js';
 import { escapeLatexText, isUnsupportedLatexScalar, latexSymbolCommand, latexText, MATH_FUNCTIONS, mathFence, normalizeLatex, rootIndex, scriptBase, wrapMathFont } from './office-math-latex.js';
 import type { LatexReadability, MathFontCommand } from './office-math-latex.js';
 import { hasDuplicateWordFillChoice, isSupportedWordFill, isWordFillChild, isWordOmmlMetadata, isWordRunTextFill, OMML_BOOLEAN_PROPERTIES, OMML_LAYOUT_PROPERTIES, OMML_NAMESPACES, OMML_PROPERTIES, OMML_PROPERTY_VALUES, OMML_SLOTS, OMML_WORD_PROPERTIES, wordFillAttributes } from './office-math-omml-properties.js';
@@ -227,10 +228,6 @@ function allText(node: XmlNode): string {
   return result;
 }
 
-function placeholder(label: string): string {
-  return `\\text{[OMML ${escapeLatexText(label)}]}`;
-}
-
 class OmmlRenderer {
   private columnRows?: string[];
   private readonly diagnostics: OmmlDiagnostic[] = [];
@@ -248,7 +245,7 @@ class OmmlRenderer {
   convert(): OmmlConversion {
     let text = this.render(this.root);
     for (const diagnostic of this.diagnostics) {
-      const marker = diagnostic.marker ?? placeholder(diagnostic.message);
+      const marker = diagnostic.marker ?? ommlGap(diagnostic.message);
       if (!text.includes(marker)) text += marker;
     }
     if (!hasNonspace(text)) text = this.issue(this.root, 'source empty', 'MATH_SOURCE_EMPTY', { reason: 'source-has-no-equation-content' });
@@ -292,7 +289,7 @@ class OmmlRenderer {
       this.diagnostics.push({ ...details, code, path: this.path(node), element: node.local, message, sourceXml: this.fragment(node) });
       seen.add(key);
     }
-    return placeholder(message);
+    return typeof details.marker === 'string' ? details.marker : ommlGap(message);
   }
 
   private literal(node: XmlNode, value: string, enclosingFonts?: readonly MathFontCommand[], sourceSlot?: string, upright = false): string {
@@ -446,6 +443,12 @@ class OmmlRenderer {
     const props = OMML_PROPERTIES.get(tag);
     if (props) return this.propertyContent(node, props);
     if (tag === 'mcs' || tag === 'mc') return this.content(node);
+    const slots = OMML_SLOTS.get(tag);
+    if (!slots && tag !== 't' && tag !== 'r' && !CONTAINERS.has(tag)) {
+      if (node.attrs.length) this.issue(node, `unsupported attributes on ${tag}`, 'MATH_SOURCE_UNSUPPORTED',
+        { attributes: attributeRecord(node), marker: '' });
+      return this.unknown(node);
+    }
     const attrs = node.attrs.length && !(tag === 't' && attributes(node).every(([ns, name]) => ns === XML_NAMESPACE && name === 'space'))
       ? this.issue(node, `unsupported attributes on ${tag}`, 'MATH_SOURCE_UNSUPPORTED', { attributes: attributeRecord(node) }) : '';
     if (tag === 't') {
@@ -454,7 +457,6 @@ class OmmlRenderer {
     }
     if (CONTAINERS.has(tag)) return attrs + this.content(node);
     if (tag === 'r') return attrs + this.run(node, Boolean(attrs));
-    const slots = OMML_SLOTS.get(tag);
     if (!slots) return attrs + this.unknown(node);
     const extra = attrs + this.content(node, slots);
     const value = this.structure(node, slots);

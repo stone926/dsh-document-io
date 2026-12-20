@@ -8,7 +8,7 @@ import { codePointLength } from './escape.js';
 import { resourceRoute } from './header.js';
 import { isWord } from '../document-formats.js';
 import { FORMULA_ORIGIN_NOTE_CODE } from '../formula-legend.js';
-import { asNote, FORMULA_LEGEND_NOTE_CODE, isQueryScopedNote, PDF_DECODING_NOTES, POLICIES, wordMaterial, type NoteContext } from './note-policy.js';
+import { asNote, partialFormulaAlert, FORMULA_LEGEND_NOTE_CODE, isQueryScopedNote, PDF_DECODING_NOTES, POLICIES, wordMaterial, type NoteContext } from './note-policy.js';
 import { formatNoteLines, noteLine } from './note-lines.js';
 
 export { FORMULA_LEGEND_NOTE_CODE, isQueryScopedNote, hasNotePolicy, type NoteContext } from './note-policy.js';
@@ -143,13 +143,15 @@ function prepareNotes(alerts: readonly ResourceAlert[], context: NoteContext): N
       diagnosticsCount += 1;
       continue;
     }
-    const key = groupKey(alert);
+    // Group document-level counts by their reader-visible meaning. Two
+    // decoders may contribute separate counts with the same wording.
+    const wordGroup = word && wordMaterial(alert) && !alert.unit && !!alert.count;
+    const key = wordGroup && partialFormulaAlert(alert.code) ? 'word-partial-formulas' : groupKey(alert);
     const existing = groups.get(key);
     if (existing) {
       existing.alert = mergeAlerts(existing.alert, alert);
       continue;
     }
-    const wordGroup = word && wordMaterial(alert) && !alert.unit && !!alert.count;
     const scope = policy.scope === 'unit' || (policy.scope === 'located' && hasLocation && !wordGroup)
       ? 'unit' : 'document';
     groups.set(key, { alert, scope });

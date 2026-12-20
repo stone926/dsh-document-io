@@ -1256,7 +1256,7 @@ test('embedded MathType LaTeX enters reading and retains source and saved-previe
   const hash='a'.repeat(64);o.representationIds.push('preview');g.representations.push({id:'preview',sourceId:o.sourceId,kind:'static-image',role:'preview',status:'ready',admission:'accepted',artifact:{path:hash+'.png',sha256:hash,width:10,height:10}});
   const out=projectWord(g,options);
   assert.match(out.lines.join('\n'),/\[image figures\/1; formula conversion incomplete\]/);
-  assert.match(exportWordPortable(g,'reading.txt',options).text, /partial mathematical conversion/);
+  assert.match(exportWordPortable(g,'reading.txt',options).text, /Partial formula/);
   assert.ok(out.references.some(ref=>ref.uri===uri('meta/objects/body/objects/1/record.json')));
   assert.ok(out.references.some(ref=>ref.kind==='image'&&ref.uri===uri('figures/1/image.png')));
   assert.ok(!out.lines.join('\n').includes('[unresolved: body/objects/1]'));

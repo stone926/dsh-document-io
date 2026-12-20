@@ -1,3 +1,4 @@
+import { missingMathSlot } from '../office/office-math-gaps.js';
 import { OMML_MAX_DEPTH, OMML_NAMESPACES, OMML_PROPERTIES, OMML_SLOTS, OMML_WORD_PROPERTIES } from '../office/office-math-omml.js';
 import { isSupportedWordFill, isWordOmmlMetadata, isWordRunTextFill } from '../office/office-math-omml-properties.js';
 import { isPuaCode, symbolMarker } from '../font/symbol-maps.js';
@@ -47,24 +48,27 @@ function nestedText(root: XmlNode): string {
   return pieces.join('');
 }
 
-export function recursiveWordOmmlText(root: XmlNode) {
+export function recursiveWordOmmlText(root: XmlNode, display = false) {
   const limitations = new Set<string>();
 
   function unexpectedText(node: XmlNode, type: 'XML' | 'property' = 'XML', tail = false): string {
     const text = tail ? node.tail : node.text;
     if (!hasNonspace(text)) return '';
     limitations.add(`${node.local}: unexpected ${type}${tail ? ' tail' : ''} text`);
+    if (display) return '[unplaced text] ' + literal(text);
     return `[OMML ${type} text: ${literal(text)}]`;
   }
 
   function missing(node: XmlNode, name: string): string {
     limitations.add(`${node.local}: missing ${name}`);
+    if (display) return '[' + missingMathSlot(name) + ']';
     return `[OMML missing ${name}]`;
   }
 
   function render(node: XmlNode, depth: number): string {
     if (depth > OMML_MAX_DEPTH) {
       limitations.add('OMML nesting exceeds recursive text budget');
+      if (display) return '[unknown layout] ' + nestedText(node);
       return `[OMML nesting limit: ${nestedText(node)}]`;
     }
 
@@ -153,6 +157,7 @@ export function recursiveWordOmmlText(root: XmlNode) {
 
     const label = isMath ? tag : `{${node.ns}}${tag}`;
     limitations.add(`uninterpreted structure ${label}`);
+    if (display) return '[unreadable part]' + literal(node.text) + content(node.children);
     const attributes: string[] = [];
     for (let at = 0; at < node.attrs.length; at += 2) {
       attributes.push(` ${attrLocal(node.attrs[at]!)}=${literal(node.attrs[at + 1]!)}`);
@@ -162,12 +167,13 @@ export function recursiveWordOmmlText(root: XmlNode) {
 
   function recordTail(parent: XmlNode, text: string): string {
     limitations.add(`${parent.local}: unexpected XML tail text`);
+    if (display) return '[unplaced text] ' + literal(text);
     return `[OMML XML text: ${literal(text)}]`;
   }
 
   let text = render(root, 0);
   if (!hasNonspace(text)) {
-    text = '[OMML empty equation]';
+    text = display ? '[empty formula]' : '[OMML empty equation]';
     limitations.add('Source equation has no visible content');
   }
   const sorted = [...limitations].sort();

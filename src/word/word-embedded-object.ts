@@ -1,6 +1,6 @@
 import { openCfb, type CfbFile } from '../cfb/cfb-file.js';
 import { DocumentError } from '../errors.js';
-import { latexText } from '../office/office-math-latex.js';
+import { mathGap, withoutAccountedTail } from '../office/office-math-gaps.js';
 import type { RecoveryAssessment } from '../recovery-policy.js';
 import { parseAxmathContents } from './word-axmath.js';
 import { EquationError, equationHash, type EquationFacts } from './word-equation-stream.js';
@@ -87,7 +87,8 @@ export function readEmbeddedObject(progId: unknown, target: unknown, size: numbe
     const incomplete = !!decoded.diagnostics.length;
     const issue = incomplete ? { code: 'EMBEDDED_MATH_PARTIAL', message: 'Embedded equation conversion is partial. Source diagnostics describe the unresolved content.',
       details: { part: target, stream: streamName, diagnostics: decoded.diagnostics, provenance: decoded.provenance } } : null;
-    return { result, isEquation: equation, incomplete, issue, formula: incomplete ? decoded.text.replace(/\\text\{\[MTEF[^}]*\]\}/g, '').trim() || decoded.text : decoded.text };
+    const formula = decoded.provenance.equationContentAccounted === true ? withoutAccountedTail(decoded.text) : decoded.text;
+    return { result, isEquation: equation, incomplete, issue, formula };
   } catch (error) {
     if (!(error instanceof EquationError)) throw error;
     const errorType = error.code === 'EMBEDDED_OBJECT_UNINTERPRETED' || error.code.endsWith('SOURCE_UNAVAILABLE') ? 'DocumentError' : axmath ? 'AxMathError' : 'MtefError';
@@ -95,7 +96,7 @@ export function readEmbeddedObject(progId: unknown, target: unknown, size: numbe
     const result = { part: target, progId, ...(label !== progId && label !== 'unknown type' && { resolvedProgId: label }), status: 'unavailable', code: error.code, errorType, message: error.message.slice(0, 500),
       offset: errorType === 'DocumentError' ? null : error.offset, ...(error.streamOffset !== undefined && { streamOffset: error.streamOffset }),
       ...(axmath && { format: 'AxMath Contents' }), ...(typeEvidence && { typeEvidence }) };
-    return { result, isEquation: equation, formula: '\\text{[' + latexText(error.code) + ']}', incomplete: true,
+    return { result, isEquation: equation, formula: mathGap('unreadable part'), incomplete: true,
       issue: { code: !equation || error.code === 'MTEF_STREAM_MISSING' ? 'EMBEDDED_OBJECT_UNINTERPRETED' : 'EMBEDDED_MATH_DECODE_FAILED',
         message: `Embedded object ${label}: ${error.code}: ${error.message.slice(0,300)}.`, details: result } };
   } finally { file?.close(); }

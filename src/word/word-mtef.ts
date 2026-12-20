@@ -4,6 +4,7 @@ import { EquationError, equationHash, equationRange } from './word-equation-stre
 import type { DecodedEquation, EquationDiagnostic, EquationRange } from './word-equation-stream.js';
 import { MtefReader, type Node } from './word-mtef-reader.js';
 import { corroborateLegacySymbol, type MathPreview } from './word-mtef-preview.js';
+import { mathGap } from '../office/office-math-gaps.js';
 import { renderMtef } from './word-mtef-render.js';
 
 function emptyV3Tail(bytes: Buffer): boolean {
@@ -47,7 +48,7 @@ export function parseMtef(data: Buffer, sourceLayer?: RecoveryAssessment['source
   if (options & ~1) {
     const bits = '0x' + (options & ~1).toString(16);
     reader.warn('MTEF_HEADER_OPTIONS', 'Unknown equation option bits ' + bits, reader.pos);
-    nodes.push({ tag: 'unknown', text: 'MTEF equation option bits ' + bits });
+    nodes.push({ tag: 'unknown', gap: 'unknown format' });
   }
   if (preview && reader.pos === data.length) corroborateLegacySymbol(reader, nodes, preview);
   let text = renderMtef(nodes, reader);
@@ -74,7 +75,7 @@ export function parseMtef(data: Buffer, sourceLayer?: RecoveryAssessment['source
       trailingDiagnostic = reader.diagnostics.at(-1);
     }
   }
-  const trailingMarker = trailingDiagnostic ? renderMtef([{ tag: 'unknown', text: 'MTEF trailing data' }], reader) : '';
+  const trailingMarker = trailingDiagnostic ? mathGap('unreadable tail') : '';
   const decodedBodyWithTail = trailingDiagnostic && version === 3 && header[2] === 1 && nodes.length === 1
     && (nodes[0]?.tag === 'line' || nodes[0]?.tag === 'pile') && text.trim() && reader.diagnostics.length === 1;
   text += trailingMarker;
@@ -85,7 +86,7 @@ export function parseMtef(data: Buffer, sourceLayer?: RecoveryAssessment['source
     mathematicalContent = empty ? 'empty-source' : 'partial';
     reader.warn('MTEF_EMPTY_OUTPUT', empty ? 'Equation source contains no mathematical content' : 'Equation contains no decoded mathematical content',
       reader.pos, { reason: empty ? 'empty-source' : 'no-decoded-content', sourceFullyParsed, parsedRecordCount: Object.values(reader.records).reduce((a, b) => a + b, 0) });
-    text = '\\text{[MTEF empty equation]}';
+    text = mathGap('empty formula');
   }
   const readable = normalizeLatex(text), partial = reader.diagnostics.length > 0;
   if (trailingDiagnostic && decodedBodyWithTail && readable.text.endsWith(trailingMarker)) {

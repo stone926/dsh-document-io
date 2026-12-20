@@ -1,3 +1,4 @@
+import { formulaGaps } from '../office/office-math-gaps.js';
 import { captionedMarker, pictureCaption } from '../office/object-caption.js';
 import { groupComments, noteName, storyAddress, textboxChainSuffix } from './word-story-reading.js';
 import { drawingLabelList, schematicReading } from './word-drawing-reading.js';
@@ -383,9 +384,10 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
       ...(script ? { script } : {}),
     });
     if (math && admitted.sourceCoverage === 'partial') {
-      const diagnostic = `partial mathematical conversion; ${conversionReasons(object, ctx).join(' | ') || 'inspect source diagnostics'}`;
+      const gaps = formulaGaps(sourceText);
+      const diagnostic = gaps.length ? 'Partial formula · ' + gaps.join(', ') : 'Partial formula';
       const asset = previewAsset(object, ctx);
-      const label = ' [equation source incomplete · issues.txt]';
+      const label = ctx.portable ? ' details' : gaps.length ? '' : ' [equation source incomplete · issues.txt]';
       result.push(...(asset?.type === 'image' ? [previewMarker(object, ctx, { message: diagnostic, formula: true })] : marker(object, ctx, diagnostic, label)));
     }
     if (!math && admitted.sourceCoverage === 'partial' && attr.binaryTextOnly === true && attr.generatedDiagnostic !== true) {

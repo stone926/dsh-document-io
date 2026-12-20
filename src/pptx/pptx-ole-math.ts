@@ -4,6 +4,7 @@ import { compoundPackagePayload } from './pptx-ole-native.js';
 import { pptxRelationshipKind, type PptxPackage } from './pptx-package.js';
 import { readPptxXmlFragment, type PptxFragmentContainer, type PptxXmlFragment } from './pptx-xml-fragments.js';
 import type { DocumentConfig } from '../service-types.js';
+import { hasFormulaContent } from '../office/office-math-gaps.js';
 import { readEmbeddedObject } from '../word/word-embedded-object.js';
 import { equationHash, type EquationFacts } from '../word/word-equation-stream.js';
 import type { XlsxRelationship } from '../xlsx/xlsx-opc.js';
@@ -120,7 +121,7 @@ export class PptxOleMath {
           }
         } finally { file.close(); }
       }
-      const text = typeof result.text === 'string' && result.text.replace(/\\text\{\[(?:MTEF|AxMath|AXMATH_)[^{}]*\]\}|[\s{};]/g, '')
+      const text = typeof result.text === 'string' && hasFormulaContent(result.text)
         ? result.text : undefined;
       return { equation: equation || decoded.isEquation, text, status: text ? decoded.incomplete ? 'partial' : 'decoded'
         : equation || decoded.isEquation ? 'unavailable' : 'unrecognized',

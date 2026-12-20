@@ -1,3 +1,4 @@
+import { formulaGaps } from '../office/office-math-gaps.js';
 import { diagramLines } from './word-source-diagram.js';
 import { wordObjectCoverage } from '../office/object-coverage.js';
 import { stripInlineMarkup } from '../view/search-projection.js';
@@ -831,10 +832,28 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
     const counts = wordIssueCounts(summary);
     const lines = ['[Actionable Gaps]'];
     const add = diagnosticWriter(lines);
+    const formulaGroups = new Map<string, Set<string>>();
     for (const group of summary) {
       if (group.impact === 'none') continue;
       const issue = examples.get(issueGroupKey(group.impact, group))!;
       const id = issue.sourceId ?? issue.ownerId ?? 'document', object = ctx.objects.get(id);
+      if (isFormulaIssue(issue.code) && group.sourceIds.length === group.count) {
+        const details = group.sourceIds.map(id => {
+          const owner = ctx.objects.get(id);
+          const rep = owner && !excluded(owner) ? reading(owner, ctx) : undefined;
+          if (!owner || rep?.kind !== 'latex' || rep.sourceCoverage !== 'partial') return;
+          const gaps = formulaGaps(content(rep) ?? '');
+          if (gaps.length) return { route: wordEvidencePath(owner.route), label: gaps.sort().join(', ') };
+        });
+        if (details.every(detail => !!detail)) {
+          for (const { route, label } of details) {
+            const affected = formulaGroups.get(label) ?? new Set();
+            affected.add(route);
+            formulaGroups.set(label, affected);
+          }
+          continue;
+        }
+      }
       const conflict = symbolConflictDetails(issue);
       const selection = conflict && conflict.count > 1 ? 'For one occurrence, reading uses' : 'Reading uses';
       const message = conflict
@@ -846,9 +865,15 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
       const count = group.count > 1 ? ' ×' + group.count : '';
       add(`- ${group.impact} ${group.code}${count}${scope}${address}`, issue.code, message);
     }
+    for (const [label, routes] of formulaGroups) {
+      const example = routes.values().next().value;
+      const scope = routes.size === 1 ? '' : ' ×' + routes.size;
+      lines.push('- Partial formula' + scope + ' · ' + label + (example ? ' · ' + (routes.size > 1 ? 'example ' : '') + example : ''));
+    }
     if (lines.length === 1) lines.push('No actionable gaps recorded');
     const total = ctx.graph.issues.length;
-    lines.push(...issueLedgerFooter(counts, '', `${total} source issue${total === 1 ? '' : 's'}`));
+    const other = counts.none + counts['deferred-visual'];
+    lines.push(...issueLedgerFooter(counts, '', other ? `${total} source issue${total === 1 ? '' : 's'}` : ''));
     return textResource(boundedText(lines.join('\n'), ctx), ctx, { summary, issues: ctx.graph.issues });
   }
   if (route === 'hidden/reading.txt') {
