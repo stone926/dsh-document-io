@@ -1,4 +1,4 @@
-import { PDFArray, PDFRawStream } from './pdf-native-declaration-library.js';
+import { PDFArray, PDFNumber, PDFRawStream } from './pdf-native-declaration-library.js';
 import { decodedDeclarationStream, pdfInteger, pdfName, preservePdfSourceFailure, readObject, resolveObject } from './pdf-native-declaration-objects.js';
 
 import type { PdfiumBox } from './pdfium-engine.js';
@@ -68,8 +68,38 @@ function grayMask(image: PDFRawStream) {
   if (decode instanceof PDFArray && decode.size() === 2 && pdfInteger(decode.lookup(0)) === 0 && pdfInteger(decode.lookup(1)) === 1) return mask;
 }
 
-// The original bitmap API skips the separate soft mask. Reattach its
-// samples only when they use the original pixel grid and straight alpha.
+type Matte = readonly [number, number, number];
+
+function matteColor(image: PDFRawStream, mask: PDFRawStream, width: number, height: number): Matte | undefined {
+  const matte = resolveObject(mask.dict, 'Matte'), components = paintComponents(image, width, height);
+  if (!(matte instanceof PDFArray) || components < 1 || matte.size() !== components || readObject(image.dict, 'Decode')) return;
+  const channel: number[] = [];
+  for (let i = 0; i < components; i++) {
+    const item = matte.lookup(i);
+    if (!(item instanceof PDFNumber)) return;
+    const value = item.asNumber();
+    if (!Number.isFinite(value) || value < 0 || value > 1) return;
+    channel.push(value * 255);
+  }
+  return [channel[0]!, channel[1] ?? channel[0]!, channel[2] ?? channel[0]!];
+}
+
+// ISO 32000-1 section 11.5.2. Undo the per-component matte blend in the
+// parent color space before storing straight RGBA for PNG.
+export function undoMatte(rgba: Uint8Array, matte: Matte) {
+  for (let i = 0; i < rgba.length; i += 4) {
+    const alpha = rgba[i + 3]!;
+    if (alpha === 255) continue;
+    for (let k = 0; k < 3; k++) {
+      const m = matte[k]!;
+      const c = alpha ? m + (rgba[i + k]! - m) * 255 / alpha : 0;
+      rgba[i + k] = Math.max(0, Math.min(255, Math.round(c)));
+    }
+  }
+}
+
+// The original bitmap API skips a separate soft mask. Reattach its
+// samples only when one source stream matches the complete pixel grid.
 export function imageOpacity(images: Set<PDFRawStream>, raw: Uint8Array, width: number, height: number) {
   let matched: PDFRawStream | undefined;
   const source = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
@@ -80,18 +110,20 @@ export function imageOpacity(images: Set<PDFRawStream>, raw: Uint8Array, width: 
   }
   if (!matched || readObject(matched.dict, 'Mask') || readObject(matched.dict, 'ImageMask')) return;
   const mask = grayMask(matched);
-  if (!mask || readObject(mask.dict, 'Matte') || readObject(mask.dict, 'SMask') || readObject(mask.dict, 'Mask')
+  if (!mask || readObject(mask.dict, 'ImageMask') || readObject(mask.dict, 'SMask') || readObject(mask.dict, 'Mask')
     || size(mask, 'Width') !== width || size(mask, 'Height') !== height || mask.getContents().length > maxMaskBytes) return;
+  const matte = matteColor(matched, mask, width, height);
+  if (!matte && readObject(mask.dict, 'Matte')) return;
   const bits = size(mask, 'BitsPerComponent'), stride = Math.ceil(width * bits / 8);
   if ((bits !== 8 && bits !== 1) || stride * height > maxMaskBytes) return;
   const samples = decodedDeclarationStream(mask, stride * height);
   if (samples.length !== stride * height) return;
-  if (bits === 8) return samples;
+  if (bits === 8) return { samples, matte };
   const pixels = new Uint8Array(width * height);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) pixels[y * width + x] = samples[y * stride + (x >> 3)]! & (128 >> (x & 7)) ? 255 : 0;
   }
-  return pixels;
+  return { samples: pixels, matte };
 }
 
 export class PdfRasterMasks {

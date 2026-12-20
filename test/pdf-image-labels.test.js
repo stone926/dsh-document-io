@@ -7,7 +7,7 @@ import { PDFDocument } from '@cantoo/pdf-lib';
 import { loadPdfDeclarationLibrary } from '../dist/pdf/pdf-native-declaration-package.js';
 import { positionedImages } from '../dist/pdf/pdf-native-image-labels.js';
 import { figureIndex } from '../dist/pdf/pdf-figure-resources.js';
-import { imageOpacity } from '../dist/pdf/pdf-native-raster-mask.js';
+import { imageOpacity, undoMatte } from '../dist/pdf/pdf-native-raster-mask.js';
 import { hostHarness } from './host-document-fixture.js';
 
 const glyph = (text, x, y) => ({ text, fontSize: 11, bbox: [x, y, x + 9, y + 10] });
@@ -36,11 +36,33 @@ test('source bitmap opacity requires an unambiguous component grid and respects 
   const raw = new Uint8Array(18);
   const image = () => c.stream(raw, { Subtype: 'Image', Width: 3, Height: 2, SMask: mask });
   const images = new Set([image()]);
-  assert.deepEqual(Array.from(imageOpacity(images, raw, 3, 2)), [255, 0, 255, 0, 255, 0]);
+  assert.deepEqual(Array.from(imageOpacity(images, raw, 3, 2).samples), [255, 0, 255, 0, 255, 0]);
   assert.equal(imageOpacity(images, raw, 2, 3), undefined);
   assert.equal(imageOpacity(images, Buffer.alloc(18, 1), 3, 2), undefined);
   images.add(image());
   assert.equal(imageOpacity(images, raw, 3, 2), undefined);
+});
+
+test('soft mask matte is reversed only for known device channel values on the same grid', () => {
+  const c = loadPdfDeclarationLibrary().PDFContext.create();
+  const raw = Buffer.from([255, 0, 80, 127, 100, 50, 255, 0, 80]);
+  const image = (Matte, ColorSpace = 'DeviceRGB', extra = {}) => {
+    const SMask = c.stream(Uint8Array.from([255, 128, 0]),
+      { Subtype: 'Image', Width: 3, Height: 1, ColorSpace: 'DeviceGray', BitsPerComponent: 8, Matte });
+    const parent = c.stream(raw, { Subtype: 'Image', Width: 3, Height: 1, BitsPerComponent: 8, ColorSpace, SMask, ...extra });
+    return imageOpacity(new Set([parent]), raw, 3, 1);
+  };
+  const mask = image([1,0,0]);
+  assert.deepEqual(mask.matte, [255,0,0]);
+  assert.deepEqual(Array.from(mask.samples), [255,128,0]);
+  const pixels = Buffer.from([255,0,80,255, 127,100,50,128, 255,0,80,0]);
+  undoMatte(pixels, mask.matte);
+  assert.deepEqual(Array.from(pixels), [255,0,80,255, 0,199,100,128, 0,0,0,0]);
+  assert.deepEqual(image([.5], 'DeviceGray').matte, [127.5,127.5,127.5]);
+  assert.equal(image([0]), undefined);
+  assert.equal(image([2,1,1]), undefined);
+  assert.equal(image([0,1,1], 'DeviceRGB', { Decode: [1,0,1,0,1,0] }), undefined);
+  assert.equal(image([0,0,0,1], 'DeviceCMYK'), undefined);
 });
 
 test('PDF read_image composites a masked icon for contrast and PNG export keeps every opacity sample', async t => {

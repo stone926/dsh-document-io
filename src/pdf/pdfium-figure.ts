@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Ptr } from '@embedpdf/engine-runtime';
 import { DEFAULT_CONFIG } from '../config.js';
 import { DocumentError } from '../errors.js';
-import { imageOpacity } from './pdf-native-raster-mask.js';
+import { imageOpacity, undoMatte } from './pdf-native-raster-mask.js';
 import { openPdfDeclarationSource, type PdfImageSources } from './pdf-native-declaration-source.js';
 import { preservePdfSourceFailure, readObject } from './pdf-native-declaration-objects.js';
 import { pageTextGeometry } from './pdfium-engine-clip.js';
@@ -46,7 +46,8 @@ function pixels(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr, config: Parti
     if (api.FPDFBitmap_GetWidth(bitmap) !== width || api.FPDFBitmap_GetHeight(bitmap) !== height) throw invalid();
     const format = api.FPDFBitmap_GetFormat(bitmap), stride = api.FPDFBitmap_GetStride(bitmap);
     const inputChannels = format === 1 ? 1 : format === 2 ? 3 : format === 3 || format === 4 ? 4 : 0;
-    const alpha = images && format !== 4 ? opacity(runtime, object, images, width, height) : undefined;
+    const mask = images && format !== 4 ? opacity(runtime, object, images, width, height) : undefined;
+    const alpha = mask?.samples;
     const channels = format === 4 || alpha ? 4 : 3;
     const pointer = api.FPDFBitmap_GetBuffer(bitmap);
     if (!pointer || !inputChannels || stride < width * inputChannels || stride > width * inputChannels + 3) throw invalid();
@@ -62,6 +63,7 @@ function pixels(runtime: PdfiumRuntime, object: Ptr, scratch: Ptr, config: Parti
         if (channels === 4) data[output++] = alpha ? alpha[row * width + x]! : raw[at + 3]!;
       }
     }
+    if (mask?.matte) undoMatte(data, mask.matte);
     return { data, width, height, channels } as const;
   } finally { api.FPDFBitmap_Destroy(bitmap); }
 }
