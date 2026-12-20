@@ -2,6 +2,7 @@ import { A, P, child, get, isNamespace, isXml, xmlInteger } from './pptx-xml.js'
 import { SHAPE_TAGS, masterPlaceholder, matchingPlaceholder, placeholderOf, shapeNonvisual, shapeTreeElement } from './pptx-placeholders.js';
 import type { PptxBox, PptxShapeNode, PptxShapeTransform } from './pptx-types.js';
 import type { XmlNode } from '../word/word-xml.js';
+import { plainImageBlip } from '../office/office-image-crop.js';
 
 type Matrix = readonly [number, number, number, number, number, number];
 type Dimensions = readonly [number, number, number, number];
@@ -177,7 +178,7 @@ export function isPlainPicturePlacement(node: PptxShapeNode): boolean {
       || child(parent, P, 'grpSpPr')?.children.some(property => !isXml(property, A, 'xfrm'))) return false;
   }
   return isPlainRectangle(node) && !child(node.element, P, 'style') && !child(properties, A, 'ln')
-    && !child(fill, A, 'tile') && child(fill, A, 'blip')?.children.length === 0
+    && !child(fill, A, 'tile') && plainImageBlip(child(fill, A, 'blip'))
     && !child(nonvisual, P, 'nvPr')?.children.length && !child(info, A, 'hlinkClick') && !child(info, A, 'hlinkHover');
 }
 

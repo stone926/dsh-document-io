@@ -1,21 +1,12 @@
-import { GDI_CHARSET_SYMBOL } from '../font/font-charset.js';
-import { decodeSymbol, hasPua } from '../font/symbol-maps.js';
+import { emfUnicode } from './office-emf-records.js';
 import { validateEmf } from './office-metafile.js';
-import { inspectEmf, type MetafileFontUsage } from './office-metafile-inspect.js';
+import { inspectEmf } from './office-metafile-inspect.js';
 import { placedEquation, type EquationGlyph, type MathRule } from './office-metafile-equation.js';
 
 const invalid = Symbol();
 const reject = (): never => { throw invalid; };
 const state = new Set([9, 10, 11, 12, 13, 14, 17, 18, 19, 20, 21, 22, 24, 25, 27, 28, 33, 34, 35, 36,
   37, 38, 39, 40, 48, 58, 70, 75, 82, 98, 115]);
-
-function unicode(value: string, font: MetafileFontUsage): string {
-  if (font.canonicalSymbol || font.charset === GDI_CHARSET_SYMBOL) {
-    return [...value].map(c => decodeSymbol(font.faceName, c.codePointAt(0)!.toString(16))[0] ?? reject()).join('');
-  }
-  if (hasPua(value) || /[\u0000-\u001f\ud800-\udfff\ufffd]/u.test(value)) reject();
-  return value;
-}
 
 // Only for a preview already bound to a source equation object. A shared
 // positive axis-aligned transform preserves the logical positions. State
@@ -67,8 +58,8 @@ export function emfEquationReading(data: Buffer) {
         const font = selected.offset;
         const height = -data.readInt32LE(font + 12);
         if (height <= 0 || data.readInt32LE(font + 20) || data.readInt32LE(font + 24)) reject();
-        const text = unicode(data.toString('utf16le', pos + offset, pos + offset + 2 * count), selected.font);
-        if (!text) reject();
+        const text = emfUnicode(data.toString('utf16le', pos + offset, pos + offset + 2 * count), selected.font);
+        if (!text) return reject();
         runs.push({ x: i32(36), y: i32(40), text, height, font: selected.font.faceName, pos });
       }
       previous = type;

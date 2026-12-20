@@ -14,6 +14,21 @@ import { publishExport } from '../dist/host/export-publisher.js';
 import { classifyOutputPath, validateExportOptions } from '../dist/export/plan.js';
 import { portableResource } from '../dist/portable-export.js';
 import { hostHarness, makePdf as makeFixturePdf } from './host-document-fixture.js';
+import { scriptText } from '../dist/office/office-scripts.js';
+
+test('presentation HTML renders baseline pairs but leaves literal markup, code and attributes escaped', async () => {
+  const lines = ['x' + scriptText('1 & 2', 'sub') + '+y' + scriptText('3', 'sup'),
+    scriptText('<sub>a</sub>'), '<sup title="x">b</sup>', '~~~text', '<sub>c</sub>', '~~~'];
+  for (const format of ['ppt', 'pptx']) {
+    const out = await portableResource({}, { format }, { lines }, 'html');
+    assert.match(out, /x<sub>1 &amp; 2<\/sub>\+y<sup>3<\/sup>/u);
+    assert.match(out, /&lt;sub&gt;a&lt;\/sub&gt;/u);
+    assert.match(out, /&lt;sub&gt;c&lt;\/sub&gt;/u);
+    assert.doesNotMatch(out, /<sup title/u);
+  }
+  const other = await portableResource({}, { format: 'pdf' }, { lines: ['x<sub>1</sub>'] }, 'html');
+  assert.match(other, /x&lt;sub&gt;1&lt;\/sub&gt;/u);
+});
 
 const RELS_NS = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const DOC_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';

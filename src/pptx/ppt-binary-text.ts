@@ -1,3 +1,4 @@
+import { scriptText } from '../office/office-scripts.js';
 import { GDI_CHARSET_SYMBOL } from '../font/font-charset.js';
 import { canonicalSymbolFont, decodeSymbol, isPuaCode, UNKNOWN_SYMBOL } from '../font/symbol-maps.js';
 import { decodeOriginalPptSymbol, originalPptSymbolFont, originalPptTextBytes,
@@ -57,9 +58,8 @@ export function binaryParagraphs(body: PptTextBodyEvidence, fonts: ReadonlyMap<n
         } else value += character === '\u000b' ? '\n' : character;
       }
       if (run?.baseline && value.trim()) {
-        const tag = run.baseline > 0 ? 'sup' : 'sub';
-        value = '<' + tag + '>' + value + '</' + tag + '>';
-      }
+        value = scriptText(value, run.baseline > 0 ? 'sup' : 'sub');
+      } else value = scriptText(value);
       text += value;
       at = stop;
     }

@@ -650,13 +650,20 @@ export class PptxSlideReader {
         if (picture?.label === 'picture' && block.items?.length === 1 && !picture.modelPreview && !node.hidden) {
           const saved = await pictureLatex(node.element, slide.relationships, this.pictures, relation =>
             this.optionalXml(slide.page, relation, 'equation tags', 'tagLst'));
-          if (saved) {
-            const text = this.text(slide, 'paragraph', saved.text, node.box, picture.sourceObject + '/latex');
-            text.prov[0]!.savedFormula = { part: saved.part, picture: picture.self_ref, cropped: saved.cropped };
-            picture.equationPreview = 'complete';
-            slide.equationPreviews.set(text, picture.self_ref);
-            block.items = [text];
-            if (saved.text.startsWith('$') && saved.text.endsWith('$')) block.formula = text;
+          const emf = !saved && !pictureCaption(picture) ? this.pictures.metafileText(picture, this.normalized) : undefined;
+          const value = saved?.text ?? emf?.text;
+          if (value) {
+            const text = this.text(slide, 'paragraph', value, node.box, picture.sourceObject + (saved ? '/latex' : '/emf'));
+            if (saved) text.prov[0]!.savedFormula = { part: saved.part, picture: picture.self_ref, cropped: saved.cropped };
+            if (emf) text.prov[0]!.metafileText = { picture: picture.self_ref, part: emf.part, crop: emf.crop,
+              textOffsets: emf.textOffsets, equations: emf.equations, illustrated: emf.illustrated };
+            if (emf?.illustrated) block.items = [text, picture];
+            else {
+              picture.equationPreview = 'complete';
+              slide.equationPreviews.set(text, picture.self_ref);
+              block.items = [text];
+            }
+            if (value.startsWith('$') && value.endsWith('$')) block.formula = text;
             else block.text = text;
           }
         }

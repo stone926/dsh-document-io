@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { emfRecord as record, emf } from './office-image-fixtures.js';
 import { placedEquation } from '../dist/office/office-metafile-equation.js';
 import { emfEquationReading } from '../dist/office/office-emf-equation.js';
 
@@ -31,25 +32,6 @@ test('a full left brace binds exactly two lines, and aligned CJK prose follows b
   assert.equal(read([glyph('末尾', 0, 250), glyph('开始', 2)]), '开始\n末尾');
   assert.equal(read([glyph('末尾', 100, 250), glyph('开始', 2)]), undefined);
 });
-
-function record(type, bytes, ...args) {
-  const data = Buffer.alloc(bytes);
-  data.writeUInt32LE(type);
-  data.writeUInt32LE(bytes, 4);
-  args.forEach((n, i) => data.writeUInt32LE(n >>> 0, 8 + 4 * i));
-  return data;
-}
-
-function emf(...parts) {
-  const header = record(1, 108);
-  header.write(' EMF', 40);
-  header.writeUInt32LE(0x10000, 44);
-  header.writeUInt16LE(4, 56);
-  const bytes = Buffer.concat([header, ...parts, record(14, 20, 0, 16, 20)]);
-  bytes.writeUInt32LE(bytes.length, 48);
-  bytes.writeUInt32LE(parts.length + 2, 52);
-  return bytes;
-}
 
 test('EMF previews accept a shared positive scale and reject mid-expression transforms, clipping, and glyph indexes', () => {
   const font = record(82, 332, 1, -100);

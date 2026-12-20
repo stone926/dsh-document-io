@@ -1,4 +1,6 @@
 import { framedOfficeArtWmf } from '../office/office-metafile-blip.js';
+import { emfParagraphs, type EmfReading } from '../office/office-emf-reading.js';
+import { MAX_EMF_READING } from '../office/office-emf-records.js';
 import type { BinaryPictures } from '../office/binary-art.js';
 import { createHash } from 'node:crypto';
 import { open, writeFile, type FileHandle } from 'node:fs/promises';
@@ -128,6 +130,8 @@ class PicturePayload {
 }
 
 export class PptxPictures {
+  private readonly metafileReadings = new Map<string, EmfReading | undefined>();
+  private readonly textSources = new WeakMap<PptxPicture, { part: string; crop?: OfficeImageCrop }>();
   private readonly entries: Appearance[] = [];
   private readonly compatibility = new Map<string, Promise<boolean>>();
   private readonly opacity = new Map<string, boolean>();
@@ -278,7 +282,27 @@ export class PptxPictures {
     const source = { owner, object: picture.sourceObject, page: picture.prov[0]?.page_no, relationship, part, ...(crop && { crop }), ...(fillRect && { fillRect }) };
     const reason = relation?.external || link && !embed ? 'embedded-image-external' : !part ? UNAVAILABLE
       : crop === null ? 'embedded-image-crop-invalid' : fillRect === null ? 'embedded-image-fill-invalid' : undefined;
+    if (picture.plainPlacement && !link && part && !reason && !fillRect && /\.emf$/iu.test(part)) {
+      this.textSources.set(picture, { part, crop: crop ?? undefined });
+    }
     this.entries.push({ pictureIndex, source, reason });
+  }
+
+  metafileText(picture: PptxPicture, normalized: boolean) {
+    const source = this.textSources.get(picture);
+    if (!source) return;
+    const { part, crop } = source;
+    const key = JSON.stringify([part, crop, normalized]);
+    if (!this.metafileReadings.has(key)) {
+      const size = this.archive.size(part);
+      if (!size || size > Math.min(this.sourceLimit, MAX_EMF_READING)) return;
+      let data: Buffer;
+      try { data = this.archive.readSync(part, size); }
+      catch (error) { readError(error, this.signal); return; }
+      this.metafileReadings.set(key, emfParagraphs(data, normalized ? 'normalized' : 'original', crop));
+    }
+    const result = this.metafileReadings.get(key);
+    if (result) return { part, crop, ...result };
   }
 
   addBinary(owner: string, picture: PptxPicture, part?: string, crop?: OfficeImageCrop): void {

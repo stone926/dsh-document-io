@@ -1,3 +1,4 @@
+import { scriptText } from '../office/office-scripts.js';
 import { A, P, R, child, children, descendants, get, isNamespace, isXml, qattr, xmlInteger } from './pptx-xml.js';
 import { canonicalSymbolFont, isPuaCode, symbolMarker, type SymbolEvidence } from '../font/symbol-maps.js';
 import { TITLE_TYPES, matchingPlaceholder, placeholderOf, placeholderType } from './pptx-placeholders.js';
@@ -34,7 +35,6 @@ function fieldType(field: XmlNode): string {
 type ScriptTag = 'sub' | 'sup';
 const paragraphFormulas = new WeakSet<XmlNode>();
 const formulaColumns = new WeakMap<XmlNode, string[]>();
-const scriptMarkup = /<\/?(?:sub|sup)(?=[\s/>])[^<>]*>/gi;
 export const SCRIPT_READING_TOKENS = /<\/?(?:sub|sup)>|&(?:amp|lt|gt);/g;
 
 export function markParagraphFormula(run: XmlNode, columnRows?: string[]): void {
@@ -60,10 +60,6 @@ function scriptTag(value: string | undefined): ScriptTag | undefined {
   if (Number.isFinite(baseline) && baseline !== 0) return baseline < 0 ? 'sub' : 'sup';
 }
 
-function escapeScriptText(value: string): string {
-  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-}
-
 export type HyperlinkResolver = (hlink: XmlNode) => string | undefined;
 
 export function paragraphText(
@@ -81,7 +77,7 @@ export function paragraphText(
   const flush = () => {
     if (!pending.length) return;
     const text = pending.join('');
-    output.push(tag ? `<${tag}>${escapeScriptText(text)}</${tag}>` : text.replace(scriptMarkup, escapeScriptText));
+    output.push(scriptText(text, tag));
     pending.length = 0;
     tag = undefined;
   };

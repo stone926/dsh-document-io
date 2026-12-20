@@ -1,5 +1,6 @@
 import { mathTextOperators, uniformFormulaWeight } from './formula-weight.js';
 import { optimizationReading } from './formula-optimization.js';
+import { inlineFormulaCases } from './formula-cases.js';
 import { shortCaption } from './object-caption.js';
 import { MATH_GAP_LABEL } from './office-math-gaps.js';
 import { formulaTokens } from './office-math-latex.js';
@@ -84,6 +85,11 @@ export function inlineFormula(text: string, delimiter: '$' | '$$' = '$'): string
   const ordinal = /^\\text\{第\}(\d{1,6})\\text\{([\p{Script=Han}]{1,12})\}$/u.exec(text);
   if (ordinal) return '第' + ordinal[1] + ordinal[2];
   text = uniformFormulaWeight(mathTextOperators(text));
+  if (!MATH_GAP_LABEL.test(text)) {
+    text = inlineFormulaCases(text)
+      .replace(/(?<!\\)\\(sin|cos|tan|log|ln|angle|alpha|beta|gamma|delta|mu|rho|theta)\{\}(?=[a-zA-Z])/gu, '\\$1 ')
+      .replace(/([,，])\\(?:hspace\{[1-3]bp\}|mspace\{[1-6]mu\}) *(?=[a-zA-Z\d]|\\(?:forall|exists)\b)/gu, '$1 ');
+  }
   const original = delimiter + text + delimiter;
   const parts = units(text);
   if (!parts?.length) return original;

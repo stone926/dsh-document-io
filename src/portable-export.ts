@@ -10,6 +10,7 @@ import { readEbookRaw } from './ebook/ebook-evidence.js';
 import { escapeHtml } from './resource-projection-utils.js';
 import type { DocumentResources } from './document-resources.js';
 import { tableHtml, canRenderTableAsMarkdown, escapePortableMarkdown, isMarkdownFenceClose, matchMarkdownFenceOpen, tableMarkdown } from './portable-text.js';
+import { scriptHtml } from './office/office-scripts.js';
 import { CAPTION_SUFFIX } from './office/object-caption.js';
 import { displayRoute } from './resource-uri.js';
 import { REPEATED_FIGURE_MAPPING } from './pptx/pptx-repeated-figures.js';
@@ -106,7 +107,7 @@ function alignedTableBlocks(resource: TextResource, tables: Map<number, Portable
       }))) });
     // Literal tag-like source text was escaped before the slide serializer
     // inserted the bare baseline tags. Attributes always stay escaped.
-    const markup = grid.replace(/&lt;(sub|sup)&gt;([^<>]*?)&lt;\/\1&gt;/gu, '<$1>$2</$1>');
+    const markup = scriptHtml(grid);
     tables.set(head.startLine, { endLine: end, markup });
   }
 }
@@ -176,6 +177,7 @@ function renderPortableLines(
   images: readonly PortableImageAsset[],
   tables: ReadonlyMap<number, PortableTable>,
   repeated: ReadonlySet<number>,
+  slides: boolean,
 ): string {
   const byLine = new Map<number, PortableImageAsset[]>();
   const placed = new Set<PortableImageAsset>();
@@ -193,7 +195,8 @@ function renderPortableLines(
     let pending: string[] = [];
     const flush = () => {
       if (!pending.length) return;
-      parts.push(`<pre>${escapeHtml(pending.join('\n'))}</pre>`);
+      const escaped = escapeHtml(pending.join('\n'));
+      parts.push(`<pre>${slides ? scriptHtml(escaped) : escaped}</pre>`);
       pending = [];
     };
     for (const entry of entries) {
@@ -322,5 +325,5 @@ export async function portableResource(
   }
   for (const [line, id] of self) if (included.has(id)) tables.get(line)!.markup = '';
   const repeated = new Set((resource.blocks ?? []).filter(block => block.mapping === REPEATED_FIGURE_MAPPING).map(block => block.startLine));
-  return renderPortableLines(resource.lines, targetFormat, renderer.remaining(), tables, repeated);
+  return renderPortableLines(resource.lines, targetFormat, renderer.remaining(), tables, repeated, state.format === 'ppt' || state.format === 'pptx');
 }

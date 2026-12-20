@@ -16,6 +16,25 @@ export function standardWmf(records, inside = 0, outside = 0) {
 export const redWmf = () => standardWmf([[0x020b, 0, 0], [0x020c, 150, 300], [0x02fc, 0, 255, 0, 0],
   [0x012d, 0], [0x041b, 120, 240, 30, 60], [0]]);
 
+export function emfRecord(type, bytes, ...args) {
+  const data = Buffer.alloc(bytes);
+  data.writeUInt32LE(type);
+  data.writeUInt32LE(bytes, 4);
+  args.forEach((n, i) => data.writeUInt32LE(n >>> 0, 8 + 4 * i));
+  return data;
+}
+
+export function emf(...parts) {
+  const header = emfRecord(1, 108);
+  header.write(' EMF', 40);
+  header.writeUInt32LE(0x10000, 44);
+  header.writeUInt16LE(4, 56);
+  const bytes = Buffer.concat([header, ...parts, emfRecord(14, 20, 0, 16, 20)]);
+  bytes.writeUInt32LE(bytes.length, 48);
+  bytes.writeUInt32LE(parts.length + 2, 52);
+  return bytes;
+}
+
 export function blueEmf() {
   const record = (type, values) => {
     const buffer = Buffer.alloc(8 + values.length * 4);

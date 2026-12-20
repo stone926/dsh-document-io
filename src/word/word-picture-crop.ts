@@ -1,4 +1,4 @@
-import { OFFICE_CROP_UNITS, officeImageCrop, parseDrawingImageCrop, type OfficeImageCrop } from '../office/office-image-crop.js';
+import { OFFICE_CROP_UNITS, officeImageCrop, parseDrawingImageCrop, plainImageBlip, type OfficeImageCrop } from '../office/office-image-crop.js';
 import { DRAWING_NAMESPACES, MARKUP_COMPATIBILITY, VML_NAMESPACE } from './word-graph-builder.js';
 import { isWord, OFFICE_RELATIONSHIP_NAMESPACES } from './word-package.js';
 import { vmlShapeType, vmlStyle } from './word-vml.js';
@@ -31,8 +31,7 @@ export function wholePictureFrame(image: XmlNode, id: unknown): 'upright' | 'qua
     || parent?.local !== 'blipFill' || picture?.local !== 'pic' || !DRAWING_NAMESPACES.has(picture.ns)
     || data?.local !== 'graphicData' || data.children.length !== 1 || frame?.local !== 'inline' || !DRAWING_NAMESPACES.has(frame.ns)
     || parent.children.some(n => n !== image && n.local !== 'stretch' && n.local !== 'srcRect')
-    || image.children.some(n => n.local !== 'extLst' || n.children.some(ext => ext.local !== 'ext' ||
-      ext.children.some(c => c.local !== 'useLocalDpi' || c.ns !== 'http://schemas.microsoft.com/office/drawing/2010/main')))) return;
+    || !plainImageBlip(image)) return;
   const props = picture.children.filter(n => n.local === 'spPr');
   if (props.length !== 1) return;
   for (const node of props[0]!.children) {

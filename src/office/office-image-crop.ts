@@ -1,5 +1,11 @@
 import type { Sharp } from 'sharp';
 import type { StaticImageLimits } from './office-static-image.js';
+import type { XmlNode } from '../word/word-xml.js';
+
+export function plainImageBlip(image: XmlNode | undefined) {
+  return !!image && image.children.every(n => n.local === 'extLst' && n.children.every(ext => ext.local === 'ext'
+    && ext.children.every(c => c.local === 'useLocalDpi' && c.ns === 'http://schemas.microsoft.com/office/drawing/2010/main')));
+}
 
 export const OFFICE_CROP_UNITS = 100_000;
 export type OfficeImageCrop = readonly [number, number, number, number];

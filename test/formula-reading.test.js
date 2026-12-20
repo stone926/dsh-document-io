@@ -8,6 +8,16 @@ import { orderSlideBlocks } from '../dist/pptx/pptx-positioned-math.js';
 import { pptxProvenance } from '../dist/pptx/pptx-types.js';
 
 const l = String.raw;
+test('a value and condition in every brace row yield cases while systems, arguments and unpaired rows keep their layout', () => {
+  const cases = rows => l`f(x)=\left\{\begin{gathered}${rows}\end{gathered}\right.`;
+  assert.equal(inlineFormula(cases(l`a^x,\quad x\leq0,\\(\frac{1}{a})^x\,,\mspace{6mu}x>0`)),
+    l`$f(x)=\begin{cases}a^x, & x\leq0, \\ (\frac{1}{a})^x, & x>0\end{cases}$`);
+  for (const row of [l`x+y=3\\x-y=2`, l`a,\quad x<0\\b`, l`a(x,\quad y>0)\\b,\quad x\geq0`]) {
+    assert.equal(inlineFormula(cases(row)), '$' + cases(row) + '$');
+  }
+  assert.equal(inlineFormula(l`\cos{}C,\hspace{2bp}a`), l`$\cos C, a$`);
+});
+
 test('prose around a formula is readable without flattening math groups or changing authored punctuation', () => {
   assert.equal(inlineFormula(l`\text{第}15\text{组}`), '第15组');
   assert.ok(inlineFormula(l`\text{第}n^2\text{次操作}`).includes('n^2'));

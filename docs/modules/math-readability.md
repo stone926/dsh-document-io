@@ -50,6 +50,8 @@
 
 [office-metafile-equation.ts](../../src/office/office-metafile-equation.ts) 按文字基线、字位、字号和画笔端点恢复图元预览。原生 PPT 中，单坐标系的公式预览可表示分数、单字上划线、帽号、两行左花括号、上下标和带限位的求和、并集、积分。[组合结构](../../src/office/office-metafile-groups.ts) 通过分数线划分上下两部分，用两列相互匹配的 Symbol 括号部件识别双行组合数，用选中的实心画笔、三段相连的折线和顶线识别根号。分子和分母中还可各含单层分式。布局识别核对每条线段和每个字符的归属。存在多种归属、未解释的笔画、字形索引、裁剪或绘制中途变换时保留原图入口。预览与源公式的解码状态分别记录。测试见 [office-metafile-equation.test.js](../../test/office-metafile-equation.test.js)。
 
+[分段定义](../../src/office/formula-cases.ts) 识别等号后同一左大括号包围的多行式。每行都有可分离的表达式、逗号、显式间隔和关系条件时，正文以 `cases` 对齐两列。来自表格的分段式按跨行公式和各行的条件、编号配对。演示稿的[上下标](../../src/office/office-scripts.ts)保留在正文和 HTML 导出中，源文字自带的标签按字面转义。
+
 [WMF 公式记录](../../src/office/office-wmf-reading.ts) 同时读取标准文件和带定位头的文件，先核对头部、边界和注释长度。单个完整 MTEF 的偏移相对源文件起点。只有 MathType 标识的文字图可由基线和横线重建短标签或分式。[单字符图](../../src/office/office-wmf-glyph.ts) 要求字形绘制记录、活动字体的字符集与 MathML 单个文字标记一致，在行内使用原字符。MTEF v5 的 `fnSPACE` 字体槽中，独立的 `EF01` 记入间距证据。
 
 [word-mtef-preview.ts](../../src/word/word-mtef-preview.ts) 核对单个未决的 v3 字形与同一域结果关联的 WMF 文本。匹配条件包括完整的数学流、同名符号字体、字位、单字符绘制记录、全式文本顺序和上下标。证据记录原字位、WMF 摘要、记录偏移、显示字节和源诊断。原数学流和对应 WMF 均为空时，正文标记空对象，原始字段保留在 `binary/fields/N`。

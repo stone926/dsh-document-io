@@ -29,6 +29,36 @@ function condition(source: string) {
   return (match[1] ?? match[2]) + ' $' + uniformFormulaWeight(test) + '$';
 }
 
+const split = /(?:\\,)?([,，]) *(?:\\(?:q?quad\b|mspace\{\d+mu\}|hspace\{\d+bp\}|[,;: ])) */gu;
+
+// A brace can denote a system or a list. Add an alignment column only
+// if every row has a value, a comma, explicit spacing and a condition.
+export function inlineFormulaCases(text: string) {
+  if (text.length > 8192 || !text.endsWith('\\right.') || MATH_GAP_LABEL.test(text)) return text;
+  const match = definition.exec(text);
+  if (!match || !valid(match[1]!) || /\\text\b/u.test(match[3]!)) return text;
+  const rows = match[3]!.split('\\\\'), result: string[] = [];
+  if (rows.length < 2 || rows.length > 16) return text;
+  for (const row of rows) {
+    const [delimiter, extra] = row.matchAll(split);
+    if (!delimiter || extra) return text;
+    const lhs = row.slice(0, delimiter.index).trim();
+    const rhs = row.slice(delimiter.index + delimiter[0].length).trim();
+    if (/[=<>]/u.test(lhs) || !/(?:[<>=≤≥]|\\(?:leq?|geq?|neq?|in|notin)(?![a-zA-Z]))/u.test(rhs)) return text;
+    for (const part of [lhs, rhs]) {
+      if (!valid(part)) return text;
+      let depth = 0;
+      for (const c of part) {
+        if (c === '(' || c === '[') depth++;
+        if ((c === ')' || c === ']') && --depth < 0) return text;
+      }
+      if (depth) return text;
+    }
+    result.push(lhs + delimiter[1] + ' & ' + rhs);
+  }
+  return match[1] + '\\begin{cases}' + result.join(' \\\\ ') + '\\end{cases}';
+}
+
 // A spanning formula with one explicit left brace can be written next
 // to a column of conditions. Only pair rows when every slot agrees.
 export function tableFormulaCases(table: TableIR, width = Infinity) {
