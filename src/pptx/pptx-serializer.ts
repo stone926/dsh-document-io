@@ -10,7 +10,7 @@ import { escapeLine } from '../line-escape.js';
 import { furniturePrefix } from './pptx-furniture.js';
 import type { PptxBounds, PptxItem, PptxPage, PptxText } from './pptx-types.js';
 
-const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|crop|floating image|glyph image|figure|3D model preview|repeated figures?|media|textbox|labels|drawing|\d+ drawings|chart|diagram|brace layout|column|row|right|connections|embedded|header|footer|date|equation|comment|footnote|endnote|notes?|small|code|continued|cell r\d+c\d+|no extracted text|visual-only|covered shape|positioned equation)\b/gim;
+const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|crop|floating image|glyph image|figure|3D model preview|repeated figures?|media|textbox|text box overlay|labels|drawing|\d+ drawings|chart|diagram|overlay|callouts|brace layout|column|row|left labels|right|connections|embedded|header|footer|date|equation|comment|footnote|endnote|notes?|small|code|continued|cell r\d+c\d+|no extracted text|visual-only|covered shape|positioned equation)\b/gim;
 const MAX_LIST_INDENT = 12;
 
 interface LineLocation {

@@ -13,7 +13,7 @@ interface TableSlots {
 }
 const FILLABLE_LABELS = new Set(['paragraph', 'text', 'formula']);
 
-function edges(start: number, end: number, count: number, weights?: number[]): number[] {
+export function tableEdges(start: number, end: number, count: number, weights?: number[]): number[] {
   const sizes = weights?.length === count && weights.every(weight => weight > 0) ? weights : Array<number>(count).fill(1);
   const result = [start], total = sizes.reduce((sum, value) => sum + value, 0);
   for (const weight of sizes) result.push(result.at(-1)! + weight * (end - start) / total);
@@ -35,7 +35,7 @@ function formulaFits(item: Rect, rect: Rect): boolean {
 function tableSlots(table: PptxTable, bounds: PptxBounds, ordinal: number): TableSlots | undefined {
   const { num_rows: rows, num_cols: columns, table_cells: cells } = table.data;
   if (rows < 1 || columns < 1 || bounds.l >= bounds.r || bounds.t >= bounds.b) return undefined;
-  const x = edges(bounds.l, bounds.r, columns, table.columnWidths), y = edges(bounds.t, bounds.b, rows, table.rowHeights);
+  const x = tableEdges(bounds.l, bounds.r, columns, table.columnWidths), y = tableEdges(bounds.t, bounds.b, rows, table.rowHeights);
   const native = new Map<number, IndexedCell>(), merged: IndexedCell[] = [];
   for (const [ordinal, cell] of cells.entries()) {
     const { start_row_offset_idx: row, start_col_offset_idx: column, row_span: rowSpan, col_span: colSpan } = cell;

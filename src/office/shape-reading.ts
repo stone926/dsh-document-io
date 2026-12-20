@@ -54,7 +54,7 @@ export function shapeName({ geometry }: ShapeNode): string {
   return geometry && Object.hasOwn(geometryNames, geometry) ? geometryNames[geometry]! : 'shape';
 }
 function caption(node: ShapeNode): string {
-  return [node.text?.trim() || node.figure && 'figure ' + node.figure, node.range, node.hidden && 'hidden'].filter(Boolean).join(' · ');
+  return [node.text?.trim() || node.overlay || node.figure && 'figure ' + node.figure, node.range, node.hidden && 'hidden'].filter(Boolean).join(' · ');
 }
 // Choose a reading orientation from connected neighbours. Long return
 // edges and extra title boxes should not rotate an otherwise vertical tree.
@@ -101,16 +101,21 @@ function mermaid(source: ShapeGraph, original: Index, width: number, slide?: num
   return { lines, keys, grid, included: layout?.included ?? [] };
 }
 
-function summary(graph: ShapeGraph, index: Index, slide = false) {
-  const explicit = graph.edges.filter(e => !e.inferred).length;
+function strokeCounts(graph: ShapeGraph) {
   const free = graph.unresolved.filter(e => !e.start && !e.end).length;
   const partial = graph.unresolved.length - free;
+  return [free && free + (free === 1 ? ' unbound stroke' : ' unbound strokes'), partial && partial + ' unresolved']
+    .filter((value): value is string => !!value);
+}
+
+function summary(graph: ShapeGraph, index: Index, slide = false) {
+  const explicit = graph.edges.filter(e => !e.inferred).length;
   const loose = !slide && index.other.filter(n => n.text).length;
   const flow = graph.nodes.some(node => index.endpoints.has(node.id) && node.geometry !== 'flowChartConnector' && node.geometry?.startsWith('flowChart'));
   return [flow ? 'flowchart' : 'diagram', index.endpoints.size && index.endpoints.size + (slide ? ' ' : ' connected ') + (index.endpoints.size === 1 ? 'node' : 'nodes'),
     explicit && explicit + (slide && explicit === graph.edges.length ? ' ' : ' explicit ') + (explicit === 1 ? 'edge' : 'edges'), graph.edges.length > explicit && (graph.edges.length - explicit) + ' inferred',
     index.labels.size && index.labels.size + (index.labels.size === 1 ? ' inferred label' : ' inferred labels'), loose && loose + (loose === 1 ? ' independent text box' : ' independent text boxes'),
-    free && free + (free === 1 ? ' unbound stroke' : ' unbound strokes'), partial && partial + ' unresolved'].filter((value): value is string => !!value);
+    ...strokeCounts(graph)].filter((value): value is string => !!value);
 }
 
 // Row and within-row positions are local to the diagram. They let a reader
@@ -155,7 +160,7 @@ function endpointName(index: Index, keys: Map<number, string>) {
     if (id === undefined) return '?';
     const node = index.nodes.get(id);
     if (!node) return node === null ? '? (ambiguous)' : '? (unavailable)';
-    return keys.get(id) ?? quoted(caption(node) || shapeName(node));
+    return keys.get(id) ?? node.overlay ?? quoted(caption(node) || shapeName(node));
   };
   return ref;
 }
@@ -164,8 +169,21 @@ export function hasSlideRelations(graph: ShapeGraph) {
   return graph.edges.length > 0 || graph.unresolved.some(edge => edge.start || edge.end || edge.label);
 }
 
+// A callout points to an area on an image. Keep the relation in words
+// beside its caption so it cannot be mistaken for a step in a process.
+function callouts(graph: ShapeGraph, index: Index) {
+  return graph.edges.length > 0 && graph.edges.every(e => {
+    if (e.hidden || e.inferred || e.inferredLabel) return false;
+    const a = index.nodes.get(e.fromShape), b = index.nodes.get(e.toShape);
+    return a && b && !a.hidden && !b.hidden && (a.text && b.overlay || b.text && a.overlay);
+  });
+}
+
 function plan(graph: ShapeGraph, width: number, slide?: number) {
   const index = indexGraph(graph), lines: string[] = [];
+  if (slide && callouts(graph, index)) {
+    return { index, lines, keys: new Map<number, string>(), nearby: [] as ShapeNode[], callout: true };
+  }
   const flow = mermaid(graph, index, width, slide);
   const nearby = slide ? nearbyText(index.connected, index.other) : index.other;
   const layout = !flow && slide ? nodeLayout(index.connected, nearby, index.other, width) : undefined;
@@ -179,7 +197,7 @@ export function diagramKeys(graph: ShapeGraph, width: number, slide: number) {
 }
 
 export function relationLines(graph: ShapeGraph, { width = 2000, slide }: ReadingOptions = {}): string[] {
-  const { index, lines, flow, nearby, layout, keys } = plan(graph, width, slide);
+  const { index, lines, flow, nearby, layout, keys, callout } = plan(graph, width, slide);
   if (layout) lines.push(...layout.lines);
   if (flow) {
     if (graph.edges[0]!.inferred) lines.push('[' + inferredHeading + ']');
@@ -191,8 +209,8 @@ export function relationLines(graph: ShapeGraph, { width = 2000, slide }: Readin
       connectedLines(lines, grid.edges, endpointName(index, keys), width, index.colors);
     }
   } else {
-    shapeLegend(lines, graph, index.nodes, keys, width, false);
-    connectedLines(lines, graph.edges, endpointName(index, keys), width, index.colors);
+    if (!callout) shapeLegend(lines, graph, index.nodes, keys, width, false);
+    connectedLines(lines, graph.edges, endpointName(index, keys), width, index.colors, callout ? 'Callouts' : undefined);
   }
   partialLines(lines, graph.unresolved, endpointName(index, keys), width, index.colors);
 
@@ -222,6 +240,15 @@ interface ConnectionEntry { text: string; diagram?: 'connections'; diagramMember
 export function slideConnections(graph: ShapeGraph, page: number, width: number): ConnectionEntry[] {
   const index = indexGraph(graph), route = `slides/${page}/relations.txt`;
   if (!hasSlideRelations(graph)) return [];
+  if (callouts(graph, index)) {
+    const lines: string[] = [];
+    connectedLines(lines, graph.edges, endpointName(index, new Map()), width, index.colors, 'Callouts');
+    const complete = !graph.unresolved.length;
+    const facts = strokeCounts(graph);
+    if (!fitsInline(lines, width)) return [{ text: detailMarker('callouts', route, facts, width) }];
+    return [{ text: lines.join('\n'), diagram: 'connections', diagramMembers: [...index.endpoints], complete },
+      ...(!complete ? [{ text: detailMarker(facts[0]!, route, facts.slice(1), width) }] : [])];
+  }
   const chart = mermaid(graph, index, width, page);
   if (chart && fitsInline(chart.lines, width)) {
     const n = graph.unresolved.length;

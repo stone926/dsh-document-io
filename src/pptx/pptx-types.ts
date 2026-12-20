@@ -158,6 +158,7 @@ export interface PptxLayoutBrace {
 
 export interface PptxPage {
   layoutBraces?: PptxLayoutBrace[];
+  outlines?: import('./pptx-outlines.js').SlideOutline[];
   media?: import('../image/media-containers.js').MediaPart[];
   links?: string[];
   page_no: number;

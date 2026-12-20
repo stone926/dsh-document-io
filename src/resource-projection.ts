@@ -1,3 +1,4 @@
+import { inlineFlow } from './office/inline-flow.js';
 import { captionedMarker, pictureCaption } from './office/object-caption.js';
 import { presentationCoverage } from './office/object-coverage.js';
 import { resourceReport } from './resource-report.js';
@@ -107,7 +108,7 @@ function tableProjectionAlerts(
       ...located, count: formulaOverlay, params: { positionedFormulaOverlay: true },
     }));
   }
-  if (table.visualOverlays?.length) {
+  if (table.visualOverlays?.some(shape => !shape.outline)) {
     alerts.push(alert('TABLE_OVERLAY_SHAPES', 'Positioned drawing shapes overlap this table. Their bounds are listed in table data.', 'warning', located));
   }
   if (table.overlappingTables?.length) {
@@ -897,7 +898,9 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         const compact = presentation && text.length > maxLineChars;
         const short = imageRoute ? `${tag} ${id}` : `${tag} not read`;
         const marker = captionedMarker(short.length + suffix.length + 2 <= maxLineChars ? short + suffix : short, caption, maxLineChars);
-        replacement.set(entry.startLine, { end: entry.endLine, lines: [compact ? marker : text], markerOffset: 0 });
+        const intro = entry.spatialPrefix?.startsWith('[overlay · ') && (!prefix || compact)
+          ? [...inlineFlow(entry.spatialPrefix.trimEnd(), maxLineChars)] : [];
+        replacement.set(entry.startLine, { end: entry.endLine, lines: [...intro, compact ? marker : text], markerOffset: intro.length });
         if (imageRoute) bind({ ...ref(uri(imageRoute), caption?.text ?? `${eqPreview ? 'Equation preview' : model ? '3D model preview' : 'Figure'} ${id}${suffix}`, 'image'), inline: !compact }, entry.startLine);
         else bind({ label: `${eqPreview ? 'Equation preview' : 'Figure'} ${id}`, uri: null, kind: 'image', status: 'unavailable', reason: reason!, inline: true }, entry.startLine);
       }

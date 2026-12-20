@@ -17,6 +17,7 @@ export interface ShapeNode {
   range?: string;
   title?: true;
   figure?: number;
+  overlay?: string;
   fill?: string;
   border?: string;
 }

@@ -3,6 +3,7 @@ import type { ResourceState, TextResource, ResourceReference, ExtractedStructure
 import type { WorkbookIR, TableIR } from './grid-types.js';
 import { parseResourceUri } from './resource-registry.js';
 import { alignedColumnRow } from './pptx/pptx-aligned-columns.js';
+import { tableOutlines } from './office/outline-reading.js';
 import { tableFormulaCases } from './office/formula-cases.js';
 import { portableChart, tableChartMatrix } from './office/chart-reading.js';
 import { exportWorkbookPortable } from './grid.js';
@@ -29,7 +30,7 @@ class PortableTables {
   render(table: TableIR) {
     const chart = tableChartMatrix(table);
     if (chart) return [...portableChart(chart, this.format)].join('\n');
-    const cases = tableFormulaCases(table);
+    const cases = !tableOutlines(table).length && tableFormulaCases(table);
     if (cases) return this.format === 'html' ? '<pre>' + escapeHtml(cases.lines.join('\n')) + '</pre>'
       : cases.lines.map(escapePortableMarkdown).join('  \n');
     const pipe = this.format === 'markdown' && canRenderTableAsMarkdown(table);

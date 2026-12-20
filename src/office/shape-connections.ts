@@ -49,7 +49,7 @@ function appendLinks(lines: string[], edges: (ShapeConnector | ShapeEdge)[], ref
 
 export const inferredHeading = 'inferred connections · verify visually';
 
-export function connectedLines(lines: string[], edges: ShapeEdge[], ref: (id?: number) => string, width: number, colors: boolean) {
+export function connectedLines(lines: string[], edges: ShapeEdge[], ref: (id?: number) => string, width: number, colors: boolean, heading = 'Connections') {
   for (const inferred of [false, true]) {
     const byStyle = new Map<string, ShapeEdge[]>();
     for (const edge of edges) {
@@ -60,20 +60,21 @@ export function connectedLines(lines: string[], edges: ShapeEdge[], ref: (id?: n
       byStyle.set(style, batch);
     }
     for (const [style, batch] of byStyle) {
-      const title = inferred ? inferredHeading : 'Connections';
+      const title = inferred ? inferredHeading : heading;
       lines.push('[' + title + (style ? ' · ' + style : '') + ']');
       appendLinks(lines, batch, ref, width);
     }
   }
 }
 
+export function strokeDescription(edge: ShapeConnector) {
+  if (edge.segment) return lineDescription(edge.segment, edge.head, edge.tail).text;
+  const relation = arrowRelation(edge.head, edge.tail);
+  return relation === '--' ? 'line' : relation === '<->' ? 'two-way arrow' : 'arrow';
+}
+
 export function unboundLines(edges: ShapeConnector[], width: number, colors: boolean) {
-  const parts = edges.map(edge => {
-    const relation = arrowRelation(edge.head, edge.tail);
-    const type = edge.segment ? lineDescription(edge.segment, edge.head, edge.tail).text
-      : relation === '--' ? 'line' : relation === '<->' ? 'two-way arrow' : 'arrow';
-    return [...attributes(edge, colors ? edge.stroke : undefined), type].join(' ');
-  });
+  const parts = edges.map(edge => [...attributes(edge, colors ? edge.stroke : undefined), strokeDescription(edge)].join(' '));
   const lines: string[] = [];
   packed(lines, 'Unbound · ', counted(parts), width);
   return lines;

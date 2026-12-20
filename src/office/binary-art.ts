@@ -15,6 +15,9 @@ const shapePresets = new Map<number, string>([
   [132, 'flowChartMagneticDisk'], [202, 'textbox'],
 ]);
 
+export const drawingFlag = (bits: number, flag: number, fallback: boolean) =>
+  bits & (flag << 16) ? !!(bits & flag) : fallback;
+
 export function binaryShapePreset(type: number) { return shapePresets.get(type); }
 
 export interface ArtStream {

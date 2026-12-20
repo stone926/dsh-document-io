@@ -183,6 +183,19 @@ export function timingSubjects(timing: SlideTiming, page: PptxPage, structure: P
       && [...captions].some(other => other !== name && other.includes(name))));
     if (names.length) subject.label ??= formulaCaption(names.slice(0, 3).join(' / ') + (names.length > 3 ? ' …' : ''), 80);
   }
+  for (const mark of page.outlines ?? []) {
+    const subject = subjects[mark.id];
+    if (!subject || subject.unresolved || subject.hidden || subject.label) continue;
+    const target = mark.over;
+    if (target?.figure) subject.line = mark.name + ' · figure ' + target.figure + ' (' + target.position + ')';
+    else subject.kind = mark.name;
+  }
+  for (const table of structure.tables) for (const { sourceObject, outline } of table.visualOverlays ?? []) {
+    const subject = locate(sourceObject);
+    if (!subject || !outline || !table.sourceOrdinal) continue;
+    const area = outline.address ? ' ' + outline.address : '';
+    subject.line = outline.name + ' · table ' + table.sourceOrdinal + area + ' (' + outline.position + ')';
+  }
   bindDiagramTiming(timing, page, subjects, width, locate);
   timing.subjects = subjects;
 }

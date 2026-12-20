@@ -1,4 +1,4 @@
-import { binaryPicture, mapOfficeArtBounds, type ArtProperties, type OfficeArtTransform } from '../office/binary-art.js';
+import { binaryPicture, drawingFlag, mapOfficeArtBounds, type ArtProperties, type OfficeArtTransform } from '../office/binary-art.js';
 import { drawingPath, type DrawingCommand } from './doc-drawing-path.js';
 import type { OfficeBox } from '../office/office-reading-order.js';
 
@@ -29,7 +29,6 @@ export interface DocDiagram {
 const kinds = new Map<number, DocPrimitive['kind']>([
   [0, 'path'], [1, 'rect'], [3, 'ellipse'], [20, 'line'], [32, 'line'], [75, 'image'], [202, 'textbox'],
 ]);
-const visibleFlag = (bits: number, flag: number, fallback: boolean) => bits & (flag << 16) ? !!(bits & flag) : fallback;
 
 function reflect([x, y, right, bottom]: OfficeBox, flags: number): OfficeBox {
   const h = flags & 0x40, v = flags & 0x80;
@@ -44,8 +43,8 @@ function primitive(shape: GeometryShape, bounds: OfficeBox): DocPrimitive | unde
   const path = kind === 'path' ? drawingPath(shape.props, bounds) : undefined;
   if (kind === 'path' ? !path : shape.props.segments || shape.props.vertices) return;
   const edges = kind !== 'image' && kind !== 'textbox';
-  const stroke = visibleFlag(values.get(0x1ff) ?? 0, 8, edges) && (values.get(0x1c1) ?? 65536) !== 0;
-  const fill = kind !== 'line' && kind !== 'image' && visibleFlag(values.get(0x1bf) ?? 0, 16, edges)
+  const stroke = drawingFlag(values.get(0x1ff) ?? 0, 8, edges) && (values.get(0x1c1) ?? 65536) !== 0;
+  const fill = kind !== 'line' && kind !== 'image' && drawingFlag(values.get(0x1bf) ?? 0, 16, edges)
     && (values.get(0x182) ?? 65536) !== 0;
   const start = values.get(0x1d0) ?? 0, end = values.get(0x1d1) ?? 0;
   const size = values.get(0x1cb) ?? 9525;

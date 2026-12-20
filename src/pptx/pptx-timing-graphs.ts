@@ -1,14 +1,11 @@
 import { arrowRelation, type ShapeConnector, type ShapeEdge } from '../office/shape-graph.js';
-import { dashed, lineDescription } from '../office/shape-connections.js';
+import { dashed, strokeDescription } from '../office/shape-connections.js';
 import { diagramKeys, hasSlideRelations, shapeName } from '../office/shape-reading.js';
 import type { SlideTiming, TimingSubject } from './pptx-timing.js';
 import type { PptxPage } from './pptx-types.js';
 
 function freeStroke(edge: ShapeConnector, position?: string) {
-  const relation = arrowRelation(edge.head, edge.tail);
-  const description = edge.segment ? lineDescription(edge.segment, edge.head, edge.tail).text
-    : relation === '--' ? 'line' : relation === '<->' ? 'two-way arrow' : 'arrow';
-  return [position, edge.stroke, dashed(edge) && 'dashed', description].filter(Boolean).join(' ');
+  return [position, edge.stroke, dashed(edge) && 'dashed', strokeDescription(edge)].filter(Boolean).join(' ');
 }
 
 // Timing and the relations leaf use the same local keys even when a

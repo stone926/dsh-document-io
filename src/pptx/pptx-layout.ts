@@ -1,3 +1,4 @@
+import { collectOutline } from './pptx-outlines.js';
 import type { diagramColors } from './pptx-diagram-colors.js';
 import { shapeParagraphs } from '../office/shape-labels.js';
 import { readConnector, shapeGraph, type ShapeConnector, type ShapeNode } from '../office/shape-graph.js';
@@ -155,6 +156,9 @@ export function inspectSlideLayout(
         openRight: preset.startsWith('left') === (transform.matrix[0] > 0) });
     }
     const paint = colors?.(properties);
+    if (!text && !shape.hasText && !shape.diagram && isXml(element, P, 'sp') && properties && child(properties, A, 'noFill')) {
+      collectOutline(page, node, properties, paint ?? config?.colors?.(properties));
+    }
     if (isXml(element, P, 'cxnSp')) {
       if (!text && child(child(properties, A, 'ln'), A, 'noFill')) return shape;
       const binding = child(child(element, P, 'nvCxnSpPr'), P, 'cNvCxnSpPr');

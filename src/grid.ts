@@ -14,6 +14,7 @@ import { mergeSweep } from './merge-sweep.js';
 import { renderTableRecords, tableVisibleText, wrappedCells } from './table-records.js';
 import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableContextRows, tableHeaderLayout, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
 import { displayRoute } from './resource-uri.js';
+import { tableOutlines } from './office/outline-reading.js';
 import { tableFormulaCases } from './office/formula-cases.js';
 import { chartPreview, chartReading, hasChartMatrix, portableChart, TABLE_PREVIEW_BYTES, TABLE_PREVIEW_ROWS } from './office/chart-reading.js';
 import { chartLookupValue, parseChartFormulaRange } from './office/ooxml-charts.js';
@@ -961,6 +962,7 @@ function analyzedTable(table: TableIR, config: GridLimits & GridOptions) {
 }
 
 export function projectTable(table: TableIR, options: GridOptions = {}) {
+  const marks = tableOutlines(table);
   const config = policy(options);
   const { sheet, warnings, issues, repaired } = analyzedTable(table, config);
   const { lastRow: rows, lastCol: columns } = sheet.box!;
@@ -979,12 +981,12 @@ export function projectTable(table: TableIR, options: GridOptions = {}) {
     }
     return [key, { row: record.row, col: record.col, text, headerScope: cell.headerScope, atomic }];
   }));
-  const candidate = !repaired && !issues.length ? tableFormulaCases(table, Math.min(config.maxLineChars ?? 2000, config.maxCellCharacters)) : undefined;
+  const candidate = !marks.length && !repaired && !issues.length ? tableFormulaCases(table, Math.min(config.maxLineChars ?? 2000, config.maxCellCharacters)) : undefined;
   const cases = candidate && candidate.lines.every(line => line.length <= (config.maxLineChars ?? 2000))
     && Buffer.byteLength(candidate.lines.join('\n')) + 1 <= Math.min(TABLE_PREVIEW_BYTES, config.maxViewBytes) ? candidate : undefined;
   const result = cases ?? renderTableRecords({ rows, columns, cells: cellRecords, merges: sheet.merges,
     preamble: chart ? [chart.caption, ...chart.details] : table.cellImageRoute
-      ? ['[crop · read_image ' + displayRoute(table.cellImageRoute, 'read_image') + ']'] : undefined,
+      ? [...marks, '[crop · read_image ' + displayRoute(table.cellImageRoute, 'read_image') + ']'] : marks,
     forceRecords: headerRequiresRecords || repaired || issues.length > 0, maxLineChars: config.maxLineChars ?? 2000,
     maxCellCharacters: config.maxCellCharacters, maxViewBytes: config.maxViewBytes, maxMergeChecks: config.maxMergeChecks,
     cellPath: options.cellPath });

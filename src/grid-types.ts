@@ -274,6 +274,7 @@ export interface TableData { num_rows?: number; num_cols?: number; rowCount?: nu
 export type TableReconstruction = { method: 'shape-grid'; cells: number } | { method: 'chart-series-data' }
   | { method: 'positioned-overlay-grid'; nativeRows: { height: number; projectedRows: number }[] };
 export interface TableIR extends TableData {
+  visualOverlays?: import('./pptx/pptx-layout-types.js').PptxOverlayShape[];
   cellImageGrid?: true;
   cellImageRoute?: string;
   chart?: { title?: string; embedded?: boolean } & Pick<import('./office/ooxml-charts.js').OoxmlChartData, 'analysis' | 'axes' | 'chartTypes' | 'grouping' | 'formulas'>;

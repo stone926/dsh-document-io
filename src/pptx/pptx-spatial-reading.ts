@@ -1,8 +1,9 @@
+import { outlineEntries } from './pptx-outline-reading.js';
 import { lineLayouts } from './pptx-line-layout.js';
 import { braceGroups, pictureGroups, type SpatialCell } from './pptx-spatial-groups.js';
 import type { PptxItem, PptxPage, PptxText } from './pptx-types.js';
 
-interface Entry { item: PptxItem; layoutText?: string; prefix?: string; joined?: PptxItem[]; separator?: string }
+export interface SpatialEntry { item: PptxItem; layoutText?: string; prefix?: string; joined?: PptxItem[]; separator?: string }
 
 function isLabel(item: PptxItem): item is PptxText {
   return item.label === 'paragraph' && !item.marker && !item.generated && !item.readingText
@@ -35,7 +36,7 @@ function cellsOf(items: readonly PptxItem[]) {
   return cells.filter(cell => cell.picture || !ambiguous.has(cell) && cell.items.length <= 4 && cell.items.every(isLabel));
 }
 
-function labelEntries(cell: SpatialCell, depth: number): Entry[] {
+function labelEntries(cell: SpatialCell, depth: number): SpatialEntry[] {
   const text = cell.items.map(item => 'text' in item ? item.text.trim() : '');
   const join = text.length > 1 && text.join('').length <= 38 && (
     text.every(part => /^\p{Script=Han}+$/u.test(part)) && text.every(part => part.length <= 5)
@@ -48,8 +49,8 @@ function labelEntries(cell: SpatialCell, depth: number): Entry[] {
 
 // Work on the reading projection only. The original shape text, paragraphs,
 // ordinals and bounds remain available to timing, search and exports.
-export function* spatialReading(page: PptxPage, items: readonly PptxItem[], width: number): Generator<Entry> {
-  const entries = layout(page, items);
+export function* spatialReading(page: PptxPage, items: readonly PptxItem[], width: number): Generator<SpatialEntry> {
+  const entries = outlineEntries(page, layout(page, items));
   const placed = page.shapeGraph?.unresolved?.length && items.length <= 512
     ? lineLayouts(page.shapeGraph, items, width, isLabel) : undefined;
   const emitted = new Set<string>();
@@ -75,7 +76,7 @@ export function* spatialReading(page: PptxPage, items: readonly PptxItem[], widt
   }
 }
 
-function layout(page: PptxPage, items: readonly PptxItem[]): Entry[] {
+function layout(page: PptxPage, items: readonly PptxItem[]): SpatialEntry[] {
   const original = () => items.map(item => ({ item }));
   if (page.shapeGraph || items.length > 512
       || !page.layoutBraces?.length && items.filter(item => item.label === 'picture').length < 4) return original();
@@ -94,7 +95,7 @@ function layout(page: PptxPage, items: readonly PptxItem[]): Entry[] {
     for (const item of cell.items) root.set(item, parent);
   }
   if (!root.size) return original();
-  const result: Entry[] = [], seen = new Set<SpatialCell>();
+  const result: SpatialEntry[] = [], seen = new Set<SpatialCell>();
   const visit = (cell: SpatialCell, depth: number) => {
     result.push(...labelEntries(cell, depth));
     for (const child of cell.children) visit(child, depth + 1);

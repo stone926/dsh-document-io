@@ -9,7 +9,8 @@ import { binaryCrop } from '../office/binary-art.js';
 import type { OriginalPptOlePlacement } from './legacy-ppt-ole.js';
 import { pptSourceRange } from './legacy-ppt-text.js';
 import type { BinaryDirectory } from './ppt-binary-directory.js';
-import { binaryConnections, binaryShapes, binaryTables } from './ppt-binary-shapes.js';
+import { placeOutlines } from './pptx-outlines.js';
+import { binaryConnections, binaryOutline, binaryShapes, binaryTables } from './ppt-binary-shapes.js';
 import { shapeNumbering } from './ppt-binary-numbering.js';
 import { binaryParagraphs } from './ppt-binary-text.js';
 import { pictureCaption } from '../office/object-caption.js';
@@ -139,7 +140,7 @@ export class BinarySlideReader {
     }
     const media = directory.media.slide(page, directory.children);
     const objects = this.ole.get(number);
-    let uncovered = 0;
+    const uncovered: number[] = [];
     for (const shape of shapes) {
       const { id, box, props, source, picture } = shape;
       if (tableShapes.has(id) || shape.flags & 1) continue;
@@ -189,7 +190,10 @@ export class BinarySlideReader {
         blocks.push(block);
       }
       else if (!object?.empty && !shape.hidden && box && !(shape.flags & 0x500)
-          && !(shape.type === 202 && itemsByShape.has(id))) uncovered++;
+          && !(shape.type === 202 && itemsByShape.has(id))) {
+        uncovered.push(id);
+        binaryOutline(page, shape);
+      }
     }
     const items: PptxItem[] = [...titles];
     const positioned = positionMath(blocks);
@@ -198,14 +202,17 @@ export class BinarySlideReader {
       text, label: 'object_marker', generated: true, content_layer: 'body',
       sourceObject: part + '/' + suffix, diagram, diagramMembers, prov: [pptxProvenance(number)], visualDetail: visual }));
     const graph = binaryConnections(shapes, rules, labels);
+    if (graph) page.shapeGraph = graph;
+    placeOutlines(page, structure);
     if (graph) {
-      page.shapeGraph = graph;
       nameGraphFigures(graph, structure);
       for (const [index, { text, diagram, diagramMembers }] of slideConnections(graph, number, this.config.readMaxLineLength).entries()) {
         marker(text, 'connections:' + index, undefined, diagram ?? 'connection-note', diagramMembers);
       }
     }
-    if (uncovered >= 2) marker(`[${uncovered} drawings]`, 'drawings', true);
+    const located = new Set(page.outlines?.filter(o => o.over || o.around).map(o => o.id));
+    const remaining = uncovered.filter(id => !located.has(id)).length;
+    if (remaining >= 2) marker(`[${remaining} drawings]`, 'drawings', true);
     const timing = binaryTiming(directory.stream, record, directory.children, new Set(byId.keys()), this.config.maxNestingDepth, media.effect);
     for (const [i, sound] of media.additional(record).entries()) {
       items.push(addText({ text: mediaMarker(sound), media: sound, label: 'object_marker', generated: true,

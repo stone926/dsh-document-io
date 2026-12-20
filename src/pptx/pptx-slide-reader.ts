@@ -25,6 +25,7 @@ import { isObjectMarker, PptxCompatibility } from './pptx-compat.js';
 import { DocumentError } from '../errors.js';
 import type { OriginalPptOleName } from './legacy-ppt-ole.js';
 import { PptxEmbeddedWords } from './pptx-embedded-word.js';
+import { placeOutlines } from './pptx-outlines.js';
 import { inspectSlideLayout } from './pptx-layout.js';
 import { coveredByOpaqueRects, intersectsBox, isOpaqueCover, isPlainPicturePlacement, shapeTree, union } from './pptx-geometry.js';
 import type { PptxEmbeddedDocumentReading, PptxOleDocuments } from './pptx-ole-documents.js';
@@ -973,6 +974,7 @@ export class PptxSlideReader {
       inspectSlideLayout(record, shapes, structure.tables, structure.texts, {
         colors: diagramColors(theme?.colors, root, layout?.root, master?.root),
       });
+      placeOutlines(record, structure);
       const graph = record.shapeGraph;
       if (graph) nameGraphFigures(graph, structure);
       if (timing) record.timing = timing;

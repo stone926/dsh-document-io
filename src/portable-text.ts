@@ -1,5 +1,6 @@
 import { highlighted } from './office/office-highlights.js';
 import { INLINE_TAG_SOURCE } from './inline-markup.js';
+import { tableOutlines } from './office/outline-reading.js';
 import { escapeHtml, fail } from './resource-projection-utils.js';
 import { ebookNestedMarker } from './ebook/ebook-reading.js';
 import type { TableCell, TableIR } from './grid-types.js';
@@ -135,7 +136,8 @@ export function tableHtml(table: TableIR, tables: TableIR[] = (table as TableIR 
       return `<${tag}${scope} rowspan="${cell.row_span}" colspan="${cell.col_span}">${content}</${tag}>`;
     }).join('')}</tr>`);
   }
-  return `<table>\n${rows.join('\n')}\n</table>\n`;
+  const caption = tableOutlines(table).map(note => '<caption>' + escapeHtml(note) + '</caption>\n').join('');
+  return `<table>\n${caption}${rows.join('\n')}\n</table>\n`;
 }
 
 export function canRenderTableAsMarkdown(table: TableIR): boolean {
@@ -176,5 +178,5 @@ export function tableMarkdown(table: TableIR, image?: InlineImage): string {
     lines.push(markdownTableRow(grid[r]!));
     if (r === 0) lines.push(markdownTableSeparator(cols));
   }
-  return lines.join('\n');
+  return [...tableOutlines(table).map(escapePortableMarkdown), lines.join('\n')].join('\n\n');
 }

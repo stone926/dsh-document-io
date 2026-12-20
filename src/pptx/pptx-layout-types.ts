@@ -4,6 +4,7 @@ export interface PptxOverlayShape {
   sourceObject: string;
   bounds: PptxBox;
   geometry: string;
+  outline?: import('../office/outline-reading.js').OutlineLabel;
   startShape?: number;
   endShape?: number;
   headArrow?: true;
@@ -17,6 +18,5 @@ export type PptxDiagramConnection = import('../office/shape-graph.js').ShapeEdge
 
 export interface PptxTableLayers {
   alternatePicture?: string;
-  visualOverlays?: PptxOverlayShape[];
   overlappingTables?: { ordinal: number; sourceObject: string; position: 'above' | 'below' }[];
 }
