@@ -47,6 +47,30 @@ test('floating textbox follows its source anchor paragraph in every reading proj
   assert.ok(out.sourceMap.spans.some(item=>item.sourceId==='label'));
 });
 
+test('a saved page number anchored in a footer textbox has one index entry with two working scopes', () => {
+  const graph = fixture();
+  const p = object(graph, 'f', 'paragraph');
+  const anchor = object(graph, 'anchor', 'textbox', 'f', { storyRef: 'box', disposition: 'represented' });
+  const inner = object(graph, 't', 'paragraph');
+  const field = object(graph, 'page', 'field', 't', { fieldType: 'PAGE', resultStatus: 'saved' });
+  const value = text(graph, 'saved', 'page', 'iii');
+  for (const item of [p, anchor]) item.storyId = 'footer';
+  for (const item of [inner, field, value]) item.storyId = 'box';
+  graph.stories[0].rootIds.length = 0;
+  graph.stories.push({ id: 'footer', route: 'footers/1', kind: 'footer', rootIds: ['f'] },
+    { id: 'box', route: 'textboxes/1', kind: 'textbox', rootIds: ['t'], attributes: { anchorId: 'anchor' } });
+  const index = projectWordResource(graph, 'index.txt', options).lines.join('\n');
+  assert.match(index, /stories\/footers\/1/);
+  assert.doesNotMatch(index, /stories\/textboxes\/1/);
+  for (const story of ['footers', 'textboxes']) {
+    const leaf = projectWordResource(graph, 'stories/' + story + '/1/reading.txt', options);
+    assert.deepEqual(leaf.lines, ['[saved page number] iii']);
+  }
+  anchor.attributes.excludedFromDefault = true;
+  const remaining = projectWordResource(graph, 'index.txt', options).lines.join('\n');
+  assert.match(remaining, /stories\/textboxes\/1/);
+});
+
 test('Word table data shares visual-cell evidence and the actual projection contract',()=>{
   const g=fixture();object(g,'table','table',null,{},'body/tables/1');
   object(g,'cell','cell','table',{row:1,column:1,columnSpan:2});

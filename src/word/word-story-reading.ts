@@ -9,8 +9,9 @@ export const INLINE_COMMENT_LIMIT = 8;
 // Comments have their own discoverable collection. The index's outside
 // story count describes the additional material reached through that index.
 export const externalReadingStory = (story: {
-  kind: string; outsideBodyReadingCharacterCount: number; outsideBodyResponsibilityCount: number;
-}) => story.kind !== 'comment' && (story.outsideBodyReadingCharacterCount > 0 || story.outsideBodyResponsibilityCount > 0);
+  kind: string; outsideBodyReadingCharacterCount: number; outsideBodyResponsibilityCount: number; includedInParentStory?: boolean;
+}) => story.kind !== 'comment' && !story.includedInParentStory
+  && (story.outsideBodyReadingCharacterCount > 0 || story.outsideBodyResponsibilityCount > 0);
 
 export const storyAddress = (route: string) => displayRoute(wordStoryPath(route) + 'reading.txt');
 

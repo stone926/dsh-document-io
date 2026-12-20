@@ -78,6 +78,10 @@ Word 和 Excel 图表由 [office-chart-grid.ts](../src/office/office-chart-grid.
 - **领域类型**：`config.ts`（`DocumentConfig`）、`service-types.ts`（来源、快照与服务调用）、`worker-types.ts`（JSONL 请求/应答）、`office/office-types.ts`（Office 适配边界）、`grid-types.ts`（工作簿与表格 IR）、`resource-types.ts`（文本/图像叶、告警、引用、窗口与导出 bundle）、`view/plan.ts`（定位与筛选）、`view/reading.ts`（绑定视图）、`view/result.ts`（分组结果）、`read-window-types.ts`（单资源窗口与导航）。
 - **构建产物**：Node 源码采用严格 TypeScript（`strict`、`noUncheckedIndexedAccess`、ES2022、NodeNext ESM）。开发构建输出模块化 ESM 到 `dist/`；网页入口由 esbuild 输出为 DSH 浏览器模块。生产构建通过 esbuild 以 ESM 代码分割打包 Host 及 5 个 Worker（`ebook-worker.js`、`xlsx-worker.js`、`word-worker.js`、`pdf-worker.js`、`office-worker.js` 及 `dist/chunks/` 共享模块），第三方依赖保持 external，JSON 合同与符号表随包分发。
 
+## Word 目录与页码
+
+[页码域](../src/word/word-page-fields.ts)在页眉、页脚及其文本框中区分保存的页码与总页数。值控件的计数、索引和表单内容共用字段判定。[目录](../src/word/word-contents.ts)保留保存的条目和层级，[内部链接](../src/word/word-bookmarks.ts)把源书签绑定到当前阅读的段落行号。独立域、未决连接和可见条目的记录见 [Word 源图](modules/word-source-graph.md)。
+
 ## 普通形状关系
 
 [幻灯片圈注](../src/pptx/pptx-outlines.ts) 在同页可见对象中查找彩色轮廓覆盖的表格、图片或文本框。位置说明供[版面阅读](../src/pptx/pptx-outline-reading.ts)、动画目标和表格投影共用。指向截图局部的明确连线按图内位置描述。

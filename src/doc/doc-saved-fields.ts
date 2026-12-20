@@ -1,4 +1,5 @@
 import { staticWordHyperlink } from '../word/word-hyperlink.js';
+import { pageFieldName } from '../word/word-page-fields.js';
 import { decodeDocCompressedByte } from './doc-binary-pieces.js';
 import { docUpperBound, needDocRange, type DocFieldStructures } from './doc-fields-structures.js';
 import type { WordObject } from '../word/word-types.js';
@@ -93,19 +94,25 @@ export function hyperlinkResult(entry: DocFieldEntry, parent?: DocFieldEntry) {
 // Title and TOC runs can use character styles beyond the static OLE proof
 // profile. Bind an address to a real result run in the reading graph, never
 // to text that exists solely inside a field instruction or hidden revision.
-export function bindVisibleLinks(entries: readonly DocFieldEntry[], objects: readonly WordObject[]) {
-  const links = entries.filter(entry => entry.fieldType === 88 && entry.sourceKind === 'saved-field'
+export function bindVisibleResults(entries: readonly DocFieldEntry[], objects: readonly WordObject[]) {
+  const results = entries.filter(entry => (entry.fieldType === 88 || pageFieldName(entry.fieldTypeName) && !entry.depth
+      && !entry.containsNestedField && entry.resultStatus === 'saved' && entry.currentViewAdmission === 'accepted'
+      && typeof entry.storyRoute === 'string' && /^(?:headers|footers)\/\d+$/u.test(entry.storyRoute))
+    && entry.sourceKind === 'saved-field'
     && entry.mappingStatus === 'mapped' && entry.currentViewAdmission !== 'excluded' && entry.cachedResultCpRange);
-  if (!links.length) return;
+  if (!results.length) return;
   const visible = objects.filter(object => object.locator.kind === 'doc-binary' && !object.attributes.excludedFromDefault
     && object.attributes.disposition === 'represented' && (object.kind === 'text' || object.kind === 'equation' || object.kind === 'picture'))
     .sort((a, b) => Number(a.locator.cpStart) - Number(b.locator.cpStart));
   const positions = visible.map(object => Number(object.locator.cpStart));
-  for (const link of links) {
-    const [start, end] = link.cachedResultCpRange!;
+  for (const field of results) {
+    const [start, end] = field.cachedResultCpRange!;
     const first = visible[docUpperBound(positions, start - 1)];
     if (first && Number(first.locator.cpStart) < end && Number(first.locator.cpEnd) <= end) {
-      link.resultSourceId = first.sourceId;
+      if (field.fieldType === 88) field.resultSourceId = first.sourceId;
+      else if (first.kind === 'text' && first.locator.cpStart === start && first.route.startsWith(field.storyRoute + '/')) {
+        first.attributes.savedPageField = field.fieldTypeName;
+      }
     }
   }
 }

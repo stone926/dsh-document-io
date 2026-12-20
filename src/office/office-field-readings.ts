@@ -3,7 +3,7 @@ import { timingLines } from '../pptx/pptx-timing-reading.js';
 import { hasSlideRelations, relationLines } from './shape-reading.js';
 import { wordHyperlinkAddress } from '../word/word-hyperlink.js';
 import { commentHeader, storyAddress } from '../word/word-story-reading.js';
-import { counted } from './shape-labels.js';
+import { counted, quoted } from './shape-labels.js';
 import { objectCaption, shortCaption } from './object-caption.js';
 import type { DocumentConfig } from '../service-types.js';
 import { fieldReading, type FieldEntry, type DocumentField } from '../document-fields.js';
@@ -11,32 +11,14 @@ import type { PptxStructure } from '../pptx/pptx-types.js';
 import type { PublishedResource } from '../resource-types.js';
 import type { WordObject } from '../word/word-types.js';
 import { alert } from '../resource-projection-utils.js';
-import { content, excluded, reading, record, type Context } from '../word/word-projection-core.js';
-
-export function* wordBookmarks(ctx: Context) {
-  const generated = new Set<string>();
-  const proof = ctx.graph.originalFieldBindings;
-  if (record(proof)) {
-    for (const [items, key] of [[proof.bindings, 'bookmarkName'], [proof.rejected, 'name']] as const) {
-      if (!Array.isArray(items)) continue;
-      for (const item of items) if (record(item) && typeof item[key] === 'string') generated.add(item[key]);
-    }
-  }
-  for (const story of ctx.graph.stories) {
-    const bookmarks = story.attributes?.bookmarks;
-    if (!Array.isArray(bookmarks)) continue;
-    for (const item of bookmarks) {
-      if (!record(item) || typeof item.name !== 'string' || !item.name || generated.has(item.name)) continue;
-      yield { prefix: '[' + storyAddress(story.route) + '] ', content: item.name };
-    }
-  }
-}
+import { content, excluded, reading, wordFormValue, type Context } from '../word/word-projection-core.js';
+import { bookmarkTargets, internalBookmark, wordBookmarks, type BookmarkLocator } from '../word/word-bookmarks.js';
 
 function anchorLabel(object: WordObject, ctx: Context) {
-  if (object.kind !== 'link') return;
   let text = '';
   for (const id of object.childIds) {
     const child = ctx.objects.get(id);
+    if (object.kind === 'paragraph' && child && !excluded(child) && child.kind !== 'text') return;
     if (!child || excluded(child) || child.kind !== 'text' || child.attributes.fieldInstruction) continue;
     const rep = reading(child, ctx);
     if (rep) text += content(rep);
@@ -52,14 +34,14 @@ export function* wordLinks(ctx: Context) {
     const { target, anchor } = object.attributes;
     const story = ctx.stories.get(object.storyId);
     const scope = !story || story.kind === 'body' ? 'body' : storyAddress(story.route);
-    const label = anchorLabel(object, ctx);
-    yield { id: label && label !== target ? scope + ' · ' + label : scope, target, anchor };
+    const label = object.kind === 'link' ? anchorLabel(object, ctx) : undefined;
+    yield { id: label && label !== target ? scope + ' · ' + label : scope, target, anchor, label };
   }
   const legacy = ctx.graph.legacy as { fieldEvidence?: { entries?: import('../doc/doc-fields-types.js').DocFieldEntry[] } } | undefined;
   for (const entry of legacy?.fieldEvidence?.entries ?? []) {
     if (entry.fieldType !== 88 || entry.sourceKind !== 'saved-field' || entry.mappingStatus !== 'mapped'
       || !entry.resultSourceId || typeof entry.route !== 'string') continue;
-    yield { id: entry.route, target: entry.hyperlink?.target, anchor: entry.hyperlink?.anchor };
+    yield { id: entry.route, target: entry.hyperlink?.target, anchor: entry.hyperlink?.anchor, label: undefined };
   }
 }
 
@@ -75,7 +57,8 @@ function linkLocations(ids: string[]) {
   return ids.every(id => id.startsWith(root)) ? root + counted(ids.map(id => id.slice(root.length))).join(', ') : counted(ids).join(', ');
 }
 
-export function wordFields(ctx: Context, field: DocumentField | 'form' | 'bookmark', render: (roots: string[]) => string[]) {
+export function wordFields(ctx: Context, field: DocumentField | 'form' | 'bookmark', render: (roots: string[]) => string[],
+  locate: BookmarkLocator) {
   let unresolved = 0;
   function* entries(): Generator<FieldEntry> {
     if (field === 'comment') {
@@ -85,16 +68,18 @@ export function wordFields(ctx: Context, field: DocumentField | 'form' | 'bookma
         yield { prefix: commentHeader(story, true) + ' ', content: body };
       }
     } else if (field === 'bookmark') {
-      yield* wordBookmarks(ctx);
+      yield* wordBookmarks(ctx, locate);
     } else if (field === 'form') {
       for (const object of ctx.graph.objects) {
-        if (object.kind !== 'content-control' || excluded(object)) continue;
-        const control = record(object.attributes.control) ? object.attributes.control : {};
-        const title = typeof control.alias === 'string' ? control.alias : undefined;
+        const control = wordFormValue(object);
+        if (!control) continue;
+        const title = typeof control.alias === 'string' ? control.alias : typeof control.name === 'string' ? control.name : undefined;
         const tag = typeof control.tag === 'string' ? control.tag : undefined;
         const type = typeof control.kind === 'string' && control.kind !== 'generic' ? control.kind : undefined;
         const label = title || objectCaption(tag) || type || 'form field';
-        const current = render(object.childIds).join(' ').trim();
+        const current = object.kind === 'field' && object.attributes.resultStatus === 'form-field'
+          ? typeof control.selectedText === 'string' ? control.selectedText : ''
+          : render(object.childIds).join(' ').trim();
         const checked = typeof control.checked === 'boolean';
         const saved = checked ? (control.checked ? 'checked' : 'unchecked') : control.fullDate;
         const duplicate = checked && /^(?:\[[ xX]\]|[☑☒☐✓✔])$/u.test(current) || current === saved;
@@ -102,15 +87,26 @@ export function wordFields(ctx: Context, field: DocumentField | 'form' | 'bookma
         yield { prefix: '[' + label + '] ', content: value || '[empty]' };
       }
     } else {
-      const byAddress = new Map<string, string[]>();
-      for (const { id, target, anchor } of wordLinks(ctx)) {
-        const address = wordHyperlinkAddress(target, anchor);
-        if (!address) { unresolved++; continue; }
-        const ids = byAddress.get(address);
-        if (ids) ids.push(id);
-        else byAddress.set(address, [id]);
+      const byAddress = new Map<string, { address: string; ids: string[] }>();
+      let local: ReturnType<typeof bookmarkTargets> | undefined;
+      const plain = (s?: string) => s?.normalize('NFKC').replace(/\s+/gu, '');
+      for (const { id, target, anchor, label } of wordLinks(ctx)) {
+        const key = wordHyperlinkAddress(target, anchor);
+        if (!key) { unresolved++; continue; }
+        const saved = byAddress.get(key);
+        if (saved) { saved.ids.push(id); continue; }
+        let address = key;
+        if (!target && typeof anchor === 'string' && internalBookmark(anchor)) {
+          local ??= bookmarkTargets(ctx, locate);
+          const destination = local.get(anchor);
+          if (!destination) unresolved++;
+          address = destination?.address ?? '[internal destination unresolved]';
+          const title = destination?.heading && anchorLabel(destination.heading, ctx);
+          if (title && plain(title) !== plain(label)) address += ' · ' + quoted(title);
+        }
+        byAddress.set(key, { address, ids: [id] });
       }
-      for (const [address, ids] of byAddress) {
+      for (const { address, ids } of byAddress.values()) {
         yield { prefix: '[' + linkLocations(ids) + '] ', content: address, occurrences: ids.length };
       }
     }

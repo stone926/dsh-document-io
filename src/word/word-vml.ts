@@ -3,6 +3,14 @@ import type { OfficeBox } from '../office/office-reading-order.js';
 import { get } from '../pptx/pptx-xml.js';
 import { plainAttr, qualifiedAttr, type XmlNode } from './word-xml.js';
 
+export const VML_WORD_NAMESPACE = 'urn:schemas-microsoft-com:office:word';
+export function vmlColor(value?: string) {
+  const raw = value?.split(' ')[0];
+  if (raw === 'black' || raw === 'windowText') return 0;
+  if (raw === 'white') return 0xffffff;
+  return raw && /^#[\da-f]{6}$/iu.test(raw) ? parseInt(raw.slice(1), 16) : undefined;
+}
+
 const OFFICE = new Set(['urn:schemas-microsoft-com:office:office']);
 export const VML_SHAPES = new Set(['shape', 'line', 'arc', 'curve', 'polyline', 'oval', 'rect', 'roundrect']);
 

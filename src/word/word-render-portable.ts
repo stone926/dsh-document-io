@@ -69,7 +69,7 @@ function decorationHtml(tag: NonNullable<Segment['decorationTag']>) {
 }
 
 function portableSegment(segment: Segment, rebuiltListOwner?: string) {
-  return !segment.structural || segment.structural === 'list' && segment.ids.at(-1) !== rebuiltListOwner;
+  return segment.structural !== 'heading' && (segment.structural !== 'list' || segment.ids.at(-1) !== rebuiltListOwner);
 }
 
 function resolvedReferencePairs(ctx: Context, uri?: UriResolver): { href: string; label: string }[] {

@@ -2,6 +2,8 @@ import { inlineFormula } from '../office/formula-reading.js';
 import { formulaGaps } from '../office/office-math-gaps.js';
 import { captionedMarker, pictureCaption } from '../office/object-caption.js';
 import { groupComments, noteName, storyAddress, textboxChainSuffix } from './word-story-reading.js';
+import { savedPagination } from './word-page-fields.js';
+import { contentsRows } from './word-contents.js';
 import { drawingLabelList, drawingLayout, schematicReading } from './word-drawing-reading.js';
 import { groupSimpleShapes, placeParagraphArrow } from './word-simple-shapes.js';
 import { packed } from '../office/shape-labels.js';
@@ -279,7 +281,9 @@ function textboxSegments(owner: WordObject, story: WordStory, ctx: Context, stac
     title: 'Textbox source story',
   } : undefined;
   const openText = '[' + [link ? 'textbox' : chainNote ? storyAddress(story.route) : 'textbox', chainNote].filter(Boolean).join(' · ') + ']';
-  const opening: Segment[] = short ? inlineStoryMarker('textbox', short, owner) : [
+  const opening: Segment[] = short ? short[0]?.structural === 'pagination'
+    ? short.map(part => ({ ...part, ids: [owner.sourceId, ...part.ids] }))
+    : inlineStoryMarker('textbox', short, owner) : [
     {
       text: openText, ids: [owner.sourceId], generated: true,
       ...(link ? { resourceLink: link } : {}),
@@ -506,7 +510,10 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
       return [{ text: ff.selectedText, ids: [object.sourceId], generated: true }];
     }
   }
-  if (object.kind === 'field' && attr.resultStatus === 'missing') return marker(object, ctx, `${typeof attr.fieldClass === 'string' ? attr.fieldClass + ' field; ' : ''}saved field result unavailable; instruction not executed`);
+  if (object.kind === 'field' && attr.resultStatus === 'missing') {
+    const label = attr.fieldType === 'TOC' && !ctx.portable ? '[saved contents unavailable · index.txt]' : undefined;
+    return marker(object, ctx, `${typeof attr.fieldClass === 'string' ? attr.fieldClass + ' field; ' : ''}saved field result unavailable; instruction not executed`, label);
+  }
   if (leaves.has(object.kind)) return marker(object, ctx, 'source text has no admitted representation');
   if (nontext.has(object.kind) || attr.disposition === 'unresolved' && !object.childIds.length) {
     let customLabel: string | undefined;
@@ -627,7 +634,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     if (heading) {
       let retained = 0;
       for (const part of result) {
-        const source = part.resourceLink?.kind === 'unresolved' ? ctx.objects.get(part.ids.at(-1)!) : undefined;
+        const source = part.shapeCaption || part.resourceLink?.kind === 'unresolved' ? ctx.objects.get(part.ids.at(-1)!) : undefined;
         if (source?.storyId === object.storyId && source.attributes.drawingDecoration) continue;
         result[retained++] = part;
       }
@@ -674,6 +681,8 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     } else if (hasText && numbering && numbering.status !== 'resolved') {
       prefix.push({ text: `${'  '.repeat(level)}- `, ids: [object.sourceId], generated: true, structural: 'list' });
     }
+    const pagination = savedPagination(object, result, ctx);
+    if (pagination) prefix.push(pagination);
     result.unshift(...prefix);
   }
   if (ctx.options.review && attr.revision) {
@@ -858,7 +867,9 @@ function projectObjectInto(object: WordObject, ctx: Context, out: WordProjectedB
     return;
   }
   const next = new Set(stack).add(object.sourceId);
+  const first = out.length;
   for (const childId of object.childIds) projectObjectInto(ctx.objects.get(childId)!, ctx, out, next);
+  if (object.kind === 'content-control') contentsRows(out, first, ctx);
 }
 
 export function projectWordDocument(ids: string[], ctx: Context): WordProjectedDocument {

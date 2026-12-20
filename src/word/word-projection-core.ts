@@ -90,7 +90,7 @@ export interface Segment {
   evidenceUris?: string[];
   hiddenRoute?: string;
   revisionRoutes?: { details: string; review: string };
-  structural?: 'heading' | 'list';
+  structural?: 'heading' | 'list' | 'pagination';
   externalHref?: string;
   literalEscapes?: true;
   tableBlock?: { sourceId: string; ancestors: string[]; table?: WordProjectedTable };
@@ -616,6 +616,15 @@ export function wordHiddenSummary(objects: readonly WordObject[]): { count: numb
 }
 
 export function excluded(object: WordObject) { return object.attributes.excludedFromDefault === true || object.attributes.disposition === 'excluded'; }
+
+// An SDT can be a structural wrapper around a TOC, pagination, or another
+// control. Only a value-bearing control participates in form navigation.
+export function wordFormValue(object: WordObject) {
+  const attrs = object.attributes;
+  const control = object.kind === 'content-control' ? attrs.control
+    : object.kind === 'field' && (attrs.resultStatus === 'saved' || attrs.resultStatus === 'form-field') ? attrs.formField : undefined;
+  return record(control) && !excluded(object) ? control : undefined;
+}
 
 export function paragraphSemantics(object: WordObject) {
   return wordParagraphSemantics(object.attributes);

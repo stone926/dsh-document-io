@@ -340,7 +340,8 @@ export class WordContext {
       };
       for (const style of chain) {
         const numbering = wordChild(wordChild(style, 'pPr'), 'numPr');
-        if (numbering) for (const item of numbering.children) (base.numbering ??= {})[item.local] = attr(item, 'val') ?? null;
+        const reference = wordChild(numbering, 'numId');
+        if (reference) base.numbering = { numId: attr(reference, 'val') ?? null };
       }
       this.paragraphBases.set(id, base);
     }
@@ -371,7 +372,8 @@ export class WordContext {
         styleNames: base.styleNames, runStyle: base.runStyle, ...merge(base.paragraphProperties, own) };
       if (numbered) {
         if (storyId === undefined) return undefined;
-        const [numbering, numberingIssues] = this.numbering(values!, storyId);
+        const fromStyle = !wordChild(ownNumbering, 'numId') && !wordChild(ownNumbering, 'ilvl');
+        const [numbering, numberingIssues] = this.numbering(values!, storyId, fromStyle ? base.styleChain : undefined);
         style.numbering = numbering;
         if (numberingIssues.length) issues = [...issues, ...numberingIssues];
       }
@@ -475,8 +477,9 @@ export class WordContext {
     return counters;
   }
 
-  private numbering(values: Record<string, string | null>, storyId: string): [Record<string, unknown>, string[]] {
-    const numId = values.numId ?? undefined, level = integer(values.ilvl);
+  private numbering(values: Record<string, string | null>, storyId: string, styles?: readonly (string | null)[]): [Record<string, unknown>, string[]] {
+    const numId = values.numId ?? undefined;
+    let level = integer(values.ilvl);
     const result: Record<string, unknown> = { numId: numId ?? null, ilvl: level, status: 'unresolved', resolvedMarker: null };
     if (!(level >= 0 && level <= 8)) return [result, ['NUMBERING_LEVEL_UNSUPPORTED']];
     const num = this.nums.get(numId);
@@ -484,6 +487,19 @@ export class WordContext {
     const reference = wordChild(num, 'abstractNumId');
     const abstractId = reference ? attr(reference, 'val') : undefined;
     const levels = new Map(this.abstractLevels.get(abstractId)), starts = new Map<number, number>();
+    // Style numPr uses the abstract level's pStyle, not the style's ilvl.
+    if (styles) {
+      for (const id of [...styles].reverse()) {
+        if (!id) continue;
+        const matches = [...levels].filter(([, item]) => attr(wordChild(item, 'pStyle'), 'val') === id);
+        if (matches.length > 1) return [result, ['NUMBERING_REFERENCE_UNRESOLVED']];
+        if (!matches.length) continue;
+        level = matches[0]![0];
+        result.ilvl = level;
+        if (!(level >= 0 && level <= 8)) return [result, ['NUMBERING_LEVEL_UNSUPPORTED']];
+        break;
+      }
+    }
     for (const override of num.children) {
       if (override.local !== 'lvlOverride') continue;
       const index = integer(attr(override, 'ilvl'));

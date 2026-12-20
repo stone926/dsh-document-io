@@ -20,7 +20,7 @@
 
 ## 语义建模与恢复边界
 
-- [word-context.ts](../../src/word/word-context.ts) 解析样式链、主题字体、`rFonts` 字体槽与 ECMA-376 多级编号。脚注、尾注、批注与文本框作为独立故事。DOCX 的脚注、尾注与批注按各类定义的出现次序分配正整数地址，分隔符单独使用负序号。源编号只用于匹配，无法唯一对应的引用标记为未决。
+- [word-context.ts](../../src/word/word-context.ts) 解析样式链、主题字体、`rFonts` 字体槽与 ECMA-376 多级编号。段落样式用 `numId` 选择编号定义，对应级别取自抽象编号中的 `pStyle`。直接段落属性可指定 `ilvl`。脚注、尾注、批注与文本框作为独立故事。DOCX 的脚注、尾注与批注按各类定义的出现次序分配正整数地址，分隔符单独使用负序号。源编号只用于匹配，无法唯一对应的引用标记为未决。
 - [故事投影](../../src/word/word-story-reading.ts) 组织作者、日期、回复关系、处理状态和文本框前后继。`word/commentsExtended.xml` 中的 `paraId`、`paraIdParent` 和 `done` 关联批注。至多 8 条批注时短批注随正文出现，索引列出线程。超过 8 条时正文标注局部序号，相邻且连续的序号汇成范围。`comments.txt` 列出各批注及其故事地址，外部故事导航另计其余内容。`<wps:txbx>` 与 `<wps:linkedTxbx>` 按组和序号串联，同一前续框兼作起点时合并地址。同一 `drawingLocator` 绘图容器下含 2 个及以上单段短文本子文本框时，正文投影将其标签收拢至该 `drawing` 标记中并保留各 `stories/textboxes/<id>/reading.txt` 独立可读。主正文存在显式 `<w:lastRenderedPageBreak/>`、`<w:br w:type="page"/>` 或 `<w:pageBreakBefore/>` 标记时，记录 `savedPage` 证据。
 - **嵌入式图表、SmartArt、`w:altChunk` 与未解析节点**：`word/word-drawings.ts` 与 `word/word-graph-build.ts` 复用共享 `office/ooxml-charts.ts`、`office/ooxml-chart-fallback.ts`、`office/ooxml-diagrams.ts` 与 `mermaid-projection.ts` 提取 `word/charts/chart*.xml`（含现代 `chartEx`）的类型、坐标轴单位与格式化缓存数据表（无缓存图表在 `maxUncompressedBytes` 预算内回退读取图表关联的内部嵌入工作簿），以及 `word/diagrams/data*.xml` 的 SmartArt 布局语义、`sibTrans` 过渡文字、`diagrams/drawing*.xml` 文本回退与节点内嵌图片计数及 Mermaid `flowchart`（drawing 回退时输出缩进大纲），并在标头暴露单图隔离渲染路由 `figures/<K>/image.png`；`word/word-altchunk.ts` 在 `maxUncompressedBytes` 预算内对内部 `w:altChunk` 部件（静态 HTML/XHTML、`text/plain` 与内嵌 DOCX）执行只读静态正文提取或嵌入文档挂载（剥离脚本与样式，绝不访问外部目标）；其余矢量绘图节点归类为 `drawing`，正文直接内联 `[drawing figures/<K>/image.png]`；未解析 XML / 兼容性 / 外部 `altChunk` 节点归类为 `unresolved`（记录 `meta/objects/body/unresolved/<n>/record.json`）。
 - 有可读系列的图表附带绘图地址。正文按系列条数、行宽与预览预算提供小表，较大的图表列出数据行数。`word/word-projector.ts` 按该对象的 `attributes.chart` 生成网格，`word/word-resources.ts` 导出 CSV、TSV 时从源图恢复表格数据。
@@ -59,7 +59,11 @@ Word 阅读、表格单元格和便携 HTML、Markdown 使用同一行内投影�
 | `layout/index.txt`、`layout/recovery.txt`、`layout/pages/<N>/{reading.txt,image.png}`、`meta/layout/pages/<N>/{native.txt,report.json}` | Office 布局目录、恢复信息、派生页文字、页图与证据 |
 | `binary/fields/`、`meta/objects/binary/` | DOC 的字段指令、缓存结果与存储证据 |
 
-[word-routes.ts](../../src/word/word-routes.ts) 将源图中的 `body/` 与各故事键映射到公开路径，并从公开路径定位源对象。表格、插图记录使用 `meta/tables/<K>/record.json` 和 `meta/figures/<K>/record.json`。图片与单独的对象预览按故事分配插图序号。有结构记录的画布、图表、SmartArt 和二进制组合图使用各自的绘图序号。[word-image-routes.ts](../../src/word/word-image-routes.ts) 将插图序号关联到相应的源对象。`bookmarks.txt` 和索引使用同一份书签列表。
+[word-routes.ts](../../src/word/word-routes.ts) 将源图中的 `body/` 与各故事键映射到公开路径，并从公开路径定位源对象。表格、插图记录使用 `meta/tables/<K>/record.json` 和 `meta/figures/<K>/record.json`。图片与单独的对象预览按故事分配插图序号。有结构记录的画布、图表、SmartArt 和二进制组合图使用各自的绘图序号。[word-image-routes.ts](../../src/word/word-image-routes.ts) 将插图序号关联到相应的源对象。[书签](../../src/word/word-bookmarks.ts)的正文目的地由段落归属和当前阅读的首个来源行确定。`bookmarks.txt` 和索引共用可读名称筛选。编辑位置和自动锚点名保存在源记录。`links.txt` 中引用自动锚点的内部链接按阅读行定位，标题与链接文字有差异时并列展示。重名、已排除或定位失败的跳转带未决说明。外部链接保留原地址和片段。
+
+[保存的目录](../../src/word/word-contents.ts)按已绑定的 `TOC` 域、目录标题和各条目的级别排列。整组链接共享颜色和下划线时在正文中按列表表达，导出保留原始样式。`forms.txt` 和表单计数共用值控件识别，包括文本、勾选、日期、下拉选项以及有存值的 `ffData` 域。目录与页码的结构容器沿所属段落阅读。
+
+[页码域](../../src/word/word-page-fields.ts)按页眉、页脚及其文本框中的可见 `PAGE`、`NUMPAGES` 和 `SECTIONPAGES` 标明保存值。DOC 通过相同故事的已接纳结果字符范围绑定，DOCX 通过字段和结果段落绑定。外部故事清单按页眉页脚归并其中独立呈现的短文本框，跨框续接保留链路。批注信息行和文本框续接行参与内容行号计算。
 
 [字段阅读](../../src/office/office-field-readings.ts) 将相同目标的超链接合并，保留可见文字、位置和出现次数。表单优先显示字段别名与当前值。正文的未决标记说明对象类型和 `issues.txt` 入口，问题明细按来源给出记录路径。预览的详情与恢复依据由同一个对象记录提供。分页、图片与链接的源编号仍在结构记录和源映射中。
 
@@ -79,7 +83,7 @@ Word 阅读、表格单元格和便携 HTML、Markdown 使用同一行内投影�
 
 [画布解析](../../src/word/word-canvas.ts) 在选中的 WordprocessingCanvas 中读取形状及连接点。画布与演示稿共用 [DrawingML 坐标读取](../../src/office/drawingml-frame.ts)。无绑定的线段和矩形、椭圆按各级坐标系、翻转、填充和轮廓构成示意图。几何明细区分同心圆、沿基线的等距斜纹和箭头，箭头符号表示方向，括号表示所在区域。带连接点的图保留连接记录。正文以 `drawings/<K>` 提供关系明细，节点文字取自已准入的文本框内容，独立的旁置文字保留为未绑定标签。画布按唯一来源编号逐个绑定可读标签，含有复杂段落和资源的文本框保留自己的正文。同一兼容块有独立 VML 表示且文本序列核对一致时，隔离图可采用保存的 VML 并标记来源。
 
-[VML 图像判定](../../src/word/word-vml.ts) 区分矢量形状上的空白 `imagedata` 属性与图片框、图片填充及带图像来源的节点。[独立图形](../../src/word/word-simple-shapes.ts) 将简单直线、箭头和纯色矩形表示为形状说明。DOC 以 [Spa](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/26fcafc0-554b-46bc-aebf-c755276c77a4) 的坐标和 OfficeArt 端点、翻转还原单线。DOC 和 DOCX 中以栏和段落为原点的水平实线箭头可落在带括号的两项之间。匹配依据包括唯一的大段空白、箭头跨度和起点。独立文本框沿用其段落归属。带备选内容的图形按形状、方向、颜色类别和尺寸核对两个分支。相邻浮动图形按类别计数，段落里的浮动图形和正文分行。多个单元格中的水平线共用表头图例，符号位于源锚点。DrawingML 中的 `wrapNone`、`wrapTopAndBottom` 和已核验的 VML 无环绕浮动对象在锚定段落后显示。关系表中的独立图建议按可用服务和已交付图像选择。Word 索引将标题投影为纯文本，按正文行范围汇总表格、图片和公式。问题计数位于 `issues.txt` 的清单项。Word 文档的显式分页标记以 `saved-page` 保存在对象明细。派生版面的页序来自当前渲染产物。SmartArt 使用绘图所属 story 与数据部件的关系查找伴随图，未确定的对应关系保留已解析的数据模型。画布从可读文本框取得节点和连接线的文字。`drawings/N` 返回连接关系与独立文本，非表格内的短图同时进入正文。Mermaid 图在 Markdown 中使用代码围栏，在 HTML 中使用转义的 `code` 元素。
+[VML 图像判定](../../src/word/word-vml.ts) 区分矢量形状上的空白 `imagedata` 属性与图片框、图片填充及带图像来源的节点。[独立图形](../../src/word/word-simple-shapes.ts) 将简单直线、箭头和纯色矩形表示为形状说明。细长的填充矩形按方向描述为线，VML 的环绕属性参与位置核对。DOC 以 [Spa](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/26fcafc0-554b-46bc-aebf-c755276c77a4) 的坐标和 OfficeArt 端点、翻转还原单线。DOC 和 DOCX 中以栏和段落为原点的水平实线箭头可落在带括号的两项之间。匹配依据包括唯一的大段空白、箭头跨度和起点。独立文本框沿用其段落归属。带备选内容的图形按形状、方向、颜色类别和尺寸核对两个分支。相邻浮动图形按类别计数，段落里的浮动图形和正文分行。多个单元格中的水平线共用表头图例，符号位于源锚点。DrawingML 中的 `wrapNone`、`wrapTopAndBottom` 和已核验的 VML 无环绕浮动对象在锚定段落后显示。关系表中的独立图建议按可用服务和已交付图像选择。Word 索引将标题投影为纯文本，按正文行范围汇总表格、图片和公式。问题计数位于 `issues.txt` 的清单项。Word 文档的显式分页标记以 `saved-page` 保存在对象明细。派生版面的页序来自当前渲染产物。SmartArt 使用绘图所属 story 与数据部件的关系查找伴随图，未确定的对应关系保留已解析的数据模型。画布从可读文本框取得节点和连接线的文字。`drawings/N` 返回连接关系与独立文本，非表格内的短图同时进入正文。Mermaid 图在 Markdown 中使用代码围栏，在 HTML 中使用转义的 `code` 元素。
 
 [VML 组合图](../../src/word/word-vml-layout.ts) 按 XML 实例关联文本框与图片，将各级组的原点、比例和翻转变换到整图的局部坐标。[数值路径](../../src/word/word-vml-path.ts) 记录线段与三次贝塞尔曲线。整图在正文显示图注、要点和 `drawings/N`。读取该地址获得位置、图形与子图地址，图像读取使用同一地址取得独立绘图。完整投影的布局核对信息保留在问题清单，几何记录不完整的绘图另有局部提示。
 

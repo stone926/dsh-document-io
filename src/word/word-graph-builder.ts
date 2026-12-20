@@ -178,8 +178,11 @@ function extractSdtControl(properties: XmlNode | undefined): Attributes | undefi
       ...(tag ? { tag } : {}),
     };
   }
-  if (alias || tag) {
-    return { kind: 'generic', ...(alias ? { alias } : {}), ...(tag ? { tag } : {}) };
+  if (wordChild(properties, 'docPartObj') || wordChild(properties, 'group')) return;
+  const input = ['text', 'richText', 'picture', 'docPartList'].find(name => wordChild(properties, name));
+  if (alias || tag || input || wordChild(properties, 'placeholder') || wordChild(properties, 'dataBinding')) {
+    const kind = input === 'docPartList' ? 'gallery' : input === 'richText' ? 'rich text' : input ?? 'generic';
+    return { kind, ...(alias ? { alias } : {}), ...(tag ? { tag } : {}) };
   }
   return undefined;
 }
@@ -188,6 +191,7 @@ function extractLegacyFormField(fldCharElement: XmlNode): Attributes | undefined
   const ffData = wordChild(fldCharElement, 'ffData');
   if (!ffData) return undefined;
   const name = attr(wordChild(ffData, 'name'), 'val')?.trim() || undefined;
+  if (wordChild(ffData, 'textInput')) return { kind: 'text', ...(name ? { name } : {}) };
   const checkBox = wordChild(ffData, 'checkBox');
   if (checkBox) {
     const checked = parseWordBoolFlag(wordChild(checkBox, 'checked'))
@@ -1027,7 +1031,8 @@ export class WordGraphBuilder {
       }
       if (this.retainStoryEvidence && tag === 'bookmarkStart') {
         ((story.value.attributes.bookmarks ??= []) as Attributes[]).push({ name: attr(element, 'name') ?? null, id: attr(element, 'id') ?? null,
-          locator: this.locator(element) });
+          locator: this.locator(element), ...(ctx.excluded && { excluded: true }),
+          ...(parent?.kind === 'paragraph' && { paragraphId: parent.sourceId }) });
       }
       return;
     }

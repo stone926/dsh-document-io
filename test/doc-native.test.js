@@ -364,6 +364,21 @@ test('header slots keep absent page results distinct from instruction-only text 
   assert.match(projectWordResource(graph, 'stories/textboxes/1/reading.txt', options).lines.join(' '), /①/);
 });
 
+test('a visible PAGE result is labelled only in the footer that owns its exact saved character range', async t => {
+  const main = 'Body\r', footer = '\x13 PAGE \x14iv\x15\r\r';
+  const f = fixture([[main], [footer.slice(0, -1)], ['\r']], { paragraphStyle: 2, types: [33], flags: [128] });
+  f.word.writeUInt32LE(main.length, 76);
+  f.word.writeUInt32LE(footer.length, 84);
+  pair(f, 11, 1200, u32(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, footer.length - 1, footer.length - 1, footer.length - 1, footer.length + 2));
+  pair(f, 16, 0, Buffer.alloc(0));
+  pair(f, 17, 1300, Buffer.concat([u32(0, footer.indexOf('\x14'), footer.indexOf('\x15'), footer.length + 1), Buffer.of(19, 33, 20, 255, 21, 128)]));
+  const { graph, text } = await read(t, f);
+  assert.equal(text, '## Body');
+  assert.equal(graph.legacy.fieldEvidence.entries[0].currentViewAdmission, 'accepted');
+  assert.match(projectWordResource(graph, 'stories/footers/1/reading.txt', options).lines[0], /\[saved page number\] iv$/u);
+  assert.equal(graph.legacy.fieldEvidence.entries[0].savedText, 'iv');
+});
+
 function drawingFixture({ rotation = false, outside = false, incomplete = false } = {}) {
   const { data } = docPicfPngFixture();
   const direct = new Map([[0, flag(0x855)], [1, Buffer.concat([flag(0x855), docSprm(0x6a03, u32(0))])]]);

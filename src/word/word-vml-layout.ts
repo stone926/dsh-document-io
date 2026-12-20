@@ -3,7 +3,7 @@ import type { OfficeBox } from '../office/office-reading-order.js';
 import type { DocPrimitive } from '../doc/doc-drawing-geometry.js';
 import { child, get } from '../pptx/pptx-xml.js';
 import { VML_NAMESPACE as V, type BuildObject } from './word-graph-builder.js';
-import { coordinate, pair, points, vmlLine, vmlOff, vmlReflections, vmlShapeType, vmlStyle, VML_SHAPES } from './word-vml.js';
+import { vmlColor as color, coordinate, pair, points, vmlLine, vmlOff, vmlReflections, vmlShapeType, vmlStyle, VML_SHAPES } from './word-vml.js';
 import { vmlPath } from './word-vml-path.js';
 import type { XmlNode } from './word-xml.js';
 import type { VectorLayout } from './word-types.js';
@@ -22,13 +22,6 @@ function localFrame(style: ReadonlyMap<string, string>, root: boolean): OfficeBo
   const flip = vmlReflections(style);
   if (left === undefined || top === undefined || !width || width < 0 || !height || height < 0 || !flip) return;
   return [left + (flip.x ? width : 0), top + (flip.y ? height : 0), left + (flip.x ? 0 : width), top + (flip.y ? 0 : height)];
-}
-
-function color(value?: string) {
-  const raw = value?.split(' ')[0];
-  if (raw === 'black' || raw === 'windowText') return 0;
-  if (raw === 'white') return 0xffffff;
-  return raw && /^#[\da-f]{6}$/iu.test(raw) ? parseInt(raw.slice(1), 16) : undefined;
 }
 
 function basic(node: XmlNode, style: Map<string, string>, id: number, bounds: OfficeBox, budget: { remaining: number },

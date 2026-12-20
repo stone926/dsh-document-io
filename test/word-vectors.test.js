@@ -59,6 +59,18 @@ test('inconsistent or complex alternate geometry, author labels and invisible li
   assert.doesNotMatch(projectWord(graph, options).lines.join(' '), /\[horizontal line\]/u);
 });
 
+test('a thin VML separator with wrap placement is a line, preserving author and paint exceptions', async () => {
+  const rule = (attrs = '', children = '') => `<v:rect style="position:absolute;width:456.6pt;height:.7pt;z-index:-1" fillcolor="black" stroked="f" ${attrs}>
+    <w10:wrap xmlns:w10="urn:schemas-microsoft-com:office:word" anchorx="page" anchory="page"/>${children}</v:rect>`;
+  const document = await build(pict(rule()) + pict(rule('alt="Scale"')) + pict(rule('', '<v:fill type="gradient"/>'))
+    + pict(rule('opacity="0"')) + pict(rule('href="link"')));
+  const [simple, ...complex] = objectsOf(document, 'drawing');
+  assert.equal(simple.attributes.drawingKind, 'primitive');
+  assert.equal(simple.attributes.drawingDecoration, 'behind-text-rule');
+  assert.equal(projectWord(document, options).lines[0], '[floating horizontal line]');
+  assert.ok(complex.every(x => !x.attributes.drawingKind));
+});
+
 test('floating arrows stay apart from prose and repeated horizontal line anchors share a table legend', async () => {
   const arrow = line('style="position:absolute"', '<v:stroke endarrow="block"/>');
   const stem = `<x:p><x:r><x:pict>${arrow}</x:pict><x:t>First answer</x:t></x:r></x:p>`;

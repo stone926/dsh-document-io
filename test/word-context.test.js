@@ -48,6 +48,28 @@ test('a paragraph keeps the localized names of its style chain and its direct ou
   assert.equal(String(resolved.outlineLvl), '9');
 });
 
+test('style ilvl alone is inert and a style-bound list uses pStyle unless a paragraph specifies its level', async () => {
+  const style = (id, ref) => `<w:style w:type="paragraph" w:styleId="${id}"><w:pPr><w:numPr>
+    <w:ilvl w:val="5"/>${ref ? '<w:numId w:val="3"/>' : ''}</w:numPr></w:pPr></w:style>`;
+  const styles = await parseXml(`<w:styles xmlns:w="${W}">${style('Caption', false)}${style('List', true)}</w:styles>`);
+  const levels = level(0, 'decimal', '%1.') + level(1, 'lowerLetter', '%2)', { content: '<w:pStyle w:val="List"/>' });
+  const listing = await parseXml(`<w:numbering xmlns:w="${W}"><w:abstractNum w:abstractNumId="5">${levels}</w:abstractNum>
+    <w:num w:numId="3"><w:abstractNumId w:val="5"/></w:num></w:numbering>`);
+  const context = new WordContext(styles, listing);
+  async function marker(name, own = '') {
+    const xml = `<w:p xmlns:w="${W}"><w:pPr><w:pStyle w:val="${name}"/>${own}</w:pPr></w:p>`;
+    const [value, issues] = context.paragraph(await parseXml(xml), 'body');
+    assert.deepEqual(issues, []);
+    return value.numbering?.resolvedMarker;
+  }
+  assert.equal(await marker('Caption'), undefined);
+  assert.equal(await marker('List'), 'a)');
+  assert.equal(await marker('List'), 'b)');
+  assert.equal(await marker('List', '<w:numPr><w:ilvl w:val="0"/></w:numPr>'), '1.');
+  assert.equal(await marker('List'), 'a)');
+  assert.equal(await marker('List', '<w:numPr><w:numId w:val="0"/></w:numPr>'), undefined);
+});
+
 for (const [number, lower] of [[1, 'a'], [25, 'y'], [26, 'z'], [27, 'aa'], [28, 'bb'], [51, 'yy'], [52, 'zz'], [53, 'aaa'], [54, 'bbb'], [78, 'zzz'],
   [79, 'aaaa'], [104, 'zzzz']]) {
   test(`the letter formats write ${number} as ${lower}, each in its case`, () => {

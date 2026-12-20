@@ -5,7 +5,7 @@ import { counted } from '../office/shape-labels.js';
 import { A, child, get, xmlInteger } from '../pptx/pptx-xml.js';
 import { MARKUP_COMPATIBILITY, VML_NAMESPACE } from './word-graph-builder.js';
 import { isWord } from './word-package.js';
-import { points, vmlLine, vmlOff, vmlShapeType, vmlStyle } from './word-vml.js';
+import { points, vmlColor, vmlLine, vmlOff, vmlShapeType, vmlStyle, VML_WORD_NAMESPACE } from './word-vml.js';
 import { attr, someNode, type XmlNode } from './word-xml.js';
 import type { Segment } from './word-projection-core.js';
 import { WPS } from './word-canvas.js';
@@ -26,6 +26,9 @@ function shape(name: string, width: number, height: number, rgb?: string, dashed
   let color = rgb && colorWord(rgb);
   if (rgb && !color) return;
   if (color === 'white' && rgb?.toLowerCase() !== 'ffffff') color = 'light gray';
+  if (name === 'rectangle' && Math.min(width, height) <= 2 && Math.max(width, height) >= 30 * Math.min(width, height)) {
+    name = width > height ? 'horizontal line' : 'vertical line';
+  }
   return { width, height, label: [(name === 'rectangle' || color !== 'black') && color, dashed && 'dashed', name].filter(Boolean).join(' ') };
 }
 
@@ -37,13 +40,15 @@ function vml(node: XmlNode, paired: boolean) {
   const style = vmlStyle(owner);
   if (Number(style.get('rotation') ?? 0) !== 0 || style.get('visibility') === 'hidden' || style.get('display') === 'none'
     || Number(style.get('mso-width-percent') ?? 0) !== 0 || Number(style.get('mso-height-percent') ?? 0) !== 0) return;
-  if (owner.local === 'rect' && vmlOff(get(owner, 'stroked')) && !vmlOff(get(owner, 'filled')) && !owner.children.length) {
-    const rgb = /^#([a-f0-9]{6})$/iu.exec(get(owner, 'fillcolor') ?? '')?.[1];
+  const children = owner.children.filter(n => !(n.ns === VML_WORD_NAMESPACE && n.local === 'wrap' && !n.children.length && !n.text.trim()));
+  if (owner.local === 'rect' && vmlOff(get(owner, 'stroked')) && !vmlOff(get(owner, 'filled')) && !children.length
+    && !get(owner, 'opacity') && !style.has('opacity')) {
+    const rgb = vmlColor(get(owner, 'fillcolor'))?.toString(16).padStart(6, '0');
     const w = points(style.get('width')), h = points(style.get('height'));
     if (rgb && w && h && w > 0 && h > 0) return shape('rectangle', w, h, rgb);
     return;
   }
-  if (!connector && owner.local !== 'line' || owner.children.some(n => n.local !== 'stroke' || n.ns !== VML_NAMESPACE || n.children.length)) return;
+  if (!connector && owner.local !== 'line' || children.some(n => n.local !== 'stroke' || n.ns !== VML_NAMESPACE || n.children.length)) return;
   const line = vmlLine(owner, true);
   if (!line) return;
   const [x, y, u, v] = line.bounds;

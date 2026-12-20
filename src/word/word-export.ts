@@ -1,6 +1,6 @@
 import { externalReadingStory } from './word-story-reading.js';
 import { mediaPath } from '../image/media-containers.js';
-import { excluded, wordHiddenSummary } from './word-projection-core.js';
+import { wordFormValue, wordHiddenSummary } from './word-projection-core.js';
 import type { WordGraph, WordPortableProjection, WordSourceMap } from './word-types.js';
 import type { ExportFile } from '../resource-types.js';
 import { hash, jsonBytes } from '../resource-registry.js';
@@ -144,7 +144,7 @@ export function wordAccounting(graph: WordGraph, coverage: WordCoverage = projec
     externalStoryCharacterCount: coverage.textReadingBoundary.indexStoryCharacterCount,
     hiddenCount: hidden.count,
     ...(hidden.summary ? { hiddenSummary: hidden.summary } : {}),
-    formCount: graph.objects.filter(o => o.kind === 'content-control' && !excluded(o)).length,
+    formCount: graph.objects.filter(wordFormValue).length,
     commentCount: graph.stories.filter(story => story.kind === 'comment').length,
     mediaCount: graph.media?.length,
     ...(graph.media?.length === 1 && !graph.media[0]!.unavailable && { mediaEntry: mediaPath(graph.media[0]!, 1) }),

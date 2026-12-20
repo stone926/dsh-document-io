@@ -1,5 +1,5 @@
 import { objectCaption } from '../office/object-caption.js';
-import { emptyVectorImage, VML_SHAPES, vmlStyle } from './word-vml.js';
+import { emptyVectorImage, VML_SHAPES, VML_WORD_NAMESPACE, vmlStyle } from './word-vml.js';
 import { simpleShape } from './word-simple-shapes.js';
 import { vmlLayout } from './word-vml-layout.js';
 import { inkTransform } from '../office/ink.js';
@@ -28,7 +28,6 @@ const DIAGRAM_NAMESPACES: ReadonlySet<string> = new Set([
 const WORD_DRAWING_NAMESPACES: ReadonlySet<string> = new Set([
   'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing', 'http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing',
 ]);
-const VML_WORD_NAMESPACE = 'urn:schemas-microsoft-com:office:word';
 const DECORATIVE_NAMESPACE = 'http://schemas.microsoft.com/office/drawing/2017/decorative';
 const DRAWING_SHAPES = new Set(['wsp', 'sp', 'cxnSp']);
 const ABSOLUTE_POSITION = /(?:^|;)\s*position\s*:\s*absolute\s*(?:;|$)/i;
@@ -287,10 +286,11 @@ export class WordDrawings implements DrawingReader {
     const standalone = carried.length === 0 && residuals.length === 1 && residuals[0]!.kind === 'vector-shape'
       && !elements.some(node => node.local === 'OLEObject');
     const decoration = standalone ? drawingDecoration(element, elements) : undefined;
-    const simple = standalone && !decoration && !ctx.excluded && simpleShape(element, carriesDrawingContent);
+    const simple = standalone && decoration !== 'source-flag' && !ctx.excluded && simpleShape(element, carriesDrawingContent);
     if (simple) {
       const object = builder.object(element, 'drawing', story, builder.fieldParent(story, parent), {
         tag: clarkName(element), disposition: 'represented', drawingKind: 'primitive', drawingLocator: builder.locator(element),
+        ...(decoration && { drawingDecoration: decoration }),
         floating: elements.some(node => node.local === 'anchor' && WORD_DRAWING_NAMESPACES.has(node.ns)
           || node.ns === VML_NAMESPACE && ABSOLUTE_POSITION.test(plainAttr(node, 'style') ?? '')),
       }, true);

@@ -3,13 +3,15 @@ import { diagramLines } from './word-source-diagram.js';
 import { wordObjectCoverage } from '../office/object-coverage.js';
 import { stripInlineMarkup } from '../view/search-projection.js';
 import { displayRoute } from '../resource-uri.js';
-import { drawingContent, reviewObject, wordHiddenKind, wordHiddenSummary } from './word-projection-core.js';
+import { drawingContent, reviewObject, wordFormValue, wordHiddenKind, wordHiddenSummary } from './word-projection-core.js';
 import { wordSourceOwner, wordEvidencePath, wordObjectPath, wordStoryPath } from '../word/word-routes.js';
 import { wordMediaResource } from '../media-resources.js';
 import { chartGrid } from '../office/office-chart-grid.js';
 import { documentField } from '../document-fields.js';
 import { commentHeader, externalReadingStory, storyAddress, textboxChainSuffix } from './word-story-reading.js';
-import { wordBookmarks, wordFields, wordLinks } from '../office/office-field-readings.js';
+import { hasUserBookmarks } from './word-bookmarks.js';
+import { headerOrFooter } from './word-page-fields.js';
+import { wordFields, wordLinks } from '../office/office-field-readings.js';
 import { unitTitle } from '../view/outline.js';
 import { issueLedgerFooter, WORD_ISSUE_SOURCE, wordIssueCounts } from '../resource-issues.js';
 import { diagnosticText, diagnosticWriter } from '../diagnostic-text.js';
@@ -107,14 +109,28 @@ function* compactWordSourceMapLines(map: {
   yield esc('}');
 }
 
-function* sourceMapSpans(ctx: Context, flow: Flow): Generator<Record<string, unknown>> {
+function* readingSpans(ctx: Context, flow: Flow) {
   for (const id of rootIds(ctx)) {
     const blocks = projectWordBlocks([id], ctx);
     renderWordBlocksToFlow(blocks, ctx, flow);
-    const ordered = [...flow.spans].sort((a, b) => a.startLine - b.startLine || a.endLine - b.endLine);
-    for (const span of ordered) yield formatWordSourceMapSpan(span);
+    yield* flow.spans.sort((a, b) => a.startLine - b.startLine || a.endLine - b.endLine);
     flow.spans.length = 0;
   }
+}
+
+function* sourceMapSpans(ctx: Context, flow: Flow) {
+  for (const span of readingSpans(ctx, flow)) yield formatWordSourceMapSpan(span);
+}
+
+function bookmarkLines(ctx: Context, body: Flow | undefined, ids: Set<string>) {
+  const locations = new Map<string, number>();
+  if (!ids.size) return locations;
+  for (const span of body?.spans ?? readingSpans(ctx, newFlow(true))) {
+    if (!ids.has(span.sourceId)) continue;
+    const first = locations.get(span.sourceId);
+    if (!first || first > span.startLine) locations.set(span.sourceId, span.startLine);
+  }
+  return locations;
 }
 
 function* sourceMapSources(graph: WordGraph) {
@@ -320,22 +336,33 @@ function knownLossEvidence(ctx: Context, ids?: Set<string>) {
 function textReadingBoundary(ctx: Context) {
   const bodyIds = visibleSourceIds(rootIds(ctx), ctx);
   const externalIds = new Set<string>(), commentIds = new Set<string>();
+  const nested = new Set<string>();
   const visual = ctx.graph.objects.filter(object => bodyIds.has(object.sourceId) && visualOnly(object, ctx));
   const drawingsNotExtracted = ctx.graph.objects.filter(object => bodyIds.has(object.sourceId) && !object.attributes.canvas
     && (ctx.issuesByOwner.get(object.sourceId) ?? []).some(issue => issue.code === 'DRAWING_CONTENT_UNSUPPORTED')).length;
   const characters = (ids: Set<string>) => [...ids].reduce((count, id) => {
     const object = ctx.objects.get(id)!, rep = reading(object, ctx);
-    return count + (object.attributes.generatedDiagnostic === true ? 0 : Array.from(rep ? content(rep) ?? '' : '').length);
+    if (object.attributes.generatedDiagnostic === true || object.attributes.drawingKind === 'primitive') return count;
+    return count + Array.from(rep ? content(rep) ?? '' : '').length;
   }, 0);
   const stories = ctx.graph.stories.filter(story => story.kind !== 'body' && story.attributes?.excluded !== true && story.attributes?.excludedFromDefault !== true).map(story => {
     const ids = visibleSourceIds(story.rootIds, ctx);
     const outside = new Set([...ids].filter(id => !bodyIds.has(id)));
     const refs = story.kind === 'comment' ? commentIds : externalIds;
-    for (const id of outside) refs.add(id);
+    for (const id of outside) {
+      refs.add(id);
+      if (story.kind === 'header' || story.kind === 'footer') {
+        const anchor = ctx.objects.get(id)!;
+        const child = typeof anchor.attributes.storyRef === 'string' && ctx.stories.get(anchor.attributes.storyRef);
+        if (child && child.attributes?.anchorId === id && !textboxChainSuffix(child) && headerOrFooter(child, ctx) === story) {
+          nested.add(child.id);
+        }
+      }
+    }
     return {
       id: story.id, kind: story.kind, route: `${displayRoute(wordStoryPath(story.route) + 'reading.txt')}`,
       admittedReadingCharacterCount: characters(ids), outsideBodyReadingCharacterCount: characters(outside),
-      includedInBody: outside.size === 0,
+      includedInBody: outside.size === 0, includedInParentStory: false,
       outsideBodyResponsibilityCount: [...outside].filter(id => {
         const disposition = ctx.objects.get(id)!.attributes.disposition;
         return disposition !== undefined && disposition !== 'metadata';
@@ -344,6 +371,7 @@ function textReadingBoundary(ctx: Context) {
   });
   // Nested stories may share the same characters. Count them once in
   // both the index disclosure and the full coverage record.
+  for (const story of stories) if (nested.has(story.id)) story.includedInParentStory = true;
   const indexStoryCharacterCount = characters(externalIds);
   for (const id of commentIds) externalIds.add(id);
   return {
@@ -699,9 +727,9 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
     lines.push('- Source fields · binary/fields');
   }
   lines.push('- Issues' + (limitations.length ? ' (' + limitations.join(', ') + ')' : '') + ' · ' + 'issues.txt');
-  if (ctx.graph.objects.some(o => o.kind === 'content-control' && !excluded(o))) lines.push('- Form values: forms.txt');
+  if (ctx.graph.objects.some(wordFormValue)) lines.push('- Form values: forms.txt');
   if (!wordLinks(ctx).next().done) lines.push('- Hyperlinks · links.txt');
-  if (!wordBookmarks(ctx).next().done) lines.push('- Bookmarks: bookmarks.txt');
+  if (hasUserBookmarks(ctx)) lines.push('- Bookmarks: bookmarks.txt');
   if (ctx.graph.media?.length) lines.push('- Audio and video · media');
   if (ctx.options.embeddedDocuments?.size) {
     lines.push(`- Embedded documents (${ctx.options.embeddedDocuments.size}) · embedded`);
@@ -775,7 +803,9 @@ function indexResource(ctx: Context, body?: Flow, headinglessLines?: number) {
     for (const [kind, group] of byKind) {
       if (group.length <= 3) {
         for (const story of group) {
-          lines.push(`- ${kind} (${story.outsideBodyReadingCharacterCount} chars): ${story.route}`);
+          const chars = story.outsideBodyReadingCharacterCount;
+          const size = chars ? ` (${chars} ${chars === 1 ? 'char' : 'chars'})` : '';
+          lines.push(`- ${kind}${size}: ${story.route}`);
         }
       } else {
         const chars = group.reduce((sum, item) => sum + item.outsideBodyReadingCharacterCount, 0);
@@ -801,7 +831,8 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
   }
   if (route === 'index.txt') return indexResource(ctx, body);
   const field = route === 'forms.txt' ? 'form' : route === 'bookmarks.txt' ? 'bookmark' : documentField(route);
-  if (field && !route.includes('/')) return wordFields(ctx, field, roots => flowFor(roots, ctx).flow.lines);
+  if (field && !route.includes('/')) return wordFields(ctx, field, roots => flowFor(roots, ctx).flow.lines,
+    ids => bookmarkLines(ctx, body, ids));
   if (route === 'meta/objects/index.txt') return objectsIndexResource(ctx);
   if (route === 'meta/ir.json') return jsonResource(ctx.graph, ctx);
   if (route === 'meta/report.json') {
@@ -912,7 +943,6 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
   if (route === 'layout/index.txt') return textResource(boundedText('Document layout has not been materialized. Request this resource through the Office layout provider; object-to-page correspondence remains unknown', ctx), ctx, { state: 'not-requested', materialize: 'document-layout', mapping: 'unknown' });
   const story = ctx.graph.stories.find(item => route === `${wordStoryPath(item.route)}reading.txt`);
   if (story) {
-    const { flow } = flowFor(story.rootIds, ctx);
     const headerLines: string[] = [];
     if (story.kind === 'comment') {
       const header = commentHeader(story);
@@ -921,8 +951,9 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
       const chain = textboxChainSuffix(story);
       if (chain) headerLines.push('[linked textbox · ' + chain + ']');
     }
-    const finalLines = headerLines.length ? [...headerLines, ...flow.lines] : flow.lines;
-    return textResource(finalLines, ctx, { story, sourceIds: story.rootIds }, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts);
+    const before = headerLines.length ? new Map([[0, boundedText(headerLines.join('\n'), ctx)]]) : undefined;
+    const { flow } = flowFor(story.rootIds, ctx, before);
+    return textResource(flow.lines, ctx, { story, sourceIds: story.rootIds }, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts);
   }
   const slash = route.lastIndexOf('/'), base = wordSourceOwner(route), leaf = route.slice(slash + 1), object = ctx.routes.get(base);
   if (!object) return null;
