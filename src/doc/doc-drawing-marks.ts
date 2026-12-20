@@ -1,0 +1,148 @@
+import { binaryLineEnd } from '../office/binary-art.js';
+import { relativePosition, type OfficeBox } from '../office/office-reading-order.js';
+import { arrowRelation } from '../office/shape-graph.js';
+import { counted } from '../office/shape-labels.js';
+import type { DocDiagram, DocPrimitive } from './doc-drawing-geometry.js';
+import { gridStrokes, pathShape } from './doc-drawing-traces.js';
+
+function lineDetails(item: DocPrimitive) {
+  const head = binaryLineEnd(item.line?.start), tail = binaryLineEnd(item.line?.end);
+  const relation = arrowRelation(head, tail);
+  const ends = [head, tail].filter(t => t === 'oval' || t === 'diamond');
+  const markers = ends.length ? ' (' + ends.join(' and ') + (ends.length === 1 ? ' end)' : ' ends)') : '';
+  const [x, y, x1, y1] = item.bounds;
+  const direction = relation === '<-' ? -1 : 1;
+  const dx = (x1 - x) * direction, dy = (y1 - y) * direction;
+  const sector = Math.round(Math.atan2(dy, dx) * 4 / Math.PI + 8) % 8;
+  if (relation === '--' || dx === 0 && dy === 0) {
+    return { text: (!dx && !dy ? 'point' : !dx ? 'vertical line' : !dy ? 'horizontal line' : 'slanted line') + markers };
+  }
+  const arrow = (relation === '<->' ? '↔⤡↕⤢' : '→↘↓↙←↖↑↗')[sector % (relation === '<->' ? 4 : 8)];
+  return { text: 'arrow ' + arrow + markers, horizontal: !dy };
+}
+
+function point(item: DocPrimitive) {
+  const [x, y, u, v] = item.bounds;
+  return { x: (x + u) / 2, y: (y + v) / 2, w: Math.abs(x - u), h: Math.abs(y - v), item };
+}
+type Mark = ReturnType<typeof point>;
+
+function pair(first: Mark, other: Mark) {
+  const { w, h, item } = first;
+  const size = Math.max(w, h);
+  if (Math.max(Math.abs(first.x - other.x), Math.abs(first.y - other.y)) > size * 0.06
+    || item.line!.color !== other.item.line!.color || item.line!.width !== other.item.line!.width) return;
+  if (!w && !other.h && Math.abs(h - other.w) <= size * 0.08 ||
+     !h && !other.w && Math.abs(w - other.h) <= size * 0.08) return '+';
+  const slant = ({ bounds: [x, y, x1, y1] }: DocPrimitive) => (x1 - x) * (y1 - y);
+  if (Math.abs(w - h) <= size * 0.1 && Math.abs(w - other.w) <= size * 0.06 && Math.abs(h - other.h) <= size * 0.06
+    && slant(item) * slant(other.item) < 0) return '×';
+}
+
+// Only co-centred, equal-sized stroke pairs with one unique partner
+// contribute to a symbol. Isolated intersections stay separate lines.
+function pairedMarks(diagram: DocDiagram, used: Set<DocPrimitive>) {
+  const candidates = diagram.items.filter(item => item.kind === 'line' && !used.has(item)
+    && item.line && !item.line.dash && !item.line.start && !item.line.end)
+    .map(point).filter(p => p.w <= diagram.width / 7 && p.h <= diagram.height / 7 && p.w + p.h > 0);
+  const partners = new Map<Mark, { other: Mark; symbol: string } | null>();
+  for (const [i, first] of candidates.entries()) {
+    for (let j = i + 1; j < candidates.length; j++) {
+      const other = candidates[j]!, symbol = pair(first, other);
+      if (!symbol) continue;
+      partners.set(first, partners.has(first) ? null : { other, symbol });
+      partners.set(other, partners.has(other) ? null : { other: first, symbol });
+    }
+  }
+  const sets = new Map<string, Mark[]>(), paired = new Set<Mark>();
+  for (const [mark, info] of partners) {
+    if (!info || paired.has(mark) || partners.get(info.other)?.other !== mark) continue;
+    paired.add(info.other);
+    const marks = sets.get(info.symbol) ?? [];
+    marks.push(mark);
+    sets.set(info.symbol, marks);
+  }
+  const descriptions: string[] = [];
+  for (const [symbol, centers] of sets) {
+    if (centers.length < 2) continue;
+    for (const mark of centers) {
+      used.add(mark.item);
+      used.add(partners.get(mark)!.other.item);
+    }
+    centers.sort((a, b) => a.x - b.x);
+    const rows = new Set(centers.map(c => c.y)), cols = new Set(centers.map(c => c.x));
+    if (rows.size > 1 && cols.size > 1 && rows.size * cols.size === centers.length
+      && new Set(centers.map(m => m.x + '/' + m.y)).size === centers.length) {
+      descriptions.push(`${symbol} marks in ${rows.size} rows × ${cols.size} columns`);
+    } else {
+      const rises = centers.every((p, i) => !i || p.y < centers[i - 1]!.y);
+      const falls = centers.every((p, i) => !i || p.y > centers[i - 1]!.y);
+      const trend = cols.size === centers.length && centers.length >= 3 && (rises || falls)
+        ? ' (' + (rises ? 'rise' : 'fall') + ' left to right)' : '';
+      descriptions.push(centers.length + ' ' + symbol + ' marks' + trend);
+    }
+  }
+  return descriptions;
+}
+
+function ellipse(item: DocPrimitive, diagram: DocDiagram) {
+  const { w, h } = point(item);
+  return w < diagram.width / 18 && h < diagram.height / 18 && item.fill !== undefined && item.fill !== 0xffffff
+    && Math.abs(w - h) < Math.max(w, h) / 8 ? 'dot' : 'ellipse';
+}
+
+function location(item: DocPrimitive, diagram: DocDiagram) {
+  const { w, h } = point(item);
+  if (w > diagram.width / 2 && h > diagram.height / 2) return;
+  const box: OfficeBox = w > diagram.width / 2 ? [0, item.bounds[1], diagram.width, item.bounds[3]]
+    : h > diagram.height / 2 ? [item.bounds[0], 0, item.bounds[2], diagram.height] : item.bounds;
+  return relativePosition(box, diagram);
+}
+
+export function drawingMarks(diagram: DocDiagram) {
+  const grid = gridStrokes(diagram.items);
+  const used = grid?.strokes ?? new Set<DocPrimitive>();
+  const features = pairedMarks(diagram, used);
+  if (grid) features.unshift(grid.text);
+  const horizontal = diagram.items.filter(i => i.kind === 'line' && i.line && lineDetails(i).horizontal);
+  const groups = new Map<string, DocPrimitive[]>();
+  for (const item of diagram.items) {
+    if (used.has(item) || item.picture || item.textBox || !item.line && item.fill === undefined) continue;
+    let kind: string;
+    switch (item.kind) {
+      case 'path': kind = pathShape(item, horizontal.length === 1 ? horizontal[0]!.bounds : undefined); break;
+      case 'line': {
+        kind = lineDetails(item).text;
+        const { w, h } = point(item);
+        if (kind.endsWith(' line') && w <= diagram.width / 8 && h <= diagram.height / 8) {
+          kind = 'short ' + kind;
+        }
+        break;
+      }
+      case 'ellipse': kind = ellipse(item, diagram); break;
+      case 'rect': kind = 'rectangle'; break;
+      default: continue;
+    }
+    const name = (item.line?.dash ? 'dashed ' : '') + kind;
+    const arr = groups.get(name) ?? [];
+    arr.push(item);
+    groups.set(name, arr);
+  }
+  const focus = features.slice();
+  for (const [name, items] of groups) {
+    const locations = items.map(item => location(item, diagram));
+    const common = new Set(locations).size === 1 && locations[0];
+    const short = name + (items.length > 1 ? ' ×' + items.length : '');
+    if (items.length <= 2) {
+      features.push(...counted(locations.map(position => position ? position + ' ' + name : name)));
+    } else {
+      features.push((common ? common + ' ' : '') + short);
+    }
+    if (items[0]!.kind === 'path' && items.some(item => {
+      const { w, h } = point(item);
+      return w >= diagram.width / 3 || h >= diagram.height / 3;
+    })) focus.push(short);
+    else if (items.length >= 3 && (items[0]!.line?.end || items[0]!.line?.start || items[0]!.kind === 'ellipse')) focus.push(short);
+  }
+  return { features, focus };
+}

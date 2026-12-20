@@ -223,6 +223,8 @@ export function drawingProperties(stream: ArtStream, shape: ArtRecord,
 }
 
 const arrows = [undefined, 'triangle', 'stealth', 'diamond', 'oval', 'arrow'];
+export function binaryLineEnd(value?: number) { return arrows[value ?? 0]; }
+
 export function drawingConnectors(shapes: readonly { id: number; source: string; hidden: boolean; props: ArtProperties }[],
   rules: readonly Buffer[], labels?: ReadonlyMap<number, string>) {
   const connectors: ShapeConnector[] = [];
@@ -240,7 +242,7 @@ export function drawingConnectors(shapes: readonly { id: number; source: string;
     const a = end(0), b = end(1);
     if (!a && !b) continue;
     connectors.push({ sourceObject: edge.source, start: a, end: b,
-      head: arrows[edge.props.values.get(0x1d0) ?? 0], tail: arrows[edge.props.values.get(0x1d1) ?? 0],
+      head: binaryLineEnd(edge.props.values.get(0x1d0)), tail: binaryLineEnd(edge.props.values.get(0x1d1)),
       ...(edge.props.values.get(0x1ce) && { dash: 'dashed' }), label: labels?.get(id) });
   }
   return { ids, connectors };

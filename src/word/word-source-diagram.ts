@@ -1,15 +1,12 @@
-import { pathText } from '../doc/doc-drawing-path.js';
+import { diagramCaption, schematicReading } from './word-drawing-reading.js';
 import { diagramSize, type DocDiagram } from '../doc/doc-drawing-geometry.js';
 import { DocumentError } from '../errors.js';
-import { escapeLine } from '../line-escape.js';
-import { displayRoute } from '../resource-uri.js';
 import { hash } from '../resource-registry.js';
 import { isPngOf } from '../office/office-static-png.js';
 import type { WordResources } from './word-resources.js';
 import type { BoundResource, ResourceState, ResourceRenderResult, ImageResource } from '../resource-types.js';
 import { buildContext, content, excluded, previewAsset, reading, type Context } from './word-projection-core.js';
-import { diagramCaption, drawingLabelGroups } from './word-projection-model.js';
-import { wordObjectPath } from './word-routes.js';
+import { drawingLabelGroups } from './word-projection-model.js';
 import type { WordGraph, WordObject, WordProjectionOptions } from './word-types.js';
 
 function labels(object: WordObject, ctx: Context) {
@@ -19,26 +16,7 @@ function labels(object: WordObject, ctx: Context) {
 export function diagramLines(object: WordObject, ctx: Context) {
   const diagram = object.attributes.binaryDiagram as DocDiagram | undefined;
   if (!diagram) return;
-  const names = labels(object, ctx);
-  const lines = [`[Local twips · ${diagram.width}×${diagram.height} · top left origin · simplified styles]`];
-  for (const item of diagram.items) {
-    const { line } = item;
-    const values = item.bounds.map(n => Math.round(n * 100) / 100);
-    const [x, y, right, bottom] = values;
-    const shape = item.kind === 'line' ? `${x},${y} .. ${right},${bottom}` : `(${values.join(',')})`;
-    const flags = [line?.dash && 'dashed', line?.start && 'start marker', line?.end && 'end marker'];
-    if (item.picture) flags.push(displayRoute(wordObjectPath(item.picture) + '/image.png', 'read_image'));
-    const text = names.get(item.id);
-    if (text) flags.push(escapeLine(diagramCaption(text).replaceAll('\n', ' / ')));
-    else if (item.textBox && !item.picture) flags.push('label unverified');
-    lines.push([`#${item.id}`, item.kind, shape, ...flags].filter(Boolean).join(' '));
-    if (item.path) {
-      for (let start = 0; start < item.path.length; start += 8) {
-        lines.push('  ' + pathText(item.path.slice(start, start + 8), 2));
-      }
-    }
-  }
-  return lines;
+  return schematicReading(diagram, labels(object, ctx), ctx.width).lines;
 }
 
 function equationFrame(storyId: string, text: string, ctx: Context) {

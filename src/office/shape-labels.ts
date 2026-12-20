@@ -1,0 +1,21 @@
+export function quoted(value: string) {
+  return '"' + value.replace(/[\r\n\t]+/gu, ' ').replaceAll('"', '\\"') + '"';
+}
+
+export function packed(lines: string[], prefix: string, parts: Iterable<string>, width: number, separator = ' · ') {
+  let line = prefix;
+  for (const part of parts) {
+    if (line !== prefix && line.length + separator.length + part.length > width) {
+      lines.push(line);
+      line = prefix;
+    }
+    line += (line === prefix ? '' : separator) + part;
+  }
+  if (line !== prefix) lines.push(line);
+}
+
+export function counted(entries: Iterable<string>) {
+  const counts = new Map<string, number>();
+  for (const entry of entries) counts.set(entry, (counts.get(entry) ?? 0) + 1);
+  return Array.from(counts, ([text, n]) => text + (n > 1 ? ' ×' + n : ''));
+}

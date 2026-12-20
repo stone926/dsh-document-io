@@ -1,3 +1,4 @@
+import { drawingLabelList, schematicReading } from './word-drawing-reading.js';
 import { pipeReadingCell } from '../table-records.js';
 import { markdownTableRow, markdownTableSeparator } from '../table-semantics.js';
 import { chartMatrix, hasChartMatrix } from '../office/chart-reading.js';
@@ -136,28 +137,6 @@ function diagramParts(lines: string[], owner: WordObject): Segment[] {
   if (end <= start) return plain(lines);
   return [...plain(lines.slice(0, start)), { text: '\n' + lines.slice(start, end + 1).join('\n') + '\n',
     ids, generated: true, diagram: 'mermaid' }, ...plain(lines.slice(end + 1))];
-}
-
-export function diagramCaption(text: string) {
-  const source = text.replace(/<(sub|sup)>([^<>]*)<\/\1>/gu,
-    (_, tag: string, content: string) => (tag === 'sub' ? '_{' : '^{') + content + '}');
-  return source.split('\n').map(line => stripInlineMarkup(line).text.replace(/^#{1,6}\s+/u, '').trim()).join('\n');
-}
-
-function drawingLabelList(group: ReadonlyMap<number, string>, keepPosition: boolean) {
-  const values = [...group.values()];
-  const compact = (text: string) => {
-    const plain = /^\$(?:\\(?:mathrm|text)\{([\p{L}\p{N} ]+)\}|([0-9]+))\$$/u.exec(text);
-    return JSON.stringify(plain?.[1] ?? plain?.[2] ?? text);
-  };
-  if (!keepPosition && values.length > 8) {
-    const counts = new Map<string, number>();
-    for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
-    if (values.length - counts.size >= 3) {
-      return Array.from(counts, ([text, n]) => compact(text) + (n > 1 ? ' ×' + n : '')).join(', ');
-    }
-  }
-  return values.map(compact).join(', ');
 }
 
 export function drawingLabelGroups(ctx: Context): NonNullable<Context['drawingGroups']> {
@@ -531,21 +510,22 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
       const address = wordObjectPath(object.route);
       customLabel = diagram ? ctx.portable ? '[diagram]' : `[diagram ${address}]`
         : `[${graphSummary(graph)} · read ${address}]`;
-    } else if (isDrawing && !ctx.portable && !ctx.options.review) {
-      const details: string[] = [];
+    } else if (isDrawing && !ctx.options.review) {
       const grouped = drawingLabelGroups(ctx).byDrawingId.get(object.sourceId);
-      if (grouped?.size) {
-        const shown = attr.binaryDiagram ? new Map([...grouped].map(([id, value]) => [id, diagramCaption(value).replace(/\s+/gu, ' ')])) : grouped;
-        details.push(`labels: ${drawingLabelList(shown, attr.wordPicture === true)}`);
-      }
-      if (renderableDrawing) {
+      const plan = attr.binaryDiagram as DocDiagram | undefined;
+      const labels = !plan && grouped?.size ? drawingLabelList(grouped, attr.wordPicture === true) : undefined;
+      if (renderableDrawing && plan) {
+        const source = schematicReading(plan, grouped ?? new Map(), ctx.width);
+        const prefix = ctx.portable ? 'schematic' : 'schematic ' + displayRoute(wordObjectImageRoute(object), 'read_image');
+        const details = ctx.portable ? source.geometry : source.brief;
+        customLabel = '[' + [prefix, details].filter(Boolean).join(' · ') + ']';
+      } else if (renderableDrawing && !ctx.portable) {
         const imageRoute = displayRoute(wordObjectImageRoute(object), 'read_image');
-        const target = attr.binaryDiagram ? `floating schematic ${imageRoute}` : `drawing ${imageRoute}`;
-        customLabel = `[${target}${details.length ? '; ' + details.join('; ') : ''}]`;
-      } else if (object.locator.kind === 'doc-binary') {
-        customLabel = details.length ? `[drawing · ${details.join(' · ')}]` : '[drawing]';
-      } else if (details.length) {
-        customLabel = `[drawing not rendered ${object.sourceId}; see issues.txt; ${details.join('; ')}]`;
+        customLabel = `[drawing ${imageRoute}${labels ? '; labels: ' + labels : ''}]`;
+      } else if (object.locator.kind === 'doc-binary' && !ctx.portable) {
+        customLabel = labels ? `[drawing · labels: ${labels}]` : '[drawing]';
+      } else if (labels) {
+        customLabel = `[drawing not rendered · labels: ${labels} · issues.txt]`;
       }
     }
     const parts: Segment[] = diagram

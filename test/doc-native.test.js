@@ -396,9 +396,8 @@ test('a binary drawing shares its text and image address, retaining the independ
   const file_path = result.value.root + '/drawings/1';
   const source = await h.call('read', { file_path });
   assert.equal(source.isError, false, JSON.stringify(source.error));
-  assert.match(source.content[0].text, /Local twips · 1440×720/);
-  assert.match(source.content[0].text, /#1026 line 0,360 \.\. 1440,360 end marker/);
-  assert.match(source.content[0].text, /#1028 ellipse \(648,36,360,180\)/);
+  assert.match(source.content[0].text, /center arrow → · top ellipse/);
+  assert.doesNotMatch(source.content[0].text, /twips|#102[68]|1440/);
   const image = await h.call('read_image', { file_path, dpi: 144 });
   assert.equal(image.isError, false, JSON.stringify(image.error));
   assert.match(image.content[0].text, /source schematic.*152x80 px/);

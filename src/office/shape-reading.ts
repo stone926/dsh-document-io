@@ -1,3 +1,4 @@
+import { counted, packed, quoted } from './shape-labels.js';
 import { renderConnectionsMermaid, type ExplicitGraphEdge } from '../mermaid-projection.js';
 import { arrowRelation, type ShapeConnector, type ShapeEdge, type ShapeGraph, type ShapeNode } from './shape-graph.js';
 import { readingOrder, readingRows } from './office-reading-order.js';
@@ -90,28 +91,6 @@ function summary(graph: ShapeGraph, index: Index) {
     explicit && explicit + ' explicit edges', graph.edges.length > explicit && (graph.edges.length - explicit) + ' inferred',
     index.labels.size && index.labels.size + ' inferred labels', loose && loose + ' independent text boxes',
     graph.unresolved.length && graph.unresolved.length + ' unresolved'].filter(Boolean).join(' · ');
-}
-
-function quoted(value: string) {
-  return '"' + value.replace(/[\r\n\t]+/gu, ' ').replaceAll('"', '\\"') + '"';
-}
-
-function packed(lines: string[], prefix: string, parts: Iterable<string>, width: number, separator = ' · ') {
-  let line = prefix;
-  for (const part of parts) {
-    if (line !== prefix && line.length + separator.length + part.length > width) {
-      lines.push(line);
-      line = prefix;
-    }
-    line += (line === prefix ? '' : separator) + part;
-  }
-  if (line !== prefix) lines.push(line);
-}
-
-function counted(entries: Iterable<string>) {
-  const counts = new Map<string, number>();
-  for (const entry of entries) counts.set(entry, (counts.get(entry) ?? 0) + 1);
-  return Array.from(counts, ([text, n]) => text + (n > 1 ? ' ×' + n : ''));
 }
 
 // Row and within-row positions are local to the diagram. They let a reader

@@ -4,7 +4,7 @@ import { artBuffer, artRecord, binaryArtProperties } from '../dist/office/binary
 import { docDiagram } from '../dist/doc/doc-drawing-geometry.js';
 import { drawingPath, pathText } from '../dist/doc/doc-drawing-path.js';
 import { renderDocDiagram } from '../dist/doc/doc-drawing-render.js';
-import { diagramCaption } from '../dist/word/word-projection-model.js';
+import { diagramCaption } from '../dist/word/word-drawing-reading.js';
 import { isPngOf } from '../dist/office/office-static-png.js';
 import { officeArtRecord } from './doc-fields-fixture.js';
 

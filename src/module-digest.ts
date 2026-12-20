@@ -41,7 +41,7 @@ const modules = {
     'image/picture-resources', 'line-escape', 'config', 'digest-file',
   ],
   xlsx: [
-    ...officeContainers, ...imageContainers, 'office/office-image-crop', 'recovery-policy', 'xlsx-worker', 'xlsx/{xlsx-*,biff-*}', 'pptx/pptx-ole-native', 'font/{font-pua-policy,symbol-maps}',
+    ...officeContainers, ...imageContainers, 'office/office-{image-crop,reading-order}', 'recovery-policy', 'xlsx-worker', 'xlsx/{xlsx-*,biff-*}', 'pptx/pptx-ole-native', 'font/{font-pua-policy,symbol-maps}',
   ],
   ebook: [
     ...images, ...readingRoutes, 'document-formats', 'value-interner', 'recovery-policy',

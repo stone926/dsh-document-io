@@ -1,3 +1,4 @@
+import { relativePosition } from '../office/office-reading-order.js';
 import type { OoxmlDiagramOutline } from '../office/ooxml-diagrams.js';
 import type { XmlNode } from '../word/word-xml.js';
 import { descendants, DGM, get, xmlInteger } from './pptx-xml.js';
@@ -79,12 +80,7 @@ export function timingSubjects(timing: SlideTiming, page: PptxPage, structure: P
       const ids = parts.get(key);
       if (ids) subject.parts = Object.fromEntries(Object.entries(diagram.parts).filter(([id]) => ids.has(id)));
     }
-    if (item.bounds && page.size) {
-      const { width, height } = page.size;
-      const x = (item.bounds[0] + item.bounds[2]) / (2 * width), y = (item.bounds[1] + item.bounds[3]) / (2 * height);
-      if (x >= 0 && y >= 0 && x <= 1 && y <= 1) subject.position = [y < 1/3 ? 'top' : y > 2/3 ? 'bottom' : '',
-        x < 1/3 ? 'left' : x > 2/3 ? 'right' : ''].filter(Boolean).join(' ') || 'center';
-    }
+    if (item.bounds && page.size) subject.position = relativePosition(item.bounds, page.size);
     subjects[key] = subject;
   }
   const locate = (source?: string) => {

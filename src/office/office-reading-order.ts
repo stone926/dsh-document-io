@@ -1,5 +1,12 @@
 export type OfficeBox = readonly [left: number, top: number, right: number, bottom: number];
 
+export function relativePosition(box: OfficeBox, size: { width: number; height: number }) {
+  const x = (box[0] + box[2]) / (2 * size.width), y = (box[1] + box[3]) / (2 * size.height);
+  if (!(x >= 0 && y >= 0 && x <= 1 && y <= 1)) return;
+  return [y < 1/3 ? 'top' : y > 2/3 ? 'bottom' : '',
+    x < 1/3 ? 'left' : x > 2/3 ? 'right' : ''].filter(Boolean).join(' ') || 'center';
+}
+
 const CUT_INSET = 0.15;
 const CONTAINER_SHARE = 0.6;
 const SPANNER_WIDTH_SHARE = 0.8;
