@@ -4,7 +4,7 @@ import { wordEvidencePath } from '../word/word-routes.js';
 import displayWidth from 'string-width';
 import { DocumentError } from '../errors.js';
 import { quoteCell, tableCellRecord, type AtomicTextRange } from '../cell-records.js';
-import { pipeReadingCell, renderTableRecords, tableVisibleText, type TableRecordCell } from '../table-records.js';
+import { narrowCell, pipeReadingCell, renderTableRecords, tableVisibleText, type TableRecordCell } from '../table-records.js';
 import type { Rectangle } from '../grid-types.js';
 import { tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from '../table-semantics.js';
 import { wordCellShadeRanges } from './word-cell-shading.js';
@@ -64,6 +64,21 @@ function addWordTableCharacterSpans(
       }
       offset += length;
     }
+  }
+}
+
+function tableLinks(flow: Flow, first: number, lines: string[], parts: Segment[], ctx: Context, uri?: UriResolver) {
+  if (!flow.referenceLines) return;
+  let at = 0;
+  for (const part of parts) {
+    if (!part.resourceLink) continue;
+    const value = resolveSegmentText(part, ctx, uri);
+    if (!value) continue;
+    while (at < lines.length && !lines[at]!.includes(value)) at++;
+    const number = first + (at < lines.length ? at : 0);
+    const references = flow.referenceLines.get(number) ?? [];
+    references.push(...resourceLinkUris(part.resourceLink, uri));
+    flow.referenceLines.set(number, references);
   }
 }
 
@@ -141,10 +156,14 @@ function emitRecordTable(table: WordProjectedTable, ctx: Context, flow: Flow, ur
     .filter(Boolean).join(' · ') + ']';
   appendLine(flow, tableMarker, ctx);
   flow.generated.push({ startLine, endLine: startLine, reason: 'table dimensions' });
-  let previousTextRow = 0;
-  for (const { line, row, columns: sourceColumns } of rendered.attribution) {
+  let previousTextRow = 0, wrappedThrough = 0;
+  for (const { line, row, cellEnd, columns: sourceColumns } of rendered.attribution) {
     const text = rendered.lines[line - 1]!;
     appendLine(flow, text, ctx);
+    // A long cell owns one interval. Do not multiply its run and
+    // provenance lists by the number of physical continuations.
+    if (line <= wrappedThrough) continue;
+    if (cellEnd) wrappedThrough = cellEnd;
     const number = flow.lineCount;
     for (const col of sourceColumns) {
       const source = anchors.get(`${row}:${col}`);
@@ -161,7 +180,7 @@ function emitRecordTable(table: WordProjectedTable, ctx: Context, flow: Flow, ur
         }
         alert(ctx, 'WORD_CELL_PREVIEW', `${source.object.route}: cell is a bounded preview; full rich cell is available.`,
           'warning', { sourceIds: [source.object.sourceId] });
-      } else if (rendered.format === 'text' && previousTextRow !== row) {
+      } else if (!cellEnd && rendered.format === 'text' && previousTextRow !== row) {
         addWordTableCharacterSpans(source.parts, flow, ctx, number, 0, part => tableVisibleText(resolveSegmentText(part, ctx, uri)));
         previousTextRow = row;
       } else if (rendered.format === 'pipe') {
@@ -172,9 +191,11 @@ function emitRecordTable(table: WordProjectedTable, ctx: Context, flow: Flow, ur
         addWordTableCharacterSpans(source.parts, flow, ctx, number, columnStart,
           part => pipeReadingCell(resolveSegmentText(part, ctx, uri), !!(part.math || part.scriptGroup || part.decorationTag)));
       }
-      if (flow.referenceLines) for (const part of source.parts) {
-        const resolvedText = resolveSegmentText(part, ctx, uri);
-        if (!part.resourceLink || !resolvedText || !text.includes(quoteCell(resolvedText).slice(1, -1))) continue;
+      if (cellEnd) tableLinks(flow, number, rendered.lines.slice(line - 1, cellEnd), source.parts, ctx, uri);
+      else if (flow.referenceLines) for (const part of source.parts) {
+        if (!part.resourceLink) continue;
+        const resolved = resolveSegmentText(part, ctx, uri);
+        if (!resolved || !text.includes(quoteCell(resolved).slice(1, -1))) continue;
         const references = flow.referenceLines.get(number) ?? [];
         references.push(...resourceLinkUris(part.resourceLink, uri));
         flow.referenceLines.set(number, references);
@@ -183,7 +204,7 @@ function emitRecordTable(table: WordProjectedTable, ctx: Context, flow: Flow, ur
         const owner = ctx.objects.get(id)!;
         flow.spans.push({
           sourceId: id, route: owner.route, locator: owner.locator,
-          startLine: number, endLine: number, precision: 'block',
+          startLine: number, endLine: cellEnd ? startLine + cellEnd : number, precision: 'block',
         });
       }
     }
@@ -204,8 +225,8 @@ function emitRecordTable(table: WordProjectedTable, ctx: Context, flow: Flow, ur
       mapping: `source-table-${rendered.format === 'pipe' ? 'markdown' : rendered.format}`,
       locations: [{ table: object.route, coordinateSpace: 'word-source-grid' }],
     });
-    if (rendered.format !== 'text') {
-      const context = wordTableContinuation(object, anchors, rows, rendered.format, rendered.attribution, startLine, flow.lineCount);
+    if (rendered.format !== 'text' || rendered.attribution.some(line => line.cellEnd)) {
+      const context = wordTableContinuation(object, anchors, rows, rendered.format === 'pipe' ? 'pipe' : 'records', rendered.attribution, startLine, flow.lineCount);
       if (context) flow.tableContexts.push(context);
     }
   }
@@ -279,7 +300,15 @@ export function renderWordTableFlow(table: WordProjectedTable, ctx: Context, flo
     const flush = () => {
       const raw = pending.map(part => resolveSegmentText(part, ctx, uri)).join('');
       const width = ctx.options.maxTableRowBytes === Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : ctx.width;
-      const nominal = Math.min(ctx.options.grid?.maxCellCharacters ?? 1024, width - 64);
+      const nominal = Math.min(ctx.options.grid?.maxCellCharacters ?? 1024, width);
+      const wrapped = narrowCell(range, raw, width, nominal, path);
+      if (wrapped) {
+        const first = flow.lineCount + 1;
+        for (const line of wrapped) appendLine(flow, line, ctx);
+        tableLinks(flow, first, wrapped, pending, ctx, uri);
+        pending = [];
+        return;
+      }
       const limit = Math.min(width, Math.max(nominal, range.length + path.length + 24));
       const token = tableCellRecord(range, raw, limit, path, atomicSegments(pending, ctx, uri));
       appendLine(flow, token.text, ctx);

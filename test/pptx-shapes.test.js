@@ -322,6 +322,30 @@ test('PPTX native table merge, image and uniquely positioned text retain indepen
   assert.deepEqual(sparse.data.table_cells.map(({ start_row_offset_idx: row, start_col_offset_idx: column }) => [row, column]), [[3, 2]]);
 });
 
+test('native highlights follow character ranges without entering stored cell values or CSV', async () => {
+  const { exportDelimited } = await import('../dist/grid.js');
+  const { tableMarkdown, tableHtml } = await import('../dist/portable-text.js');
+  const { scriptText, scriptHtml } = await import('../dist/office/office-scripts.js');
+  const { highlighted } = await import('../dist/office/office-highlights.js');
+  const mark = (value, color) => `<a:r><a:rPr><a:highlight><a:srgbClr val="${color}"/></a:highlight></a:rPr><a:t>${value}</a:t></a:r>`;
+  const body = mark(' 文', 'FFFF00') + mark('字 ', 'ffff00') + drawingRun('and ') + mark('X', '00FFFF');
+  const cells = `<a:tc><a:txBody><a:p>${body}</a:p>${paragraph('line two')}</a:txBody></a:tc><a:tc/>`;
+  const frame = await parse(xml('graphicFrame', `<a:graphic><a:graphicData><a:tbl><a:tblGrid><a:gridCol w="50"/><a:gridCol w="50"/></a:tblGrid>
+    <a:tr h="100">${cells}</a:tr></a:tbl></a:graphicData></a:graphic>`));
+  const table = nativeTable(frame, 1, [0, 0, 100, 100], SLIDE + '#shape-4/table', true);
+  const [cell] = table.data.table_cells;
+  assert.equal(cell.text, '文字 and X\nline two');
+  assert.equal(highlighted(cell.text, cell.highlights), '<mark>文字</mark> and <mark data-highlight="cyan">X</mark>\nline two');
+  assert.match(projectTable(table).lines[0], /<mark>文字<\/mark>/u);
+  assert.equal(exportDelimited(table).bytes.toString().trim(), '"文字 and X\nline two",');
+  for (const render of [tableHtml, tableMarkdown]) {
+    assert.match(render(table), /<mark style="background-color:#FFFF00">文字<\/mark> and <mark style="background-color:#00FFFF">X<\/mark>/u);
+  }
+  assert.equal(scriptHtml('&lt;mark data-highlight=&quot;cyan&quot;&gt;X&lt;/mark&gt;'), '<mark style="background-color:#00FFFF">X</mark>');
+  assert.equal(scriptText('<mark>X</mark>'), '&lt;mark&gt;X&lt;/mark&gt;');
+  assert.doesNotMatch(scriptHtml('&lt;mark onclick=&quot;x&quot;&gt;X&lt;/mark&gt;'), /<mark/u);
+});
+
 test('PPTX table previews truncate between complete script tokens in native and filled cells', async () => {
   const contents = drawingRun('tags &lt;sub&gt;') + drawingRun('shift', -25000) + drawingRun('x'.repeat(70));
   const frame = await parse(xml('graphicFrame', `<a:graphic><a:graphicData><a:tbl><a:tblGrid><a:gridCol w="50"/><a:gridCol w="50"/></a:tblGrid>

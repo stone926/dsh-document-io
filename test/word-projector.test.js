@@ -1011,6 +1011,20 @@ test('single-column table multiline reading and complete cell recovery retain so
   assert.equal(recovered.lines.join('\n'), 'a|b\nc\\d'.repeat(40));
 });
 
+test('a long cell flows at 64 characters with one coordinate and one provenance interval', () => {
+  const g = fixture(); object(g, 'table', 'table', null, {}, 'body/tables/1');
+  object(g, 'cell', 'cell', 'table', { row: 1, column: 1 }, 'body/tables/1/cells/r1c1');
+  const value = '支持各类作品参赛。'.repeat(24);
+  text(g, 'source', 'cell', value);
+  const out = projectWord(g, { ...options, lineWidth: 64, grid: { maxCellCharacters: 64 } });
+  assert.equal(out.lines[0], '[table 1x1]');
+  assert.ok(out.lines.every(s => s.length <= 64));
+  assert.match(out.lines[1], /^\[cell r1c1\] /u);
+  assert.equal(out.lines.slice(1).map(s => projectLineForSearch(s, 'docx').joinText).join(''), value);
+  const spans = out.sourceMap.spans.filter(s => s.sourceId === 'source');
+  assert.deepEqual(spans.map(s => [s.startLine, s.endLine, s.precision]), [[2, out.lines.length, 'block']]);
+});
+
 test('wide tables split between complete records and keep all source cells for portable export', () => {
   const g = fixture(); object(g, 'table', 'table', null, {}, 'body/tables/1');
   for (let column = 1; column <= 60; column++) {
@@ -1094,7 +1108,7 @@ test('Word projects visible blank ink and preserves word breaks in scripts acros
   object(g, 'words', 'paragraph'); text(g, 'word-space', 'words', '  ', { style: { underline: 'words' } });
   object(g, 'highlight', 'paragraph'); text(g, 'marked', 'highlight', '  ', { style: { ...colored, highlight: 'yellow', vertAlign: 'subscript' } });
   const projected = projectWord(g, options), out = exportWordPortable(g, 'reading.txt', options);
-  assert.deepEqual(projected.lines, ['Figure A^{2} value', '<u>   </u>', '<mark data-highlight="yellow">_{  }</mark>']);
+  assert.deepEqual(projected.lines, ['Figure A^{2} value', '<u>   </u>', '<mark>_{  }</mark>']);
   for (const view of [out.text, out.html, out.markdown]) assert.doesNotMatch(view, /data-color|data-emphasis|<strong>|<em>/u);
   assert.match(out.html, /Figure A<sup>2<\/sup> value/u);
   assert.match(out.markdown, /Figure A\^\{2\} value/u);
@@ -1144,7 +1158,7 @@ test('Word escapes literal marker lines and preserves decorated, underscore and 
   }
   const out = projectWord(g, options);
   assert.deepEqual(out.lines, [
-    '<u>   </u>', '<s>  </s>', '<mark data-highlight="yellow"> </mark>', '____', '\u3000',
+    '<u>   </u>', '<s>  </s>', '<mark> </mark>', '____', '\u3000',
     '\\ [image figures/1/image.png]',
   ]);
   assert.ok(!out.sourceMap.spans.some(span => span.sourceId === 'a'));
@@ -1606,7 +1620,7 @@ test('Word projection formats chromatic color, bold/italic/highlight exports, de
   object(g,'cp1','paragraph','c1');
   text(g,'ct1','cp1','标题');
   const out=projectWord(g,options);
-  assert.equal(out.lines[0],'<span data-color="#C00000"><mark data-highlight="yellow">重点</mark></span>链接正文');
+  assert.equal(out.lines[0],'<span data-color="#C00000"><mark>重点</mark></span>链接正文');
   assert.equal(out.lines[1],'[floating image figures/1]');
   assert.ok(out.alerts.some(item=>item.code==='READING_ORDER_ANCHORED'));
   assert.ok(!out.lines.some(line=>line.includes('cell background')));
@@ -1674,7 +1688,9 @@ test('Word color prefixes follow line breaks, preserve scalar offsets and never 
     .map(s => out.lines[s.startLine - 1].slice(s.startChar, s.endChar)).join(''), label);
   const literal = projectWord(g, options).lines.at(-1);
   assert.equal(projectLineForSearch(literal, 'doc').joinText, '[red] literal [color #007BB8] text');
-  assert.equal(projectLineForSearch('[red] literal', 'pptx').joinText, '[red] literal');
+  assert.equal(projectLineForSearch('[red] literal', 'pptx').joinText, 'literal');
+  assert.equal(projectLineForSearch('\\[red] literal', 'pptx').joinText, '[red] literal');
+  assert.equal(projectLineForSearch('body [red] literal', 'ppt').joinText, 'body [red] literal');
 });
 
 test('Word table continuations retain grouped column labels and the merged value covering a later row', () => {

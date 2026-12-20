@@ -1,18 +1,16 @@
-import { CONTINUATION_PREFIX } from '../inline-markup.js';
 import type { SlideProse } from '../grid-types.js';
-import { formulaBreaks } from '../office/formula-wrapping.js';
+import { inlineFlow } from '../office/inline-flow.js';
 import { alignedColumnRow } from './pptx-aligned-columns.js';
 import { spatialReading } from './pptx-spatial-reading.js';
 import { shapeParagraphs } from '../office/shape-labels.js';
+import { highlighted } from '../office/office-highlights.js';
 import { accentReading } from '../office/office-row-colors.js';
 import { objectCaption } from '../office/object-caption.js';
 import { escapeLine } from '../line-escape.js';
-import { SCRIPT_READING_TOKENS } from './pptx-text.js';
 import { furniturePrefix } from './pptx-furniture.js';
 import type { PptxBounds, PptxItem, PptxPage, PptxText } from './pptx-types.js';
 
-const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|crop|floating image|glyph image|figure|3D model preview|repeated figures?|media|textbox|labels|drawing|\d+ drawings|chart|diagram|brace layout|column|row|right|connections|embedded|header|footer|date|equation|comment|footnote|endnote|notes?|small|code|continued|no extracted text|visual-only|covered shape|positioned equation)\b/gim;
-const LINE_PREFIX_RESERVE = 22;
+const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|crop|floating image|glyph image|figure|3D model preview|repeated figures?|media|textbox|labels|drawing|\d+ drawings|chart|diagram|brace layout|column|row|right|connections|embedded|header|footer|date|equation|comment|footnote|endnote|notes?|small|code|continued|cell r\d+c\d+|no extracted text|visual-only|covered shape|positioned equation)\b/gim;
 const MAX_LIST_INDENT = 12;
 
 interface LineLocation {
@@ -79,7 +77,7 @@ function itemEntry(item: PptxItem): ViewEntry | undefined {
   if (item.alignedColumns && !item.partlyOccluded && !item.positionedOverText && item.content_layer === 'body') {
     block.alignedColumns = item.alignedColumns;
   }
-  let text = escapeMultiline(block.alignedColumns ? alignedColumnRow(block.alignedColumns) : item.readingText ?? item.text);
+  let text = escapeMultiline(block.alignedColumns ? alignedColumnRow(block.alignedColumns) : item.readingText ?? highlighted(item.text, item.highlights));
   if (!text.trim()) return;
   if (item.content_layer !== 'notes' && item.label !== 'list_item' && !text.includes('\n')) text = text.trim();
   text = text.replace(RESERVED_MARKER, match => '\\' + match);
@@ -142,7 +140,7 @@ function inlineDiagram(page: PptxPage, items: readonly PptxItem[], suppressed: R
   for (const item of items) {
     if (item.label !== 'paragraph' || item.content_layer !== 'body' || item.generated || item.marker
       || item.partlyOccluded || item.positionedOverText
-      || item.alignedColumns || item.visualDetail || item.previewText || suppressed.has(item.self_ref)) continue;
+      || item.alignedColumns || item.highlights || item.visualDetail || item.previewText || suppressed.has(item.self_ref)) continue;
     const source = item.placedShape ?? item.sourceObject;
     if (!source?.startsWith(prefix)) continue;
     const end = source.indexOf('/', prefix.length);
@@ -232,33 +230,5 @@ export function* slideView(record: PptxPage, items: readonly PptxItem[], suppres
 }
 
 export function* viewLines(text: string, maxLineChars: number): IterableIterator<string> {
-  const continued = maxLineChars > CONTINUATION_PREFIX.length + 2 ? CONTINUATION_PREFIX : '';
-  const chunkUnits = Math.max(2, maxLineChars > LINE_PREFIX_RESERVE + 2
-    ? maxLineChars - LINE_PREFIX_RESERVE : maxLineChars - continued.length);
-  for (const original of text.split('\n')) {
-    if (original.length <= maxLineChars) {
-      yield original;
-      continue;
-    }
-    const equation = original.includes('$') ? formulaBreaks(original, maxLineChars - continued.length) : undefined;
-    const atoms = original.matchAll(SCRIPT_READING_TOKENS);
-    let atom = atoms.next().value;
-    for (let start = 0; start < original.length;) {
-      let prefix = start ? continued : '';
-      let end = Math.min(start + (equation ? maxLineChars - prefix.length : chunkUnits), original.length);
-      if (equation) end = equation(start, end);
-      while (atom && atom.index! + atom[0].length <= end) atom = atoms.next().value;
-      if (atom && atom.index! >= start && atom.index! < end && atom[0].length <= maxLineChars) {
-        if (atom.index! > start) end = atom.index!;
-        else {
-          end = start + atom[0].length;
-          if (prefix.length + atom[0].length > maxLineChars) prefix = '';
-        }
-      }
-      const unit = original.charCodeAt(end - 1);
-      if (end < original.length && unit >= 0xd800 && unit <= 0xdbff) end--;
-      yield prefix + original.slice(start, end);
-      start = end;
-    }
-  }
+  for (const original of text.split('\n')) yield* inlineFlow(original, maxLineChars);
 }

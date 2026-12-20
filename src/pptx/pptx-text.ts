@@ -1,4 +1,5 @@
 import { scriptText } from '../office/office-scripts.js';
+import type { TextHighlight } from '../office/office-highlights.js';
 import { rowAccents, uniformRgb } from '../office/office-row-colors.js';
 import { A, P, R, child, children, descendants, get, isNamespace, isXml, qattr, xmlInteger } from './pptx-xml.js';
 import { canonicalSymbolFont, isPuaCode, symbolMarker, type SymbolEvidence } from '../font/symbol-maps.js';
@@ -36,7 +37,6 @@ function fieldType(field: XmlNode): string {
 type ScriptTag = 'sub' | 'sup';
 const paragraphFormulas = new WeakSet<XmlNode>();
 const formulaColumns = new WeakMap<XmlNode, string[]>();
-export const SCRIPT_READING_TOKENS = /<\/?(?:sub|sup)>|&(?:amp|lt|gt);/g;
 
 export function markParagraphFormula(run: XmlNode, columnRows?: string[]): void {
   paragraphFormulas.add(run);
@@ -136,7 +136,7 @@ export function extractShapeHyperlink(shape: XmlNode, resolveHyperlink: Hyperlin
 }
 
 export function joinedParagraphs(body: XmlNode | undefined, slideNumber?: number): string {
-  return children(body, A, 'p').map(paragraph => paragraphText(paragraph, ' ', slideNumber).trim()).filter(Boolean).join('\n');
+  return cellParagraphs(body, slideNumber).text;
 }
 
 type Marker = { kind: 'bullet'; label: string; symbols?: SymbolEvidence[] } | { kind: 'number' } | false;
@@ -199,6 +199,7 @@ function listMarker(styles: DrawingTextStyles, paragraph: XmlNode): Marker {
 
 export interface PptxParagraph {
   accent?: string;
+  highlights?: TextHighlight[];
   alignedColumns?: import('../grid-types.js').AlignedColumns;
   number: number;
   element: XmlNode;
@@ -209,6 +210,49 @@ export interface PptxParagraph {
   bulletSymbols?: SymbolEvidence[];
 }
 
+function directRgb(fill: XmlNode | undefined) {
+  const color = child(fill, A, 'srgbClr'), rgb = get(color, 'val');
+  if (rgb && /^[\da-f]{6}$/iu.test(rgb) && fill!.children.length === 1 && !color!.children.length) return '#' + rgb.toUpperCase();
+}
+
+// Apply a source highlight only to the corresponding characters. A
+// substituted field, equation or inserted link can change that offset.
+function paragraphHighlights(paragraph: XmlNode, text: string) {
+  if (!paragraph.children.some(r => child(child(r, A, 'rPr'), A, 'highlight'))) return;
+  const marks: TextHighlight[] = [];
+  let at = 0;
+  for (const run of paragraph.children) {
+    if (isXml(run, A, 'pPr') || isXml(run, A, 'endParaRPr')) continue;
+    if (isXml(run, A, 'br') && /[ \n]/u.test(text[at] ?? '')) { at++; continue; }
+    if (isParagraphFormula(run) || !isXml(run, A, 'r') && !isXml(run, A, 'fld')) return;
+    const value = textNodes(run);
+    if (!text.startsWith(value, at)) return;
+    const rgb = directRgb(child(child(run, A, 'rPr'), A, 'highlight'));
+    if (rgb && !/^#([A-F\d]{2})\1\1$/u.test(rgb) && value.trim()) {
+      const start = at + value.length - value.trimStart().length, end = at + value.trimEnd().length;
+      const prior = marks.at(-1);
+      if (prior?.rgb === rgb && /^ *$/u.test(text.slice(prior.end, start))) prior.end = end;
+      else marks.push({ start, end, rgb });
+    }
+    at += value.length;
+  }
+  if (marks.length && at === text.length) return marks;
+}
+
+export function cellParagraphs(body: XmlNode | undefined, slideNumber?: number) {
+  const marks: TextHighlight[] = [];
+  let text = '';
+  for (const element of children(body, A, 'p')) {
+    const raw = paragraphText(element, ' ', slideNumber), value = raw.trim();
+    if (!value) continue;
+    if (text) text += '\n';
+    const base = text.length - (raw.length - raw.trimStart().length);
+    for (const m of paragraphHighlights(element, raw) ?? []) marks.push({ ...m, start: m.start + base, end: m.end + base });
+    text += value;
+  }
+  return { text, ...(marks.length && { highlights: marks }) };
+}
+
 function paragraphColor(paragraph: XmlNode) {
   const colors: string[] = [];
   for (const run of paragraph.children) {
@@ -216,9 +260,9 @@ function paragraphColor(paragraph: XmlNode) {
     if (!isXml(run, A, 'r') && !isXml(run, A, 'fld')) return;
     if (!textNodes(run).trim()) continue;
     const props = child(run, A, 'rPr'), fill = child(props, A, 'solidFill');
-    const color = child(fill, A, 'srgbClr'), rgb = get(color, 'val');
-    if (!rgb || !/^[\da-f]{6}$/iu.test(rgb) || fill!.children.length !== 1 || color!.children.length || child(props, A, 'noFill')) return;
-    colors.push('#' + rgb.toUpperCase());
+    const rgb = directRgb(fill);
+    if (!rgb || child(props, A, 'noFill')) return;
+    colors.push(rgb);
   }
   return uniformRgb(colors);
 }
@@ -260,6 +304,10 @@ export function shapeParagraphs(
     result.push({ ...record, marker: label, depth: openLists.length, ...(bulletSymbols && { bulletSymbols }) });
   }
   alignParagraphs(result, element => paragraphText(element, '\n', slideNumber, resolveHyperlink, true));
+  for (const row of result) {
+    const marks = !row.alignedColumns && paragraphHighlights(row.element, row.text);
+    if (marks) row.highlights = marks;
+  }
   if (result.length > 1) {
     const colors = rowAccents(result.map(row => !row.alignedColumns ? paragraphColor(row.element) : undefined), result.map(row => row.depth));
     colors.forEach((color, i) => { if (color) result[i]!.accent = color; });

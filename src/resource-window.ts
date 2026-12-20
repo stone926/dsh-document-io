@@ -42,6 +42,20 @@ function activeMergesForRow(
   return active;
 }
 
+function includeCellStart(lines: number[], marker: number, offset: number,
+  cells: NonNullable<TextResource['tableWindow']>['wrappedCells']) {
+  if (!cells) return;
+  const local = offset - marker;
+  let low = 0, high = cells.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (cells[mid]![0] < local) low = mid + 1;
+    else high = mid;
+  }
+  const cell = cells[low - 1];
+  if (cell && cell[1] >= local && !lines.includes(marker + cell[0])) lines.push(marker + cell[0]);
+}
+
 export function tableContinuationPlan(
   resource: TextResource,
   offset: number,
@@ -56,6 +70,7 @@ export function tableContinuationPlan(
         if (!lineNumbers.includes(line)) lineNumbers.push(line);
       }
     }
+    includeCellStart(lineNumbers, tableCtx.startLine, offset, tableCtx.wrappedCells);
     const merges = activeMergesForRow(tableCtx.rows, tableCtx.merges, offset);
     return { lineNumbers, ...(merges.length ? { merges } : {}) };
   }
@@ -103,6 +118,7 @@ function tableContextLines(marker: number, offset: number, layout: TextResource[
     for (let line = first; line < first + count && result.length < 128; line++) result.push(line);
     for (let line = marker + 1; line < first && result.length < 128; line++) result.push(line);
   }
+  includeCellStart(result, marker, offset, layout?.wrappedCells);
   return result;
 }
 

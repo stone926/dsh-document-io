@@ -64,7 +64,7 @@ const OPTIONAL_COMMENT_NAMES = new Set(['cm', 'comment', 'reply']);
 const AUTHOR_NAMES = new Set(['cmAuthor', 'author']);
 type Grid = NonNullable<ReturnType<typeof detectShapeGrid>>;
 
-type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'diagram' | 'diagramMembers' | 'visualDetail' | 'xmlFragment' | 'formulaColumnRows' | 'media' | 'alignedColumns' | 'accentColors'>>;
+type TextFacts = Partial<Pick<PptxText, 'marker' | 'depth' | 'furniture' | 'author' | 'created' | 'generated' | 'diagram' | 'diagramMembers' | 'visualDetail' | 'xmlFragment' | 'formulaColumnRows' | 'media' | 'alignedColumns' | 'accentColors' | 'highlights'>>;
 
 interface Block extends PositionedReading {
   box: PptxBox | null;
@@ -361,6 +361,8 @@ export class PptxSlideReader {
         slide.bullets.record('unmapped', context, paragraph.bulletSymbols.filter(item => item.decoded === undefined));
       }
       const evidence = furnitureEvidence(node.element, paragraph.element, slide.styles);
+      const emphasis = { ...(paragraph.highlights && { highlights: paragraph.highlights }),
+        ...(paragraph.accent && { accentColors: [paragraph.accent] }) };
       if (evidence) {
         const bareNumber = evidence.kind === 'placeholder' && evidence.role === 'slide-number'
           && !child(paragraph.element, A, 'fld') && /^(?:[+-]?\d+|<number>)$/u.test(paragraph.text.trim());
@@ -370,7 +372,7 @@ export class PptxSlideReader {
         }));
       } else if (title && !paragraph.isList) heading.push(paragraph);
       else if (paragraph.isList) items.push(this.text(slide, 'list_item', paragraph.text, node.box, source, 'body',
-        { marker: paragraph.marker, depth: paragraph.depth, ...(paragraph.accent && { accentColors: [paragraph.accent] }) }));
+        { marker: paragraph.marker, depth: paragraph.depth, ...emphasis }));
       else {
         const formulaColumnRows = node.gridTrusted ? paragraphFormulaColumn(paragraph.element) : undefined;
         const emuPerEm = node.gridTrusted && paragraphs.length === 1 && !paragraph.text.includes('\n')
@@ -378,7 +380,7 @@ export class PptxSlideReader {
         const prose = node.shapeId > 0 && !formulaColumnRows && !/^\s*\$.*\$\s*$/su.test(paragraph.text)
           ? { shape: node.shapeId, paragraph: paragraph.number, ...(emuPerEm && { emuPerEm }) } : undefined;
         items.push(this.text(slide, 'paragraph', paragraph.text, node.box, source, 'body', {
-          ...(paragraph.accent && { accentColors: [paragraph.accent] }),
+          ...emphasis,
           ...(formulaColumnRows && { formulaColumnRows }),
           ...(paragraph.alignedColumns ? { alignedColumns: paragraph.alignedColumns } : prose && { prose }),
         }));

@@ -154,6 +154,7 @@ export async function projectDocxBody(pkg: WordPackage, request: WordReadingRequ
       tableContexts.push({
         startLine: table.startLine + totalLines,
         endLine: table.endLine + totalLines,
+        ...(table.wrappedCells && { wrappedCells: table.wrappedCells }),
         ...(table.header ? { header: { startLine: table.header.startLine + totalLines, endLine: table.header.endLine + totalLines } } : {}),
         ...(table.rows ? { rows: table.rows.map(run => ({ ...run, startLine: run.startLine + totalLines })) } : {}),
         ...(table.merges ? { merges: table.merges } : {}),

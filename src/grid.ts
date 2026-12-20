@@ -1,5 +1,6 @@
 import type { ResourceAlert } from './resource-types.js';
 import { cellPicture, drawingPictures, portablePicture, worksheetImageLine, worksheetImageMarker, type WorksheetImageLine } from './xlsx/worksheet-images.js';
+import { highlighted, slideInlineTokens } from './office/office-highlights.js';
 import { objectCaption } from './office/object-caption.js';
 import { annotationLine, conditionalLines, formatOperator, pivotLines } from './xlsx/worksheet-annotations.js';
 import { portableDiagrams, worksheetDrawings } from './xlsx/worksheet-drawings.js';
@@ -10,7 +11,7 @@ import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError } from './errors.js';
 import { hasStoredValue, quoteCell, quotedTextRecord, worksheetCellPortable, worksheetCellRecord, worksheetPortableValue } from './cell-records.js';
 import { mergeSweep } from './merge-sweep.js';
-import { renderTableRecords, tableVisibleText } from './table-records.js';
+import { renderTableRecords, tableVisibleText, wrappedCells } from './table-records.js';
 import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableContextRows, tableHeaderLayout, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
 import { displayRoute } from './resource-uri.js';
 import { tableFormulaCases } from './office/formula-cases.js';
@@ -970,9 +971,13 @@ export function projectTable(table: TableIR, options: GridOptions = {}) {
   const cellRecords = new Map([...sheet.records].map(([key, record]) => {
     const cell = record.cell as TableCell;
     const value = record.text ?? '';
-    return [key, { row: record.row, col: record.col, text: chart?.cell(record.row, record.col, value) ?? value,
-      headerScope: cell.headerScope,
-      atomic: record.text === cell.text ? cell.readingAtoms : undefined }];
+    let text = chart?.cell(record.row, record.col, value) ?? value;
+    let atomic = record.text === cell.text ? cell.readingAtoms : undefined;
+    if (cell.highlights?.length && value === cell.text && !cell.inlineImages?.length && !atomic?.length && !chart) {
+      text = highlighted(value, cell.highlights);
+      atomic = Array.from(text.matchAll(slideInlineTokens), m => ({ start: m.index!, end: m.index! + m[0].length }));
+    }
+    return [key, { row: record.row, col: record.col, text, headerScope: cell.headerScope, atomic }];
   }));
   const candidate = !repaired && !issues.length ? tableFormulaCases(table, Math.min(config.maxLineChars ?? 2000, config.maxCellCharacters)) : undefined;
   const cases = candidate && candidate.lines.every(line => line.length <= (config.maxLineChars ?? 2000))
@@ -993,7 +998,7 @@ export function projectTable(table: TableIR, options: GridOptions = {}) {
       : format === 'pipe' ? 'first-source-row; explicit-column-headers' : 'explicit-cell-roles',
   };
   const headerRows = repaired || issues.length ? 0 : tableContextRows(headerLayout, format, rows, sheet.merges, cellRecords);
-  const tableWindow = { firstRowLine: 0, lastRowLine: 0, headerLines: 0 };
+  const tableWindow = { firstRowLine: 0, lastRowLine: 0, headerLines: 0, ...wrappedCells(attribution) };
   const blocks: LineBlock[] = [];
   let previewEnd = lines.length, shownRows = rows, bytes = 0;
   for (const { line, row, columns: cols, pictures } of attribution) {
@@ -1001,7 +1006,7 @@ export function projectTable(table: TableIR, options: GridOptions = {}) {
       tableWindow.firstRowLine ||= line;
       tableWindow.lastRowLine = line;
       if (cases ? line === 1 : row <= headerRows) tableWindow.headerLines = line - tableWindow.firstRowLine + 1;
-      blocks.push({ blockId: `${sheet.id}:row:${row}`, startLine: line, endLine: line,
+      blocks.push({ blockId: `${sheet.id}:row:${row}`, startLine: line, endLine: line, mapping: `source-table-${format}`,
         ...(pictures ? { tablePictures: pictures } : {}),
         locations: [{ table: sheet.name, rows: [row, row], columns: cols, coordinateSpace: 'table-local' }] });
     }

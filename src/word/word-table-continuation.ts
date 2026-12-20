@@ -1,3 +1,4 @@
+import { wrappedCells } from '../table-records.js';
 import { quoteCell } from '../cell-records.js';
 import type { Rectangle, TableContinuationContext, TableReadingLine, WorksheetMergeContext, WorksheetRowRun } from '../grid-types.js';
 import type { Segment } from './word-projection-core.js';
@@ -34,7 +35,8 @@ function headerEndRow(table: WordObject, cells: ReadonlyMap<string, AnchorCell>,
 
 export function wordTableContinuation(table: WordObject, cells: ReadonlyMap<string, AnchorCell>, rows: number,
   format: 'pipe' | 'records', attribution: readonly TableReadingLine[], startLine: number, endLine: number): TableContinuationContext | undefined {
-  if (rows < 2) return undefined;
+  const wrapped = wrappedCells(attribution);
+  if (rows < 2 && !wrapped.wrappedCells) return;
   const rowLines = new Map<number, { startLine: number; endLine: number }>();
   for (const { row, line } of attribution) {
     if (!row) continue;
@@ -61,8 +63,8 @@ export function wordTableContinuation(table: WordObject, cells: ReadonlyMap<stri
     const token = `r${firstRow}c${firstCol}:r${lastRow}c${lastCol}=${quoteCell(preview)}`;
     if (Buffer.byteLength(token) <= 440) merges.push({ firstRow, lastRow, token });
   }
-  if (!header && !merges.length) return undefined;
-  if (!merges.length) return { startLine, endLine, header };
+  if (!header && !merges.length && !wrapped.wrappedCells) return;
+  if (!merges.length) return { startLine, endLine, ...(header && { header }), ...wrapped };
   merges.sort((a, b) => a.firstRow - b.firstRow || a.lastRow - b.lastRow);
 
   const runs: WorksheetRowRun[] = [];
@@ -73,5 +75,5 @@ export function wordTableContinuation(table: WordObject, cells: ReadonlyMap<stri
       && prior.startLine + prior.rowCount * linesPerRow === span.startLine) prior.rowCount++;
     else runs.push({ startLine: span.startLine, firstRow: row, rowCount: 1, linesPerRow });
   }
-  return { startLine, endLine, ...(header ? { header } : {}), rows: runs, merges };
+  return { startLine, endLine, ...(header ? { header } : {}), ...wrapped, rows: runs, merges };
 }

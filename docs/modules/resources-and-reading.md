@@ -53,6 +53,7 @@
 | 单元 `TextUnits` | `kind` (`page`/`slide`/`sheet`/`section`), `total`, `spans`, `exact` | 标识窗口所处的文档单元范围及大纲起点 |
 
 - `resource-projection.ts` 在长行折行时同步重映射块、单元跨度和引用行号；`resource-index.ts` 在紧凑 `meta/source-map.json` 中透传合并块的 `mergedBlockIds` 与联合外包框。
+- 长单元格的续行窗口同时定位表头、合并区及本格的起始行。[存储行](../../src/stored-lines.ts)按所需的各段行号分别读取。正文与表格检索按同一单元格的续行标记拼接文字。演示稿目录和大纲排除重复图片提示，数学题的节选使用完整的行内公式或等式左侧。
 - `resource-window.ts` 生成 `WindowCandidate`，按内部起始行、`limit` 和 `readMaxBytes` 截取正文行，附带跨表格或工作表续读的表头上下文。`presentation/window.ts` 生成下一次续读的 `window.next.file_path` 与 `window.next.lines`。单叶正文、搜索和大纲共享注记选择与动作合并逻辑。
 - `readNavigation` 为 `find` 搜索与 `view="outline"` 提供冻结叶全行序列、单元跨度与标题起点；字面搜索做 NFKC 与大小写折叠、跨行软连接、PDF 软连字符及电子书注音双匹配，命中行保持原行号。
 

@@ -80,6 +80,7 @@ export interface PptxText {
   shapeName?: string;
   readingText?: string;
   accentColors?: (string | undefined)[];
+  highlights?: import('../office/office-highlights.js').TextHighlight[];
   alignedColumns?: import('../grid-types.js').AlignedColumns;
   positionedOverText?: string;
   media?: Omit<import('../office/object-caption.js').CaptionedMedia, 'unavailable'> & {

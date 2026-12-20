@@ -1,6 +1,6 @@
 import { isReadingHeading } from '../reading-navigation.js';
 import { tableContextNumbers } from '../resource-window.js';
-import { loadLines, sliceStoredLines, storeLines } from '../stored-lines.js';
+import { loadLines, loadContextLines, sliceStoredLines, storeLines } from '../stored-lines.js';
 import type { ResourceRegistry } from '../resource-registry.js';
 import type { PublishedResource, ResourceState, TextResource } from '../resource-types.js';
 
@@ -9,7 +9,7 @@ function keepReadingBoundaries(resource: TextResource) {
     const heading = isReadingHeading(block);
     const table = block.mapping?.startsWith('source-table-');
     return heading || table ? [{ startLine: block.startLine, endLine: block.endLine,
-      ...(heading && { heading: true }), ...(table && { mapping: block.mapping }) }] : [];
+      ...(heading && { heading: true }), ...(table && { mapping: block.mapping, ...(block.tableWindow && { tableWindow: block.tableWindow }) }) }] : [];
   });
 }
 
@@ -44,7 +44,7 @@ export async function materializeEbookBody(registry: ResourceRegistry, state: Re
   const lines = await loadLines(registry, state, index, window?.offset, window?.limit, signal, window?.maxBytes);
   if (!window) return { ...resource, lines };
   const numbers = tableContextNumbers(resource, window.offset, index.total);
-  const values = numbers.length ? await loadLines(registry, state, index, numbers[0]!, numbers.length, signal) : [];
+  const context = await loadContextLines(registry, state, index, numbers, signal);
   return { ...resource, lines, lineWindow: { start: window.offset, total: index.total,
-    ...(numbers.length && { context: numbers.map((number, i) => ({ number, text: values[i]! })) }) } };
+    ...(context.length && { context }) } };
 }

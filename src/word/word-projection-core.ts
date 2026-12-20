@@ -233,7 +233,7 @@ export function omitWordSoftHyphens(text: string): string {
 
 export const RESERVED_START = new RegExp(
   '^(?:\\s*\\[(?:page|slide|sheet|workbook|formula|table|image|floating image|schematic|figure|media|textbox|labels|drawing|diagram|flowchart|comment|footnote|endnote'
-  + '|note|small|code|continued|equation|field|list|unresolved|hidden|revision|cell background)\\b|\\s*#{1,6}\\s)', 'iu',
+  + '|note|small|code|continued|equation|field|list|unresolved|hidden|revision|cell r\\d+c\\d+|cell background)\\b|\\s*#{1,6}\\s)', 'iu',
 );
 
 const INLINE_WORD_LOOKALIKE = new RegExp(String.raw`<(?=(?:\/?(?:u|s|mark)\b|\/span\b|span\s+data-(?:emphasis|color)\b)[^>\n]*>)|\[(?=(?:image|floating image|drawing|schematic|\/?textbox|footnote|endnote|comment|field|equation|table|cell background|merge continuation|list number unresolved|hidden|revision)\b[^\]\n]*\])|${TEXT_COLOR_SOURCE}`, 'giu');

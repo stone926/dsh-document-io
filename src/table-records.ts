@@ -1,6 +1,8 @@
 import { annotationPieces } from './resource-projection-utils.js';
 import { DocumentError } from './errors.js';
-import { tableCellRecord } from './cell-records.js';
+import { CONTINUATION_PREFIX } from './inline-markup.js';
+import { inlineFlow } from './office/inline-flow.js';
+import { quoteCell, tableCellRecord } from './cell-records.js';
 import { mergeSweep } from './merge-sweep.js';
 import { markdownTableRow, markdownTableSeparator } from './table-semantics.js';
 import type { Rectangle, TableHeaderScope, TablePictureFact, TableReadingAtom, TableReadingLine } from './grid-types.js';
@@ -42,6 +44,29 @@ function addPictures(facts: TablePictureFact[], atoms?: readonly TableReadingAto
   }
 }
 
+// For narrow windows a clipped record can spend its entire width on
+// the full-value address. In that case keep one coordinate, then flow
+// the value across physical lines. Do not turn an explicit smaller
+// preview limit into an unbounded request for full data.
+export function narrowCell(ref: string, value: string, width: number, maxCell: number, path: string) {
+  if (maxCell < width || width >= ref.length + path.length + 32
+    || ref.length + 1 + quoteCell(value).length <= width) return;
+  const label = '[cell ' + ref.replace(/\[th(?::([a-z]+))?\]$/u, (_, scope) => ' th' + (scope ? ' ' + scope : '')) + '] ';
+  if (label.length > width) return;
+  const lines: string[] = [];
+  for (const part of tableVisibleText(value).split('\n')) {
+    const prefix = lines.length ? CONTINUATION_PREFIX : label;
+    for (const line of inlineFlow(part, width, prefix)) lines.push(line);
+  }
+  return lines.length ? lines : undefined;
+}
+
+export function wrappedCells(attribution: readonly TableReadingLine[]) {
+  const ranges: [number, number][] = [];
+  for (const { line, cellEnd } of attribution) if (cellEnd && cellEnd > line) ranges.push([line, cellEnd]);
+  return ranges.length ? { wrappedCells: ranges } : {};
+}
+
 export function renderTableRecords(options: TableRecordOptions) {
   const { rows, columns, cells, merges, maxLineChars, maxViewBytes } = options;
   const maxCell = Math.min(options.maxCellCharacters, maxLineChars > 64 ? maxLineChars - 64 : maxLineChars);
@@ -67,7 +92,10 @@ export function renderTableRecords(options: TableRecordOptions) {
     const label = scope ? `${ref}[th${scope === 'auto' ? '' : ':' + scope}]` : ref;
     const path = options.cellPath?.(row, col) ?? 'meta/ir.json';
     const limit = Math.min(maxLineChars, Math.max(maxCell, label.length + path.length + 24));
-    return tableCellRecord(label, cell?.text ?? '', limit, path, cell?.atomic);
+    const value = cell?.text ?? '';
+    const flow = narrowCell(label, value, maxLineChars, options.maxCellCharacters, path);
+    if (flow) return { text: flow[0]!, flow, cut: false, omitted: 0 };
+    return { ...tableCellRecord(label, value, limit, path, cell?.atomic), flow: undefined };
   };
   if (simple && columns >= 2) {
     const separator = columns * 6 + 1 <= maxLineChars ? markdownTableSeparator(columns) : '';
@@ -119,7 +147,9 @@ export function renderTableRecords(options: TableRecordOptions) {
         const pictures: TablePictureFact[] = [];
         addPictures(pictures, cell?.atomic, raw.length - token.omitted);
         cuts += Number(token.cut);
-        append(token.text, row, [1], pictures);
+        const start = attribution.length;
+        for (const [i, part] of (token.flow ?? [token.text]).entries()) append(part, row, [1], i ? [] : pictures);
+        if (token.flow) attribution[start]!.cellEnd = lines.length;
       }
     }
     return { lines, attribution, format: 'text' as const, cuts };
@@ -128,6 +158,7 @@ export function renderTableRecords(options: TableRecordOptions) {
   const anchors = new Map(merges.map(merge => [`${merge.firstRow}:${merge.firstCol}`, merge]));
   for (let row = 1; row <= rows; row++) {
     sweep.advance(row);
+    const before = lines.length;
     let line = '', lineColumns: number[] = [];
     let pictures: TablePictureFact[] = [];
     let firstEmpty: number | undefined;
@@ -145,17 +176,27 @@ export function renderTableRecords(options: TableRecordOptions) {
       }
       const token = recordCell(ref, row, col, cell);
       cuts += Number(token.cut);
-      if (line && line.length + 1 + token.text.length > maxLineChars) {
+      if (line && (token.flow || line.length + 1 + token.text.length > maxLineChars)) {
         append(line, row, lineColumns, pictures);
         line = '';
         lineColumns = [];
         pictures = [];
       }
+      if (token.flow) {
+        addPictures(pictures, cell?.atomic);
+        const start = attribution.length;
+        for (const [i, part] of token.flow.entries()) append(part, row, i ? [col] : [...lineColumns, col], i ? [] : pictures);
+        attribution[start]!.cellEnd = lines.length;
+        firstEmpty = undefined;
+        pictures = [];
+        lineColumns = [];
+        continue;
+      }
       line += line ? ` ${token.text}` : token.text;
       lineColumns.push(col);
       addPictures(pictures, cell?.atomic, (cell?.text.length ?? 0) - token.omitted);
     }
-    if (!line && firstEmpty !== undefined) line = recordCell(coordinate(row, firstEmpty), row, firstEmpty).text;
+    if (!line && before === lines.length && firstEmpty !== undefined) line = recordCell(coordinate(row, firstEmpty), row, firstEmpty).text;
     if (line) append(line, row, lineColumns, pictures);
   }
   return { lines, attribution, format: 'records' as const, cuts };

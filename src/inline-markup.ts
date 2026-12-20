@@ -1,6 +1,7 @@
 // Reading syntax shared by document projection, portable Markdown and search.
 // Only the generated color declaration is admitted as an inline CSS style.
 export const CONTINUATION_PREFIX = '[continued] ';
+export const CELL_FLOW_LABEL = /^\[cell r\d+c\d+(?::r\d+c\d+)?(?: th(?: [a-z]+)?)?\] /u;
 
 // Only exact RGB primaries get short names. Other shades retain the
 // original value, including distinctions used in review and answer keys.
@@ -11,6 +12,7 @@ export function colorLabel(value: string, table = false) {
   if (table) return name ? name + ' text' : 'text ' + value;
   return name ?? 'color ' + value;
 }
+export const textColorRgb = new Map(Array.from(colors, ([rgb, name]) => [name, rgb]));
 export const RED_LINE = '[' + colorLabel('#FF0000') + '] ';
 export const TEXT_COLOR_SOURCE = String.raw`\[(?:${[...colors.values()].join('|')}|color #[a-f0-9]{6})\]`;
 

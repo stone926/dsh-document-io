@@ -66,6 +66,28 @@ export function sliceStoredLines(index: StoredLines, offset: number, count: numb
   return { skip: head, total, chunks };
 }
 
+// Context can contain a distant header and the first line of a wrapped
+// cell. Read each contiguous run directly, bounded by the context budget.
+export async function loadContextLines(registry: ResourceRegistry, state: ResourceState, index: StoredLines,
+  numbers: number[], signal?: AbortSignal) {
+  const lines: { number: number; text: string }[] = [];
+  let budget = 1024;
+  for (let i = 0; i < numbers.length && budget > 0;) {
+    const from = numbers[i++]!;
+    let count = 1;
+    while (i < numbers.length && numbers[i] === from + count) { count++; i++; }
+    const loaded = await loadLines(registry, state, index, from, count, signal, budget);
+    for (const [j, text] of loaded.entries()) {
+      const line = { number: from + j, text };
+      budget -= numberedLineBytes(line);
+      if (lines.length && budget < 0) return lines;
+      lines.push(line);
+    }
+    if (loaded.length < count) break;
+  }
+  return lines.sort((a, b) => a.number - b.number);
+}
+
 export async function loadLines(registry: ResourceRegistry, state: ResourceState, index: StoredLines,
   offset = 1, limit = index.total, signal?: AbortSignal, maxBytes = Infinity): Promise<string[]> {
   const selection = sliceStoredLines(index, offset, limit);

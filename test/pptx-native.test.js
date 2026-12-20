@@ -112,6 +112,19 @@ async function parse(source, output, config, selection) {
     document: JSON.parse(files['document.json']), index: JSON.parse(files['line-index.json']) };
 }
 
+test('PowerPoint joins split highlight runs without swallowing adjacent answers or interpreting literal tags', async t => {
+  const marked = text => `<a:r><a:rPr><a:highlight><a:srgbClr val="FFFF00"/></a:highlight></a:rPr><a:t>${text}</a:t></a:r>`;
+  const rows = '<a:p>' + marked('B. ') + marked('text') + '<a:r><a:t> C. next</a:t></a:r></a:p>'
+    + paragraph('&lt;mark&gt;literal&lt;/mark&gt;');
+  const { dir, source } = await workspace(t, slideFixture({ selectedContent: textShape(31, rows, [1000, 2000, 900000, 350000]) }));
+  const { view, document } = await parse(source, join(dir, 'marked'), DEFAULTS, { start: 2 });
+  assert.match(view, /<mark>B\. text<\/mark> C\. next/u);
+  assert.match(view, /&lt;mark&gt;literal&lt;\/mark&gt;/u);
+  const sourceText = document.texts.find(t => t.highlights);
+  assert.equal(sourceText.text, 'B. text C. next');
+  assert.deepEqual(sourceText.highlights, [{ start: 0, end: 7, rgb: '#FFFF00' }]);
+});
+
 test('PowerPoint marks a distinct whole paragraph and escapes authored colors separately from slide metadata', async t => {
   const blue = text => `<a:r><a:rPr><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></a:rPr><a:t>${text}</a:t></a:r>`;
   const rows = paragraph('[blue] literal') + paragraph('B. two') + '<a:p>' + blue('C. ') + blue('three') + '</a:p>'

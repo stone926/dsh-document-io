@@ -1,3 +1,4 @@
+import { highlighted } from './office/office-highlights.js';
 import { INLINE_TAG_SOURCE } from './inline-markup.js';
 import { escapeHtml, fail } from './resource-projection-utils.js';
 import { ebookNestedMarker } from './ebook/ebook-reading.js';
@@ -86,6 +87,9 @@ const cellHtml = (text: string) => escapeHtml(text).replace(/\r\n?|\n/gu, '<br>'
 type InlineImage = (route: string) => string | undefined;
 
 function cellPart(cell: TableCell, text: string, at: number, encode: (s: string) => string, image?: InlineImage) {
+  if (!cell.inlineImages?.length && !at && cell.highlights?.length && cell.text === text) {
+    return highlighted(text, cell.highlights, encode);
+  }
   if (!image || !cell.inlineImages?.length) return encode(text);
   let cursor = 0, out = '';
   for (const { start, end, route } of cell.inlineImages) {

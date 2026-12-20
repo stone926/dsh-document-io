@@ -263,6 +263,7 @@ export interface TableCell {
   headerScope?: TableHeaderScope;
   backgroundColor?: string;
   readingAtoms?: TableReadingAtom[];
+  highlights?: import('./office/office-highlights.js').TextHighlight[];
   inlineImages?: { start: number; end: number; route: string }[];
   contentParts?: ({ text: string } | { table: string })[];
   rawText?: string; visualOnly?: boolean; imageSources?: Record<string, unknown>[];
@@ -305,6 +306,7 @@ export interface SlideProse {
 }
 // Relative to a table's own reading lines, excluding any inline marker.
 export interface TableWindow {
+  wrappedCells?: [start: number, end: number][];
   firstRowLine: number;
   lastRowLine: number;
   headerLines: number;
@@ -333,6 +335,7 @@ export interface WorksheetRowRun {
 }
 export interface WorksheetMergeContext { firstRow: number; lastRow: number; token: string }
 export interface TableContinuationContext {
+  wrappedCells?: TableWindow['wrappedCells'];
   startLine: number;
   endLine: number;
   header?: { startLine: number; endLine: number };
@@ -348,7 +351,7 @@ export interface WorksheetReading {
   drawingPreviews?: { line: number; route: string; estimated: boolean }[];
   formulaLines?: { start: number; end: number }[];
 }
-export interface TableReadingLine { line: number; row: number; columns: number[]; pictures?: TablePictureFact[] }
+export interface TableReadingLine { line: number; cellEnd?: number; row: number; columns: number[]; pictures?: TablePictureFact[] }
 export interface GridLimits {
   maxCellCharacters: number; maxViewBytes: number; maxRangeCells: number; maxSelectedCells: number;
   maxMergeChecks: number; maxAuditBytes: number;

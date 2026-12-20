@@ -1,6 +1,7 @@
 import { cellImages } from './pptx-table-images.js';
 import { A, child, children, get, isXml, xmlInteger } from './pptx-xml.js';
-import { joinedParagraphs, SCRIPT_READING_TOKENS } from './pptx-text.js';
+import { slideInlineTokens } from '../office/office-highlights.js';
+import { cellParagraphs } from './pptx-text.js';
 import { pptxProvenance } from './pptx-types.js';
 import type { PptxBox, PptxTable, PptxTableCell } from './pptx-types.js';
 import { annotateTableSemantics } from '../table-semantics.js';
@@ -8,7 +9,7 @@ import type { XmlNode } from '../word/word-xml.js';
 import type { XlsxRelationship } from '../xlsx/xlsx-opc.js';
 
 export function tableCellReading(text: string): Pick<PptxTableCell, 'text' | 'rawText' | 'readingAtoms'> {
-  const readingAtoms = Array.from(text.matchAll(SCRIPT_READING_TOKENS), match => ({ start: match.index!, end: match.index! + match[0].length }));
+  const readingAtoms = Array.from(text.matchAll(slideInlineTokens), match => ({ start: match.index!, end: match.index! + match[0].length }));
   return { text, rawText: text, ...(readingAtoms.length && { readingAtoms }) };
 }
 
@@ -49,11 +50,11 @@ export function nativeTable(element: XmlNode, page: number, box: PptxBox | null,
     for (const [column, sourceCell] of rowCells.entries()) {
       if (column >= cols.length) break;
       if (isSpanned(sourceCell)) continue;
-      const text = joinedParagraphs(child(sourceCell, A, 'txBody'), slideNumber);
+      const { text, highlights } = cellParagraphs(child(sourceCell, A, 'txBody'), slideNumber);
       const sourceObject = `${source}/r${row + 1}c${column + 1}`;
       const imageSources = cellImages(sourceCell, relationships);
       const rowSpan = xmlInteger(get(sourceCell, 'rowSpan')) ?? 1, colSpan = xmlInteger(get(sourceCell, 'gridSpan')) ?? 1;
-      cells.push(tableCell(row, column, text, rowSpan, colSpan, { sourceObject,
+      cells.push(tableCell(row, column, text, rowSpan, colSpan, { sourceObject, ...(highlights && { highlights }),
         column_header: (hasFirstRowStyle || !tblPr) && row === 0,
         ...(text && { associationConfidence: 'native-cell' }), ...(isTableFormula(text) && { formulaSource: sourceObject }),
         ...(imageSources.length > 0 && { imageSources }) }));

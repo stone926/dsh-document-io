@@ -50,7 +50,6 @@ import { materializeJsonText, materializePresentationEvidence } from './pptx/pre
 const tableAlert = (message: string, facts: Partial<ResourceAlert> = {}): ResourceAlert => message.startsWith('TABLE_SPAN_OVERLAP_REPAIRED') ? alert('TABLE_SPAN_OVERLAP_REPAIRED', message, 'warning', facts)
   : /^(TABLE_STRUCTURE_UNVERIFIED|TABLE_VISUAL_ONLY|TABLE_IMAGE_CELLS):/.test(message) ? alert(message.split(':')[0]!, message, 'warning', facts) : alert('TABLE_STRUCTURE', message, 'warning', facts);
 const ALERT_LINE_RANGE_CAP = 64;
-const TABLE_RECORD_OVERHEAD = 64;
 const TABLE_IMAGE_CODES = ['TABLE_VISUAL_ONLY', 'TABLE_IMAGE_CELLS'];
 const TABLE_LAYER_CODES = ['TABLE_OVERLAY_SHAPES', 'TABLE_OVERLAP_DETECTED'];
 const TABLE_STRUCTURE_LOSS = ['TABLE_SPAN_OVERLAP_REPAIRED', 'TABLE_STRUCTURE_UNVERIFIED'];
@@ -392,7 +391,7 @@ function projectTableEntry(params: {
     if (image && !saved?.imageRoute) resources.push([directory + '/image.png', image]);
   }
   const grid = projectTable(table, { maxCellCharacters: maxLineChars, tableId: id, maxViewBytes: maxArtifactBytes,
-    maxLineChars: presentation ? Math.max(maxLineChars, dataRoute.length + TABLE_RECORD_OVERHEAD) : maxLineChars,
+    maxLineChars,
     cellPath: () => dataRoute });
   const nestedTableData: TableIR[] = [];
   if (isEbook(format)) {

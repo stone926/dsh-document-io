@@ -1,5 +1,5 @@
 import { CAPTION_SUFFIX } from '../office/object-caption.js';
-import { INLINE_TAG_SOURCE, RED_LINE, TEXT_COLOR_SOURCE } from '../inline-markup.js';
+import { CELL_FLOW_LABEL, INLINE_TAG_SOURCE, RED_LINE, TEXT_COLOR_SOURCE } from '../inline-markup.js';
 import { furniturePrefix } from '../pptx/pptx-furniture.js';
 import type { SearchField } from './find.js';
 import type { RubyLineSpan } from '../resource-types.js';
@@ -296,7 +296,7 @@ export function stripInlineMarkup(line: string, furniture?: unknown, title = fal
   let stripped = false;
   let wrapperDepth = 0;
   const marker = furniturePrefix(furniture);
-  const leading = marker && line.startsWith(marker) ? marker : style === 'pdf' && line.startsWith(RED_LINE) ? RED_LINE : LINE_PREFIX_MARKER.exec(line)?.[0];
+  const leading = marker && line.startsWith(marker) ? marker : style === 'pdf' && line.startsWith(RED_LINE) ? RED_LINE : CELL_FLOW_LABEL.exec(line)?.[0] ?? LINE_PREFIX_MARKER.exec(line)?.[0];
   if (leading) {
     i = leading.length;
     stripped = true;

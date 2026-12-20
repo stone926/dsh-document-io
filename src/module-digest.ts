@@ -14,7 +14,7 @@ const imageContainers = [
 const images = [...imageContainers, 'image/sharp-{installation,runtime}', 'package-identity'];
 const readingRoutes = ['inline-markup', 'resource-uri', 'xlsx/workbook-routes'];
 const officeGrid = [
-  ...readingRoutes, 'resource-projection-utils', 'grid', 'merge-sweep', 'cell-records', 'table-semantics', 'table-records',
+  ...readingRoutes, 'resource-projection-utils', 'office/office-highlights', 'office/inline-flow', 'grid', 'merge-sweep', 'cell-records', 'table-semantics', 'table-records',
   'xlsx/{workbook-hidden,worksheet-annotations,worksheet-drawings,worksheet-images,worksheet-reveal}',
 ];
 const officeContainers = [

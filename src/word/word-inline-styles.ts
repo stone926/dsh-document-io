@@ -1,3 +1,4 @@
+import { highlightTag } from '../office/office-highlights.js';
 import { html, type Decoration, type Segment } from './word-projection-core.js';
 
 export function paintsWordWhitespace(decoration: Decoration): boolean {
@@ -44,12 +45,12 @@ function decorationBoundary(decoration: Decoration, closing: boolean, ids: strin
     : decoration.kind === 'bold' ? 'strong'
     : decoration.kind === 'italic' ? 'em'
     : 'span';
-  const attribute = decoration.kind === 'highlight' ? ` data-highlight="${html(decoration.style)}"`
-    : decoration.kind === 'emphasis' ? ` data-emphasis="${html(decoration.style)}"`
+  const attribute = decoration.kind === 'emphasis' ? ` data-emphasis="${html(decoration.style)}"`
     : decoration.kind === 'color' ? ` data-color="${html(decoration.style)}"`
     : decoration.kind === 'bold' || decoration.kind === 'italic' ? ''
     : decoration.style === 'single' ? '' : ` data-style="${html(decoration.style)}"`;
-  return { text: closing ? `</${tag}>` : `<${tag}${attribute}>`, ids, generated: true, decorationTag: { ...decoration, closing, preserveWhitespace } };
+  const opening = decoration.kind === 'highlight' ? highlightTag(html(decoration.style)) : `<${tag}${attribute}>`;
+  return { text: closing ? `</${tag}>` : opening, ids, generated: true, decorationTag: { ...decoration, closing, preserveWhitespace } };
 }
 
 function decorateSegments(input: Segment[]): Segment[] {

@@ -1,0 +1,46 @@
+import { CONTINUATION_PREFIX, INLINE_TAG_SOURCE } from '../inline-markup.js';
+import { formulaBreaks } from './formula-wrapping.js';
+
+const inlineTags = new RegExp(INLINE_TAG_SOURCE + String.raw`|</span>|&(?:amp|lt|gt);|\[(?:(?:floating |inline )?image|figure|formula|glyph image|note|link)\b[^\]\n]{1,512}\]`, 'gu');
+
+const marked = /<(mark|span|u|s|sup|sub|em|strong)(?: [^<>\n]{1,60})?>[^<\n]+<\/\1>/gu;
+const asciiWord = /[\da-z]/iu;
+
+// Keep the saved characters, including spaces: a continuation is joined
+// without inserting another space. Short highlighted phrases stay intact.
+export function* inlineFlow(text: string, width: number, initial = ''): Generator<string> {
+  if (initial.length + text.length <= width) { yield initial + text; return; }
+  const continuation = width > CONTINUATION_PREFIX.length + 2 ? CONTINUATION_PREFIX : '';
+  const room = width - continuation.length;
+  const formula = text.includes('$') ? formulaBreaks(text, room) : undefined;
+  const marks = text.matchAll(marked), tags = text.matchAll(inlineTags);
+  let mark = marks.next().value, tag = tags.next().value;
+  for (let start = 0; start < text.length;) {
+    let prefix = start ? continuation : initial;
+    let end = Math.min(text.length, start + width - prefix.length);
+    if (formula) end = formula(start, end);
+    if (!formula && end - start >= 2 && end < text.length &&
+        (/[（【《〈「『“‘(]/u.test(text[end - 1]!) || /[，。；：？！、）】》〉」』”’]/u.test(text[end]!))) end--;
+    if (end < text.length && !formula && asciiWord.test(text[end - 1]!) && asciiWord.test(text[end]!)) {
+      const space = start + text.slice(start, end).lastIndexOf(' ');
+      if (space > start + (end - start) / 2) end = space + 1;
+    }
+    while (mark && mark.index! + mark[0].length <= end) mark = marks.next().value;
+    if (mark && mark.index! > start && mark.index! < end && mark[0].length <= room) end = mark.index!;
+    while (tag && tag.index! + tag[0].length <= end) tag = tags.next().value;
+    if (tag && tag.index! >= start && tag.index! < end && tag[0].length <= width) {
+      if (tag.index! > start) end = tag.index!;
+      else {
+        end = start + tag[0].length;
+        if (prefix.length + tag[0].length > width) prefix = '';
+      }
+    }
+    if (end < text.length && /[\uDC00-\uDFFF]/u.test(text[end]!)) end--;
+    if (end <= start) {
+      if (initial && !start) { yield initial.trimEnd(); initial = ''; continue; }
+      end = start + (text.codePointAt(start)! > 0xffff ? 2 : 1);
+    }
+    yield prefix + text.slice(start, end);
+    start = end;
+  }
+}

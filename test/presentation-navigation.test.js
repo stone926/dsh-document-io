@@ -28,6 +28,28 @@ const search = (reading, pattern, overrides = {}) => planSearch(reading, { ...se
 const numbers = value => value.lines.map(({ number }) => number);
 const nextRead = value => JSON.parse(renderNavigation(value).match(/Next: (\{.*\})\)\n<\/content>$/u)[1]);
 
+test('narrow record windows keep one cell label, its continuation context and search boundaries', async () => {
+  const { projectTable } = await import('../dist/grid.js');
+  const { readingContext } = await import('../dist/resource-window.js');
+  const start = '一'.repeat(25), end = '二'.repeat(31);
+  const grid = projectTable({ rowCount: 2, colCount: 2, cellHeaderPolicy: 'explicit',
+    cells: [{ row: 1, col: 1, text: start + end, highlights: [{ start: 25, end: 28, rgb: '#FFFF00' }] },
+      { row: 1, col: 2, text: 'END' }, { row: 2, col: 1, text: 'Done' }] },
+    { maxLineChars: 64, maxCellCharacters: 64, cellPath: () => 'meta/slides/3/tables/1/record.json' });
+  assert.equal(grid.cuts, 0);
+  const { lines, tableWindow } = grid;
+  assert.ok(lines.every(s => s.length <= 64));
+  assert.match(lines[0], /^\[cell r1c1\] /u);
+  assert.match(lines[1], /^\[continued\] /u);
+  assert.deepEqual(readingContext({ lines, tableWindow, tableFormat: grid.format }, 2).lines, [{ number: 1, text: lines[0] }]);
+  for (const format of ['pptx', 'docx']) {
+    const subject = leaf(lines, { format, searchContext: { blocks: grid.index.blocks } });
+    assert.deepEqual(numbers(await search(subject, start + end)), [1]);
+    assert.deepEqual(numbers(await search(subject, '二END')), []);
+    assert.deepEqual(numbers(await search(subject, 'cell')), []);
+  }
+});
+
 test('search matches literal text using NFKC and full Unicode case folding', async () => {
   const reading = leaf(['Ｓtraße', 'ẞTRASSE', 'ｶﾀｶﾅ', 'ΟΣ', 'ος', 'i I İ', 'ı', 'Ꭰ ꭰ', 'a.*b', 'axb']);
   assert.deepEqual(numbers(await search(reading, 'strasse')), [1, 2]);
