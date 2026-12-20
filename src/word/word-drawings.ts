@@ -295,7 +295,8 @@ export class WordDrawings implements DrawingReader {
           || node.ns === VML_NAMESPACE && ABSOLUTE_POSITION.test(plainAttr(node, 'style') ?? '')),
       }, true);
       this.opaquePlacement(builder, object, element, parent);
-      builder.representation(object, simple);
+      if (simple.arrow && paragraphAnchor(element) === 'drawingml-wrap-none') object.attributes.arrow = simple.arrow;
+      builder.representation(object, simple.label);
       return true;
     }
     const { canvas, layout: sketch } = wordCanvas(elements);

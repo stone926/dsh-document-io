@@ -1,4 +1,5 @@
-import { binaryPicture, drawingFlag, mapOfficeArtBounds, type ArtProperties, type OfficeArtTransform } from '../office/binary-art.js';
+import { lineDescription } from '../office/shape-connections.js';
+import { binaryLineEnd, binaryPicture, drawingFlag, mapOfficeArtBounds, type ArtProperties, type OfficeArtTransform } from '../office/binary-art.js';
 import { drawingPath, type DrawingCommand } from './doc-drawing-path.js';
 import type { OfficeBox } from '../office/office-reading-order.js';
 
@@ -64,6 +65,22 @@ function primitive(shape: GeometryShape, bounds: OfficeBox): DocPrimitive | unde
       ...(start && { start }), ...(end && { end }) } }),
     ...(fill && { fill: color(values.get(0x181), 0xffffff) }),
     ...(picture && { picture }), ...(textBox && { textBox }) };
+}
+
+// Unlike a group, a single line may have a zero-width or zero-height
+// anchor. Its ends are directed in the local, reflected coordinate system.
+export function standaloneLine(bounds: number[], shape: GeometryShape) {
+  const { flags, props } = shape;
+  if (shape.hidden || shape.picture || shape.textBox || flags & 0x12f || props.invalidGeometry || props.values.get(4)
+    || bounds.length !== 4 || shape.type !== 20 && shape.type !== 32) return;
+  const w = bounds[2]! - bounds[0]!, h = bounds[3]! - bounds[1]!;
+  if (w < 0 || h < 0 || !(w || h) || Math.max(w, h) > 1e6) return;
+  const item = primitive(shape, reflect([0, 0, w, h], flags));
+  if (!item?.line?.width) return;
+  const { line } = item, head = binaryLineEnd(line.start), tail = binaryLineEnd(line.end);
+  const { text, arrow } = lineDescription(item.bounds, head, tail);
+  const gap = !line.dash && arrow && !text.includes('(') && h <= w * .01 ? arrow : undefined;
+  return { text: (line.dash ? 'dashed ' : '') + text, gap };
 }
 
 // A diagram has one FSPA anchor. Its child rectangles are transformed into

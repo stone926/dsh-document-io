@@ -3,7 +3,7 @@ import { formulaGaps } from '../office/office-math-gaps.js';
 import { captionedMarker, pictureCaption } from '../office/object-caption.js';
 import { groupComments, noteName, storyAddress, textboxChainSuffix } from './word-story-reading.js';
 import { drawingLabelList, drawingLayout, schematicReading } from './word-drawing-reading.js';
-import { groupSimpleShapes } from './word-simple-shapes.js';
+import { groupSimpleShapes, placeParagraphArrow } from './word-simple-shapes.js';
 import { packed } from '../office/shape-labels.js';
 import { pipeReadingCell } from '../table-records.js';
 import { markdownTableRow, markdownTableSeparator } from '../table-semantics.js';
@@ -383,7 +383,9 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     const displayText = math ? sourceText : omitWordSoftHyphens(sourceText);
     let text = escapeWordText(displayText);
     if (attr.drawingKind === 'primitive' && object.kind === 'drawing' && !excluded(object)) {
-      return [{ text: '[' + text + ']', shapeCaption: text, floatingShape: attr.floating === true, ids: [object.sourceId], generated: true }];
+      const arrow = !ctx.options.review ? attr.arrow as Segment['arrow'] : undefined;
+      return [{ text: '[' + text + ']', shapeCaption: text, floatingShape: attr.floating === true, ids: [object.sourceId],
+        ...(arrow && { arrow }), ...((arrow || object.locator.kind === 'doc-binary') && { anchoredTo: floatingAnchor(object) }), generated: true }];
     }
     if (ctx.portable && object.kind === 'drawing' && hasChartMatrix(attr.chart)) {
       const full = chartMatrix(attr.chart);
@@ -631,6 +633,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
       }
       result.length = retained;
     }
+    if (result.some(part => part.arrow)) placeParagraphArrow(result, object.sourceId);
     const anchored = result.filter(part => part.anchoredTo === object.sourceId);
     if (anchored.length) {
       const body = result.filter(part => part.anchoredTo !== object.sourceId);

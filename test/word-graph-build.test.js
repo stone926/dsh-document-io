@@ -274,6 +274,20 @@ test('Word projects embedded OOXML charts and SmartArt diagrams using shared par
   assert.ok(joined.includes('  - Build'));
 });
 
+test('DrawingML and binary arrows require the same origin and an unambiguous placement', async () => {
+  const sample = `<w:p><w:r><w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+    xmlns:s="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wp:anchor>
+      <wp:positionH relativeFrom="column"><wp:posOffset>304800</wp:posOffset></wp:positionH>
+      <wp:positionV relativeFrom="paragraph"><wp:posOffset>165100</wp:posOffset></wp:positionV>
+      <wp:extent cx="317500" cy="0"/><wp:wrapNone/><a:graphic><a:graphicData><s:wsp><s:spPr>
+        <a:xfrm><a:ext cx="317500" cy="0"/></a:xfrm><a:prstGeom prst="line"/>
+        <a:ln><a:tailEnd type="triangle"/></a:ln></s:spPr></s:wsp></a:graphicData></a:graphic>
+    </wp:anchor></w:drawing><w:t>X(a)      Y(b)</w:t></w:r></w:p>`;
+  const view = async body => projectWord(await build(body), { uri: route => 'docio://doc/' + route }).lines;
+  assert.deepEqual(await view(sample), ['X(a) → Y(b)']);
+  assert.match((await view(sample.replace('relativeFrom="column"', 'relativeFrom="page"'))).join('\n'), /floating arrow →/);
+});
+
 test('Word canvas keeps anonymous endpoints, explicit arrows and independent branch labels', async () => {
   const wps = 'http://schemas.microsoft.com/office/word/2010/wordprocessingShape';
   const shape = (id, label = '') => `<s:wsp><s:cNvPr id="${id}"/><s:spPr><a:prstGeom prst="rect"/></s:spPr>${label ?

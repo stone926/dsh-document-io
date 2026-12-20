@@ -1,7 +1,7 @@
 import type { WordObject } from '../word/word-types.js';
 import { artBuffer, artChildren, artRecord, binaryPicture, binaryShapePreset, drawingConnectors, drawingFrame, drawingProperties,
   type ArtRecord, type ArtStream } from '../office/binary-art.js';
-import { docDiagram, type GeometryShape } from './doc-drawing-geometry.js';
+import { docDiagram, standaloneLine, type GeometryShape } from './doc-drawing-geometry.js';
 import type { BinaryBody, StreamRange } from './doc-binary-body.js';
 import type { BinaryFormatting, DocFormatRun } from './doc-binary-formatting.js';
 import { imageFailure, type BinaryImages } from './doc-binary-images.js';
@@ -9,7 +9,7 @@ import { storyPlc, type BinaryStories } from './doc-binary-stories.js';
 import { DocFieldError } from './doc-fields-structures.js';
 import { DocumentError } from '../errors.js';
 
-interface Anchor { id: number; bounds: number[]; layer: number }
+interface Anchor { id: number; bounds: number[]; layer: number; positioning: number }
 type Shape = GeometryShape & { source: string; offset: number };
 
 export class BinaryDrawings {
@@ -41,7 +41,7 @@ export class BinaryDrawings {
           if (cp >= limit || format.structures.code(cp) !== 8) continue;
           const id = record.readUInt32LE();
           const bounds = [4, 8, 12, 16].map(at => record.readInt32LE(at));
-          this.anchors.set(cp, { id, layer, bounds });
+          this.anchors.set(cp, { id, layer, bounds, positioning: record.readUInt16LE(20) });
         }
       }
       if (!this.anchors.size) return;
@@ -171,7 +171,7 @@ export class BinaryDrawings {
     return objects;
   }
 
-  private describe(drawing: WordObject, shapes: Shape[], layer: number) {
+  private describe(drawing: WordObject, shapes: Shape[], layer: number, anchor?: Anchor) {
     const { ids, connectors } = drawingConnectors(shapes, this.rules.get(layer) ?? []);
     if (connectors.length) drawing.attributes.canvas = {
       nodes: shapes.filter(s => !s.hidden && !(s.flags & 1) && !ids.has(s.id))
@@ -179,6 +179,19 @@ export class BinaryDrawings {
     };
     drawing.attributes.sourceShapes = shapes.map(s => ({ id: s.id, type: s.type, offset: s.offset, group: s.group,
       flags: s.flags, bounds: s.bounds, frame: s.frame, fillType: s.props.values.get(0x180), fillBlip: s.props.values.get(0x186) }));
+    const stroke = anchor && shapes.length === 1 && !connectors.length && standaloneLine(anchor.bounds, shapes[0]!);
+    if (stroke && anchor) {
+      const attrs = drawing.attributes;
+      attrs.drawingKind = 'primitive';
+      attrs.floating = true;
+      if (!attrs.excludedFromDefault) attrs.disposition = 'represented';
+      // MS-DOC Spa: column-relative x, paragraph-relative y, no wrapping.
+      if (stroke.gap && (anchor.positioning & 0x1fe) === (2 << 1 | 2 << 3 | 3 << 5)) {
+        attrs.arrow = { symbol: stroke.gap, x: anchor.bounds[0], y: anchor.bounds[1], length: anchor.bounds[2]! - anchor.bounds[0]! };
+      }
+      this.body.reading(drawing, 'text', stroke.text, false, { backend: 'officeart', anchor: anchor.id });
+      return;
+    }
     this.body.issue('DRAWING_CONTENT_UNSUPPORTED', drawing.attributes.binaryDiagram
       ? 'Drawing schematic uses source positions with simplified styling.'
       : 'Drawing geometry is represented by its source shapes.', drawing);
@@ -198,7 +211,7 @@ export class BinaryDrawings {
         const frames = new Set(diagram.items.map(item => item.picture).filter(Boolean));
         for (const child of children) if (frames.has(child.route)) child.attributes.diagramOwner = drawing.sourceId;
       }
-      this.describe(drawing, shapes, anchor.layer);
+      this.describe(drawing, shapes, anchor.layer, anchor);
     }
     if (this.picture) {
       this.picture.locator.anchors = [...this.anchors.entries()].filter(([, a]) => !a.layer)

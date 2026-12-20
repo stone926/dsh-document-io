@@ -101,7 +101,52 @@ export function simpleShape(node: XmlNode, carriesContent: (n: XmlNode) => boole
     if (!other || other.label !== result.label || Math.abs(other.width - result.width) > .051
       || Math.abs(other.height - result.height) > .051) return;
   }
-  return result.label;
+  const frame = node.children[0]!;
+  const match = /^arrow ([→←↔])$/u.exec(result.label);
+  if (match && frame.local === 'anchor' && !on(get(frame, 'simplePos')) && result.height <= result.width * .01) {
+    const offset = (key: string, base: string) => {
+      const position = child(frame, frame.ns, key);
+      if (get(position, 'relativeFrom') !== base || position?.children.length !== 1) return;
+      return xmlInteger(child(position, frame.ns, 'posOffset')?.text.trim());
+    };
+    const x = offset('positionH', 'column'), y = offset('positionV', 'paragraph');
+    if (x !== undefined && y !== undefined) return { label: result.label,
+      arrow: { symbol: match[1]!, x: x / EMU_PER_TWIP, y: y / EMU_PER_TWIP, length: result.width * 20 } };
+  }
+  return { label: result.label };
+}
+
+// A floating arrow has no inline character position. Use an actual
+// horizontal blank between terms, never the nearest pair of labels.
+export function placeParagraphArrow(parts: Segment[], paragraphId: string) {
+  const drawings = parts.filter(p => p.shapeCaption);
+  const drawing = drawings[0], arrow = drawing?.arrow;
+  if (drawings.length !== 1 || !arrow || !drawing || drawing.anchoredTo !== paragraphId
+    || arrow.x <= 0 || arrow.y < 0 || arrow.y > 800 || arrow.length < 200 || arrow.length > 4000) return;
+  let candidate: { part: Segment; offset: number; size: number; gap: number } | undefined;
+  let text = '';
+  for (const part of parts) {
+    if (part.anchoredTo) continue;
+    if (part.tableBlock || part.resourceLink || part.externalHref || part.inlineMarker || part.text.includes('\n')) return;
+    if (part.math) break;
+    if (!part.generated && !part.script) {
+      for (const match of part.text.matchAll(/(?<=[a-zA-Z\d)）]) {4,}(?=[a-zA-Z\d])/gu)) {
+        if (candidate) return;
+        candidate = { part, offset: match.index!, gap: text.length + match.index!, size: match[0].length };
+      }
+    }
+    text += part.text;
+    if (text.length > 256) return;
+  }
+  if (!candidate || text.includes(arrow.symbol)) return;
+  const { part, offset, size, gap } = candidate;
+  if (gap <= 0 || arrow.length / size < 35 || arrow.length / size > 210 || arrow.x / gap < 30 || arrow.x / gap > 300) return;
+  const term = /[A-Za-z\d][(（][A-Za-z\d,+−-]{1,12}[)）]/u;
+  if (!term.test(text.slice(0, gap)) || !term.test(text.slice(gap + size))) return;
+  parts.splice(parts.indexOf(drawing), 1);
+  parts.splice(parts.indexOf(part), 1, { ...part, text: part.text.slice(0, offset) },
+    { text: ' ' + arrow.symbol + ' ', ids: drawing.ids, generated: true },
+    { ...part, text: part.text.slice(offset + size) });
 }
 
 export function groupSimpleShapes(parts: Segment[], block: boolean) {

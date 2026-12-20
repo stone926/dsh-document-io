@@ -75,6 +75,7 @@ export interface Segment {
   ids: string[];
   generated?: boolean;
   shapeCaption?: string;
+  arrow?: { symbol: string; x: number; y: number; length: number };
   floatingShape?: boolean;
   anchoredTo?: string;
   math?: boolean;

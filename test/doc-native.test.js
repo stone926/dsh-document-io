@@ -386,6 +386,30 @@ function drawingFixture({ rotation = false, outside = false, incomplete = false 
   return file;
 }
 
+test('a single OfficeArt arrow uses direction and a unique paragraph-relative blank', async t => {
+  function arrowFixture(text, flags = 0xa00, positioning = 0x74, dashed = false) {
+    const body = '\x08' + text + '\r';
+    const file = fieldFixture(body, { direct: new Map([[0, flag(0x855)]]) });
+    const shape = (id, type, bits, ...extra) => art(0xf004, 15, 0, Buffer.concat([
+      art(0xf00a, 2, type, u32(id, bits)), ...extra,
+    ]));
+    const props = Buffer.concat([docSprm(0x1d1, u32(1)), ...(dashed ? [docSprm(0x1ce, u32(1))] : [])]);
+    const drawing = art(0xf003, 15, 0, Buffer.concat([shape(1024, 0, 5), shape(1025, 20, flags,
+      art(0xf00b, 3, props.length / 6, props))]));
+    pair(file, 40, 1100, Buffer.concat([u32(0, body.length, 1025, 480, 260, 980, 260), Buffer.of(positioning, 0), u32(0)]));
+    pair(file, 50, 1200, Buffer.concat([art(0xf000, 15, 0, Buffer.alloc(0)), Buffer.of(0), art(0xf002, 15, 0, drawing)]));
+    return read(t, file);
+  }
+  const value = 'X(a)      Y(b)';
+  assert.equal((await arrowFixture(value)).text, '## X(a) → Y(b)');
+  assert.equal((await arrowFixture(value, 0xa40)).text, '## X(a) ← Y(b)');
+  assert.match((await arrowFixture(value, 0xa00, 0x74, true)).text, /floating dashed arrow →/u);
+  for (const probe of [await arrowFixture(value, 0xa00, 0x70), await arrowFixture(value + '      Z(c)'),
+    await arrowFixture('Some      unrelated headings')]) {
+    assert.match(probe.text, / {6}.*\n\[floating arrow →\]/u);
+  }
+});
+
 test('a binary drawing shares its text and image address, retaining the independent picture with the same ordinal', async t => {
   const h = await hostHarness(t);
   await writeFile(join(h.directory, 'geometry.doc'), store(drawingFixture()));
