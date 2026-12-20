@@ -757,6 +757,13 @@ export class WordGraphBuilder {
     const properties = wordChild(element, 'tblPr');
     for (const node of [properties, grid]) if (node) this.propertyContent(node, story, table, ctx);
     const style = wordChild(properties, 'tblStyle'), conditional = style !== undefined;
+    const indent = wordChild(properties, 'tblInd');
+    if (!parent && !style && attr(wordChild(properties, 'tblLayout'), 'type') === 'fixed'
+      && attr(indent, 'type') === 'dxa' && !wordChild(properties, 'tblpPr') && !wordChild(properties, 'bidiVisual')
+      && !wordChild(properties, 'tblCellSpacing') && ['start', 'left'].includes(attr(wordChild(properties, 'jc'), 'val') ?? 'left')) {
+      const start = integer(attr(indent, 'w'));
+      if (typeof start === 'number' && start >= 0) table.attributes.fixedStartTwips = start;
+    }
     if (style) {
       table.attributes.tableStyleId = attr(style, 'val') ?? null;
       this.issue(table, 'CONDITIONAL_TABLE_STYLE_UNRESOLVED', 'Conditional table styles are not resolved for character interpretation.');

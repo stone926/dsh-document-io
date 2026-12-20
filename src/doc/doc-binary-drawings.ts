@@ -1,7 +1,8 @@
 import type { WordObject } from '../word/word-types.js';
 import { artBuffer, artChildren, artRecord, binaryPicture, binaryShapePreset, drawingConnectors, drawingFrame, drawingProperties,
   type ArtRecord, type ArtStream } from '../office/binary-art.js';
-import { docDiagram, standaloneLine, type GeometryShape } from './doc-drawing-geometry.js';
+import { drawingSign } from './doc-drawing-marks.js';
+import { MAX_DIAGRAM_SHAPES, docDiagram, pictureDiagram, standaloneLine, type DocDiagram, type GeometryShape } from './doc-drawing-geometry.js';
 import type { BinaryBody, StreamRange } from './doc-binary-body.js';
 import type { BinaryFormatting, DocFormatRun } from './doc-binary-formatting.js';
 import { imageFailure, type BinaryImages } from './doc-binary-images.js';
@@ -15,6 +16,8 @@ type Shape = GeometryShape & { source: string; offset: number };
 export class BinaryDrawings {
   readonly wordPicture: boolean;
   private readonly pictureShapes: Shape[] = [];
+  private readonly pictureAnchors = new Set<string>();
+  private readonly pictureChildren: WordObject[] = [];
   private readonly diagrams: { drawing: WordObject; shapes: Shape[]; anchor: Anchor; children: WordObject[];
     plan: ReturnType<typeof docDiagram> }[] = [];
   readonly diagramLabels = new Set<string>();
@@ -138,6 +141,7 @@ export class BinaryDrawings {
         this.picture = located('drawing', shapes[0]!, true);
         this.picture.attributes.wordPicture = true;
       }
+      this.pictureAnchors.add(parent.sourceId);
       for (const shape of shapes) this.pictureShapes.push(shape);
     } else if (hasVisual) drawing = located('drawing', shapes[0]!, true);
     for (const shape of shapes) {
@@ -163,6 +167,7 @@ export class BinaryDrawings {
       if (!reason && textbox) this.previews.set(textbox, item);
       if (reason) this.body.issue('DOC_INLINE_OBJECT_UNMAPPED', 'Embedded drawing image is unavailable.', item, { reason });
     }
+    if (picture) this.pictureChildren.push(...objects);
     if (drawing) {
       const plan = docDiagram(anchor.bounds, shapes);
       for (const item of plan?.items ?? []) if (item.textBox && !item.picture) this.diagramLabels.add(item.textBox);
@@ -192,31 +197,45 @@ export class BinaryDrawings {
       this.body.reading(drawing, 'text', stroke.text, false, { backend: 'officeart', anchor: anchor.id });
       return;
     }
+    const plan = drawing.attributes.binaryDiagram as DocDiagram | undefined;
+    const sign = plan && !connectors.length && drawingSign(plan);
+    if (plan && sign && !drawing.attributes.excludedFromDefault) {
+      drawing.attributes.disposition = 'represented';
+      this.body.reading(drawing, 'text', sign, false, { backend: 'officeart', strokes: plan.items.map(i => i.id) });
+      return;
+    }
     this.body.issue('DRAWING_CONTENT_UNSUPPORTED', drawing.attributes.binaryDiagram
       ? 'Drawing schematic uses source positions with simplified styling.'
       : 'Drawing geometry is represented by its source shapes.', drawing);
   }
 
+  private attachDiagram(drawing: WordObject, shapes: Shape[], layer: number, children: WordObject[], plan: ReturnType<typeof docDiagram>) {
+    // Full paragraphs have line breaks and leading that affect where a
+    // callout points. Only place short captions, never a reflowed story.
+    if (!plan || shapes.some(s => s.textBox && !s.picture &&
+        (this.stories.textboxes.get(layer + ':' + s.id)?.rootIds.length ?? Infinity) > 4)) return;
+    drawing.attributes.binaryDiagram = plan;
+    const frames = new Set(plan.items.map(item => item.picture).filter(Boolean));
+    for (const child of children) if (frames.has(child.route)) child.attributes.diagramOwner = drawing.sourceId;
+  }
+
   // A picture in a shape's textbox can be the exact BLIP used to paint
   // that shape. Keep both locators, but project the shared pixels only once.
   reconcile() {
-    // Full paragraphs have line breaks and leading that affect where a
-    // callout points. Only place short captions, never a reflowed story.
     for (const { drawing, shapes, anchor, children, plan } of this.diagrams) {
-      const short = shapes.every(s => !s.textBox || s.picture ||
-        (this.stories.textboxes.get(anchor.layer + ':' + s.id)?.rootIds.length ?? Infinity) <= 4);
-      const diagram = short && plan;
-      if (diagram) {
-        drawing.attributes.binaryDiagram = diagram;
-        const frames = new Set(diagram.items.map(item => item.picture).filter(Boolean));
-        for (const child of children) if (frames.has(child.route)) child.attributes.diagramOwner = drawing.sourceId;
-      }
+      this.attachDiagram(drawing, shapes, anchor.layer, children, plan);
       this.describe(drawing, shapes, anchor.layer, anchor);
     }
     if (this.picture) {
-      this.picture.locator.anchors = [...this.anchors.entries()].filter(([, a]) => !a.layer)
-        .map(([cp, a]) => ({ cp, id: a.id, bounds: a.bounds }));
-      this.describe(this.picture, this.pictureShapes, 0);
+      const anchors = [...this.anchors.entries()].filter(([, a]) => !a.layer)
+        .map(([cp, a]) => ({ cp, id: a.id, bounds: a.bounds, positioning: a.positioning }));
+      this.picture.locator.anchors = anchors;
+      if (this.pictureAnchors.size === 1 && this.pictureShapes.length <= MAX_DIAGRAM_SHAPES) {
+        const ordered = [...this.pictureShapes].sort((a, b) => a.offset - b.offset);
+        this.attachDiagram(this.picture, ordered, 0, this.pictureChildren, pictureDiagram(anchors, ordered));
+      }
+      const anchor = anchors.length === 1 && anchors[0]?.id === this.pictureShapes[0]?.id ? anchors[0] : undefined;
+      this.describe(this.picture, this.pictureShapes, 0, anchor && { ...anchor, layer: 0 });
     }
     if (!this.previews.size) return;
     const { stories, objects } = this.body.graph;

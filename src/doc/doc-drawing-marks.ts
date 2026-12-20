@@ -1,6 +1,7 @@
 import { binaryLineEnd } from '../office/binary-art.js';
 import { relativePosition, type OfficeBox } from '../office/office-reading-order.js';
 import { lineDescription } from '../office/shape-connections.js';
+import { pairedArrows } from '../office/paired-arrows.js';
 import { counted } from '../office/shape-labels.js';
 import type { DocDiagram, DocPrimitive } from './doc-drawing-geometry.js';
 import { axisGrid, gridStrokes, hatching, pathShape } from './doc-drawing-traces.js';
@@ -104,7 +105,17 @@ function concentric(diagram: DocDiagram, used: Set<DocPrimitive>) {
   return rings.length + ' concentric circles' + (detail ? ' (' + detail + ')' : '');
 }
 
+export function drawingSign(diagram: DocDiagram) {
+  const pen = diagram.items[0]?.line;
+  if (pen && diagram.items.length === 4 && diagram.items.every(i => i.kind === 'line' && !i.picture && !i.textBox
+    && i.line && !i.line.dash && !i.line.start && !i.line.end && i.line.width === pen.width && i.line.color === pen.color)) {
+    return pairedArrows(diagram.items.map(i => i.bounds));
+  }
+}
+
 export function drawingMarks(diagram: DocDiagram, axes?: { horizontal: DocPrimitive; vertical: DocPrimitive }, shown?: ReadonlySet<DocPrimitive>) {
+  const sign = !axes && drawingSign(diagram);
+  if (sign) return { features: [sign], focus: [sign] };
   const grid = axes && axisGrid(diagram.items, axes) || gridStrokes(diagram.items);
   const used = grid?.strokes ?? new Set<DocPrimitive>();
   if (shown) for (const item of shown) used.add(item);

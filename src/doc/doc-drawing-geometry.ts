@@ -3,6 +3,8 @@ import { binaryLineEnd, binaryPicture, drawingFlag, mapOfficeArtBounds, type Art
 import { drawingPath, type DrawingCommand } from './doc-drawing-path.js';
 import type { OfficeBox } from '../office/office-reading-order.js';
 
+export const MAX_DIAGRAM_SHAPES = 1024;
+
 export interface GeometryShape {
   id: number; type: number; flags: number; group?: number; hidden: boolean; props: ArtProperties;
   bounds?: OfficeBox; frame?: OfficeBox;
@@ -88,9 +90,43 @@ export function standaloneLine(bounds: number[], shape: GeometryShape) {
 // any visible member has no unambiguous geometry.
 export function docDiagram(bounds: number[], shapes: GeometryShape[]): DocDiagram | undefined {
   const root = shapes[0];
-  if (!root?.frame || root.hidden || !(root.flags & 1) || root.flags & 2 || shapes.length > 1024) return;
+  if (!root?.frame || root.hidden || !(root.flags & 1) || root.flags & 2 || shapes.length > MAX_DIAGRAM_SHAPES) return;
   const width = bounds[2]! - bounds[0]!, height = bounds[3]! - bounds[1]!;
   if (width <= 0 || height <= 0 || width > 1e6 || height > 1e6) return;
+  return placedDiagram(width, height, shapes, new Map([[root.id, [0, 0, width, height]]]));
+}
+
+interface PictureAnchor { id: number; bounds: number[]; positioning: number }
+
+// Word.Picture.8 uses a separate Spa for each top-level shape. Only
+// combine complete frames with a common horizontal and vertical origin.
+// The caller checks that paragraph-relative anchors have the same owner.
+export function pictureDiagram(anchors: PictureAnchor[], shapes: GeometryShape[]) {
+  if (!anchors.length || anchors.length > MAX_DIAGRAM_SHAPES || shapes.length > MAX_DIAGRAM_SHAPES) return;
+  const placements = new Map<number, OfficeBox>();
+  const origin = anchors[0]!.positioning & 0x1e;
+  if ((origin & 6) === 6 || (origin & 24) === 24) return;
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const { id, bounds, positioning } of anchors) {
+    if (!id || placements.has(id) || (positioning & 0x1e) !== origin
+      || bounds.length !== 4 || !bounds.every(Number.isSafeInteger)) return;
+    const x = bounds[0]!, y = bounds[1]!, x2 = bounds[2]!, y2 = bounds[3]!;
+    if (x > x2 || y > y2 || x === x2 && y === y2) return;
+    left = Math.min(x, left);
+    top = Math.min(y, top);
+    right = Math.max(x2, right);
+    bottom = Math.max(y2, bottom);
+    placements.set(id, [x, y, x2, y2]);
+  }
+  const width = right - left, height = bottom - top;
+  if (width <= 0 || height <= 0 || width > 1e6 || height > 1e6) return;
+  const roots = shapes.filter(shape => !(shape.flags & 2));
+  if (roots.length !== anchors.length || roots.some(s => !placements.has(s.id) || s.hidden)) return;
+  for (const [id, [x, y, x2, y2]] of placements) placements.set(id, [x - left, y - top, x2 - left, y2 - top]);
+  return placedDiagram(width, height, shapes, placements);
+}
+
+function placedDiagram(width: number, height: number, shapes: GeometryShape[], roots: Map<number, OfficeBox>) {
   const groups = new Map<number, OfficeArtTransform>(), ids = new Set<number>();
   const items: DocPrimitive[] = [];
   let pictures = 0, segments = 0;
@@ -99,9 +135,8 @@ export function docDiagram(bounds: number[], shapes: GeometryShape[]): DocDiagra
     ids.add(s.id);
     if (s.hidden) continue;
     if (s.props.invalidGeometry || s.props.values.get(4) || s.flags & 0x2c) return;
-    let rect: OfficeBox | undefined;
-    if (s === root) rect = [0, 0, width, height];
-    else {
+    let rect = roots.get(s.id);
+    if (!rect) {
       const parent = s.group && groups.get(s.group);
       if (!(s.flags & 2) || !parent || !s.bounds || s.bounds[0] > s.bounds[2] || s.bounds[1] > s.bounds[3]) return;
       rect = mapOfficeArtBounds(s.bounds, parent);

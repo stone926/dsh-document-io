@@ -379,6 +379,33 @@ test('a visible PAGE result is labelled only in the footer that owns its exact s
   assert.equal(graph.legacy.fieldEvidence.entries[0].savedText, 'iv');
 });
 
+test('a Word picture storage joins independent shape anchors in one frame, ordinary DOC keeps their scopes', async t => {
+  function file({ picture = true, mixed = false } = {}) {
+    const ids = [1025, 1026, 1027, 1028];
+    const doc = fieldFixture('\x08\x08\x08\x08\r', { direct: new Map(ids.map((_, i) => [i, flag(0x855)])) });
+    if (picture) {
+      const offset = doc.bytes.indexOf(Buffer.from('Root Entry', 'utf16le'));
+      assert.ok(offset >= 512);
+      Buffer.from('0709020000000000c000000000000046', 'hex').copy(doc.bytes, offset + 80);
+    }
+    const rects = [[100, 100, 820, 100], [100, 270, 820, 270], [700, 20, 820, 100], [100, 270, 220, 350]];
+    const anchors = rects.map((r, i) => Buffer.concat([u32(ids[i], ...r), Buffer.of(mixed && i === 2 ? 0x72 : 0x74, 0), u32(0)]));
+    const shape = (id, type, flags) => art(0xf004, 15, 0, art(0xf00a, 2, type, u32(id, flags)));
+    const drawing = art(0xf003, 15, 0, Buffer.concat([shape(1024, 0, 5), ...ids.map(id => shape(id, 20, 0xa00))]));
+    pair(doc, 40, 1100, Buffer.concat([u32(0, 1, 2, 3, 5), ...anchors]));
+    pair(doc, 50, 1350, Buffer.concat([art(0xf000, 15, 0, Buffer.alloc(0)), Buffer.of(0), art(0xf002, 15, 0, drawing)]));
+    return doc;
+  }
+  const { graph, text } = await read(t, file());
+  assert.match(text, /⇌/u);
+  const drawing = graph.objects.find(o => o.kind === 'drawing');
+  assert.equal(drawing.locator.anchors.length, 4);
+  assert.equal(drawing.attributes.binaryDiagram.items.length, 4);
+  assert.ok(!graph.issues.some(i => i.code === 'DRAWING_CONTENT_UNSUPPORTED'));
+  assert.deepEqual(projectWordResource(graph, 'drawings/1/reading.txt', options).lines, ['Geometry · ⇌']);
+  for (const kind of [{ picture: false }, { mixed: true }]) assert.doesNotMatch((await read(t, file(kind))).text, /⇌/u);
+});
+
 function drawingFixture({ rotation = false, outside = false, incomplete = false } = {}) {
   const { data } = docPicfPngFixture();
   const direct = new Map([[0, flag(0x855)], [1, Buffer.concat([flag(0x855), docSprm(0x6a03, u32(0))])]]);

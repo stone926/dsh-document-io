@@ -5,6 +5,7 @@ import { groupComments, noteName, storyAddress, textboxChainSuffix } from './wor
 import { savedPagination } from './word-page-fields.js';
 import { contentsRows } from './word-contents.js';
 import { drawingLabelList, drawingLayout, schematicReading } from './word-drawing-reading.js';
+import { placePictureSigns, placeTableSigns } from './word-sign-layout.js';
 import { groupSimpleShapes, placeParagraphArrow } from './word-simple-shapes.js';
 import { packed } from '../office/shape-labels.js';
 import { pipeReadingCell } from '../table-records.js';
@@ -81,13 +82,18 @@ function shortStoryContent(parts: Segment[], limit: number, plain = false): Segm
   return /\S|\u3000/u.test(text) && Array.from(text).length <= limit ? rendered : null;
 }
 
-function inTableCell(object: WordObject, ctx: Context): boolean {
+function floatingSign(body: Segment[], part: Segment, ctx: Context) {
+  const owner = ctx.objects.get(part.ids.at(-1)!)!;
+  if (body.length && !body.at(-1)!.text.endsWith(' ')) body.push({ text: ' ', ids: part.ids, generated: true });
+  for (const preview of previewSegments(owner, ctx)) body.push({ ...preview, ids: part.ids });
+}
+
+function containingCell(object: WordObject, ctx: Context) {
   for (let parentId = object.parentId; parentId !== null;) {
     const parent = ctx.objects.get(parentId)!;
-    if (parent.kind === 'cell') return true;
+    if (parent.kind === 'cell') return parent;
     parentId = parent.parentId;
   }
-  return false;
 }
 
 function shortNoteContent(story: WordStory, ctx: Context): Segment[] | null {
@@ -447,6 +453,10 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
         ...parts.map(part => ({ ...part, anchoredTo: anchorParagraphId })),
         { text: '\n', ids: [object.sourceId], generated: true, anchoredTo: anchorParagraphId }];
     };
+    const pictureSign = attr.pictureSign as Segment['pictureSign'];
+    if (pictureSign && asset && anchorParagraphId && stack.has(anchorParagraphId) && !ctx.options.review) {
+      return [{ text: pictureSign.symbol, ids: [object.sourceId], generated: true, anchoredTo: anchorParagraphId, pictureSign }];
+    }
     const boundEmbedded = ctx.options.embeddedDocuments?.get(object.sourceId);
     if (boundEmbedded && !ctx.portable) {
       const type = boundEmbedded.format.toUpperCase();
@@ -522,7 +532,7 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
     const renderableDrawing = isDrawing && Boolean(drawingLocatorKey(attr.drawingLocator)) && (hasSourceXml(object) || !!attr.binaryDiagram);
     const graph = isDrawing && !ctx.options.review ? wordRelations(object, ctx) : undefined;
     const diagram = graph && (ctx.portable ? relationLines(graph, { width: ctx.width })
-      : !inTableCell(object, ctx) && compactDrawing(graph, ctx.width));
+      : !containingCell(object, ctx) && compactDrawing(graph, ctx.width));
     if (graph) {
       const address = wordObjectPath(object.route);
       customLabel = diagram ? ctx.portable ? '[diagram]' : `[diagram ${address}]`
@@ -640,12 +650,25 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
       }
       result.length = retained;
     }
+    if (result.some(part => part.pictureSign)) {
+      const cell = containingCell(object, ctx), table = cell?.attributes.tableId;
+      if (!cell) placePictureSigns(result, object.sourceId);
+      else if (typeof table === 'string' && stack.has(table)) {
+        // Deferring to the row avoids assigning a floating symbol to its
+        // anchor cell before examining the fixed column boundaries.
+        for (const part of result) if (part.pictureSign) delete part.anchoredTo;
+      }
+    }
     if (result.some(part => part.arrow)) placeParagraphArrow(result, object.sourceId);
     const anchored = result.filter(part => part.anchoredTo === object.sourceId);
     if (anchored.length) {
       const body = result.filter(part => part.anchoredTo !== object.sourceId);
       let drawings: Segment | undefined, count = 0;
       for (const { anchoredTo, ...part } of anchored) {
+        if (part.pictureSign) {
+          floatingSign(body, part, ctx);
+          continue;
+        }
         const simple = !ctx.portable && part.resourceLink?.kind === 'unresolved' && part.text === '[drawing]';
         if (simple && drawings) {
           drawings.text = '[' + (++count) + ' drawings]';
@@ -661,11 +684,11 @@ export function segments(object: WordObject, ctx: Context, stack = new Set<strin
       }
       result.splice(0, result.length, ...body);
     }
-    if (result.some(part => part.shapeCaption)) groupSimpleShapes(result, !inTableCell(object, ctx));
+    if (result.some(part => part.shapeCaption)) groupSimpleShapes(result, !containingCell(object, ctx));
     const hasText = result.some(part => part.text.trim());
     const hasNumbering = numbering?.status === 'unresolved' || typeof attr.resolvedMarker === 'string' && attr.resolvedMarker.length > 0;
     const prefix: Segment[] = [];
-    if (heading && (hasText || result.length === originalLength && hasNumbering) && !inTableCell(object, ctx)) {
+    if (heading && (hasText || result.length === originalLength && hasNumbering) && !containingCell(object, ctx)) {
       prefix.push({ text: `${'#'.repeat(heading)} `, ids: [object.sourceId], generated: true, structural: 'heading' });
     }
     if (numbering?.status === 'unresolved') {
@@ -759,6 +782,13 @@ export function projectWordTable(object: WordObject, ctx: Context, stack = new S
   let hasMerges = false;
   let hasNestedTable = false;
   let ambiguousMerge = false;
+  let signs = false;
+  for (const cell of rawCells) {
+    const parts = segments(cell, ctx, next);
+    rawPartsByCell.set(cell.sourceId, parts);
+    signs ||= parts.some(part => part.pictureSign);
+  }
+  if (signs) placeTableSigns(object, rawCells, rawPartsByCell, (parts, sign) => floatingSign(parts, sign, ctx));
   for (const cell of rawCells) {
     const attr = cell.attributes;
     const row = Number(attr.row) + offset;
@@ -766,8 +796,7 @@ export function projectWordTable(object: WordObject, ctx: Context, stack = new S
     const rowSpan = Number(attr.rowSpan ?? 1);
     const colSpan = Number(attr.columnSpan ?? attr.colSpan ?? 1);
     const continuation = isMergeContinuation(attr);
-    const rawParts = segments(cell, ctx, next);
-    rawPartsByCell.set(cell.sourceId, rawParts);
+    const rawParts = rawPartsByCell.get(cell.sourceId)!;
     const parts = ctx.portable ? scriptSegments(rawParts) : scriptSegments(escapeWordSourceSegments(rawParts), ctx.width);
     const nested = parts.some(part => !!part.tableBlock);
     const hasText = rawParts.some(part => !!part.tableBlock || part.text.length > 0);

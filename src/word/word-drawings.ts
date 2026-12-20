@@ -11,6 +11,8 @@ import { DRAWING_NAMESPACES, MARKUP_COMPATIBILITY, VML_NAMESPACE } from './word-
 import type { Attributes, BuildIssue, BuildObject, BuildRepresentation, DrawingReader, StoryState, WalkContext, WordGraphBuilder } from './word-graph-builder.js';
 import { attr, eachNode, clarkName, plainAttr, someNode } from './word-xml.js';
 import type { XmlNode } from './word-xml.js';
+import { signFrame, type SignFrame } from './word-picture-sign.js';
+import { previewName } from '../office/object-caption.js';
 import { wholePictureFrame, wordPictureCrop, wordPictureCropContext } from './word-picture-crop.js';
 import type { WordPictureTransform } from './word-types.js';
 
@@ -157,6 +159,7 @@ function smallInlinePicture(elements: XmlNode[]) {
 export interface ImageJob extends WordPictureTransform {
   smallInline?: true;
   frame?: ReturnType<typeof wholePictureFrame>;
+  signFrame?: SignFrame;
   object: BuildObject; part: string;
   key: 'preview' | 'image';
   representation: BuildRepresentation; issue: BuildIssue;
@@ -257,7 +260,7 @@ export class WordDrawings implements DrawingReader {
       representation: builder.representation(object, undefined, {}),
       issue: builder.issue(object, 'STATIC_IMAGE_UNAVAILABLE', 'Saved image is not safely decodable by the static image backend.') };
     if (!transform.crop && !transform.fillRect && typeof info.relationshipType === 'string' && /\/image$/u.test(info.relationshipType)) {
-      job.frame = wholePictureFrame(element, info.relationshipId);
+      job.frame = wholePictureFrame(element, info.relationshipId, key === 'preview');
     }
     this.imageJobs.push(job);
     return job;
@@ -357,8 +360,11 @@ export class WordDrawings implements DrawingReader {
       const image = images[0], shape = image?.parent;
       const job = image && this.imageAsset(builder, object, image, 'preview', crops);
       const id = get(shape, 'id');
+      const layout = isWord(element, 'pict') && previewName(records[0]?.progId) === 'Word drawing'
+        ? floatingLayout(builder, parent) : undefined;
+      if (job && layout && shape) job.signFrame = signFrame(shape, layout.anchorParagraphId);
       const bound = job?.frame === 'upright' && !boxes.length && images.length === 1 && embedded.length === 1
-        && isWord(element, 'object') && shape?.ns === VML_NAMESPACE && shape.local === 'shape'
+        && (isWord(element, 'object') || job.signFrame) && shape?.ns === VML_NAMESPACE && shape.local === 'shape'
         && shape.parent === element && embedded[0]!.parent === element && id && attr(embedded[0], 'ShapeID') === id
         && attr(embedded[0], 'Type') === 'Embed'
         && elements.every(n => n === shape || n.ns !== VML_NAMESPACE || !VML_SHAPES.has(n.local));

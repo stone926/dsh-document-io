@@ -11,7 +11,7 @@ const CROP_CONTROLS = new Set(['srcRect', 'fillRect', 'tile']);
 // A picture may be used as a texture, a mask or a clipped fragment. Only
 // replace text in whole frames. A quarter turn is useful for dot leaders
 // inside groups, whose bounds are rotated in the layout reader.
-export function wholePictureFrame(image: XmlNode, id: unknown): 'upright' | 'quarter-turn' | undefined {
+export function wholePictureFrame(image: XmlNode, id: unknown, allowFloating = false): 'upright' | 'quarter-turn' | undefined {
   if (!id || ['link', 'href', 'src'].some(key => attr(image, key) !== undefined)) return;
   const parent = image.parent;
   if (image.ns === VML_NAMESPACE) {
@@ -23,7 +23,7 @@ export function wholePictureFrame(image: XmlNode, id: unknown): 'upright' | 'qua
     const angle = Number(style.get('rotation') ?? 0) % 360;
     if (parent.parent?.ns === VML_NAMESPACE && parent.parent.local === 'group') {
       if (Math.abs(angle) % 180 === 90) return 'quarter-turn';
-    } else if (!parent.parent || !isWord(parent.parent, 'object') && (!isWord(parent.parent, 'pict') || style.get('position') === 'absolute')) return;
+    } else if (!parent.parent || !isWord(parent.parent, 'object') && (!isWord(parent.parent, 'pict') || !allowFloating && style.get('position') === 'absolute')) return;
     return angle === 0 ? 'upright' : undefined;
   }
   const picture = parent?.parent, data = picture?.parent, frame = data?.parent?.parent;

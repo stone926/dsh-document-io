@@ -76,6 +76,7 @@ export interface Segment {
   ids: string[];
   generated?: boolean;
   shapeCaption?: string;
+  pictureSign?: import('./word-picture-sign.js').SignFrame & { symbol: string };
   arrow?: { symbol: string; x: number; y: number; length: number };
   floatingShape?: boolean;
   anchoredTo?: string;

@@ -15,6 +15,7 @@ import type { WordPackage } from './word-package.js';
 import type { WordEmbeddedDocumentInfo } from './word-types.js';
 import { reportWordSymbolConflicts, type Materialized } from './word-symbols.js';
 import { stripWordSpace } from './word-text-space.js';
+import { savedSigns } from './word-picture-sign.js';
 import { savedEquations } from './word-metafile-math.js';
 
 export function materializeWordEquations(builder: WordGraphBuilder, extra: Materialized): void {
@@ -46,6 +47,7 @@ export async function materializeObjectMath(builder: WordGraphBuilder, drawings:
   const decoded = new Map<string, { item: EmbeddedResult; bytes?: number; sha256?: string; docInfo?: WordEmbeddedDocumentInfo }>();
   const docBudgetBytes = Math.min(DEFAULT_CONFIG.maxInputBytes, 32 * 1024 * 1024);
   const preview = savedEquations(pkg, builder, drawings.imageJobs);
+  const signs = savedSigns(pkg);
   const labels = new Map<string, ReturnType<typeof drawingLabels>>();
   function readLabels(part: string) {
     const size = pkg.partMap.get(part)?.bytes;
@@ -133,6 +135,15 @@ export async function materializeObjectMath(builder: WordGraphBuilder, drawings:
       if (kind && labelSource(kind) && attributes.preview && builder.origin !== 'normalized') {
         const reading = readLabels(job.preview.part);
         if (reading) attributes.previewLabels = { ...reading, part: job.preview.part };
+      }
+    }
+    if (job.preview?.signFrame && !job.evidence[0]?.record.icon && detectedDoc?.format === 'doc'
+      && attributes.preview && builder.origin === 'original') {
+      const sign = signs(job.preview.part, job.preview.signFrame);
+      if (sign) {
+        attributes.pictureSign = sign;
+        attributes.layout = { kind: 'floating', anchorParagraphId: sign.paragraph };
+        attributes.previewLabels = { part: sign.part, lines: [sign.symbol], strokeOffsets: sign.strokeOffsets };
       }
     }
     if (sources.length) attributes.embeddedSources = sources;
