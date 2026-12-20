@@ -611,7 +611,10 @@ test('PDF outline and structured leaf searches bind to physical pages and ignore
   assert.doesNotMatch(comments.content[0].text, /Tuesday body|example\.org/);
   const root = comments.value.groups[0].file_path.replace(/comments\.txt$/, '');
   const forms = await h.call('read', { file_path: root + 'forms.txt' });
-  assert.match(forms.content[0].text, /Complete = \[x\] Yes/);
+  assert.match(forms.content[0].text, /Complete = \[x\]/);
+  assert.doesNotMatch(comments.content[0].text, /\d+ \d+ R\b| rect |D:20260602/u);
+  assert.match(comments.content[0].text, /2026-06-02/);
+  assert.doesNotMatch(forms.content[0].text, /\[x\] Yes/u);
   assert.match(forms.content[0].text, /Other = \[ \]/);
   assert.match(forms.content[0].text, /Party\.Name = 张三/);
   assert.match(forms.content[0].text, /Options = A, B/);

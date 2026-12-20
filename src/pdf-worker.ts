@@ -35,6 +35,10 @@ async function run(task: Request, root: string) {
   const output = await ownedPath(root, task.outputDir, true);
   if (source === output) throw protocolError();
   if (task.op === 'pdf_figure' && task.page && task.figure) return extractPdfFigure(source, output, task.page, task.figure, task.config);
+  if (task.op === 'pdf_annotations' && Array.isArray(task.pages)) {
+    const { extractPdfAnnotationAnchors } = await import('./pdf/pdf-native-annotation-index.js');
+    return extractPdfAnnotationAnchors(source, output, task.pages, task.config);
+  }
   if (task.op === 'pdf_attachments') {
     const { extractPdfAttachments } = await import('./pdf/pdf-native-attachments.js');
     return extractPdfAttachments(source, output, task.config as import('./service-types.js').DocumentConfig);

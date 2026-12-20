@@ -1,3 +1,4 @@
+import { pdfFormReading } from './pdf-annotation-reading.js';
 import type { PdfPageIndexEntry, PdfTextSelection, TextResource } from '../resource-types.js';
 import type { ContentMode } from '../resource-uri.js';
 import type { PdfStructure } from './pdf-structure.js';
@@ -77,7 +78,7 @@ export function buildPdfContentLines(
     for (const item of structure?.annotations ?? []) {
       if (!item.hidden || item.page !== entry.page) continue;
       if (item.type === 'Widget') {
-        pageHidden.push(`[hidden form] ${item.name} = ${item.displayValue ?? item.value ?? '[unset]'}`);
+        pageHidden.push(`[hidden form] ${pdfFormReading(item)}`);
       } else if (item.type === 'Link') {
         pageHidden.push(`[hidden link] ${item.uri ?? `pages/${item.destination}`}${item.contents ? ` · ${item.contents}` : ''}`);
       } else {
@@ -93,7 +94,7 @@ export function buildPdfContentLines(
     for (const item of structure?.annotations ?? []) {
       if (!item.hidden || item.page !== undefined) continue;
       if (item.type === 'Widget') {
-        lines.push(`[hidden form] ${item.name} = ${item.displayValue ?? item.value ?? '[unset]'}`);
+        lines.push(`[hidden form] ${pdfFormReading(item)}`);
       }
     }
     if (structure?.hiddenLayers?.length) {

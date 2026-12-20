@@ -22,15 +22,17 @@ import { PDF_DEFAULT_PAGES_PER_WORKER, pdfProjectionPolicy, pdfStructurePolicy }
 import type { PdfNativeConfig, PdfProjectionPolicy } from './pdf-native-policy.js';
 import { projectNativePdfPage } from './pdf-native-projection.js';
 import type { PdfLineMapping } from './pdf-native-projection.js';
-import { decodePdfPua, decodePdfPuaFragment, pdfPuaPolicy, pdfReadingReplacements } from './pdf-native-pua.js';
-import { pdfGlyphReadings } from './pdf-native-glyph-readings.js';
+import { decodePdfPuaFragment, pdfPuaPolicy } from './pdf-native-pua.js';
+import { annotationPlacements, pageVisualIndex } from './pdf-native-annotation-anchors.js';
+import type { PdfVisualIndex } from './pdf-structure.js';
+import { pdfPageText } from './pdf-native-page-text.js';
 import { pdfRasterRegions } from './pdf-native-raster-regions.js';
 import { collectHorizontalStyleRules } from './pdf-native-inline-styles.js';
 import { analyzePdfVisualCoverage, framedPdfFigures, PDF_VISUAL_GRAPHICS_CODE, pdfVectorBudgetAlert, pdfVectorDiagramAlert } from './pdf-native-visual-coverage.js';
 import { pdfHorizontalArrowShafts, pdfVectorDiagramClusters } from './pdf-native-vector-diagrams.js';
 import { pdfRuledTable, pdfTableCellCovers, pdfTableCellProjector, pdfTableSourceRange } from './pdf-native-ruled-table.js';
 import { pdfSourceLineOffsets } from './pdf-native-projected-glyphs.js';
-import { decodePdfSymbolControlBytes, exactPageCharacters, normalizePdfWrapHyphens, pdfDeclarationLines, pdfSourceLines, pdfWhitespaceOnly } from './pdf-native-source.js';
+import { pdfDeclarationLines, pdfSourceLines, pdfWhitespaceOnly } from './pdf-native-source.js';
 import { openPdfiumDocument } from './pdfium-engine.js';
 import type { PdfiumDocument, PdfiumImageObject } from './pdfium-engine.js';
 import { readPdfiumSource } from './pdfium-engine-document.js';
@@ -88,6 +90,7 @@ export async function nativePdfHealth(config: PdfNativeConfig = {}) {
 
 interface PageIndexEntry {
   images?: PdfiumImageObject[];
+  visual?: PdfVisualIndex;
   page: number; markerLine: number; startLine: number; endLine: number;
   readingRange: { startLine: number; endLine: number }; marker: { text: string; origin: 'generated'; reason: 'page-marker' };
   sourceTextArtifact: typeof names.raw; sourceTextPointer: string; mapping: 'physical-page-only';
@@ -116,6 +119,7 @@ export function pdfParallelism(pageCount: number, config: PdfNativeConfig, avail
 
 interface ExtractedPageRecord {
   images?: PdfiumImageObject[];
+  visual?: PdfVisualIndex;
   page: number;
   rawJson: string;
   diagJson: string;
@@ -127,6 +131,7 @@ interface ExtractedPageRecord {
 
 interface ShardPageMeta {
   images?: PdfiumImageObject[];
+  visual?: PdfVisualIndex;
   page: number;
   counts: PdfCharacterCounts;
   alerts: PdfDiagnosticAlert[];
@@ -136,6 +141,7 @@ interface ShardPageMeta {
 
 export interface PdfChunkRequest {
   mode: 'pdf-chunk';
+  placements?: ReturnType<typeof annotationPlacements>;
   recoveryMode: RecoveryMode;
   sharedBytes: SharedArrayBuffer;
   startPage: number;
@@ -153,26 +159,15 @@ async function extractSinglePdfPage(
   document: PdfiumDocument,
   number: number,
   projectionPolicy: PdfProjectionPolicy,
-  maxXmlTextChars: number, maxPdfPageImages: number,
+  maxXmlTextChars: number, maxPdfPageImages: number, placements?: ReturnType<typeof annotationPlacements>,
 ): Promise<ExtractedPageRecord> {
   const native = await document.readPage(number, maxXmlTextChars, maxPdfPageImages);
   if (typeof native.text !== 'string') throw pdfTextError('PARSE_FAILED', 'Native PDF text extraction returned invalid text.');
-  const logical = native.logical;
-  const basePage = logical ? { ...native, text: logical.text, characters: logical.characters } : native;
-  const declarations = logical?.declarations ?? [];
-  const wrapHyphens = normalizePdfWrapHyphens(basePage.text, exactPageCharacters(basePage), declarations);
-  const projectedPage = wrapHyphens.lines.size
-    ? { ...basePage, text: wrapHyphens.text, characters: wrapHyphens.characters! }
-    : basePage;
-  const characters = exactPageCharacters(projectedPage);
+  const { declarations, wrapHyphens, projectedPage, characters, pua, glyphReadings, symbolControls, replacements } = pdfPageText(native);
   const logicalLines = pdfSourceLines(projectedPage.text);
   const declaredEmpty = declarations.length > 0 && pdfWhitespaceOnly(projectedPage.text)
     && declarations.some(declaration => declaration.kind === 'ActualText');
   const declarationLines = pdfDeclarationLines(projectedPage.text, logicalLines, declarations);
-  const pua = decodePdfPua(projectedPage.text, characters);
-  const glyphReadings = pdfGlyphReadings(projectedPage.text, characters);
-  const symbolControls = decodePdfSymbolControlBytes(projectedPage.text, characters, declarations);
-  const replacements = pdfReadingReplacements(projectedPage.text, pua.audit, glyphReadings, symbolControls.replacements);
   const { layout, audit } = layoutNativePdfPage(projectedPage, logicalLines, characters, declarationLines);
   const rasterRegions = pdfRasterRegions(native, characters, layout);
   const arrows = pdfHorizontalArrowShafts(native);
@@ -307,6 +302,7 @@ async function extractSinglePdfPage(
     page: number,
     rawJson,
     images: native.imageObjects,
+    visual: pageVisualIndex(native, placements?.get(number), characters, replacements),
     diagJson,
     counts: diagnostics.counts,
     alerts: diagnostics.alerts,
@@ -330,7 +326,7 @@ export async function extractNativePdfChunk(request: PdfChunkRequest): Promise<v
     let rawBuf = '', diagBuf = '', viewBuf = '', mapBuf = '';
     const metas: ShardPageMeta[] = [];
     for (let number = request.startPage; number <= request.endPage; number++) {
-      const record = await extractSinglePdfPage(document, number, request.projectionPolicy, request.maxXmlTextChars, request.maxPdfPageImages);
+      const record = await extractSinglePdfPage(document, number, request.projectionPolicy, request.maxXmlTextChars, request.maxPdfPageImages, request.placements);
       rawBuf += `,${record.rawJson}`;
       diagBuf += `,${record.diagJson}`;
       for (const [line, mapping] of record.rows) {
@@ -350,6 +346,7 @@ export async function extractNativePdfChunk(request: PdfChunkRequest): Promise<v
       metas.push({
         page: record.page,
         images: record.images,
+        visual: record.visual,
         counts: record.counts,
         alerts: record.alerts,
         semanticQuality: record.semanticQuality,
@@ -436,7 +433,8 @@ export async function extractNativePdf(source: string, outputDir: string, config
       throw pdfTextError('PAGE_OUT_OF_RANGE', `Page must be from 1 to ${pageCount}.`);
     }
     const structure = document.structure ? document.structure(config)
-      : { bookmarks: [], annotations: [], incomplete: true };
+      : { bookmarks: [], annotations: [], incomplete: true as const };
+    const placements = annotationPlacements(structure);
     const maxPdfPageImages = config.maxPdfPageImages ?? Number.MAX_SAFE_INTEGER;
     const selection = page === undefined ? { kind: 'all' } : { kind: 'pages', pages: [page] };
     files = await PdfNativeArtifacts.create(outputDir, maxArtifactBytes, maxViewBytes);
@@ -464,6 +462,7 @@ export async function extractNativePdf(source: string, outputDir: string, config
       entries.push({
         page: record.page,
         images: record.images,
+        visual: record.visual,
         markerLine: startLine,
         startLine,
         endLine: totalLines,
@@ -494,6 +493,7 @@ export async function extractNativePdf(source: string, outputDir: string, config
           for (const ext of ['.raw', '.diag', '.view', '.map', '.meta']) shardPaths.push(`${shardPrefix}${ext}`);
           const launched = runChunkWorker({
             mode: 'pdf-chunk',
+            ...(placements.size && { placements: new Map([...placements].filter(([n]) => n >= startPage && n <= endPage)) }),
             recoveryMode: currentRecoveryMode(),
             sharedBytes,
             startPage,
@@ -512,7 +512,7 @@ export async function extractNativePdf(source: string, outputDir: string, config
       const firstChunk = chunks[0]!;
       for (let number = firstChunk.startPage; number <= firstChunk.endPage; number++) {
         failedPage = number;
-        await commitPage(await extractSinglePdfPage(document, number, backend.projectionPolicy, maxXmlTextChars, maxPdfPageImages));
+        await commitPage(await extractSinglePdfPage(document, number, backend.projectionPolicy, maxXmlTextChars, maxPdfPageImages, placements));
       }
       document.close();
       document = undefined;
@@ -565,6 +565,7 @@ export async function extractNativePdf(source: string, outputDir: string, config
           entries.push({
             page: meta.page,
             images: meta.images,
+            visual: meta.visual,
             markerLine: startLine,
             startLine,
             endLine: cursor,
@@ -580,7 +581,7 @@ export async function extractNativePdf(source: string, outputDir: string, config
     } else {
       for (let number = page ?? 1; number <= (page ?? pageCount); number++) {
         failedPage = number;
-        await commitPage(await extractSinglePdfPage(document, number, backend.projectionPolicy, maxXmlTextChars, maxPdfPageImages));
+        await commitPage(await extractSinglePdfPage(document, number, backend.projectionPolicy, maxXmlTextChars, maxPdfPageImages, placements));
       }
       document.close();
       document = undefined;

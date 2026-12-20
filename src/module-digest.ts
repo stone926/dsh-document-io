@@ -50,7 +50,7 @@ const modules = {
     'font/font-{sfnt,cmap,pua,pua-policy,pua-diagnostics,glyph-names,post}', 'font/symbol-maps',
   ],
   pdfText: [
-    ...pdfium, 'recovery-policy', 'inline-markup', 'pdf/pdf-structure', 'pdf/pdfium-figure', 'pdf/pdf-native-*',
+    ...pdfium, 'recovery-policy', 'inline-markup', 'office/object-caption', 'pdf/pdf-structure', 'pdf/pdfium-figure', 'pdf/pdf-native-*',
     'font/font-{pua,pua-*,post,glyph-names}', 'font/unicode-text',
   ],
   pdfRaster: [...pdfium, 'pdf/pdfium-{raster,raster-*}', 'image/sharp-runtime'],

@@ -6,7 +6,7 @@ import { aborted } from '../errors.js';
 import { fail } from '../resource-projection-utils.js';
 
 export async function pdfJob<T>(service: DocumentService, bound: BoundResource,
-  operation: Extract<WorkerOperation, 'inspect' | 'pdf_copy_pages' | 'pdf_attachments' | 'pdf_figure'>,
+  operation: Extract<WorkerOperation, 'inspect' | 'pdf_copy_pages' | 'pdf_attachments' | 'pdf_annotations' | 'pdf_figure'>,
   options: WorkerRequestData, timeoutMs: number, consume: (result: WorkerResult, directory: string) => Promise<T>,
   signal = bound.args.signal): Promise<T> {
   const worker = service.pdfTextWorker;

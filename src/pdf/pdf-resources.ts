@@ -4,6 +4,7 @@ import { buildIssuesLedger } from '../resource-issues.js';
 import { resourceReport } from '../resource-report.js';
 import type { PdfStructure } from './pdf-structure.js';
 import { pdfStructureRoute, structureReading, structureRoutes } from './pdf-structure-reading.js';
+import { ensureDocumentAnnotations, publishedPdfPages } from './pdf-annotation-resources.js';
 import { pdfJob } from './pdf-job.js';
 import { ensurePdfFigure, figureIndex, pdfFigurePage } from './pdf-figure-resources.js';
 import { escapeHtml, linesByteLength, safeLines, split } from '../resource-projection-utils.js';
@@ -436,10 +437,10 @@ export class PdfResources {
       }
       return view;
     }
-    if (pdfStructureRoute(route)) {
+    if (pdfStructureRoute(route) && !state.resources[route]) {
       const structure = state.pdf?.structure
         ? JSON.parse((await this.registry.bytes(state, state.pdf.structure)).toString('utf8')) as PdfStructure : undefined;
-      return structureReading(route, structure, this.owner.config);
+      return structureReading(route, structure, this.owner.config, publishedPdfPages(state));
     }
     const resource = route === 'reading.txt' ? state.journal : state.resources[route];
     if (!resource || route !== 'reading.txt' && resource.type !== 'text') fail('RESOURCE_TYPE_MISMATCH', 'This PDF resource is not text.');
@@ -590,6 +591,11 @@ export class PdfResources {
     } else if (fields) {
       if (!bound.state.pdf || !Object.keys(bound.state.pdf.selections).length) await this.ensure(bound, Number(fields[1] ?? 1));
       if (fields[1] && Number(fields[1]) > (bound.state.sourcePageCount ?? 0)) fail('PAGE_OUT_OF_RANGE', 'Page exceeds the PDF page count.');
+      if (fields[1] && fields[2] !== 'forms' && !bound.state.resources['pages/' + fields[1] + '/reading.txt']) {
+        await this.ensure(bound, Number(fields[1]));
+      } else if (!fields[1] && (fields[2] === 'comments' || fields[2] === 'links') && !bound.state.resources[targetRoute]) {
+        bound.state = await ensureDocumentAnnotations(this.owner, bound, fields[2]);
+      }
     } else if (isPdfDocumentLeaf(targetRoute)) {
       await this.ensure(bound);
       if (targetRoute === 'meta/report.json' && bound.state.pdf?.structure) {

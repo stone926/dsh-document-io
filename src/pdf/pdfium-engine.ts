@@ -55,6 +55,7 @@ export interface PdfiumPage extends PdfLogicalReading {
   height: number;
   rotation: number;
   cropTop: number;
+  cropBox?: PdfiumBox;
   text: string;
   characters: PdfiumCharacter[];
   filledRules?: PdfiumBox[];
@@ -154,7 +155,7 @@ function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacte
           fontTrustIssues.push({ fontId: font.id, ...(font.baseFont ? { baseFont: font.baseFont } : {}), reason: font.unverifiedEncoding });
         }
       }
-      return { width, height, rotation, cropTop: crop[1], text, characters, ...(filledRules.length && { filledRules }),
+      return { width, height, rotation, cropTop: crop[1], cropBox: crop, text, characters, ...(filledRules.length && { filledRules }),
         ...(strokedHorizontalRules.length && { strokedHorizontalRules }),
         ...(strokedFrames.length && { strokedFrames }),
         ...(geometry.shortBars.length && { shortBars: geometry.shortBars }),

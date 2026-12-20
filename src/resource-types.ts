@@ -88,7 +88,7 @@ export interface TextResource {
   pageSpans?: PdfPageSpan[];
 }
 export interface PdfPageSpan { page: number; startLine: number; endLine: number }
-export interface PdfPageIndexEntry extends PdfPageSpan { images?: import('./pdf/pdfium-engine.js').PdfiumImageObject[]; markerLine: number; readingRange: { startLine: number; endLine: number }; sourceTextArtifact: string; sourceTextPointer: string; mapping: string }
+export interface PdfPageIndexEntry extends PdfPageSpan { visual?: import('./pdf/pdf-structure.js').PdfVisualIndex; images?: import('./pdf/pdfium-engine.js').PdfiumImageObject[]; markerLine: number; readingRange: { startLine: number; endLine: number }; sourceTextArtifact: string; sourceTextPointer: string; mapping: string }
 export interface PdfTextSelection {
   pageCount: number; totalLines: number; pages: PdfPageIndexEntry[];
   artifacts: Record<string, string>; semanticQuality: 'known-loss' | 'not-verified';

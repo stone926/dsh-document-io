@@ -1,7 +1,7 @@
 import { PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFString, type PDFObject } from './pdf-native-declaration-library.js';
 import { cleanPdfLabel as clean, pdfInteger, pdfName, preservePdfSourceFailure, readObject, readPdfActualText, resolveObject } from './pdf-native-declaration-objects.js';
 import { PdfFormValues } from './pdf-native-form-values.js';
-import { PDF_COMMENTS, type PdfAnnotation, type PdfAttachment, type PdfStructure } from './pdf-structure.js';
+import { PDF_COMMENTS, PDF_MAX_MARKUP_QUADS, type PdfAnnotation, type PdfAttachment, type PdfStructure } from './pdf-structure.js';
 import { pdfStructurePolicy, type PdfNativeConfig } from './pdf-native-policy.js';
 
 function text(value: PDFObject | undefined) {
@@ -19,6 +19,18 @@ function rect(item: PDFDict) {
   if (!(array instanceof PDFArray) || array.size() !== 4) return;
   const values = [0, 1, 2, 3].map(i => array.lookup(i)).filter(value => value instanceof PDFNumber).map(value => value.asNumber());
   if (values.length === 4 && values.every(Number.isFinite)) return values;
+}
+
+function quadPoints(item: PDFDict) {
+  const array = resolveObject(item, 'QuadPoints');
+  if (!(array instanceof PDFArray) || !array.size() || array.size() % 8 || array.size() > PDF_MAX_MARKUP_QUADS * 8) return;
+  const values: number[] = [];
+  for (let i = 0; i < array.size(); i++) {
+    const value = array.lookup(i);
+    if (!(value instanceof PDFNumber) || !Number.isFinite(value.asNumber())) return;
+    values.push(value.asNumber());
+  }
+  return values;
 }
 
 function refId(ref?: PDFObject) {
@@ -177,7 +189,7 @@ class CatalogReader {
     if (this.fields.has(node)) return;
     this.fields.add(node);
     const names: string[] = [];
-    let type: string | undefined, flags: number | undefined, value: PDFObject | undefined;
+    let label: string | undefined, type: string | undefined, flags: number | undefined, value: PDFObject | undefined;
     const parents = new Set<PDFDict>();
     for (let current: PDFObject | undefined = node; current instanceof PDFDict; current = resolveObject(current, 'Parent')) {
       if (parents.has(current)) { this.result.incomplete = true; return; }
@@ -185,6 +197,7 @@ class CatalogReader {
       this.visit(parents.size);
       const name = text(resolveObject(current, 'T'));
       if (name) names.push(name);
+      label ??= text(resolveObject(current, 'TU'));
       type ??= pdfName(resolveObject(current, 'FT'));
       flags ??= pdfInteger(resolveObject(current, 'Ff'));
       value ??= resolveObject(current, 'V');
@@ -192,7 +205,7 @@ class CatalogReader {
     if (!type || !['Tx', 'Btn', 'Ch'].includes(type)) return;
     const bits = flags ?? 0;
     if (type === 'Btn' && (bits & 1 << 16)) return; // Push buttons carry actions, not a selection.
-    const name = names.reverse().join('.') || text(resolveObject(node, 'TU'));
+    const name = names.reverse().join('.') || label;
     if (!name) return;
     const parent = !readObject(node, 'T') && resolveObject(node, 'Parent');
     const field = parent instanceof PDFDict ? parent : node;
@@ -201,7 +214,7 @@ class CatalogReader {
     const owner = resolveObject(node, 'P');
     page ??= owner instanceof PDFDict ? this.numbers.get(owner) : undefined;
     const hidden = isHiddenAnnotation(node);
-    this.add(this.result.annotations, { type: 'Widget', name, ...selection, fieldId, id, page, rect: rect(node), ...(hidden ? { hidden: true as const } : {}) });
+    this.add(this.result.annotations, { type: 'Widget', name, fieldType: type, ...(label && label !== name && { label }), ...selection, fieldId, id, page, rect: rect(node), ...(hidden ? { hidden: true as const } : {}) });
   }
 
   private annotation(item: PDFDict, id: string | undefined, page: number) {
@@ -222,6 +235,10 @@ class CatalogReader {
       const data: PdfAnnotation = { type, id, page, rect: rect(item), author: text(resolveObject(item, 'T')),
         contents: text(resolveObject(item, 'Contents')), modified: text(resolveObject(item, 'M')),
         replyTo: refId(readObject(item, 'IRT')), ...(hidden ? { hidden: true as const } : {}) };
+      if (['Highlight', 'Underline', 'StrikeOut', 'Squiggly'].includes(type)) {
+        const points = quadPoints(item);
+        if (points) data.quadPoints = points;
+      }
       this.add(this.result.annotations, data);
     }
   }

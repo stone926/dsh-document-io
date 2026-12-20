@@ -52,9 +52,9 @@ test('form text groups sibling widgets per physical page and preserves the origi
     const response = await host.call('read', { file_path: base.value.root + '/' + path });
     assert.equal(response.isError, false, JSON.stringify(response.error));
     const output = response.content[0].text;
-    assert.equal(output.match(/Delivery = 1 \[export "Express"\]/g)?.length, path === 'forms.txt' ? 2 : 1);
+    assert.equal(output.match(/Delivery = Express/g)?.length, path === 'forms.txt' ? 2 : 1);
     if (path.includes('/2/')) assert.doesNotMatch(output, /Location/);
-    else assert.match(output, /Location = Los Angeles \[value "LA"\]/);
+    else assert.match(output, /Location = Los Angeles \(LA\)/);
   }
 });
 

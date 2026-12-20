@@ -4,7 +4,7 @@ import type { WorkerResult } from '../worker-types.js';
 import { PDFIUM_WRAP_HYPHEN, pdfLineDeclarationEvidence, pdfSourceLines, pdfWhitespaceOnly, sourceScalars,
   type PdfLineDeclarationEvidence } from './pdf-native-source.js';
 import { hasUnescapedPdfControls, PDF_PUA_CONFLICT_CODE, pdfPuaConflictAlert, type PdfDiagnosticAlert } from './pdf-native-diagnostics.js';
-import { validPdfStructure } from './pdf-structure.js';
+import { redactionPages, validPdfStructure, validPdfVisual, type PdfStructure } from './pdf-structure.js';
 import { pdfProjectionPolicy } from './pdf-native-policy.js';
 import { renderPdfInlineStyles, validPdfInlineStyles } from './pdf-native-inline-styles.js';
 import { projectPdfLineText } from './pdf-native-line-text.js';
@@ -89,6 +89,12 @@ function validatePdfManifestAndArtifacts(
   const diagnostics = parseJson(artifacts['diagnostics.json']);
   requireProtocol(object(index) && index.pageCount === pageCount && index.totalLines === lines.length && Array.isArray(index.pages) && index.pages.length === selected.length);
   requireProtocol(index.structure === undefined || validPdfStructure(index.structure, pageCount, config.maxArtifactBytes));
+  const annotations = (index.structure as PdfStructure | undefined)?.annotations;
+  const redacted = redactionPages(annotations);
+  for (const entry of index.pages) {
+    if (!object(entry) || entry.visual === undefined) continue;
+    requireProtocol(typeof entry.page === 'number' && validPdfVisual(entry.visual, entry.page, annotations, redacted.has(entry.page)));
+  }
   requireProtocol(object(raw) && raw.pageCount === pageCount && validSelection(raw.selection) && Array.isArray(raw.pages) && raw.pages.length === selected.length);
   requireProtocol(object(sourceMap) && sourceMap.totalLines === lines.length && Array.isArray(sourceMap.lines) && sourceMap.lines.length === lines.length);
   requireProtocol(object(diagnostics) && diagnostics.semanticQuality === metadata.coverage.semanticQuality && Array.isArray(diagnostics.pages) && diagnostics.pages.length === selected.length && Array.isArray(diagnostics.alerts));
