@@ -1,3 +1,4 @@
+import type { FencePair } from './pdfium-engine-compound.js';
 import type { PdfiumBox } from './pdfium-engine-document.js';
 import { isAxisAlignedRectangle } from './pdfium-engine-document.js';
 import type { PdfiumPoint } from './pdfium-engine-vector.js';
@@ -9,7 +10,13 @@ export interface DiagramFrame {
   stroke: boolean;
 }
 export interface DiagramLine { from: PdfiumPoint; to: PdfiumPoint; width?: number; blockArrow?: true; dashed?: true; white?: true }
-export interface PdfPageShapes { frames: DiagramFrame[]; lines: DiagramLine[]; overflow?: true }
+export interface PdfPageShapes {
+  frames: DiagramFrame[];
+  lines: DiagramLine[];
+  parentheses?: FencePair[];
+  bars?: PdfiumBox[];
+  overflow?: true;
+}
 
 const same = (a: number, b: number) => Math.abs(a - b) < .05;
 
@@ -69,6 +76,15 @@ export function collectShape(shapes: PdfPageShapes, points: PdfiumPoint[], curve
   const w = box[2] - box[0], h = box[3] - box[1];
   if (points.length === 2 && !curves.size && paint.stroke && (Math.hypot(w, h) >= 4 || w < .5 && h > 1)) {
     shapes.lines.push({ from: points[0]!, to: points[1]!, width: paint.width, ...(paint.dashed && { dashed: true }), ...(paint.white && { white: true }) });
+  } else if (ring && paint.fill && !paint.stroke && !curves.size && h > 0 && h < 2.5 && w >= 5 * h
+    && points.length <= 8 && (shapes.bars?.length ?? 0) < 256) {
+    // A light-on-dark math rule may consist of several collinear legs.
+    const corners = points.filter(([x, y], i) => {
+      const a = points[(i + points.length - 1) % points.length]!, b = points[(i + 1) % points.length]!;
+      return !(x === a[0] && x === b[0] && (y - a[1]) * (y - b[1]) < 0
+        || y === a[1] && y === b[1] && (x - a[0]) * (x - b[0]) < 0);
+    });
+    if (isAxisAlignedRectangle(corners)) (shapes.bars ??= []).push(box);
   } else if (ring && w >= 4 && h >= 4) {
     const kind = frameKind(points, curves, box);
     if (kind) shapes.frames.push({ box, kind, fill: paint.fill, stroke: paint.stroke });

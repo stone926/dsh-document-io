@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { braceContour, braceText, verticalAdvances } from '../dist/pdf/pdf-native-math-brace.js';
+import { validatePdfDeclarations } from '../dist/pdf/pdf-declaration-validation.js';
 import { markContour } from '../dist/pdf/pdf-native-truetype-contour.js';
 import { markText, trueTypeMarks } from '../dist/pdf/pdf-native-truetype-marks.js';
 import { sfntTableBuffers } from '../dist/font/font-sfnt.js';
@@ -45,6 +47,43 @@ test('simple filled contours require a single full trace, reject broken glyphs a
   malformed[14] |= 8;
   malformed[15] = 200;
   assert.equal(markContour(malformed), undefined);
+});
+
+test('an echoed math variant needs two matching brace tips, a waist and a vertical MATH measurement', () => {
+  const half = [[400, 1000], [400, 950], [270, 940, 0], [157, 600], [156, 350, 0], [214, 240],
+    [195, 90, 0], [100, 0], [0, 0], [0, 16], [200, 56, 0], [300, 240], [244, 400, 0], [244, 600], [350, 920, 0]];
+  const vertices = [...half.slice(0, 8), ...half.slice(2, 7).reverse().map(([x, y, f]) => [x, -y, f]),
+    [400, -950], [400, -1000], ...half.slice(9).reverse().map(([x, y, f]) => [x, -y, f]),
+    ...half.slice(9)];
+  for (const sign of [1, -1]) {
+    const glyph = outline(vertices.map(([x, y, f]) => [sign * x + 500, y + 250, f]));
+    assert.equal(braceContour(glyph)?.shape, sign > 0 ? 'left-brace' : 'right-brace');
+    for (let n = 0; n < glyph.length; n++) assert.equal(braceContour(glyph.subarray(0, n)), undefined);
+  }
+  const broken = vertices.map(([x, y, f]) => [y > 920 ? 250 : x, y, f]);
+  assert.equal(braceContour(outline(broken)), undefined);
+  const math = Buffer.alloc(34);
+  [1, 0, 0, 0, 10, 0, 0, 0, 1, 0, 12, 0, 2, 33, 1000, 1234, 2000].forEach((n, i) => math.writeUInt16BE(n, i * 2));
+  assert.equal(verticalAdvances(math).get(1234), 2000);
+  assert.equal(verticalAdvances(math).has(33), false);
+  for (let n = 0; n < math.length; n++) assert.equal(verticalAdvances(math.subarray(0, n)), undefined);
+});
+
+test('the original declaration and the CID must both refer to the painted brace', () => {
+  const declared = String.fromCharCode(1234);
+  const source = { pageId: '1 0 R', streamId: '2 0 R', invocation: 'page:1 0 R', offset: 21, operator: 'TJ',
+    fontId: '4 0 R', objectPath: [2], stringIndex: 0, operandRange: [10, 18], byteRange: [0, 2],
+    sourceCode: '04D2', codeCount: 1, shape: 'left-brace', y: -750, width: 400, height: 2000, units: 1000,
+    verticalAdvance: 2000, glyphId: 1234, fontProgramId: '6 0 R', embeddedFontSha256: 'a'.repeat(64),
+    declared, cmapId: '7 0 R', showIndex: 1, alternate: { pageId: '1 0 R', type: 'structure-tree',
+      location: { structureId: '3 0 R' }, objectPaths: [[2]], showRange: [1, 2] } };
+  const check = (overrides = {}, native = declared) => validatePdfDeclarations('{', native, [{
+    kind: 'TrueTypeBrace', source: { ...source, ...overrides }, text: '{', nativeRange: [0, 1], logicalRange: [0, 1] }]);
+  assert.equal(braceText(source), '{');
+  assert.doesNotThrow(() => check());
+  assert.throws(() => check({}, 'A'));
+  for (const bad of [{ showIndex: 2 }, { declared: 'x' }, { verticalAdvance: 1800 }, { glyphId: 1200 },
+    { sourceCode: '04D3' }, { shape: 'right-brace' }, { objectPath: [1] }]) assert.throws(() => check(bad));
 });
 
 test('a raised comma needs a head, a curved tail and upper placement', () => {

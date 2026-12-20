@@ -5,6 +5,7 @@ import type { PdfDeclarationIssues } from './pdf-native-diagnostics.js';
 import type { PdfiumCharacter } from './pdfium-engine.js';
 import type { PdfSourcePua } from './pdf-native-pua-evidence.js';
 import type { MarkEvidence } from './pdf-native-emphasis.js';
+import type { BraceEvidence } from './pdf-native-math-brace.js';
 import type { TrueTypeMark } from './pdf-native-truetype-marks.js';
 import type { TrueTypeEvidence } from './pdf-native-truetype.js';
 import type { PdfCffGlyphEvidence } from './pdf-native-embedded-font.js';
@@ -35,6 +36,7 @@ export function glyphSource(pageId: string, show: PdfDeclarationShow, objectPath
 export type ToUnicodeSource = PdfGlyphSource & { cmapId: string };
 
 type Declaration = { kind: 'ActualText'; source: ActualTextSource } | { kind: 'ToUnicode'; source: ToUnicodeSource }
+  | { kind: 'TrueTypeBrace'; source: BraceEvidence }
   | { kind: 'TrueTypeMark'; source: PdfGlyphSource & TrueTypeMark }
   | { kind: 'EmphasisMark'; source: MarkEvidence }
   | { kind: 'TrueTypeEncoding'; source: ToUnicodeSource & TrueTypeEvidence & {
@@ -144,7 +146,8 @@ export function logicalReading(records: BoundDeclaration[], native: PdfNativeRan
       unverifiedFontId: undefined, unicodeMapError: false, isHyphen: undefined } : { sourceUnicode: true as const };
     if (declaration.kind === 'EmphasisMark') {
       cursor = end;
-    } else if (declaration.kind === 'Type1Encoding' || declaration.kind === 'CffEncoding' || declaration.kind === 'TrueTypeMark') {
+    } else if (declaration.kind === 'Type1Encoding' || declaration.kind === 'CffEncoding' || declaration.kind === 'TrueTypeMark'
+      || declaration.kind === 'TrueTypeBrace') {
       characters.push({ ...native.characters[cursor++]!, text, unicodeMapError: false });
     } else if (text === native.slice(start, end)) {
       while (cursor < end) {

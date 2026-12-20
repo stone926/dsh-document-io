@@ -1,5 +1,6 @@
 import type { Ptr } from '@embedpdf/engine-runtime';
 import type { PdfiumBox } from './pdfium-engine-document.js';
+import { compoundShape, type Contour } from './pdfium-engine-compound.js';
 import { collectShape, type PdfPageShapes } from './pdfium-engine-shapes.js';
 import { unconditionalPath } from './pdfium-engine-rule.js';
 import { addPointer, type PdfiumRuntime } from './pdfium-engine-runtime.js';
@@ -64,6 +65,8 @@ export function readPdfiumVectorPath(runtime: PdfiumRuntime, object: Ptr, scratc
   primitives: PdfiumVectorPrimitive[], heads: PdfiumArrowhead[], shapes?: PdfPageShapes) {
   const { api } = runtime;
   let points: PdfiumPoint[] = [], curve: PdfiumPoint[] = [];
+  let subpaths = 0;
+  const compound: Contour[] | undefined = shapes && paint.fill && !paint.stroke && count >= 7 && count <= 64 ? [] : undefined;
   let curveEndpoints = new Set<PdfiumPoint>();
   let oblique = 0, legs = 0, longStraightLegs = 0;
   let obliqueBox: PdfiumBox | undefined;
@@ -95,6 +98,7 @@ export function readPdfiumVectorPath(runtime: PdfiumRuntime, object: Ptr, scratc
     if (bbox[0] < limit[0] || bbox[1] < limit[1] || bbox[2] > limit[2] || bbox[3] > limit[3]
       || obliqueBox && (obliqueBox[0] < limit[0] || obliqueBox[1] < limit[1]
         || obliqueBox[2] > limit[2] || obliqueBox[3] > limit[3])) return;
+    if (compound && subpaths <= 2 && ring) compound.push({ points, curves: curveEndpoints, box: bbox });
     if (shapes) collectShape(shapes, points, curveEndpoints, bbox, ring, paint);
     const hasArea = ring && oblique > 0 && width * height >= 36 && (curveEndpoints.size || closedArea(points) >= 36);
     if (hasArea) primitives.push({
@@ -141,6 +145,7 @@ export function readPdfiumVectorPath(runtime: PdfiumRuntime, object: Ptr, scratc
     const type = api.FPDFPathSegment_GetType(segment);
     if (type === 2 && curve.length === 0) {
       finish(false);
+      subpaths++;
       points = [point];
       oblique = legs = longStraightLegs = 0;
       curveEndpoints = new Set();
@@ -162,4 +167,5 @@ export function readPdfiumVectorPath(runtime: PdfiumRuntime, object: Ptr, scratc
     }
   }
   finish(false);
+  if (shapes && compound?.length === 2 && subpaths === 2 && !curve.length) compoundShape(shapes, compound);
 }

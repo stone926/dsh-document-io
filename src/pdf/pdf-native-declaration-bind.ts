@@ -1,6 +1,6 @@
 import { actualTextClaims, PdfActualTextRanges } from './pdf-native-declaration-actual.js';
 import { bindUnderDots } from './pdf-native-emphasis.js';
-import { bindFontGlyphs } from './pdf-native-declaration-glyphs.js';
+import { bindFontGlyphs, braceForAlternate } from './pdf-native-declaration-glyphs.js';
 import type { PdfDeclarationFont } from './pdf-native-declaration-objects.js';
 import { declarationBudgetExceeded, logicalReading, PdfDeclarationPageBudget, PdfNativeRanges, structureDeclarationIssues,
   type BoundDeclaration, type PdfLogicalReading } from './pdf-native-declaration-reading.js';
@@ -37,8 +37,9 @@ export function bindPdfDeclarations(objects: PdfiumDeclarationObjects, character
         marked[span.showEnd]!--;
         const record = !conflicts.has(claim) && ranges.bind(claim);
         if (record) {
-          budget.add(records, record);
-          if (record.kind === 'ActualText' && span.showEnd === span.showStart + 1) alternates.set(span.showStart, record);
+          const brace = braceForAlternate(objects, record);
+          budget.add(records, brace ?? record);
+          if (!brace && record.kind === 'ActualText' && span.showEnd === span.showStart + 1) alternates.set(span.showStart, record);
         } else issues.unboundActualText++;
       }
     }

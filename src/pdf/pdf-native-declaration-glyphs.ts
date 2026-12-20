@@ -1,4 +1,5 @@
 import type { PdfDeclarationFont, PdfDeclarationShow } from './pdf-native-declaration-source.js';
+import { bindMathBrace } from './pdf-native-math-brace.js';
 import { misplacedByteTargets, pdfToUnicodeDecoder, type PdfToUnicodeCode, type PdfToUnicodeDecoder } from './pdf-native-tounicode.js';
 import { glyphSource, PdfDeclarationPageBudget, PdfNativeRanges, type BoundDeclaration, type PdfGlyphSource } from './pdf-native-declaration-reading.js';
 import type { ObjectCharacter, PdfiumDeclarationObjects, PdfiumPaint } from './pdfium-engine-objects.js';
@@ -15,6 +16,21 @@ import type { PdfGlyphFinding, PdfGlyphFindingDetail } from './pdf-native-glyph-
 import type { PdfiumCharacter } from './pdfium-engine.js';
 
 const decoders = new WeakMap<PdfDeclarationFont, PdfToUnicodeDecoder | undefined>();
+
+function decoder(font: PdfDeclarationFont) {
+  if (!decoders.has(font)) decoders.set(font, pdfToUnicodeDecoder(font));
+  return decoders.get(font);
+}
+
+export function braceForAlternate(objects: PdfiumDeclarationObjects, record: BoundDeclaration) {
+  if (record.kind !== 'ActualText' || record.text.length !== 1 || record.end !== record.start + 1) return;
+  const [a, b] = record.source.showRange;
+  const show = objects.source.shows[a], object = objects.shows[a];
+  if (b !== a + 1 || !show?.font?.cidFont || object?.glyphs.length !== 1 || show.strings.length !== 1
+    || show.strings[0]!.bytes.length !== 2 || object.glyphs[0]!.character.text !== record.text) return;
+  const codes = decoder(show.font)?.(show.strings[0]!.bytes);
+  if (codes?.length === 1) return bindMathBrace(objects, show, codes[0]!, object.glyphs[0]!.character, record.start, 0, record.source);
+}
 
 function glyphGroups(objects: PdfiumDeclarationObjects, object: PdfiumPaint, count: number, vertical: boolean): ObjectCharacter[][] | undefined {
   const { glyphs } = object;
@@ -119,8 +135,7 @@ export function bindFontGlyphs(objects: PdfiumDeclarationObjects, show: PdfDecla
   const embedded = !!font.trueType && objects.usesEmbeddedFont(object);
   const digest = cff || type1Program || embedded ? objects.embeddedFontSha256(object) : undefined;
   const type1 = type1Program && type1Program.sha256 === digest ? type1Program.glyphs : undefined;
-  if (!decoders.has(font)) decoders.set(font, pdfToUnicodeDecoder(font));
-  const decode = decoders.get(font);
+  const decode = decoder(font);
   if (!decode) return false;
   const strings: PdfToUnicodeCode[][] = [];
   let count = 0, complete = true;
@@ -203,6 +218,12 @@ export function bindFontGlyphs(objects: PdfiumDeclarationObjects, show: PdfDecla
         pua.bind(object, font, character, privateUseText, source);
       }
       const detail = group.length === 1 && glyphFinding(font, code, character, byte, cffGlyph);
+      const brace = font.cidFont && group.length === 1 && bindMathBrace(objects, show, code, character, start, stringIndex);
+      if (brace) {
+        if (run) { budget.add(records, run); run = undefined; }
+        budget.add(records, brace);
+        continue;
+      }
       const markDigest = font.mark && group.length === 1 && code.byteLength === 1
         && (code.status === 'unmapped' && detail && detail.reason === 'unresolved-font-code'
           || code.status === 'mapped' && !detail && code.text === character.text && /^[!-~]$/u.test(code.text))

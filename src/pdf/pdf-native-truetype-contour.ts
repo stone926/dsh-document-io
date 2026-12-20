@@ -2,7 +2,7 @@
 // separate streams. Hinting instructions are skipped as opaque bytes.
 type Point = { x: number; y: number; on: boolean };
 
-function readPoints(bytes: Buffer, count: number) {
+export function readPoints(bytes: Buffer, count: number) {
   let offset = 14 + bytes.readUInt16BE(12);
   const flags: number[] = [];
   while (flags.length < count) {

@@ -120,6 +120,7 @@ export interface PdfCidGlyphSource {
 export interface PdfCidFont {
   programId: string;
   program(): PdfEmbeddedProgram | undefined;
+  programBytes(): Uint8Array | undefined;
   glyphSource(sourceCode: string): PdfCidGlyphSource | undefined;
 }
 
@@ -182,7 +183,7 @@ export function readPdfCidFont(font: PDFDict, id: string, encoding: PdfCMapDecla
   if (map !== undefined && pdfName(mapping) !== 'Identity' && !(mapping instanceof PDFRawStream)) return;
   const mapId = mapping instanceof PDFRawStream ? map instanceof PDFRef ? map.toString() : `${id}/DescendantFonts/0/CIDToGIDMap` : 'Identity';
   let gids: Uint8Array | null | undefined;
-  return { programId: file.toString(), program: () => embeddedProgram(loadBytes(stream)), glyphSource: sourceCode => {
+  return { programId: file.toString(), program: () => embeddedProgram(loadBytes(stream)), programBytes: () => loadBytes(stream), glyphSource: sourceCode => {
     if (!/^[0-9A-F]{4}$/.test(sourceCode)) return;
     const cid = Number.parseInt(sourceCode, 16);
     let glyphId = cid;

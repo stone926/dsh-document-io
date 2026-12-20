@@ -161,7 +161,8 @@ function readPage(runtime: PdfiumRuntime, page: Ptr, number: number, maxCharacte
         ...(strokedFrames.length && { strokedFrames }),
         ...(geometry.shortBars.length && { shortBars: geometry.shortBars }),
         ...(imageObjects.length && { imageObjects }),
-        ...((geometry.shapes.frames.length || geometry.shapes.lines.length) && { shapes: geometry.shapes }),
+        ...((geometry.shapes.frames.length || geometry.shapes.lines.length || geometry.shapes.parentheses?.length
+          || geometry.shapes.bars?.length) && { shapes: geometry.shapes }),
         ...(vectorPrimitives.length && { vectorPrimitives }),
         ...(smallContours.length && { smallContours }),
         ...(arrowheads.length && { arrowheads }),

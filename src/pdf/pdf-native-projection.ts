@@ -18,6 +18,7 @@ import { pdfTableCellCovers, pdfTableCellProjector, pdfTableSourceRange, renderP
 import { pdfRasterRegionNote, type PdfRasterRegion } from './pdf-native-raster-regions.js';
 import { charactersBySourceLine, pdfInlineStyles, renderPdfInlineStyles, type PdfInlineStyle } from './pdf-native-inline-styles.js';
 import { PDF_FIGURE_END, pdfFigureStart, type PdfFigureRegion, pdfSparseTextNote, pdfVectorDiagramNote, PDF_VECTOR_NOTE_REASON, PDF_VISUAL_ONLY_MARKER, pdfVisualGraphicsNote, type PdfVisualCoverage } from './pdf-native-visual-coverage.js';
+import { mathFences } from './pdf-native-math-fences.js';
 import { PdfInlineGraphics } from './pdf-native-inline-graphics.js';
 import { PDF_NUMBER_JOIN_RULE } from './pdf-native-line-numbers.js';
 import { PDF_SCRIPT_JOIN_RULE, pdfSplitScriptJoiner, syntheticPdfSpace, unionPdfLineBounds,
@@ -146,6 +147,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
   const panels = table ? undefined : layout?.panels;
   const extras = currentRecoveryMode() === 'heuristic' && layout && !panels && !table
     ? { rasterRegions, imageObjects: layout.imageObjects, horizontalStyleRules } : undefined;
+  const fences = mathFences(layout?.shapes?.parentheses, characters);
   const graphics = pageTop !== undefined && (layout?.smallContours?.length || extras?.rasterRegions?.length || extras?.imageObjects?.length)
     ? new PdfInlineGraphics(layout?.smallContours ?? [], pageTop, extras) : undefined;
   let ordered: DiagramOrder | undefined = layout?.order;
@@ -169,7 +171,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
     for (const row of rows) {
       const sources = [...new Set(row.labels.flatMap(label => label.spans.map(span => span[0])))];
       const declaration = pdfLineDeclarationEvidence(declarationLines, sources);
-      const styles = pdfInlineStyles(row.text, row.glyphs, row.layout ? [] : horizontalStyleRules ?? [], pageWidth, pageTop);
+      const styles = pdfInlineStyles(row.text, row.glyphs, row.layout ? [] : horizontalStyleRules ?? [], pageWidth, pageTop, undefined, undefined, fences);
       const styled = renderPdfInlineStyles(row.text, styles);
       const rules = [PDF_FIGURE_LABELS];
       if (normalized) rules.push('normalize-newlines');
@@ -302,7 +304,7 @@ export function* projectNativePdfPage(text: string, page: number, policy: PdfPro
       }
       return invisibleCount > 0 && visibleCount === 0;
     })();
-    const inlineStyles = pdfInlineStyles(input, glyphs, horizontalStyleRules ?? [], pageWidth, pageTop, graphics, mergedSourceLines);
+    const inlineStyles = pdfInlineStyles(input, glyphs, horizontalStyleRules ?? [], pageWidth, pageTop, graphics, mergedSourceLines, fences);
     const styled = renderPdfInlineStyles(input, inlineStyles, lineHyphens(glyphs));
     if (inlineStyles.length) rules.push('inline-style-annotation');
     if (styled.sourceEscaped) rules.push('reserved-inline-style-marker');

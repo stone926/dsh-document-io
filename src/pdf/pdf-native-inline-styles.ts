@@ -1,5 +1,7 @@
 import { PDF_STYLE_TOKENS as styleTokens, RESERVED_PDF_INLINE as reservedInlineSource } from '../inline-markup.js';
 import { emphasisCss } from '../text-emphasis.js';
+import { parenthesisStyles, validParentheses, type MathFences } from './pdf-native-math-fences.js';
+import type { FencePair } from './pdfium-engine-compound.js';
 import type { PdfInlineGraphics } from './pdf-native-inline-graphics.js';
 import { isPdfWhitespace } from './pdf-native-source.js';
 import { hasUnescapedPdfControls } from './pdf-native-diagnostics.js';
@@ -19,7 +21,9 @@ interface Range {
 }
 
 export interface PdfInlineStyle extends Range {
-  kind: 'underDot' | 'underline' | 'bold' | 'super' | 'sub' | 'red' | 'blank' | 'graphic' | 'unverified';
+  kind: keyof typeof styleTokens | 'blank' | 'graphic';
+  pair?: FencePair;
+  compact?: true;
   bbox?: PdfiumBox;
 }
 
@@ -255,6 +259,7 @@ export function pdfInlineStyles(
   pageTop?: number,
   graphics?: PdfInlineGraphics,
   sourceLines?: readonly number[],
+  fences?: MathFences,
 ): PdfInlineStyle[] {
   if (!rawLine || !lineChars?.length) return [];
   const spans: LineCharSpan[] = [];
@@ -291,6 +296,7 @@ export function pdfInlineStyles(
   const marked = markers.length ? new Set(markers.map(item => item.start)) : undefined;
   const styles: PdfInlineStyle[] = [
     ...flaggedRanges(spans, 'underDot', char => char.underDot === true, 1),
+    ...parenthesisStyles(rawLine, spans, fences),
     ...scripts,
     ...underlines.map(range => ({ ...range, kind: 'underline' as const })),
     ...flaggedRanges(spans, 'red', char => char.redText === true, 2),
@@ -347,7 +353,10 @@ export function validPdfInlineStyles(value: unknown, text: string): value is Pdf
     const { start, end, kind } = item;
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start < previousStart
       || end < start || end > text.length || splitsPair(start) || splitsPair(end)) return false;
-    if (kind === 'graphic') {
+    if (kind === 'parentheses') {
+      if (start === end || !validParentheses(item.pair, text, start, end)
+        || item.compact !== undefined && (item.compact !== true || text[start - 1] !== ' ')) return false;
+    } else if (kind === 'graphic') {
       const box = item.bbox;
       if (start !== end || !Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite)
         || box[0] < 0 || box[1] < 0 || box[0] >= box[2] || box[1] >= box[3]) return false;
@@ -367,6 +376,7 @@ export function renderPdfInlineStyles(rawLine: string, styles: readonly PdfInlin
   const opens = new Map<number, string[]>();
   const closes = new Map<number, string[]>();
   const markers = new Map<number, string>();
+  const omitted = new Set(styles.filter(s => s.kind === 'parentheses' && s.compact).map(s => s.start - 1));
 
   for (const { start, end, kind } of styles) {
     if (kind === 'blank' || kind === 'graphic') {
@@ -403,7 +413,7 @@ export function renderPdfInlineStyles(rawLine: string, styles: readonly PdfInlin
       offsets.push(text.length);
       nextOffset++;
     }
-    if (pos < rawLine.length) {
+    if (pos < rawLine.length && !omitted.has(pos)) {
       const ch = rawLine[pos]!;
       text += encodeHtml && (ch === '<' || ch === '>' || ch === '&' || ch === '"') ? encodeHtml(ch) : ch;
     }

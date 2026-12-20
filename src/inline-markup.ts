@@ -6,6 +6,7 @@ export const PDF_STYLE_TOKENS = {
   bold: ['<strong>', '</strong>'],
   super: ['^{', '}'],
   sub: ['_{', '}'],
+  parentheses: ['(', ')'],
   red: ['<span style="color:red">', '</span>'],
   unverified: ['<span data-pdf-encoding="unverified">', '</span>'],
 } as const;
