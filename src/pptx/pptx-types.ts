@@ -141,7 +141,15 @@ export interface PptxTable extends TableIR, PptxTableLayers {
   firstRowStyle?: true;
 }
 
+export interface PptxLayoutBrace {
+  shapeId: number;
+  box: PptxBox;
+  openRight: boolean;
+  tip: number;
+}
+
 export interface PptxPage {
+  layoutBraces?: PptxLayoutBrace[];
   media?: import('../image/media-containers.js').MediaPart[];
   links?: string[];
   page_no: number;

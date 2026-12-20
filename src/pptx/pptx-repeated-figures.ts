@@ -27,7 +27,7 @@ export function foldRepeatedFigures(entries: LineBlock[], raw: ExtractedStructur
   if (slideCount < 5) return entries;
   const groups = new Map<string, FigureGroup>(), candidates = new Map<LineBlock, Candidate>();
   for (const entry of entries) {
-    const match = entry.label === 'picture' && PICTURE_REF.exec(entry.blockId ?? '');
+    const match = !entry.spatialPrefix && entry.label === 'picture' && PICTURE_REF.exec(entry.blockId ?? '');
     if (!match) continue;
     const index = Number(match[1]), item = raw.pictures?.[index], asset = prepared.get(index);
     if (!item?.plainPlacement || item.equationPreview || !item.sourceOrdinal || asset?.evidenceKind !== 'embedded-asset' || !asset.imageHash) continue;

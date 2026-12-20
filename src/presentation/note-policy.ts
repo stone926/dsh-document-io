@@ -174,7 +174,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
   PPT_PREVIEW_TEXT: reader('located', () => 'Equation preview text · layout from glyph positions'),
   PPTX_VISUAL_DETAIL: reader('located', () => onImage('visual details outside the text')),
   PPTX_DIAGRAM_LAYOUT: reader('unit', () => onImage(
-    'check diagram connections')),
+    'check diagram layout')),
   PDF_DIRECTION_CONTROLS: diagnostics,
   PDF_DECLARATION_COVERAGE: diagnostics,
 

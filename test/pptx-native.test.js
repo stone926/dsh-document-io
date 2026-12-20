@@ -394,7 +394,11 @@ test('PPTX replaces slide-number fields inline without replacing cached dates or
   const expected = '2011年12月3日 星期六  page  13 / <number> <sup>13</sup>';
   assert.ok(view.split('\n').includes(expected));
   assert.ok(view.split('\n').includes(`[slide-number] ${expected}`));
-  assert.equal(view.split('\n').filter(line => line === '[slide-number] 13').length, 2);
+  assert.equal(view.split('\n').filter(line => line === '[slide-number] 13').length, 1);
+  const numberBlock = index.blocks.find(block => view.split('\n')[block.startLine - 1] === '[slide-number] 13');
+  assert.equal(numberBlock.mergedBlockIds.length, 1);
+  assert.equal(numberBlock.locations.length, 2);
+  assert.equal(document.texts.filter(row => row.furniture?.role === 'slide-number' && row.text === '13').length, 2);
   const sourceObject = 'deck/slides/First.xml#shape-20/paragraph-1';
   const mixedParagraph = document.texts.find(item => item.sourceObject === sourceObject);
   assert.equal(mixedParagraph.text, expected);

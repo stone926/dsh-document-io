@@ -302,6 +302,7 @@ export interface TableWindow {
 }
 
 export interface LineBlock {
+  spatialPrefix?: string;
   tableWindow?: TableWindow;
   blockId?: string; mergedBlockIds?: string[]; startLine: number; endLine: number; locations?: GridLocation[];
   prose?: SlideProse;

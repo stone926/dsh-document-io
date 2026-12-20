@@ -4,7 +4,7 @@ import { currentRecoveryMode } from '../recovery-policy.js';
 import { intersectsBox } from './pptx-geometry.js';
 import { shapeNonvisual } from './pptx-placeholders.js';
 import type { PptxBox, PptxDiagramConnection, PptxOverlayShape, PptxPage, PptxShapeNode, PptxShapeTransform, PptxTable, PptxText } from './pptx-types.js';
-import { A, P, child, descendants, get, isXml, xmlInteger } from './pptx-xml.js';
+import { A, P, child, children, descendants, get, isXml, xmlInteger } from './pptx-xml.js';
 import { BLOCK_ARROW_SPEC, connectorEndpoints, nearest, pointToBoxDistance, snapArrow } from './pptx-connectors.js';
 
 const MAX_EVIDENCE_PER_OBJECT = 64;
@@ -138,6 +138,18 @@ export function inspectSlideLayout(
     const { element, shapeId } = node;
     const properties = child(element, P, 'spPr');
     const text = labels.get(shapeId);
+    const { transform, box } = node;
+    const preset = shape.diagram?.geometry;
+    if (box && transform && !text && preset && /^(?:left|right)(?:Brace|Bracket)$/u.test(preset)
+      && !child(child(properties, A, 'ln'), A, 'noFill')
+      && transform.matrix[1] === 0 && transform.matrix[2] === 0) {
+      const adjust = children(child(child(properties, A, 'prstGeom'), A, 'avLst'), A, 'gd')
+        .find(gd => get(gd, 'name') === 'adj2');
+      const ratio = adjust ? Number(/^val (\d+)$/u.exec(get(adjust, 'fmla') ?? '')?.[1]) / 100_000 : 0.5;
+      const tip = transform.matrix[5] + transform.matrix[3] * transform.height * ratio;
+      if (ratio > 0 && ratio < 1) (page.layoutBraces ??= []).push({ shapeId, box, tip,
+        openRight: preset.startsWith('left') === (transform.matrix[0] > 0) });
+    }
     if (isXml(element, P, 'cxnSp')) {
       const binding = child(child(element, P, 'nvCxnSpPr'), P, 'cNvCxnSpPr');
       connectors.push({ ...readConnector(shape.sourceObject, binding, properties), group, label: text });

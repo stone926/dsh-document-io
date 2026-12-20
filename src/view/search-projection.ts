@@ -280,7 +280,7 @@ function captionInMarker(line: string, at: number) {
 
 const STANDALONE_INLINE_MARKER = new RegExp(
   '^\\[(?:image|inline image|floating image|glyph image|figure|equation preview|equation unavailable|equation source|equation object'
-  + '|embedded|media|audio|video|noteref|list number unresolved|blank|Nested table|field|hidden|revision|table|chart|diagram|drawing'
+  + '|embedded|media|audio|video|noteref|list number unresolved|blank|Nested table|field|hidden|revision|table|chart|diagram|drawing|brace layout|column|row|right'
   + '|continued|notes|positioned equation|covered shape|animation|textbox continuation|comments? \\d+(?:–\\d+)?|(?:footnote|endnote|comment) · stories/)\\b[^\\]]*\\]',
   'iu',
 );

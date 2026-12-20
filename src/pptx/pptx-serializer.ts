@@ -1,10 +1,12 @@
 import type { SlideProse } from '../grid-types.js';
+import { spatialReading } from './pptx-spatial-reading.js';
+import { objectCaption } from '../office/object-caption.js';
 import { escapeLine } from '../line-escape.js';
 import { SCRIPT_READING_TOKENS } from './pptx-text.js';
 import { furniturePrefix } from './pptx-furniture.js';
 import type { PptxBounds, PptxItem, PptxPage, PptxText } from './pptx-types.js';
 
-const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|floating image|glyph image|figure|repeated figures?|media|textbox|labels|drawing|\d+ drawings|chart|diagram|connections|embedded|header|footer|date|equation|comment|footnote|endnote|notes?|small|code|continued|no extracted text|visual-only|covered shape|positioned equation)\b/gim;
+const RESERVED_MARKER = /^[^\S\n]*\[(?:page|slide|sheet|workbook|formula|table|image|floating image|glyph image|figure|repeated figures?|media|textbox|labels|drawing|\d+ drawings|chart|diagram|brace layout|column|row|right|connections|embedded|header|footer|date|equation|comment|footnote|endnote|notes?|small|code|continued|no extracted text|visual-only|covered shape|positioned equation)\b/gim;
 const LINE_PREFIX_RESERVE = 22;
 const CONTINUATION_PREFIX = '[continued] ';
 const MAX_LIST_INDENT = 12;
@@ -26,6 +28,7 @@ export interface PptxViewBlock {
   generated?: true;
   visualDetail?: true;
   previewText?: true;
+  spatialPrefix?: string;
   sourceFurniture?: Record<string, unknown>;
 }
 
@@ -83,7 +86,8 @@ function itemEntry(item: PptxItem): ViewEntry | undefined {
   if (item.content_layer === 'hidden') {
     const tag = item.hiddenReason === 'occluded' ? 'occluded shape'
       : item.hiddenReason === 'group-hidden' ? 'hidden group' : 'hidden shape';
-    const name = item.shapeName ? ` "${escapeMultiline(item.shapeName.slice(0, 60))}"` : '';
+    const caption = objectCaption(item.shapeName);
+    const name = caption ? ' ' + JSON.stringify(escapeMultiline(caption.slice(0, 60))) : '';
     text = `[${tag}${name}] ${text}`;
   } else if (item.label === 'comment') text = '[comment] ' + (item.author ? escapeMultiline(item.author) + ': ' : '') + text;
   else if (item.content_layer === 'notes') text = '[notes] ' + text;
@@ -151,10 +155,34 @@ export function* slideView(record: PptxPage, items: readonly PptxItem[], suppres
   const drawingMarker = '[drawing]';
   const pendingDrawings: ViewEntry[] = [];
   let announced = false;
-  for (const item of ordered.items) {
-    if (item.self_ref && suppressed.has(item.self_ref)) continue;
+  const visible = ordered.items.filter(item => !item.self_ref || !suppressed.has(item.self_ref));
+  const furniture = new Map<string, PptxItem[]>();
+  const furnitureKey = (item: PptxItem) => item.content_layer === 'furniture' && item.furniture?.role
+    ? JSON.stringify([item.furniture.role, item.text]) : undefined;
+  for (const item of visible) {
+    const key = furnitureKey(item);
+    if (!key) continue;
+    const copies = furniture.get(key) ?? [];
+    copies.push(item);
+    furniture.set(key, copies);
+  }
+  for (const { item, prefix, joined } of spatialReading(record, visible)) {
     const entry = itemEntry(item);
     if (!entry) continue;
+    const key = furnitureKey(item);
+    const copies = key ? furniture.get(key) : undefined;
+    if (copies && copies[0] !== item) continue;
+    if (joined || copies && copies.length > 1) {
+      const parts = (joined ?? copies!).map(row => itemEntry(row)!);
+      entry.block.mergedBlockIds = parts.slice(1).map(row => row.block.blockId);
+      entry.block.locations = parts.flatMap(row => row.block.locations);
+      if (joined) entry.text = parts.map(row => row.text).join('');
+    }
+    if (prefix) {
+      delete entry.block.prose;
+      if (item.label === 'picture') entry.block.spatialPrefix = prefix;
+      entry.text = prefix + entry.text;
+    }
     if ('diagram' in item && item.diagram === 'connections' && ordered.merged.length) {
       entry.block.mergedBlockIds = ordered.merged.map(row => row.self_ref);
       entry.block.locations = ordered.merged.flatMap(row => itemEntry(row)!.block.locations);

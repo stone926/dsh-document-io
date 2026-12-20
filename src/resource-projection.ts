@@ -868,12 +868,13 @@ export function projectReading(owner: Pick<DocumentResources, 'config' | 'regist
         const caption = pictureCaption(raw.pictures?.[index]);
         const head = imageRoute ? `${tag} ${displayRoute(imageRoute, 'read_image')}`
           : reason === EMBEDDED_IMAGE_RENDERER_UNAVAILABLE ? `${tag}: Sharp unavailable` : `${tag}: not extracted`;
-        const text = captionedMarker(head, caption, maxLineChars);
+        const prefix = entry.spatialPrefix && entry.spatialPrefix.length + head.length + 2 <= maxLineChars ? entry.spatialPrefix : '';
+        const text = prefix + captionedMarker(head, caption, maxLineChars - prefix.length);
         if (!imageRoute && slide) entry.visualDetail = true;
         const compact = presentation && text.length > maxLineChars;
         const marker = captionedMarker(imageRoute ? `${tag} ${id}` : `${tag} not read`, caption, maxLineChars);
         replacement.set(entry.startLine, { end: entry.endLine, lines: [compact ? marker : text], markerOffset: 0 });
-        if (imageRoute) bind({ ...ref(uri(imageRoute), caption?.text ?? `${eqPreview ? 'Equation preview' : 'Figure'} ${id} embedded-asset`, 'image'), inline: !compact }, entry.startLine);
+        if (imageRoute) bind({ ...ref(uri(imageRoute), caption?.text ?? `${eqPreview ? 'Equation preview' : 'Figure'} ${id}`, 'image'), inline: !compact }, entry.startLine);
         else bind({ label: `${eqPreview ? 'Equation preview' : 'Figure'} ${id}`, uri: null, kind: 'image', status: 'unavailable', reason: reason!, inline: true }, entry.startLine);
       }
     }

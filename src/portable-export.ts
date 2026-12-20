@@ -159,7 +159,8 @@ function renderPortableLines(
       for (const image of entry.images) {
         const pattern = imageMarkerPattern(image);
         if (pattern.test(remaining)) {
-          remaining = remaining.replace(pattern, '').trim();
+          remaining = remaining.replace(pattern, '');
+          remaining = /^ {2,}-\s*$/u.test(remaining) ? '' : remaining.trim();
           figures.push(imageFigureHtml(image));
           placed.add(image);
         }

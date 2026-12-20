@@ -8,7 +8,8 @@ import { officeImageCrop, OFFICE_CROP_UNITS } from './office-image-crop.js';
 // used by the shared diagram projection, leaving other presets in the source.
 const shapePresets = new Map<number, string>([
   [1, 'rect'], [2, 'roundRect'], [3, 'ellipse'], [4, 'diamond'], [7, 'parallelogram'], [8, 'trapezoid'], [9, 'hexagon'],
-  [20, 'line'], [22, 'can'], [75, 'pic'], [109, 'flowChartProcess'], [110, 'flowChartDecision'],
+  [20, 'line'], [22, 'can'], [75, 'pic'],
+  [85, 'leftBracket'], [86, 'rightBracket'], [87, 'leftBrace'], [88, 'rightBrace'], [109, 'flowChartProcess'], [110, 'flowChartDecision'],
   [111, 'flowChartInputOutput'], [112, 'flowChartPredefinedProcess'], [114, 'flowChartDocument'],
   [116, 'flowChartTerminator'], [117, 'flowChartPreparation'], [120, 'flowChartConnector'],
   [132, 'flowChartMagneticDisk'], [202, 'textbox'],

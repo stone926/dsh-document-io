@@ -26,7 +26,7 @@ export function slideFigureExportReferences(view: TextResource, uri: (route: str
     if (block.mapping !== REPEATED_FIGURE_MAPPING) continue;
     for (const id of block.mergedBlockIds ?? []) {
       const route = slidePictureRoute(id);
-      if (route) references.push({ ...ref(uri(route), `Figure ${id.split(':').at(-1)} embedded-asset`, 'image'),
+      if (route) references.push({ ...ref(uri(route), `Figure ${id.split(':').at(-1)}`, 'image'),
         lines: [{ start: block.startLine, end: block.endLine }] });
     }
   }
