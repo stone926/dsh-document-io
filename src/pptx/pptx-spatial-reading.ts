@@ -1,7 +1,8 @@
+import { lineLayouts } from './pptx-line-layout.js';
 import { braceGroups, pictureGroups, type SpatialCell } from './pptx-spatial-groups.js';
 import type { PptxItem, PptxPage, PptxText } from './pptx-types.js';
 
-interface Entry { item: PptxItem; prefix?: string; joined?: PptxItem[]; separator?: string }
+interface Entry { item: PptxItem; layoutText?: string; prefix?: string; joined?: PptxItem[]; separator?: string }
 
 function isLabel(item: PptxItem): item is PptxText {
   return item.label === 'paragraph' && !item.marker && !item.generated && !item.readingText
@@ -47,10 +48,22 @@ function labelEntries(cell: SpatialCell, depth: number): Entry[] {
 
 // Work on the reading projection only. The original shape text, paragraphs,
 // ordinals and bounds remain available to timing, search and exports.
-export function* spatialReading(page: PptxPage, items: readonly PptxItem[]): Generator<Entry> {
+export function* spatialReading(page: PptxPage, items: readonly PptxItem[], width: number): Generator<Entry> {
   const entries = layout(page, items);
+  const placed = page.shapeGraph?.unresolved?.length && items.length <= 512
+    ? lineLayouts(page.shapeGraph, items, width, isLabel) : undefined;
+  const emitted = new Set<string>();
   for (let i = 0; i < entries.length; i++) {
     const current = entries[i]!;
+    const group = placed?.get(current.item);
+    if (group) {
+      const key = group.items[0]!.self_ref;
+      if (!emitted.has(key)) {
+        emitted.add(key);
+        yield { item: current.item, layoutText: group.text, joined: [current.item, ...group.items.filter(n => n !== current.item)] };
+      }
+      continue;
+    }
     const ids = current.item.prov[0]?.formulaLine;
     if (ids && ids.length > 1 && ids.every((id, j) => {
       const member = entries[i + j];

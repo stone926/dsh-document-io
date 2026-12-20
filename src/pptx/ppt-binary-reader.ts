@@ -211,7 +211,7 @@ export class BinarySlideReader {
     if (timing) {
       page.timing = timing;
       timingSubjects(timing, page, structure);
-      marker(timingMarker(timing, number), 'timing');
+      marker(timingMarker(timing, number, this.config.readMaxLineLength), 'timing');
     }
     if (notesUnverified) marker('[speaker notes · source mapping unverified]', 'notes');
     for (const entry of speaker?.bodies ?? []) {

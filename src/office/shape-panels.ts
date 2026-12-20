@@ -1,4 +1,5 @@
 import { DEFAULT_MERMAID_NODES, type MermaidPanel } from '../mermaid-projection.js';
+import { readingRows } from './office-reading-order.js';
 import type { OfficeBox } from './office-reading-order.js';
 import type { ShapeGraph, ShapeNode } from './shape-graph.js';
 
@@ -54,9 +55,9 @@ function subtitles(panels: Panel[], captions: Placed[]) {
   for (const { box } of panels) {
     const hits = captions.filter(n => {
       const gap = n.box[1] - box[3];
-      return !n.title && n.text.length <= 48 && !/[$\r\n]/u.test(n.text) && gap >= 0 && gap <= 26 * pt
+      return !n.title && n.text.length <= 48 && !/[$\r\n]/u.test(n.text) && gap >= 0 && gap <= 40 * pt
         && Math.abs(center(n.box) - center(box)) <= Math.min(24 * pt, width(box) * .2)
-        && width(n.box) >= .4 * width(box) && width(n.box) <= 2 * width(box);
+        && width(n.box) >= .4 * width(box) && width(n.box) <= 2.25 * width(box);
     });
     if (hits.length !== 1 || titles.includes(hits[0]!)) return;
     titles.push(hits[0]!);
@@ -94,7 +95,8 @@ export function shapePanels(graph: ShapeGraph, nodes: Map<number, ShapeNode | nu
   }
   const islands = panels.flatMap(p => p.isolated);
   if (endpoints.size + islands.length > DEFAULT_MERMAID_NODES) return;
-  panels.sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0]);
+  const order = readingRows(panels.map(panel => panel.box)).flat().map(i => panels[i]!);
+  panels.splice(0, panels.length, ...order);
   const titles = subtitles(panels, candidates.filter(c => !islands.includes(c)));
   const upper = panels[0]!.box, lower = panels[1]!.box;
   const vertical = upper[3] <= lower[1];

@@ -1,3 +1,4 @@
+import { detailMarker } from '../office/shape-labels.js';
 import { formulaCaption } from '../office/formula-reading.js';
 import { objectCaption } from '../office/object-caption.js';
 import type { SlideTiming, TimingNode, TimingSubject, Trigger } from './pptx-timing.js';
@@ -58,7 +59,7 @@ function objectKey(id: string, node?: TimingNode) {
   return JSON.stringify([id, node?.diagramPart, node?.paragraphs]);
 }
 
-export function timingMarker(timing: SlideTiming, page: number) {
+export function timingMarker(timing: SlideTiming, page: number, width = Infinity) {
   const kinds = new Set<string>(), targets = new Set<string>();
   for (const n of timing.nodes) {
     if (groups.has(n.kind)) continue;
@@ -69,8 +70,9 @@ export function timingMarker(timing: SlideTiming, page: number) {
     if (!['set', 'anim', 'media', 'audio', 'video'].includes(n.kind)) kinds.add(effect(n));
   }
   const summary = [...kinds].join(', ');
-  return '[' + join(['animation', summary.length <= 48 && summary, targets.size > 1 && targets.size + ' targets',
-    `slides/${page}/timing.txt`]) + ']';
+  const details = [summary.length <= 48 && summary, targets.size > 1 && targets.size + ' targets']
+    .filter((value): value is string => !!value);
+  return detailMarker('animation', `slides/${page}/timing.txt`, details, width);
 }
 
 interface Group { node: TimingNode; children: Group[] }

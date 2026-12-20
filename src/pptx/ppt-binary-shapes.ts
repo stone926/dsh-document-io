@@ -76,7 +76,7 @@ export function binaryConnections(shapes: BinaryShape[], rules: Buffer[], labels
   if (!connectors.length) return;
   return shapeGraph(shapes.filter(s => !s.hidden && !ids.has(s.id) && !(s.flags & 1)).map(s => ({
     id: s.id, text: shapeParagraphs(labels.get(s.id)?.split('\n') ?? []) || undefined, box: s.box ?? undefined, geometry: binaryShapePreset(s.type),
-    sourceObject: s.source, group: s.parent ? shapes[s.parent - 1]?.id : undefined,
+    sourceObject: s.source, group: s.parent && !(shapes[s.parent - 1]!.flags & 4) ? shapes[s.parent - 1]!.id : undefined,
   })), connectors);
 }
 

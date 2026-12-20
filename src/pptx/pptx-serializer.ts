@@ -166,7 +166,7 @@ function inlineDiagram(page: PptxPage, items: readonly PptxItem[], suppressed: R
   return { items: rest, merged };
 }
 
-export function* slideView(record: PptxPage, items: readonly PptxItem[], suppressed: ReadonlySet<string>): IterableIterator<ViewEntry> {
+export function* slideView(record: PptxPage, items: readonly PptxItem[], suppressed: ReadonlySet<string>, width = 2000): IterableIterator<ViewEntry> {
   const page = record.page_no, ordered = inlineDiagram(record, items, suppressed);
   yield slideEntry(page, 'slide_marker', 'marker', `[Slide ${page}]`);
   const drawingMarker = '[drawing]';
@@ -183,7 +183,7 @@ export function* slideView(record: PptxPage, items: readonly PptxItem[], suppres
     copies.push(item);
     furniture.set(key, copies);
   }
-  for (const { item, prefix, joined, separator } of spatialReading(record, visible)) {
+  for (const { item, prefix, joined, separator, layoutText } of spatialReading(record, visible, width)) {
     const entry = itemEntry(item);
     if (!entry) continue;
     const key = furnitureKey(item);
@@ -196,7 +196,7 @@ export function* slideView(record: PptxPage, items: readonly PptxItem[], suppres
       if (joined) {
         delete entry.block.alignedColumns;
         delete entry.block.prose;
-        entry.text = parts.map((row, i) => !i || !separator || /[，。！？：；、]$/u.test(parts[i - 1]!.text)
+        entry.text = layoutText ?? parts.map((row, i) => !i || !separator || /[，。！？：；、]$/u.test(parts[i - 1]!.text)
           ? row.text : separator + row.text).join('');
       }
     }

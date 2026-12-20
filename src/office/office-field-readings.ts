@@ -1,6 +1,6 @@
 import { formatIntervals, intervalsOf } from '../view/intervals.js';
 import { timingLines } from '../pptx/pptx-timing-reading.js';
-import { relationLines } from './shape-reading.js';
+import { hasSlideRelations, relationLines } from './shape-reading.js';
 import { wordHyperlinkAddress } from '../word/word-hyperlink.js';
 import { commentHeader, storyAddress } from '../word/word-story-reading.js';
 import { counted } from './shape-labels.js';
@@ -128,7 +128,7 @@ export function presentationFields(raw: PptxStructure, config: DocumentConfig, s
     if (page.timing) result.push(['slides/' + page.page_no + '/timing.txt', {
       ...fieldReading('animation timing', timingLines(page.timing), config), raw: page.timing,
     }]);
-    if (!page.shapeGraph) continue;
+    if (!page.shapeGraph || !hasSlideRelations(page.shapeGraph)) continue;
     const graph = page.shapeGraph;
     result.push([`slides/${page.page_no}/relations.txt`, {
       ...fieldReading('shape connections', relationLines(graph, { width: config.readMaxLineLength, slide: page.page_no }), config), raw: graph,

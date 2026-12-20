@@ -150,9 +150,20 @@ export function renderConnectionsMermaid(
     return name + labels.get(id)!;
   };
   const bodyLines = ['flowchart ' + direction];
-  const line = (edge: typeof resolved[number]) => `${nodeRef(edge.from)} ${edge.arrow} ${nodeRef(edge.to)}`;
+  const emitEdge = (edge: typeof resolved[number], indent: string) => {
+    const first = nodeRef(edge.from), last = nodeRef(edge.to);
+    const entry = `${indent}${first} ${edge.arrow} ${last}`;
+    if (entry.length <= (limits?.mermaidMaxLineChars ?? Infinity)) {
+      bodyLines.push(entry);
+      return;
+    }
+    const a = emitted.get(edge.from)!, b = emitted.get(edge.to)!;
+    if (first !== a) bodyLines.push(indent + first);
+    if (last !== b) bodyLines.push(indent + last);
+    bodyLines.push(`${indent}${a} ${edge.arrow} ${b}`);
+  };
   if (!panels?.length) {
-    for (const edge of resolved) bodyLines.push('  ' + line(edge));
+    for (const edge of resolved) emitEdge(edge, '  ');
   } else {
     const assigned = new Set<string>();
     for (const [i, panel] of panels.entries()) {
@@ -168,7 +179,7 @@ export function renderConnectionsMermaid(
       bodyLines.push(`  subgraph p${i + 1}[${quoteMermaid(title)}]`);
       for (const edge of resolved) {
         if (group.has(edge.from) !== group.has(edge.to)) return;
-        if (group.has(edge.from)) bodyLines.push('    ' + line(edge));
+        if (group.has(edge.from)) emitEdge(edge, '    ');
       }
       for (const node of panel.isolated ?? []) {
         if (idMap.has(node.id)) return;

@@ -5,6 +5,18 @@ export function shapeParagraphs(parts: readonly string[]) {
   return parts.join(short ? '' : ' ').replace(/\s+/gu, ' ').trim();
 }
 
+// Preserve the destination and the most important trailing facts when
+// the host requests a narrow line. Each optional clause is indivisible.
+export function detailMarker(head: string, route: string, details: string[], width: number) {
+  const core = head + ' · ' + route;
+  if (core.length + 2 > width) return '[' + route + ']';
+  let extra = '';
+  for (const item of details.slice().reverse()) {
+    if (core.length + extra.length + item.length + 5 <= width) extra = ' · ' + item + extra;
+  }
+  return '[' + head + extra + ' · ' + route + ']';
+}
+
 export function quoted(value: string) {
   return '"' + value.replace(/[\r\n\t]+/gu, ' ').replaceAll('"', '\\"') + '"';
 }

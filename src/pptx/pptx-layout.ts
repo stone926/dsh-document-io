@@ -157,11 +157,17 @@ export function inspectSlideLayout(
     if (isXml(element, P, 'cxnSp')) {
       if (!text && child(child(properties, A, 'ln'), A, 'noFill')) return shape;
       const binding = child(child(element, P, 'nvCxnSpPr'), P, 'cNvCxnSpPr');
-      connectors.push({ ...readConnector(shape.sourceObject, binding, properties), group, stroke: paint?.stroke, label: text });
+      const connector: ShapeConnector = { ...readConnector(shape.sourceObject, binding, properties), group, stroke: paint?.stroke, label: text };
+      const type = get(child(properties, A, 'prstGeom'), 'prst');
+      if (!connector.start && !connector.end && shape.diagram && transform && (type === 'line' || type === 'straightConnector1')) {
+        const { start, end } = connectorEndpoints(shape.diagram, transform);
+        connector.segment = [...start, ...end];
+      }
+      connectors.push(connector);
     } else {
       nodes.push({ id: shapeId > 0 ? shapeId : -(index + 1), sourceObject: shape.sourceObject, text, group, box: shape.box ?? undefined,
         title: shape.isTitlePlaceholder ? true : undefined, fill: paint?.fill, border: paint?.border,
-        geometry: get(child(properties, A, 'prstGeom'), 'prst') ?? element.local });
+        geometry: isXml(element, P, 'pic') ? 'pic' : get(child(properties, A, 'prstGeom'), 'prst') ?? element.local });
     }
     return shape;
   });

@@ -123,7 +123,7 @@ export class PptxArtifacts {
       const written = this.pictures.add((this.pictureCount++ ? ',' : '') + JSON.stringify(picture));
       if (written) await written;
     }
-    for (const { text, block } of slideView(page, items, suppressed)) {
+    for (const { text, block } of slideView(page, items, suppressed, this.config.readMaxLineLength)) {
       this.hasSourceReadings ||= !block.generated;
       const startLine = this.totalLines + 1;
       for (const line of viewLines(text, this.config.readMaxLineLength)) {

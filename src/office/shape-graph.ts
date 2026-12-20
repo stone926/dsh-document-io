@@ -28,6 +28,7 @@ export interface ShapeConnector {
   tail?: string;
   dash?: string;
   stroke?: string;
+  segment?: readonly [x1: number, y1: number, x2: number, y2: number];
   hidden?: true;
   label?: string;
   group?: number;
