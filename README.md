@@ -2,36 +2,38 @@
 
 English | [中文](README-zh.md)
 
-A DeepSeek Harness (DSH) plugin that adds structured document reading, page/region rendering, search/outline navigation, and portable file export for PDF, Office documents, and ebooks through the `read`, `read_image`, and `export` tools.
+A DeepSeek Harness (DSH) plugin that adds structured document reading, page/region rendering, search/outline navigation, and portable file export for PDF, Office documents, and ebooks through the `read`, `read_image`, and `export` tools, which share one resource query syntax.
 
-UTF-8 files and documents share the `read` text view and window pipeline. Text files use the DSH filesystem for decoding and record the version used by guarded edits. Ordinary images and rendered document images use `read_image`.
+A query starts with paths, globs, `{a,b}` enumeration or exact `docio://` URIs, applies stages with `|`, and collects branches in written order with `;`; parentheses scope branches. Plain UTF-8 files and documents share this entry point and a grouped `docio-view` window. Text files use the DSH filesystem for decoding and record the version used by guarded edits. Ordinary images and rendered document images use `read_image`.
 
 - **Version**: `0.14.0` (for DSH `0.3.0-rc.3`, Node `>=22.19.0`, PDFium via `@embedpdf/engine-runtime` `3.4.0`). See [Host Registry Compatibility](docs/known-limitations.md).
 - **Zero hidden runtime**: Host packages are declared as peer dependencies; no bundled credentials, model weights, or second DSH runtime.
 
 ## Supported Formats
 
-| Format | Native Text & Search/Outline (`read`) | Image Rendering (`read_image`) | Portable Export (`export`) | Backend |
+| Format | Native Text, Search & Outline (`read`) | Image Rendering (`read_image`) | Portable Export (`export`) | Backend |
 | --- | --- | --- | --- | --- |
-| **PDF** | Native text from the whole document or selected pages, layout/panel/ruled-table projection, PUA & font-encoding recovery | Single, multi-page (`pages`), or whole-document rasterization with per-call `dpi` (24–600) | `text`, `markdown`, `html`, `json`, `png`, `pdf` (page selection), `original` | Built-in Node PDFium |
-| **DOCX** | Source-anchored WordGraph, tables, headers/footnotes/comments, OMML / EQ / MTEF / AxMath formulas, embedded images | Images (`figures/1`), isolated drawings (`drawings/1`), single/multi-page or whole-document Office layout pages (`pages`, `dpi`) | `text`, `markdown`, `html`, `json`, `csv`/`tsv` (tables), `png`, `original`, `xml`, `pdf`, `docx`, `odt` | Built-in Node worker (+ optional `officeKit` for layout/conversion) |
+| **PDF** | Whole-document or `pages` native text and `outline`, layout/panel/ruled-table projection, PUA & font-encoding recovery | Single, multi-page (`pages`), or whole-document rasterization with per-call `dpi` (24–600) | `text`, `markdown`, `html`, `json`, `png`, `pdf` (`pages` page copy), `original` | Built-in Node PDFium |
+| **DOCX** | Source-anchored WordGraph, tables, headers/footnotes/comments, OMML / EQ / MTEF / AxMath formulas, embedded images, `outline` | Images (`figures/1`), isolated drawings (`drawings/1`), single/multi-page or whole-document Office layout pages (`pages`, `dpi`) | `text`, `markdown`, `html`, `json`, `csv`/`tsv` (tables), `png`, `original`, `xml`, `pdf`, `docx`, `odt` | Built-in Node worker (+ optional `officeKit` for layout/conversion) |
 | **DOC** | Native Word text pieces, list levels, tables, revisions, saved fields, notes, text boxes & formulas | Saved pictures, source schematics (`drawings/1`) and single/multi-page Office layout pages | Same as DOCX | Node worker + optional `officeKit` |
-| **PPTX** | Text from the deck or selected slides, tables, charts, SmartArt, notes, embedded Office docs & OLE math | Single, multi-slide, or whole-deck source slide images (`pages`, `dpi`, including hidden slides) & embedded figures | `text`, `markdown`, `html`, `json`, `csv`/`tsv` (tables), `png`, `original`, `pdf`, `pptx`, `odp` | Built-in Node worker (+ optional `officeKit` for slide images/conversion) |
+| **PPTX** | Text from the deck or selected slides, tables, charts, SmartArt, notes, embedded Office docs, OLE math and `outline` | Single, multi-slide, or whole-deck source slide images (`pages`, `dpi`, including hidden slides) & embedded figures | `text`, `markdown`, `html`, `json`, `csv`/`tsv` (tables), `png`, `original`, `pdf`, `pptx`, `odp` | Built-in Node worker (+ optional `officeKit` for slide images/conversion) |
 | **PPT** | Native slide order, text, notes, shape tables, pictures, animations, sound clips, embedded documents & equations | Source slide images (`pages`, `dpi`) & embedded figures | Same as PPTX | Node worker, `officeKit` for slide images and conversion |
-| **XLSX** | Sparse cell records, cached values, formulas, merges, comments, drawings, hidden sheets, on-demand recalculation (`recalculated/`) | A1 area, worksheet used area, or `*` (`range`), all visible sheets (omit selectors), or print pages (`pages`, `dpi`) | `text`, `markdown`, `html`, `json`, `csv`, `tsv`, `png`, `original`, `pdf`, `xlsx`, `ods` (supports `recalculate=true`) | Built-in Node worker (+ optional `officeKit` for area images, conversion & recalculation) |
+| **XLSX** | Sparse cell records, cached values, formulas, merges, comments, drawings, hidden sheets, on-demand recalculation (`recalc` stage or `recalculated/` route), `outline` | A1 areas, worksheet used areas, `range *`, all visible sheets (omit selectors), or print pages (`pages`, `dpi`) | `text`, `markdown`, `html`, `json`, `csv`, `tsv`, `png`, `original`, `pdf`, `xlsx`, `ods` (supports `recalc`) | Built-in Node worker (+ optional `officeKit` for area images, conversion & recalculation) |
 | **XLS** | Native BIFF5/BIFF8 sheets, cells, stored formulas and caches, merges, notes, drawing anchors, images, chart series, rules, hidden sheets | Worksheet areas & print pages | Same as XLSX | Node worker, `officeKit` for rendering and recalculation |
-| **EPUB / AZW3 / MOBI** | Spine/chapter text, metadata, ruby readings, CSS/style evidence, nested tables, notes, embedded images | Embedded images (`figures/1`) | `text`, `markdown`, `html` (offline), `json`, `csv`/`tsv` (tables), `png` (image leaves), `original` | Built-in Node worker (non-DRM) |
+| **EPUB / AZW3 / MOBI** | Spine/chapter text, metadata, ruby readings, CSS/style evidence, nested tables, notes, embedded images, `outline` | Embedded images (`figures/1`) | `text`, `markdown`, `html` (offline), `json`, `csv`/`tsv` (tables), `png` (image leaves), `original` | Built-in Node worker (non-DRM) |
 
 > Sharp is loaded on demand when image inspection or encoding is needed. Without Sharp, document text reading (including PDF via PDFium) continues to work.
 
 ## Key Features
 
-- **Unified `read` interface** with `lines`, literal or RE2 search via `find`, surrounding lines via `context`, and `view="outline"`.
+- **One query syntax for all three tools**: after paths, globs, `{a,b}` or `docio://` URIs, stages run in order: `recalc`, `visible` (default)/`hidden`/`all`, `outline`, `pages`, `range`, `lines`, `rg`. `;` collects ordered branches and a group on the right of `|` expands per input: `a.docx | outline; b.docx | all` gives two independent presentations, `a.docx b.docx | (outline; all)` gives an outline and a full reading for each file.
+- **Search, outline and context**: `rg` is a case-sensitive RE2 regex by default. `-F` selects literal matching, `-i` ignores case, `-Fi` sets both, and `--raw` disables NFKC and layout-join enhancement. `-A N`, `-B N` and `-C N` add surrounding lines, while `--field value|formula|comment|link` restricts workbook fields or document comments and links. `outline | rg` searches projected outline entries; `-A`/`-B`/`-C` expand over adjacent selected entries.
 - **Stable `docio://` Addressing & Version History**:
   - Documents mount under readable filename aliases such as `docio://report.pdf/`. Resolve relative paths against the versioned `Base` shown in a reading.
   - Content changes increment integer versions automatically, surface a one-time change notice on the next read, and keep prior snapshots accessible via `docio://<alias>/versions` and `docio://<alias>/versions/N/…`.
+- **Ordered grouped views with resumable windows**: a public `read` always returns `docio-view`: `groups` keep each source, stage, local line numbers, mode and search conditions, and `lines` reference their group. `window.next` is `{"resume":"…"}` or `null`, echoed once by `Next:`. Opaque, replayable cursor tokens bind the workspace, session, canonical query, frozen source identities and versions in an in-process store holding 256 entries with a 30-minute idle TTL.
 - **Source-Anchored Fidelity & Evidence**: Preserves original coordinates, formula expressions and saved caches, font/symbol mappings, and structured diagnostics (`issues.txt`, `meta/report.json`, `meta/source-map.json`, `meta/ir.json`). Ordinary text editing tools are prevented from corrupting binary documents.
-- **Clean Single-File & Directory `export`**: Supports single-file direct delivery (`output="report.pdf"`) or clean multi-file directories (`output="slides"` / `output="spec.md/"`) with physically separated `assets` (media only) and opt-in `evidence` (`manifest.json`, `assets.json`, and source sidecars), without requiring an image-capable model route for PNG exports.
+- **Single-file, directory and batch `export`**: `query` plus `format` selects the export. One exact source with one task keeps the single-file/directory inference, e.g. `output="report.pdf"` or `output="spec.md/"`. Globs, braces, multiple paths, branches, multi-area `range` and `range *` always write a new batch directory with entries such as `0001-report/` and a root `manifest.json` recording sources, versions, presentations, selections, files and status. Main artifacts stay separate from media-only `assets` and opt-in `evidence`; `outline` exports the complete outline for text, markdown, html and json.
 - **Full UI-Driven Configuration**: Every budget, timeout, rendering, worker, and cache parameter is declared in the plugin's `Config` schema with descriptions and validation, so users can inspect and adjust all limits directly in the DSH UI.
 
 ## Installation & Configuration
@@ -67,23 +69,25 @@ A profile patch can also supply these settings.
     workerMemoryLimitMb: 0         # 0 = automatic from artifact budgets
 ```
 
-Workspace storage is isolated under `.agents/docio/` inside the calling session workspace (`cache/` for temporary jobs and LRU cache, `resources/` for registered mounts and version snapshots, `export/` for default export bundles).
+Workspace storage is isolated under `.agents/docio/` inside the calling session workspace (`cache/` for temporary jobs and LRU cache, `resources/` for registered mounts and version snapshots, `export/` for default export bundles). Query resume cursors live only in plugin process memory and are not written to the workspace.
 
 ## Usage Examples
 
-Open the original file directly, e.g. `read(file_path="report.pdf")`. Default reads (`content="visible"`) keep visible text clean; when hidden content exists (hidden slides/shapes, hidden Excel sheets/rows/columns, Word hidden text/drawings/revisions, non-scan invisible PDF text/closed OCG layers/hidden forms, or static hidden ebook blocks), the header discloses a summary and you can pass `content="hidden"` (or `docio://<alias>/hidden`) or `content="all"` (or `docio://<alias>/all`) to `read` or `export`. For a page with graphics, the response can suggest `read_image` with the relevant page numbers.
+All three tools start with `query`, e.g. `read(query="report.pdf")`. Default reads (`visible`) keep visible text clean; when hidden content exists (hidden slides/shapes, hidden Excel sheets/rows/columns, Word hidden text/drawings/revisions, non-scan invisible PDF text/closed OCG layers/hidden forms, or static hidden ebook blocks), the header discloses a summary and you can append `hidden` or `all` (e.g. `report.pdf | all | rg risk`), or read `docio://<alias>/hidden` and `docio://<alias>/all` directly. For a page with graphics, the response can suggest `read_image` with the relevant page numbers.
 
-`pages` and `lines` share inclusive 1-based ranges. `-8` selects the first eight positions, `40-` runs from 40 to the end, and `1,4-6,10-` combines ranges in source order. `pages="1-"` selects every page or slide for `read`, `read_image` and page-based exports, subject to each tool’s limits. Default PDF reads of 300 pages or more use page-local windows of up to two pages, with a versioned continuation. Use `lines="1-"` for continuous document line numbers. The threshold and window size are configurable. Each selected page, worksheet or rectangle has its own line numbers. `limit` applies across the response. Word page selections use the Office layout text layer. In a grouped result, resolve relative `Source` paths against the printed `base`. A single root reading uses the printed `root` directly. To continue, pass the JSON object after `Next:` to `read`. Plain text resumes at the saved line in the current file. Restart the query if edits have shifted the lines.
+`pages` and `lines` share inclusive 1-based ranges: `pages -8` selects the first eight positions, `lines 40-` runs from 40 to the end, and `1,4-6,10-` combines ranges in source order. `read`, `read_image` and page-based exports use `pages 1-` to select every page or slide, subject to each tool’s limits. `lines 1-` uses continuous document line numbers. Each selected page, worksheet or rectangle has its own line numbers. `limit` applies across the response. Word page selections use the Office layout text layer. In a grouped result, resolve relative `Source` paths against the printed `base`. A single root reading uses the printed `root` directly. To continue, pass the JSON object after `Next:` (for example `{"resume":"…"}`) to `read`; omitting `limit` inherits the previous window’s setting; an explicit value on a resume changes only that window’s delivery size (not its start position) and becomes the setting inherited by later windows that omit `limit`. The same cursor can be replayed for the same position; advancing produces a new cursor. A changed source version asks you to repeat the original query. Plain text reads the current file; restart the query if edits have shifted the lines. Default PDF reads of 300 pages or more split the first window by page with page-local line numbers and versioned addresses; the threshold and window size are configurable.
 
-Programmatic reads always expose `result.lines`, `result.notes` and `result.window.next`. Each line has a local `number`, `text` and `role`. When present, `line.group` indexes `result.groups` from zero; `line.cell` is the first matching cell on the line. Pass a non-null `window.next` directly to `tools.read`; the original explicit `limit` is preserved. Native `read_image` returns individual images. In a program, a multi-image selection yields one labeled overview. Request individual pages or smaller areas for detail.
+Programmatic reads always return `docio-view`: `path` (a source summary), `query` (the canonical query), `mode`, a top-level `find` only when every group shares it, `groups`, `lines` with `group` indexes, `notes`, `hints` and `window`. Each line has a group-local `number`, `text` and `role` (`body`, `hit`, `context`, `outline`). Each group records `file_path`, `totalLines`, `hints`, `mode`, `find`, `outline`, `source`, `query` (stages only) and, on failure, `error`. The top-level `source` is omitted for multi-source windows and `path` joins source summaries with `; `. `window.stop` is `end`, `window`, `limit` or `cap`; `window.next` is `{"resume":"…"}` or `null`. Pass a non-null `window.next` directly to `tools.read`; an explicit `limit` is preserved. Native `read_image` returns individual images. In a program, a multi-image selection yields one labeled overview whose `panels` keep the original image addresses; request individual pages or smaller areas for detail.
 
-Default readings can show a line reference for identical speaker notes on different slides or a run of visual-only PDF page markers. The first copy appears in full. Use `lines="26-30"` to expand a referenced range, or `lines="1-"` for an expanded reading from the start. Searches and explicit page selections use the original lines.
+`rg` is case-sensitive by default and uses RE2JS leftmost-longest matching. `-F` switches to a literal search, `-i` ignores case, and `-Fi` (or `-iF`) canonicalizes to `-Fi`; `--raw` disables NFKC normalization, layout-control cleanup, soft line joining and reading-variant matching. A regex can match line breaks across up to 16 consecutive selected lines within a joinable block. `-A N` and `-B N` add context on one side, `-C N` adds the same amount on both; `N` is 0 through `readLimit`, and `-C` cannot be combined with a one-sided flag. `--field` restricts matching to `value`, `formula`, `comment` or `link`; by default all searchable fields are covered. PDF, Word and presentation `comment` and `link` searches target `comments.txt` and `links.txt`. `outline` and `--field` are mutually exclusive.
 
-A `find` string performs case-insensitive literal search. `{"regex":"…"}` is case-sensitive by default, with `(?i)` for case-insensitive matches. `normalize: true` applies NFKC and layout recovery to the subject. Regex can match line breaks across up to 16 consecutive selected lines within a joinable block. `context` accepts a non-negative integer count of surrounding lines before and after each match.
+The `range` stage accepts sheet names, A1 references, rows, columns and multiple whitespace-separated areas. `"'Q 1'!B:F"` selects columns B through F on Q 1. Quote a sheet named A1 as `"'A1'"`. A worksheet URI or a workbook with a single visible worksheet permits an unqualified address. `range *` is used alone and enumerates every ordinary worksheet, including hidden ones and skipping chartsheets; `read` and `read_image` deliver one group per sheet, and `export` splits each sheet into its own task. `read_image` and `export` use the same `range` syntax. PDF and Word also expose `bookmarks.txt` and `forms.txt`; the PDF structure is in `meta/ir.json`.
 
-`range` accepts sheet names, A1 references, rows, columns or a list of these (`export` accepts a single sheet or area string). `"'Q 1'!B:F"` selects columns B through F on Q 1. Quote a sheet named A1 as `"'A1'"`. A worksheet URI or a workbook with a single visible worksheet permits an unqualified address. In `read` and `read_image`, `range="*"` selects all worksheets including hidden ones. Excel `find.field` selects `value`, `formula`, `comment` or `link`. PDF, Word and presentations expose `comment` and `link` searches on `comments.txt` and `links.txt`. PDF and Word also expose `bookmarks.txt` and `forms.txt`. The PDF structure is in `meta/ir.json`. Use `read_image` with optional `pages`, `range` and `dpi` (24–600) to inspect rendered pages, figures or worksheet areas.
+`read_image` accepts `query` and an optional `dpi` (24–600). One query can merge several sources or selections, delivered in query order. With multiple sources, `sources` lists them all, `source` is the first, and a program overview’s `panels` record each original image address and label. An ordinary image file must be the only source in a call: several ordinary images, or an ordinary image mixed with rendered document images, are rejected. Any failing branch, out-of-range page, unmatched glob or over-limit result rejects the whole batch without saving attachments. `read_image` does not accept content layers, `recalc`, `outline`, `lines` or `rg`; a text-layer URI such as `pages/1/reading.txt` maps to the sibling `image.png` at the same version, while content-layer addresses such as `hidden/` and `all/` are not rendered. Excel `pages` are print pages, `range` selects worksheet areas, an omitted selector renders the used areas of visible worksheets, and `range *` delivers one image per worksheet.
 
-The document root opens `reading.txt`. Document tables use `tables/N` or a page-local path such as `slides/3/tables/1`. Use `read` for the table and `read_image` on the same path for an available crop. Each worksheet or selected Excel range has a `reading.txt` resource. The human-readable `index.txt` lists units and sub-resources, and `issues.txt` groups gaps with follow-up actions. Addresses such as `tables/1`, `figures/1`, `stories/headers/1` and `sheets/Q1%20Sales/ranges/A1:B5` select their default leaves. A numeric sheet segment selects the 1-based ordinal when it exists. For a numeric sheet name, use `range="'2025'"`. Object evidence uses `meta/`, for example `meta/slides/1/tables/1/record.json`.
+`export` uses `query` plus `format`. One exact source with a single task keeps `output` inference: `output="report.pdf"` is a file, `output="pages"` or `output="spec.md/"` is a directory, and omitting `output` manages a path under `.agents/docio/export/`. Globs, braces, multiple paths, branches, multi-area `range` or `range *` use a new batch directory (even when only one source or task matches). Each entry lives in a subdirectory such as `0001-<stem>/`; the root `manifest.json` records the canonical query, task sources, versions, presentations, selections, main files and relative file lists, and the receipt has `delivery: "batch"`. In a batch, `assets` and `evidence` accept only booleans and stay inside each entry directory; single-task delivery keeps the file/directory path forms. `outline` exports the complete outline with no window truncation or navigation hints, only for `text`, `markdown`, `html` and `json`, and cannot enable `assets`. `recalc` recalculates workbooks, `hidden`/`all` select content layers, and `pages` copies selected physical PDF pages or drives presentation extraction and PNG rendering. `original` saves source or media bytes, and `xml` exports Word object XML. `dpi` (24–600) on `format="png"` does not require an image-capable model route.
+
+The document root opens `reading.txt`. Document tables use `tables/N` or a page-local path such as `slides/3/tables/1`. Use `read` for the table and `read_image` on the same path for an available crop. Each worksheet or selected Excel range has a `reading.txt` resource. The human-readable `index.txt` lists units and sub-resources, and `issues.txt` groups gaps with follow-up actions. Addresses such as `tables/1`, `figures/1`, `stories/headers/1` and `sheets/Q1%20Sales/ranges/A1:B5` select their default leaves. A numeric sheet segment selects the 1-based ordinal when it exists. For a numeric sheet name, use `range '2025'`. Object evidence uses `meta/`, for example `meta/slides/1/tables/1/record.json`.
 
 PDF attachments are listed in `embedded/index.txt`. Follow the returned URI to read an embedded Office document, PDF or Unicode text attachment. For pictures on page 3, open `pages/3/figures/index.txt` and pass an image URI to `read_image`. The PNG uses the source pixel dimensions. Page rendering includes clipping, masks and overlays.
 
@@ -92,43 +96,59 @@ To export chart series, pass the table or chart URI shown next to the chart to `
 Embedded audio and video have their own paths, including `media/1.mp3` in DOCX, `slides/3/media/1.mp4` in PPTX and `slides/76/media/1.wav` for a stored sound in PPT. For the full inventory, read `media/index.txt`. Use `read` on a media URI to inspect the source file reference. Pass the same URI to `export` with `format="original"` to save the packaged bytes. Direct audio and video input depends on the model adapter. The index groups repeated references to the same media part.
 
 ```text
-# Text files, selected pages and worksheet ranges
-read(file_path="src/index.ts", lines="1-8,25,40-")
-read(file_path="notes.md", find="C++", context=2)
-read(file_path="report.pdf", pages="2,5-7", find={"regex":"revenue|profit","normalize":true}, context=2)
-read(file_path="notes.docx", pages="2-", lines="-8")
-read(file_path="budget.xlsx", range=["January!B2:F18","February!B:F"], find={"regex":"^=SUM","field":"formula"})
-read(file_path="budget.xlsx", range="*")
+# Text files, page/line windows, search flags and outline
+read(query="src/index.ts | lines 1-8,25,40-")
+read(query="notes.md | lines 1-60 | rg -Fi -C 2 'C++'")
+read(query="report.pdf | pages 2,5-7 | rg -i -C 2 'revenue|profit'")
+read(query="notes.docx | pages 2- | lines -8")
+read(query="budget.xlsx | range January!B2:F18 February!B:F | rg --field formula '^=SUM'")
+read(query="budget.xlsx | range *")
+read(query="report.pdf | rg --raw 'Q[1-4]'")
+read(query="contract.docx | rg -Fi --field comment 'indemnity'")
 
-# Read document text and continue with the returned Next arguments
-read(file_path="report.pdf", limit=200)
-read(file_path="report.pdf", view="text", pages="2")
-read(file_path="notes.docx")
-read(file_path="book.epub", limit=120)
+# Outline and outline search
+read(query="notes.docx | outline")
+read(query="report.pdf | outline | rg -i risk")
 
-# Search and outline navigation
-read(file_path="report.pdf", find="quarterly results", limit=20)
-read(file_path="notes.docx", view="outline")
+# Path expansion, ordered branches and shared stages
+read(query="reports/{q1,q2,q3}.pdf | pages 1-3")
+read(query="reports/*.docx | outline")
+read(query="a.docx | outline; b.docx | all")
+read(query="a.docx b.docx | hidden")
+read(query="(a.pdf | pages 1-3; b.pdf | pages 5) | rg -Fi risk")
 
-# Inspect single pages, multi-page ranges, whole short documents, embedded figures, and worksheet areas
-read_image(file_path="report.pdf", dpi=144, pages="1-3")
-read_image(file_path="slides.pptx")
-read_image(file_path="docio://slides.pptx/versions/1/slides/2/figures/1")
-read_image(file_path="budget.xlsx", range="Summary")
-read_image(file_path="budget.xlsx", range="Summary!B3:F30")
+# Whole readings and continuation from the previous Next
+read(query="report.pdf", limit=200)
+read(query="report.pdf | pages 1-", limit=80)
+read(query="notes.docx")
+read(query="book.epub", limit=120)
+read(resume="<resume token from the previous Next>")
 
-# Read specific workbook sheets/ranges and inspect document versions
-read(file_path="budget.xlsx", range="Summary!B3:F30", limit=100)
-read(file_path="docio://report.pdf/versions")
+# Versioned addresses and selections
+read(query="docio://report.pdf/versions")
+read(query="docio://budget.xlsx/sheets/1/ranges/A1-D20/reading.txt")
+read(query="budget.xlsx | range Summary!B3:F30", limit=100)
 
-# Export single files, clean directories, converted Office/PDF files, and recalculated workbooks
-export(file_path="notes.docx", format="pdf", output="deliverables/notes.pdf")
-export(file_path="notes.docx", format="markdown", output="docs/notes.md", assets="docs/notes-assets")
-export(file_path="report.pdf", format="pdf", pages="2,5-7", output="outputs/excerpt.pdf")
-export(file_path="report.pdf", format="png", pages="1,3-5", dpi=144, output="outputs/pages")
-export(file_path="budget.xlsx", format="xlsx", recalculate=true, output="outputs/budget-recalc.xlsx")
-export(file_path="budget.xlsx", format="csv", range="Summary!A1:F30", output="outputs/summary.csv")
-export(file_path="book.epub", format="html", output="outputs/book-html", evidence=true)
+# Single pages, multi-page ranges, whole documents, embedded figures, worksheet areas and multi-source image batches
+read_image(query="report.pdf | pages 1-3", dpi=144)
+read_image(query="slides.pptx")
+read_image(query="docio://slides.pptx/versions/1/slides/2/figures/1")
+read_image(query="budget.xlsx | range Summary")
+read_image(query="budget.xlsx | range Summary!B3:F30")
+read_image(query="report.pdf | pages 1; slides.pptx | pages 2")
+
+# Single files, directories, batches, converted files, selected-page PDFs, recalculated workbooks and complete outlines
+export(query="notes.docx", format="pdf", output="deliverables/notes.pdf")
+export(query="notes.docx", format="markdown", output="docs/notes.md", assets="docs/notes-assets")
+export(query="report.pdf | pages 2,5-7", format="pdf", output="outputs/excerpt.pdf")
+export(query="report.pdf | pages 1,3-5", format="png", dpi=144, output="outputs/pages")
+export(query="budget.xlsx | recalc", format="xlsx", output="outputs/budget-recalc.xlsx")
+export(query="budget.xlsx | range Summary!A1:F30", format="csv", output="outputs/summary.csv")
+export(query="budget.xlsx | recalc | range Sheet1!A1:B1 Sheet2!A1", format="csv", output="outputs/cells/")
+export(query="budget.xlsx | all | range *", format="csv", output="outputs/sheets/")
+export(query="notes.docx | outline; report.pdf | outline", format="markdown", output="outputs/outline")
+export(query="reports/{q1,q2}.docx | all", format="markdown", output="outputs/reports/")
+export(query="book.epub", format="html", output="outputs/book-html", evidence=true)
 ```
 
 ## Development

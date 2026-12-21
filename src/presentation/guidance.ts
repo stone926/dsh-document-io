@@ -1,32 +1,25 @@
 import { MIN_RENDER_DPI, MAX_TOOL_RENDER_DPI } from '../config.js';
 
-const PAGES = 'Pages/slides from 1, e.g. "-2,5,8-" or "1-" for all';
 const DPI = `${MIN_RENDER_DPI}–${MAX_TOOL_RENDER_DPI} DPI`;
-const RANGE_MULTI = "Excel sheets/areas, e.g. 'Q 1'!A1:F20, Sales!B:D, * includes hidden sheets";
-const RANGE_SINGLE = "One Excel sheet or area, e.g. 'Q 1'!A1:F20";
 const SIDECAR = 'Directory path for files, boolean for directories';
 
 export const SYSTEM_PROMPT_GUIDANCE =
-  'Use read for document text and search, read_image for visuals, and export for files';
+  "Use read for text, read_image for images, export for files. Start with paths, globs, {a,b} or exact docio:// URIs. Quote spaces and operators with '...'. Each | stage applies per input. Group with (A; B), e.g. (a.pdf | pages 1-3; b.pdf | pages 5) | rg risk. No shell";
 
 export const READ_TOOL_DESCRIPTION =
-  'Read or search text in PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, EPUB/MOBI/AZW3 and UTF-8 files. Line numbers are local to each resource';
+  'Read or search text in PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, EPUB/MOBI/AZW3 and UTF-8 files. Line numbers are local to each result group';
+
+export const SHARED_QUERY_GUIDANCE = SYSTEM_PROMPT_GUIDANCE;
 
 export const READ_PARAMETER_DESCRIPTIONS = Object.freeze({
-  file_path: 'Path, file URI or docio:// address. Append /relative/path to the displayed Base',
-  view: 'text (default) or outline',
-  content: 'visible (default), hidden (hidden/deleted only), or all',
-  pages: PAGES + '. Word uses Office layout. Excludes range',
-  range: RANGE_MULTI + '. Excludes pages',
-  lines: '1-based per resource, e.g. "-5,8,12-". Bounds matches and context',
-  find: 'Case-insensitive text or case-sensitive RE2 (use (?i) to ignore case). normalize joins layout breaks and applies NFKC. value/formula are Excel-only',
-  context: 'Lines around each find hit',
-  recalculate: 'Recompute Excel formulas for text reads',
-  resume: 'Pass the complete Next object unchanged (window.next in programs, null at end)',
+  query:
+    "Optional stages in order are recalc (Excel), visible (default)/hidden/all, outline, pages 1,3-5,8- or range 'Q 1'!A1:F20, lines 2-9 per resource, rg [flags] PATTERN. E.g. a.docx b.docx | (outline; all). RE2, -F literal, -i ignore case, -A/-B/-C N context, --field value|formula|comment|link, --raw disables normalization and layout joins",
+  limit: 'Total lines across groups. Defaults to a byte budget',
+  resume: 'Replay Next as given. Provide either query or resume',
 });
 
 export function readLimitDescription(documentMaxLimit: number): string {
-  return `Total lines (1–${documentMaxLimit}). Defaults to a byte budget`;
+  return `Total lines across groups (1–${documentMaxLimit}). Defaults to a byte budget`;
 }
 
 export function imageToolDescription(original: string): string {
@@ -34,24 +27,19 @@ export function imageToolDescription(original: string): string {
 }
 
 export const IMAGE_PARAMETER_DESCRIPTIONS = Object.freeze({
-  file_path: 'Image or document path, or docio:// URI',
-  pages: PAGES + '. Includes hidden slides. Excludes range',
+  query: 'Paths, pages 1-3 or Excel range Sales!A1:F20 only. One image batch. Excel pages are print pages',
   dpi: DPI,
-  range: RANGE_MULTI + '. Excludes pages. Large areas may split across images',
 });
 
 export const EXPORT_TOOL_DESCRIPTION =
-  'Export to a new file or directory. Office conversions cover the whole document';
+  'Export files: whole artifacts or extractions selected by a unified query. Office conversions cover the whole document';
 
 export const EXPORT_PARAMETER_DESCRIPTIONS = Object.freeze({
-  file_path: 'Native/provider path or absolute docio URI',
+  query:
+    'Whole artifacts. pages for PDF copy, slide/PDF extraction or PNG. range for Excel extraction or PNG. Extraction supports content layers. outline for text/markdown/html/json. recalc for compatible Excel formats. Batches use directory output',
   format: 'Office to pdf, Word to docx/odt, Excel to xlsx/ods, PowerPoint to pptx/odp. Also extraction, png, original bytes or Word object xml',
   output: 'Matching extension for files, otherwise a directory. Default under .agents/docio/export/',
-  pages: PAGES + '. Copies PDF pages with format="pdf". PNG defaults to all within limits. Excludes range',
-  range: RANGE_SINGLE + '. Excludes pages',
   dpi: 'PNG only, ' + DPI,
-  recalculate: 'Recompute formulas for compatible Excel exports',
-  content: 'text/markdown/html/json/csv/tsv only: visible (default), hidden, or all',
   assets: 'text/markdown/html/json only. ' + SIDECAR + '. Default on for non-PDF markdown/html directories',
   evidence: 'Manifest and audit files. ' + SIDECAR + '. Default off',
 });

@@ -17,7 +17,8 @@
       "type": "string",
       "enum": [
         "file",
-        "directory"
+        "directory",
+        "batch"
       ]
     },
     "format": {
@@ -159,6 +160,37 @@
         }
       },
       "required": ["directory", "manifestPath", "fileCount", "bytes", "files"]
+    },
+    "batch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "directory": { "type": "string" },
+        "manifestPath": { "type": "string" },
+        "count": { "type": "integer" },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "index": { "type": "integer" },
+              "entry": { "type": "string" },
+              "directory": { "type": "string" },
+              "source": { "type": "string" },
+              "format": { "type": "string" },
+              "selection": { "type": "string" },
+              "mainFile": { "type": "string" },
+              "status": { "type": "string", "enum": ["complete"] },
+              "recalculated": { "type": "boolean", "const": true },
+              "pageCount": { "type": "integer" },
+              "dpi": { "type": "integer" }
+            },
+            "required": ["index", "entry", "directory", "source", "format", "selection", "status"]
+          }
+        }
+      },
+      "required": ["directory", "manifestPath", "count", "tasks"]
     },
     "coverage": {
       "type": "object",

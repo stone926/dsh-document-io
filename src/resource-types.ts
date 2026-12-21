@@ -225,6 +225,8 @@ export interface ImageReadResult extends SourceChangeNotice {
   kind: 'docio-image';
   root: string;
   source: SourceDto;
+  /** Every distinct source in query order; present only for multi-source batches. */
+  sources?: SourceDto[];
   dpi?: number;
   unitTotal?: number;
   images: ImageReadItem[];

@@ -189,7 +189,7 @@ export function applyPresentationContentViews(
   const keptSlides = new Set(visible.spans.map(s => s.unit));
   view.lines = visible.lines.length
     ? visible.lines
-    : ['(All slides are hidden — pass content="hidden" or content="all")'];
+    : ['(All slides are hidden — add the stage hidden or all)'];
   view.blocks = visible.blocks;
   view.references = rebaseReferences(view.references, visible.copied);
   view.alerts = rebaseAlerts(view.alerts, visible.copied, keptSlides);

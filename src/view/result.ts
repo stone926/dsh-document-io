@@ -15,6 +15,18 @@ interface GroupSource {
   explore?: ExploreResource[];
   related?: RelatedResource[];
   omitted?: ReadingOmissions;
+  /** Presentation/search projection for this group when it differs from the top-level defaults. */
+  mode?: Operation['kind'];
+  /** Search conditions for this group when they differ from the top-level defaults. */
+  find?: Find;
+  /** The group's search matched outline entries instead of body lines. */
+  outline?: true;
+  /** Source evidence for this group when the view combines multiple sources. */
+  source?: SourceDto;
+  /** Canonical stages of the branch that produced this group (path omitted). */
+  query?: string;
+  /** A branch-level failure; failed groups carry no lines and cover no lines. */
+  error?: { code: string; message: string };
 }
 
 export interface ViewGroup extends GroupSource {
@@ -24,6 +36,8 @@ export interface ViewGroup extends GroupSource {
 export interface ViewResult extends SourceChangeNotice {
   kind: 'docio-view';
   path: string;
+  /** Canonical query spelling when the view was produced by a composed query. */
+  query?: string;
   source?: SourceDto;
   mode: Operation['kind'];
   find?: Find;

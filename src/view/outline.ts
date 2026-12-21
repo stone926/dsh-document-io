@@ -1,5 +1,7 @@
 import { formulaCaption } from '../office/formula-reading.js';
 import { stripInlineMarkup } from './search-projection.js';
+import { literalMatcher, matchRegex } from './search-window.js';
+import type { Operation } from './find.js';
 import { isEbook, isWord } from '../document-formats.js';
 import type { ReadingLine } from '../read-window-types.js';
 import { SCAN_CHUNK_LINES, type FrozenReading } from '../reading-navigation.js';
@@ -11,6 +13,22 @@ const HEADING_NOTATION = /^#{1,6}[ \t]+/u;
 const UNIT_MARKER = /^\[(?:page|slide|section|sheet)(?=\s|\]|:)/iu;
 const PLACEHOLDER_SECTION_LABEL = /^(?:未知|无标题|unknown|untitled|section\s+\d+|chapter\s+\d+|cover|title\s*page)$/iu;
 const ENTRY_CHARACTERS = 160;
+
+export interface OutlineEntry extends ReadingLine {
+  /** Complete entry text before display truncation. */
+  fullText: string;
+  /** Source-derived title/bookmark text used by outline search; synthetic markers and excerpts are excluded. */
+  searchText?: string;
+}
+
+export type OutlineSearchOperation = Extract<Operation, { kind: 'literal' | 'regex' }>;
+
+/** Whether a literal or regex operation matches the untruncated text of one outline entry. */
+export function outlineEntryMatches(operation: OutlineSearchOperation, text: string): boolean {
+  return operation.kind === 'literal'
+    ? literalMatcher(operation.pattern, operation)(text) !== undefined
+    : matchRegex(operation, text) !== undefined;
+}
 
 export function unitTitle(lines: readonly string[], start: number, end: number, heading?: (line: number) => boolean, style?: 'pdf' | 'word' | 'slide') {
   let first = { text: '', line: 0 };
@@ -40,7 +58,12 @@ export function unitTitle(lines: readonly string[], start: number, end: number, 
   return first;
 }
 
-export function createOutline(frozen: FrozenReading, options?: { allowImageGuidance?: boolean }) {
+/**
+ * Outline entries with both the display text and the complete untruncated text.
+ * `createOutline` projects the display view; outline-scoped search matches and
+ * returns the complete entry text.
+ */
+export function createOutlineEntries(frozen: FrozenReading, options?: { allowImageGuidance?: boolean }) {
   const unitStarts = new Map(frozen.units?.spans.map(span => [span.startLine, span]));
   const landmarks = new Map<number, string[]>();
   for (const { line, label } of frozen.outlineLandmarks ?? []) {
@@ -53,9 +76,13 @@ export function createOutline(frozen: FrozenReading, options?: { allowImageGuida
   const heading = (number: number) => frozen.headingStarts.has(number);
   const paged = frozen.units?.kind === 'page' || frozen.units?.kind === 'slide';
   const allowImageGuidance = options?.allowImageGuidance !== false;
+  const entry = (number: number, text: string, fullText = text, searchText?: string): OutlineEntry =>
+    ({ number, text, fullText, ...(searchText !== undefined ? { searchText } : {}) });
+  const sourceLabel = (label: string | undefined) =>
+    label && !/^(?:未知|无标题|unknown|untitled|section\s+\d+|chapter\s+\d+|cover|title\s*page)$/iu.test(label.trim()) ? label : '';
 
   let scanned = 0;
-  return function* scan(offset: number, last = frozen.totalLines, allowedStart = 1): Generator<ReadingLine | undefined> {
+  return function* scan(offset: number, last = frozen.totalLines, allowedStart = 1): Generator<OutlineEntry | undefined> {
     if (!unitStarts.size && !landmarks.size && !frozen.headingStarts.size && isWord(frozen.source.format)
       && /^(?:(?:binary|review)\/)?reading\.txt$/u.test(frozen.route)) {
       for (let start = 1; start <= last; start += SCAN_CHUNK_LINES) {
@@ -63,7 +90,9 @@ export function createOutline(frozen: FrozenReading, options?: { allowImageGuida
         const first = unitTitle(frozen.lines, start, end, undefined, 'word');
         if (end < last) yield undefined;
         if (!first.line) continue;
-        if (first.line >= offset) yield { number: first.line, text: '[Body] ' + leadingExcerpt(first.text, ENTRY_CHARACTERS) };
+        if (first.line >= offset) {
+          yield entry(first.line, '[Body] ' + leadingExcerpt(first.text, ENTRY_CHARACTERS), '[Body] ' + first.text, first.text);
+        }
         break;
       }
       return;
@@ -78,46 +107,69 @@ export function createOutline(frozen: FrozenReading, options?: { allowImageGuida
         continue;
       }
       const headingText = text.replace(HEADING_NOTATION, '').trim();
-      const extra = labels?.filter(label => label && label !== headingText && label !== span?.label)
-        .map(label => quote(label, 60)).join(', ');
-      const description = extra ? ` — ${extra}` : '';
+      const extraLabels = labels?.filter(label => label && label !== headingText && label !== span?.label) ?? [];
+      const description = extraLabels.length ? ' — ' + extraLabels.map(label => quote(label, 60)).join(', ') : '';
+      const descriptionFull = extraLabels.length ? ' — ' + extraLabels.map(label => quote(label)).join(', ') : '';
       if (span && paged) {
         const marker = UNIT_MARKER.test(text) ? text : '[' + frozen.units!.kind + ' ' + span.unit + ']';
         const title = unitTitle(frozen.lines, number, Math.min(last, span.endLine), heading, frozen.source.format === 'pdf' ? 'pdf' : frozen.units?.kind === 'slide' ? 'slide' : undefined);
         titleLine = title.line;
         const excerpt = frozen.units?.kind === 'slide' && title.text.includes('$') ? formulaCaption : leadingExcerpt;
         const label = title.text ? excerpt(title.text, ENTRY_CHARACTERS)
-          : allowImageGuidance ? `read_image(pages="${span.unit}")` : '[visual-only page]';
-        yield { number, text: marker + ' ' + label + description };
+          : allowImageGuidance ? `read_image(query="… | pages ${span.unit}")` : '[visual-only page]';
+        const fullLabel = title.text ? title.text : label;
+        yield entry(number, marker + ' ' + label + description, marker + ' ' + fullLabel + descriptionFull,
+          [title.text, sourceLabel(span.label), ...extraLabels].filter(Boolean).join(' '));
         continue;
       }
       if (span && UNIT_MARKER.test(text)) {
-        const title = number < last && number < span.endLine && heading(number + 1)
-          ? ` ${leadingExcerpt(frozen.lines[number]!.replace(HEADING_NOTATION, '').trim(), ENTRY_CHARACTERS)}` : '';
-        yield { number, text: text + title + description };
+        const nextTitle = number < last && number < span.endLine && heading(number + 1);
+        const nextTitleText = nextTitle ? frozen.lines[number]!.replace(HEADING_NOTATION, '').trim() : '';
+        const title = nextTitle ? ` ${leadingExcerpt(nextTitleText, ENTRY_CHARACTERS)}` : '';
+        const titleFull = nextTitle ? ` ${nextTitleText}` : '';
+        const sourceText = text.replace(/^\[(?:page|slide|section|sheet)[^\]]*\]\s*/iu, '').trim();
+        yield entry(number, text + title + description, text + titleFull + descriptionFull,
+          [sourceText, nextTitleText, sourceLabel(span.label), ...extraLabels].filter(Boolean).join(' '));
         continue;
       }
       if (span) {
         const titled = heading(number);
-        const label = span.label && !(titled && span.label.trim() === headingText) ? ` ${quote(span.label, 60)}` : '';
-        let shown = titled || !span.label ? leadingExcerpt(text, ENTRY_CHARACTERS) : '';
+        const labelText = span.label && !(titled && span.label.trim() === headingText) ? span.label : '';
+        const label = labelText ? ` ${quote(labelText, 60)}` : '';
+        const labelFull = labelText ? ` ${quote(labelText)}` : '';
+        const showBody = titled || !span.label;
+        let shown = showBody ? leadingExcerpt(text, ENTRY_CHARACTERS) : '';
+        let shownFull = showBody ? text : '';
         if (!shown && !description && frozen.units?.kind === 'section' && isEbook(frozen.source.format)
           && (frozen.recoveryMode ?? currentRecoveryMode()) === 'heuristic'
           && span.label && PLACEHOLDER_SECTION_LABEL.test(span.label.trim())) {
           const excerpt = unitTitle(frozen.lines, number, Math.min(last, span.endLine), heading);
           if (excerpt.text && excerpt.text !== span.label.trim()) {
             shown = '(excerpt: ' + quote(excerpt.text, ENTRY_CHARACTERS) + ')';
+            shownFull = '(excerpt: ' + quote(excerpt.text) + ')';
             if (excerpt.line > number && !landmarks.has(excerpt.line)) titleLine = excerpt.line;
           }
         }
-        yield { number, text: `[${frozen.units!.kind} ${span.unit}${label}]${shown ? ` ${shown}` : ''}${description}` };
+        yield entry(number, `[${frozen.units!.kind} ${span.unit}${label}]${shown ? ` ${shown}` : ''}${description}`,
+          `[${frozen.units!.kind} ${span.unit}${labelFull}]${shownFull ? ` ${shownFull}` : ''}${descriptionFull}`,
+          [titled ? headingText : '', sourceLabel(span.label), ...extraLabels].filter(Boolean).join(' '));
         continue;
       }
       if (number === titleLine && !labels) continue;
       const previousUnit = unitStarts.get(number - 1);
       if (number === allowedStart || labels || !previousUnit || number > previousUnit.endLine || !UNIT_MARKER.test(frozen.lines[number - 2]!)) {
-        yield { number, text: leadingExcerpt(text, ENTRY_CHARACTERS) + description };
+        yield entry(number, leadingExcerpt(text, ENTRY_CHARACTERS) + description, text + descriptionFull,
+          [heading(number) ? headingText : '', ...extraLabels].filter(Boolean).join(' '));
       }
+    }
+  };
+}
+
+export function createOutline(frozen: FrozenReading, options?: { allowImageGuidance?: boolean }) {
+  const entries = createOutlineEntries(frozen, options);
+  return function* scan(offset: number, last = frozen.totalLines, allowedStart = 1): Generator<ReadingLine | undefined> {
+    for (const entry of entries(offset, last, allowedStart)) {
+      yield entry === undefined ? undefined : { number: entry.number, text: entry.text };
     }
   };
 }

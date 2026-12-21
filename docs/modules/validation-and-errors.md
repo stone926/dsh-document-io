@@ -12,11 +12,12 @@
 
 | 层 | 主要入口 | 校验内容 |
 | --- | --- | --- |
-| 参数与来源 | `host/request.ts`, `host/source.ts`, `selection.ts`, `export-options.ts` | 参数类型/未知字段/互斥选择器、来源授权、变更保护 |
+| 查询参数、语法与来源 | `host/query-args.ts`, `query/compile.ts`, `query/sources.ts`, `host/request.ts`, `host/source.ts`, `selection.ts`, `export-options.ts` | `query`/`resume` 互斥与字段、阶段顺序、工具能力、静态参数、正则与字符位置错误；来源展开与预算、来源授权、变更保护 |
 | 资源与存储 | `resource-uri.ts`, `resource-registry.ts`, `cache.ts`, `paths.ts` | URI 语法白名单、摘要校验、路径包含关系与 symlink 拒绝 |
 | 容器探测 | `document-service.ts`, `cfb/cfb-directory.ts`, `xlsx/xlsx-package.ts`, `ebook/ebook-format.ts` | PDF 签名、OOXML OPC 主关系、电子书容器、CFB 主流名称（扩展名仅为初始提示） |
 | Worker 产物 | `validate-result.ts`, `decoded-structure.ts` | 元数据、页号、行长与编码、摘要与产物总预算；校验解码出的结构可一次性转交投影避免重复解析 |
 
+- 查询错误在 [host/query-args.ts](../../src/host/query-args.ts) 的 `toQueryHostError` 中归一：`QuerySyntaxError`（含阶段与参数校验）转换为带 UTF-16 字符范围与附近片段的 `HostDocumentError('INVALID_ARGS')`；`QuerySourceError` 中字面路径不存在为 `DOCUMENT_SOURCE_NOT_FOUND`，其余为 `INVALID_ARGS`，消息带来源词范围。查询编译、静态校验与来源展开先于文档读取；`read` 的绑定后单分支失败成为组 `error`，`read_image` 与 `export` 整批拒绝。
 - Office 输入仅检查容器有效性、权限、取消与资源预算，不因宏/OLE/外部关系做内容安全拒读。
 - 进程内存分配失败（`memory-exhausted`、`result-allocation-failed`）与文档容量超限分开归类，标为可重试且不写入持久化来源失败记录。
 

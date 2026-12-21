@@ -52,14 +52,27 @@ export interface LineProjection {
   endsWithSoftHyphen?: boolean;
 }
 
-export function searchKey(text: string): string {
-  const normalized = text.normalize('NFKC');
-  if (ASCII.test(normalized)) {
-    return normalized.toLowerCase();
+// Case folding independent of compatibility normalization, for --raw -i.
+export function foldCaseKey(text: string): string {
+  if (ASCII.test(text)) {
+    return text.toLowerCase();
   }
-  return normalized.replace(CASED, char => char === '\u0131' ? char : CHEROKEE.test(char)
+  return text.replace(CASED, char => char === '\u0131' ? char : CHEROKEE.test(char)
     ? char.toUpperCase()
     : char.toLowerCase().toUpperCase().toLowerCase());
+}
+
+// Compatibility normalization without case folding, for enhanced case-sensitive literal search.
+export function normalizedKey(text: string): string {
+  return text.normalize('NFKC');
+}
+
+export function searchKey(text: string): string {
+  return foldCaseKey(normalizedKey(text));
+}
+
+export function identityKey(text: string): string {
+  return text;
 }
 
 export function isCjkChar(char: string): boolean {
@@ -510,14 +523,15 @@ export function displaySpanForMatch(
   displayText: string,
   foldedStart: number,
   foldedLength: number,
+  transform: (text: string) => string = searchKey,
 ): { position: number; length: number } {
   if (variant.displayStart !== undefined && variant.displayEnd !== undefined) {
     const startPoints = codePointLength(displayText.slice(0, variant.displayStart));
     const spanPoints = Math.max(1, codePointLength(displayText.slice(variant.displayStart, variant.displayEnd)));
     return { position: startPoints, length: spanPoints };
   }
-  const rawStart = utf16OffsetInSource(variant.text, foldedStart);
-  const rawEnd = Math.max(rawStart + 1, utf16OffsetInSource(variant.text, foldedStart + foldedLength));
+  const rawStart = utf16OffsetInSource(variant.text, foldedStart, transform);
+  const rawEnd = Math.max(rawStart + 1, utf16OffsetInSource(variant.text, foldedStart + foldedLength, transform));
   const map = variant.map;
   const dispStart = map ? map[Math.min(rawStart, map.length - 1)]! : rawStart;
   const dispEnd = map ? map[Math.min(rawEnd, map.length - 1)]! : Math.min(displayText.length, rawEnd);

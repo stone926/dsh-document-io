@@ -2,8 +2,9 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "file_path": {
-      "type": "string"
+    "query": {
+      "type": "string",
+      "description": "Unified resource query selecting the sources, content layers and ranges to export"
     },
     "format": {
       "type": "string",
@@ -29,25 +30,8 @@
     "output": {
       "type": "string"
     },
-    "pages": {
-      "type": "string"
-    },
-    "range": {
-      "type": "string"
-    },
     "dpi": {
       "type": "integer"
-    },
-    "recalculate": {
-      "type": "boolean"
-    },
-    "content": {
-      "type": "string",
-      "enum": [
-        "visible",
-        "hidden",
-        "all"
-      ]
     },
     "assets": {
       "oneOf": [
@@ -71,7 +55,7 @@
     }
   },
   "required": [
-    "file_path",
+    "query",
     "format"
   ]
 }

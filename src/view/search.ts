@@ -12,10 +12,12 @@ import { currentRecoveryMode } from '../recovery-policy.js';
 import { codePointLength } from '../presentation/escape.js';
 import { SCAN_CHUNK_LINES } from '../reading-navigation.js';
 import {
-  displaySpanForMatch, projectLineForSearch, searchKey, stripLayoutInvisible,
+  displaySpanForMatch, projectLineForSearch, stripLayoutInvisible,
   utf16OffsetInSource, type LineProjection, type MappedText, type SearchMatchKind,
 } from './search-projection.js';
-import { acrossRegex, joinPair, matchRegex, maySpanLines, MAX_JOIN_LINES, type JoinLine } from './search-window.js';
+import {
+  acrossRegex, joinPair, literalTransform, matchRegex, maySpanLines, MAX_JOIN_LINES, type JoinLine,
+} from './search-window.js';
 export { MAX_JOIN_LINES } from './search-window.js';
 
 export interface SearchHit extends CellLocation {
@@ -32,16 +34,18 @@ function findInVariant(
   foldedPattern: string,
   foldedNoInvisible: string,
   patternHasInvisible: boolean,
+  raw: boolean,
+  transform: (text: string) => string,
 ): { foldedStart: number; foldedLength: number; kind: SearchMatchKind; effective: MappedText } | undefined {
-  const exactFolded = searchKey(variant.text);
+  const exactFolded = transform(variant.text);
   const direct = exactFolded.indexOf(foldedPattern);
   if (direct >= 0) {
     return { foldedStart: direct, foldedLength: foldedPattern.length, kind: variant.kind, effective: variant };
   }
-  if (!patternHasInvisible && foldedNoInvisible) {
+  if (!raw && !patternHasInvisible && foldedNoInvisible) {
     const stripped = stripLayoutInvisible(variant.text);
     if (stripped.map) {
-      const normalizedFolded = searchKey(stripped.text);
+      const normalizedFolded = transform(stripped.text);
       const pos = normalizedFolded.indexOf(foldedNoInvisible);
       if (pos >= 0) {
         const composedMap = variant.map
@@ -185,7 +189,7 @@ function regexLines(frozen: FrozenReading, start: number, last: number, get: (n:
   const lines: JoinLine[] = [];
   for (let n = start; n <= last && lines.length < MAX_JOIN_LINES; n++) {
     const line = get(n);
-    if (!line.joinable || (n > start && !canJoinNext(frozen, n - 1, n, get(n - 1), line, regex.normalize))) break;
+    if (!line.joinable || (n > start && !canJoinNext(frozen, n - 1, n, get(n - 1), line, !regex.raw))) break;
     const primary = line.variants.find(v => v.kind === 'exact' && !v.clipped);
     if (!primary) break;
     lines.push({ text: primary.text, soft: line.endsWithSoftHyphen, layoutText: line.joinText,
@@ -209,6 +213,7 @@ function matchAcrossLines(
   foldedPattern: string,
   foldedNoInvisible: string,
   patternHasInvisible: boolean,
+  transform: (text: string) => string,
   symbols?: MathQuery,
 ): SearchHit | undefined {
   const first = getProjection(startNumber);
@@ -247,17 +252,17 @@ function matchAcrossLines(
   if (lineRanges.length < 2) return undefined;
 
   const firstEnd = lineRanges[0]!.end;
-  const firstFoldedEnd = searchKey(joined.slice(0, firstEnd)).length;
+  const firstFoldedEnd = transform(joined.slice(0, firstEnd)).length;
 
   const tryMatch = (candidateText: string, pat: string, map?: readonly number[], math = false) => {
-    const folded = searchKey(candidateText);
-    const limit = math ? folded.length : Math.min(folded.length, map ? searchKey(stripLayoutInvisible(joined.slice(0, firstEnd)).text).length : firstFoldedEnd);
+    const folded = transform(candidateText);
+    const limit = math ? folded.length : Math.min(folded.length, map ? transform(stripLayoutInvisible(joined.slice(0, firstEnd)).text).length : firstFoldedEnd);
     let searchFrom = 0;
     while (searchFrom < limit) {
       const idx = folded.indexOf(pat, searchFrom);
       if (idx < 0 || idx >= limit) return undefined;
-      const rawStart = utf16OffsetInSource(candidateText, idx);
-      const rawEnd = Math.max(rawStart + 1, utf16OffsetInSource(candidateText, idx + pat.length));
+      const rawStart = utf16OffsetInSource(candidateText, idx, transform);
+      const rawEnd = Math.max(rawStart + 1, utf16OffsetInSource(candidateText, idx + pat.length, transform));
       const start = map?.[rawStart] ?? rawStart;
       const end = map?.[rawEnd] ?? rawEnd;
       if (start >= firstEnd) return;
@@ -309,15 +314,19 @@ function matchAcrossLines(
 // One ordered scanner per leaf, including when the selected lines span many pages or gaps.
 export function createSearch(frozen: FrozenReading, pattern: string, filter?: Pick<ViewPlan, 'operation' | 'field'>) {
   const regex = filter?.operation.kind === 'regex' ? filter.operation : undefined;
+  const literal = filter?.operation.kind === 'literal' ? filter.operation : undefined;
+  const rawMode = regex ? regex.raw : literal?.raw ?? false;
+  const ignoreCase = regex ? regex.ignoreCase : literal?.ignoreCase ?? true;
+  const transform = literalTransform(ignoreCase, rawMode);
   const detail = documentField(frozen.route);
-  const symbols = !regex && !detail && !isWorkbook(frozen.source.format) ? mathQuery(pattern) : undefined;
+  const symbols = !regex && !detail && !isWorkbook(frozen.source.format) && !rawMode ? mathQuery(pattern) : undefined;
   const multiline = regex && !filter?.field && maySpanLines(regex);
-  const foldedPattern = regex ? '' : searchKey(pattern);
-  const strippedPattern = stripLayoutInvisible(pattern);
-  const patternHasInvisible = Boolean(strippedPattern.map);
-  const foldedNoInvisible = patternHasInvisible ? '' : searchKey(strippedPattern.text);
-  const cellNewlineQuery = isWorkbook(frozen.source.format) && pattern.includes('\\n')
-    ? searchKey(pattern.replaceAll('\\n', '\n')) : undefined;
+  const foldedPattern = regex ? '' : transform(pattern);
+  const strippedPattern = rawMode ? { text: pattern } : stripLayoutInvisible(pattern);
+  const patternHasInvisible = !rawMode && Boolean(strippedPattern.map);
+  const foldedNoInvisible = patternHasInvisible ? '' : regex ? '' : transform(strippedPattern.text);
+  const cellNewlineQuery = !regex && isWorkbook(frozen.source.format) && !rawMode && pattern.includes('\\n')
+    ? transform(pattern.replaceAll('\\n', '\n')) : undefined;
   const blockAt = scanBlocks(frozen.searchContext?.blocks ?? []);
   const cache = new Map<number, SearchLine>();
 
@@ -364,11 +373,12 @@ export function createSearch(frozen: FrozenReading, pattern: string, filter?: Pi
       let matches: Map<string, CellMatch> | undefined;
       for (const variant of projection.variants) {
         if (filter?.field && variant.field !== filter.field) continue;
+        if (rawMode && variant.kind !== 'exact') continue;
         const { cell, field } = variant;
         const key = cell && field && cellMatchKey(cell, field);
         if (key && matches?.has(key)) continue;
         if (regex) {
-          if ((!regex.normalize && variant.kind !== 'exact') || variant.clipped) continue;
+          if (variant.clipped) continue;
           const match = matchRegex(regex, variant.text);
           if (!match) continue;
           if (!firstHit) {
@@ -378,12 +388,12 @@ export function createSearch(frozen: FrozenReading, pattern: string, filter?: Pi
               position: codePointLength(source.slice(0, start)), length: codePointLength(source.slice(start, end)) };
           }
         } else {
-          const found = findInVariant(variant, foldedPattern, foldedNoInvisible, patternHasInvisible)
+          const found = findInVariant(variant, foldedPattern, foldedNoInvisible, patternHasInvisible, rawMode, transform)
             ?? (cellNewlineQuery && variant.displayStart !== undefined && variant.text.includes('\n')
-              ? findInVariant(variant, cellNewlineQuery, '', false) : undefined);
+              ? findInVariant(variant, cellNewlineQuery, '', false, rawMode, transform) : undefined);
           if (!found) continue;
           if (!firstHit) {
-            const span = displaySpanForMatch(found.effective, source, found.foldedStart, found.foldedLength);
+            const span = displaySpanForMatch(found.effective, source, found.foldedStart, found.foldedLength, transform);
             firstHit = { ...span, number, text: source, kind: found.kind, cell, field };
           }
         }
@@ -401,8 +411,8 @@ export function createSearch(frozen: FrozenReading, pattern: string, filter?: Pi
       }
       if (firstHit) continue;
 
-      if (!regex && !filter?.field && projection.joinable) {
-        const multi = matchAcrossLines(frozen, number, last, getProjection, foldedPattern, foldedNoInvisible, patternHasInvisible, symbols);
+      if (!regex && !rawMode && !filter?.field && projection.joinable) {
+        const multi = matchAcrossLines(frozen, number, last, getProjection, foldedPattern, foldedNoInvisible, patternHasInvisible, transform, symbols);
         if (multi) {
           yield multi;
         }
@@ -411,25 +421,30 @@ export function createSearch(frozen: FrozenReading, pattern: string, filter?: Pi
   };
 }
 
-export function searchScopeAlerts(frozen: FrozenReading, pattern: string | undefined): ResourceAlert[] {
+export function searchScopeAlerts(
+  frozen: FrozenReading,
+  pattern: string | undefined,
+  options?: { ignoreCase?: boolean; raw?: boolean },
+): ResourceAlert[] {
   const extra: ResourceAlert[] = [];
   const ctx = frozen.searchContext;
   if (!isWorkbook(frozen.source.format)) return extra;
+  const transform = literalTransform(options?.ignoreCase ?? true, options?.raw ?? false);
   if (ctx?.sheetVisibility && frozen.part?.visibility !== ctx.sheetVisibility) {
     extra.push({ code: 'WORKSHEET_HIDDEN_CONTENT', severity: 'info', message: 'The worksheet is hidden in the source workbook.',
       params: { visibility: ctx.sheetVisibility } });
   }
   if (!frozen.part && ctx?.unreadSheets?.length) {
-    const folded = pattern && searchKey(pattern);
+    const folded = pattern && transform(pattern);
     const matched = folded && ctx.unreadSheets.find(name => {
-      const key = searchKey(name);
+      const key = transform(name);
       return key.includes(folded) || folded.includes(key);
     });
     if (matched) {
       extra.push({
         code: 'SEARCH_UNREAD_SHEET_MATCH',
         severity: 'info',
-        message: `Sheet "${matched}" is not in this reading; pass range=${JSON.stringify(sheetReference(matched))} to read it.`,
+        message: `Unsearched sheet. Add the stage range ${JSON.stringify(sheetReference(matched))} to the query.`,
         params: { sheet: matched },
       });
     } else if (ctx.scannedSheets && ctx.totalSheets) {

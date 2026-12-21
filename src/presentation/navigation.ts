@@ -118,7 +118,7 @@ function footer(value: DocioNavigationValue): string {
   }
   if (value.facts.hiddenSummary && contentModeFromRoute(value.route) === 'visible'
     && !value.notes.some(note => note.code === 'SEARCH_SCANNED_SHEETS' || note.code === 'SEARCH_UNREAD_SHEET_MATCH')) {
-    hints.push('hidden content excluded · content="hidden"');
+  hints.push('hidden content excluded · add stage hidden');
   }
   const scopeLabel = value.part?.kind === 'page' ? `page ${value.part.index} text (${range})`
     : value.part?.kind === 'slide' ? `slide ${value.part.index} text (${range})`

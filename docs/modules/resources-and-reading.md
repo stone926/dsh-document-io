@@ -4,11 +4,12 @@
 
 | 职责 | 源码入口 | 代表测试 |
 | --- | --- | --- |
+| 统一查询编译、来源展开与续读游标 | [query/compile.ts](../../src/query/compile.ts)、[query/parser.ts](../../src/query/parser.ts)、[query/format.ts](../../src/query/format.ts)、[query/sources.ts](../../src/query/sources.ts)、[query/tasks.ts](../../src/query/tasks.ts)、[query/plan.ts](../../src/query/plan.ts)、[query/cursor.ts](../../src/query/cursor.ts) | [query-syntax.test.js](../../test/query-syntax.test.js)、[query-compile.test.js](../../test/query-compile.test.js)、[query-sources.test.js](../../test/query-sources.test.js)、[search-flags.test.js](../../test/search-flags.test.js)、[query-read.test.js](../../test/query-read.test.js) |
 | 资源协调、绑定与版本索引 | [document-resources.ts](../../src/document-resources.ts)、[resource-binding.ts](../../src/resource-binding.ts)、[resource-index.ts](../../src/resource-index.ts)、[version-list.ts](../../src/version-list.ts)、[embedded-office-resources.ts](../../src/office/embedded-office-resources.ts) | [resource-lifecycle.test.js](../../test/resource-lifecycle.test.js)、[alias-revisions.test.js](../../test/alias-revisions.test.js)、[version-list.test.js](../../test/version-list.test.js)、[virtual-resource-system.test.js](../../test/virtual-resource-system.test.js) |
 | 阅读事实、语义告警与窗口候选 | [reading-facts.ts](../../src/reading-facts.ts)、[reading-semantics.ts](../../src/reading-semantics.ts)、[resource-issues.ts](../../src/resource-issues.ts)、[reading-navigation.ts](../../src/reading-navigation.ts)、[resource-window.ts](../../src/resource-window.ts)、[resource-projection.ts](../../src/resource-projection.ts) | [core-facts.test.js](../../test/core-facts.test.js)、[core-facts-regressions.test.js](../../test/core-facts-regressions.test.js) |
 | PDF 原生文字提取与页级路由 | [pdf-worker-client.ts](../../src/pdf/pdf-worker-client.ts)、[pdf-worker.ts](../../src/pdf-worker.ts)、[pdf-resources.ts](../../src/pdf/pdf-resources.ts)、[pdf-reading-artifact.ts](../../src/pdf/pdf-reading-artifact.ts)、[pdf-native-*.ts](../../src/pdf/pdf-native-extraction.ts)、[pdfium-engine*.ts](../../src/pdf/pdfium-engine.ts) | [pdf-document-reading.test.js](../../test/pdf-document-reading.test.js)、[pdf-native-projection.test.js](../../test/pdf-native-projection.test.js)、[pdf-native-service.test.js](../../test/pdf-native-service.test.js)、[pdfium-public-reading.test.js](../../test/pdfium-public-reading.test.js) |
-| 文本视图与来源映射 | [plan.ts](../../src/view/plan.ts)、[reading.ts](../../src/view/reading.ts)、[resources.ts](../../src/view/resources.ts)、[project.ts](../../src/view/project.ts)、[context.ts](../../src/view/context.ts) | [reading-view.test.js](../../test/reading-view.test.js)、[document-selectors.test.js](../../test/document-selectors.test.js) |
-| 文件行流与窗口交付 | [text-resource.ts](../../src/host/text-resource.ts)、[reading.ts](../../src/presentation/reading.ts)、[view-window.ts](../../src/presentation/view-window.ts)、[view.ts](../../src/presentation/view.ts) | [adapter.test.js](../../test/adapter.test.js)、[host-contract.test.js](../../test/host-contract.test.js) |
+| 文本视图、检索与来源映射 | [plan.ts](../../src/view/plan.ts)、[reading.ts](../../src/view/reading.ts)、[resources.ts](../../src/view/resources.ts)、[project.ts](../../src/view/project.ts)、[context.ts](../../src/view/context.ts)、[find.ts](../../src/view/find.ts)、[search.ts](../../src/view/search.ts)、[search-projection.ts](../../src/view/search-projection.ts)、[search-window.ts](../../src/view/search-window.ts)、[outline.ts](../../src/view/outline.ts)、[result.ts](../../src/view/result.ts) | [reading-view.test.js](../../test/reading-view.test.js)、[document-selectors.test.js](../../test/document-selectors.test.js)、[search-flags.test.js](../../test/search-flags.test.js)、[query-read.test.js](../../test/query-read.test.js) |
+| 文件行流与窗口交付 | [host/text-resource.ts](../../src/host/text-resource.ts)、[host/query-read.ts](../../src/host/query-read.ts)、[presentation/reading.ts](../../src/presentation/reading.ts)、[presentation/view-window.ts](../../src/presentation/view-window.ts)、[presentation/view.ts](../../src/presentation/view.ts) | [query-read.test.js](../../test/query-read.test.js)、[host-contract.test.js](../../test/host-contract.test.js)、[presentation-navigation.test.js](../../test/presentation-navigation.test.js)、[reading-view.test.js](../../test/reading-view.test.js) |
 
 ## 来源绑定与版本寻址
 
@@ -20,27 +21,67 @@
 - 演示稿、Word 与 XLSX 中的嵌入 Office/PDF 文档（支持 `pptx`、`ppt`、`docx`、`doc`、`xls`、`xlsx`、`pdf`，含 `Ole10Native`、`Package` 与 CFB `CONTENTS` 流解包）挂载在 `<parent>/embedded/<name>`，递归深度受 `maxEmbeddedDepth`（默认 `4`）控制，在 `parseResourceUri` 与提取层共享校验，访问时重新授权最外层来源。嵌入别名按 `L1 原文件名 → L2 包内文档标题 → L3 宿主对象非默认标题 → L4 非默认工作表名` 依次选取，由成对箭线组成且缺少源名称的 Word 图件采用 `paired-arrows.doc`。其余无有效语义名的对象使用首次内容的 6 位短指纹；挂载前做大小写不敏感重名检测，不重名直接挂载，重名追加自增序号（`-2`、`-3`），并在注册表持久化 `identity → alias` 指针，同一嵌入件后续内容变化时沿用原挂载别名递增版本号而不重命名。
 - `parseResourceUri` 将合法 URI 归类为三级节点（Level A 文档/版本/嵌入/基线根、Level B 结构单元/对象容器、Level C 终端叶），折叠路由段多余连续斜线，并对 `<mount>` 中的未编码空格与括号执行幂等重编码匹配；图像叶多 DPI 变体按 `dpi` 保存在 `ImageResource.variants` 中，公开路由统一为规范 `<base>/image.png`。
 - `docio://<mount>[/embedded/<child>…][/versions/<N>][/<sourceBasis>][/<contentBasis>]/<route>` 中的版本号绑定最近的挂载。工作簿的 `sourceBasis` 为 `recalculated`，`contentBasis` 可为 `hidden` 或 `all`（反序写法在解析时自动规范化为 `<sourceBasis>/<contentBasis>`）。`versions/<N>/embedded/<child>` 进入子挂载时重新确定版本，子路径可显式指定版本号。已挂载的嵌入文档以子文档版本根作为正文地址，配对预览使用父挂载的图片短地址。`embedded` 和 `media` 默认选择 `index.txt`。Word 布局页的生成图像引用使用 `layout/pages/<N>`，源文字沿用原始内容。幻灯片的普通图形在存在连接、端点记录或连线自带文字时提供 `slides/<N>/relations.txt`。同位置的独立标签由图的编号与引号区分。单元与基线根默认选择 `reading.txt`，图像视图选择 `image.png`。表格与图表默认选择 `reading.txt`，公式选择 `latex.txt`。
-- 文档存在隐藏内容（如 Word 隐藏文字/绘图/删除修订、PPT 隐藏幻灯片/隐藏形状/遮挡形状、Excel 隐藏表/隐藏行列/筛选行/隐藏绘图、PDF 非扫描页 `Tr=3|7` 不可见文字/OCG 关闭图层/隐藏表单与注释、Ebook 静态隐藏块与非线性章节）时，默认 `visible` 阅读首屏输出 `(Hidden: … — pass content="hidden" or content="all")`，默认搜索 0 命中时提示改用 `content="hidden"` 或 `content="all"`。PDF 扫描页 OCR 层与被正文引用的 EPUB3 弹窗脚注保留在 `visible` 视图中。
+- 文档存在隐藏内容（如 Word 隐藏文字/绘图/删除修订、PPT 隐藏幻灯片/隐藏形状/遮挡形状、Excel 隐藏表/隐藏行列/筛选行/隐藏绘图、PDF 非扫描页 `Tr=3|7` 不可见文字/OCG 关闭图层/隐藏表单与注释、Ebook 静态隐藏块与非线性章节）时，默认 `visible` 阅读首屏输出 `(Hidden: … · add stage hidden)`，默认搜索 0 命中时提示追加 `hidden` 阶段；未覆盖的工作表以 `add stage all` 或 `add the stage range …` 提示。也可直接读取 `docio://<alias>/hidden` 或 `/all` 地址。PDF 扫描页 OCR 层与被正文引用的 EPUB3 弹窗脚注保留在 `visible` 视图中。
 - 持久化注册表目录（`.agents/docio/resources`）由 `ResourceRegistry` 按 `cacheMaxBytes`（默认 `2 GiB`，`0` 关闭）执行增量 LRU 回收：超出容量时跳过加锁及当前受保护的 mount 并淘汰最久未使用的 `r_<hex>` 目录（保留 `id-*`/`claim-*` 语义别名指针），后续访问已淘汰来源的原路径时自动重建新 mount。
 
 ## 文本查询的执行
 
-1. `planView` 解析结构选择、叶内行区间、查询方式及上下文。`parseIntervals` 与 `mergeRanges` 将编号列表归并为升序闭区间。`-M` 从 1 开始，`N-` 延伸至末尾。显式选页使用页内行号，显式工作表或矩形使用对应叶的行号。整篇查询的行号来自整篇正文。
-2. `withDocumentView` 按视图所需的数据打开资源。单叶连续正文使用 `WindowCandidate`，单叶字面搜索和大纲使用 `FrozenReading`。组合视图通过 `WorkspaceServices.withReading` 在一次来源快照与版本绑定中访问 `DocumentAccess`。页数取自绑定状态或首个选中单元，工作簿以 `resolveWorkbookSelections` 解析选区。单个带表名的固定选区可直接绑定。各叶按页序或工作簿顺序打开。Word 页号对应 `layout/pages/N/reading.txt` 的排版文字层。
-3. 普通文本通过 `withTextResource` 提供一个文件叶。已知大小不超过 `readMaxBytes` 时调用 `fs.readText`，其余由 `fs.streamText` 解码。行按 LF 划分，移除行尾 CR，最后一个换行符后不额外生成空行。窗口满后继续计数，正文预览受 `readMaxLineLength` 约束，搜索输入单行受 `maxArtifactBytes` 约束。
-4. `createSearch` 产生带行号和跨行终点的命中。文档字面搜索使用归一化变体。文档内成对美元符号中的 LaTeX 命令可按[原符号](../../src/view/search-math.ts)匹配，命中范围映射到显示行中的命令，原文字面匹配优先。同一来源块的自动续行可共同确认公式定界符。命中只覆盖查询所指的显示行及原始字符。时序、连接图、书签的每条无前缀记录单独成块，自动续行合读。连续的 Unicode 上下标同时接受 `A₁`、`A1` 和 `A_1` 或 `A_{1}` 形式的字面搜索。正则使用 RE2JS 的左端最长匹配，默认区分大小写。`search-window.ts` 在连续行间以 LF 构造有界输入，至多覆盖 16 行。`find.normalize=true` 使输入经过 NFKC、排版控制字符清理和软换行连接，文档还使用注音、断词和单元格换行变体。表达式源码保持原样，命中位置映射回原始行。工作表按值、公式、批注、链接分别匹配。普通文件按需保留跨行候选和前文预览，候选输入受 `maxArtifactBytes` 约束。文件大纲提取以一至六个 `#` 开头的 Markdown 标题。`ContextExpansion` 在每段选区内合并前后文，文档单元和备注块划分扩展边界。
-5. `deliverWindow` 对连续正文、导航及资源序列选用相应窗口规划器。`planViewWindow` 合计各叶的行数并按完整 UTF-8 响应复核字节预算。返回的 `lines` 保存原行号、角色和适用的单元、跨行、上下文归属及来源组索引。工作簿搜索按行计数。`cell` 和 `field` 标识首个命中，多命中行的 `matches` 按顺序记录所有不同的坐标与字段组合。单行独立命中沿用正文行号及标题中的查询字段；每行单命中、连续、同字段且坐标单调相邻时可合并为区间。
-6. 分组结果的 `window.next` 是可直接调用的参数对象。`resume` 包含叶序号、下一个待交付行号和摘要，摘要覆盖规范查询、来源标识和位置，`limit` 单独生效。恢复时在原选区内回看后文半径及最大跨行跨度所需的候选起点，仅交付剩余行。文档指向固定版本，版本清单使用别名路径并将当前版本纳入摘要，普通文本以文件系统的 `targetKey` 标识目标，按保存的行号读取当前内容。
+### 编译、分组与规范化
+
+- `parseQuery` 由 `lexer.ts` 给出的词法单元构造带 UTF-16 范围的 AST；`compileQuery` 在没有任何文件访问前完成语法、阶段顺序、工具能力、静态参数和正则校验。阶段顺序固定为 `recalc` → `visible`/`hidden`/`all` → `outline` → `pages`/`range` → `lines` → `rg`，每栏至多一次，`rg` 为终点；未知选项、重复或冲突的 `rg` 选项、无效区间、无效工作表引用和无效 RE2 正则都带出错阶段或词的范围。阶段展开上限为 4096 个分支。
+- 分组按书写顺序展开为 `CompiledBranch`：顶层 `A; B` 依次消费；`(A; B) | S` 令 S 分别作用于两条分支；`X | (S; T)` 在每个输入上依次执行 S、T，顺序为 `X1/S, X1/T, X2/S, X2/T`。分组在选区右侧时，有限的 `pages` 区间先拆成逐页输入、含多个显式区域的 `range` 先拆成逐区域输入，得到 `1/x, 1/y, 2/x, 2/y`；左侧分组保持臂优先（`1/x, 2/x, 1/y, 2/y`）。开放页界与 `range *` 保持单个输入，直到绑定来源后才确定叶数。
+- `format.ts` 生成规范查询：单空格、` | `、`; `、`(arm; arm)`、规范化区间与工作表区域（`$A$1:B2` 归并为 `A1:B2`，同一 `range` 内的完全重复区域去掉）、`-Fi`、`-C N` 或 `-A`/`-B`、`--field` 与最小引号。`parseQuery(formatQuery(ast))` 保持路径的引号与通配意图、模式、选项、作用域与顺序。规范文本存入 `docio-view.query`，也是游标重新编译时比较的依据。
+- `compile.ts` 保留原始路径词、`sourceList` 身份和阶段范围，供错误定位与后续去重使用；`plan.ts` 从编译分支构造共享 `ViewPlan`，其 `operation` 为 `text`、`outline` 或 `rg` 的字面/正则匹配器，`selector` 为资源、页或工作表选区，`lines`、`field`、`before`/`after`、`recalculate`、`content` 与 `outline` 标记一并传递。`parseIntervals` 与 `mergeRanges` 将编号列表归并为升序闭区间：`-M` 从 1 开始，`N-` 延伸至末尾。显式选页使用页内行号，显式工作表或矩形使用对应叶的行号；整篇查询的行号来自整篇正文。
+
+### 路径与来源展开
+
+- [sources.ts](../../src/query/sources.ts) 通过宿主 `ctx.fs` 的 `resolve`、`stat`、`lstat`、`listDir` 处理路径词，不直接访问文件系统。精确路径、`file://` URI 和精确 `docio://` URI 是单来源；普通路径的未引用片段上的 `*`、`?`、`**` 与 `{a,b}` 触发模式展开。花括号只做非空、非嵌套枚举，按枚举顺序展开并支持多处枚举与笛卡尔积；引号内的通配符和花括号是字面字符。`**` 必须独占一段，可覆盖零级或多级目录。
+- 目录遍历从第一个模式段之前的固定前缀开始；通配符默认跳过以点开头的路径段，显式点前缀可选中，字面段在模式路径中精确匹配。递归不跟随目录符号链接或联接点，并以祖先目标的 `targetKey` 检测环。目录项只用于遍历，匹配只收集普通文件。匹配按统一分隔符的码点序排序（与区域设置无关）；同一路径表达式内按宿主目标键或规范 `docio://` 地址去重，保留首次出现。
+- 一次展开上限为 1024 个来源、20000 个目录项、4096 个花括号备选。超限、非法模式、非法 URI 与不可读目录分别返回带路径词范围的 `QUERY_TOO_MANY_SOURCES`、`QUERY_TRAVERSAL_LIMIT`、`QUERY_SOURCE_INVALID_PATTERN`、`QUERY_SOURCE_INVALID_URI`、`QUERY_SOURCE_UNREADABLE`。字面路径不存在或不是普通文件返回 `QUERY_SOURCE_NOT_FOUND` / `QUERY_SOURCE_NOT_FILE`；通配模式无匹配不报错，而是返回 `empty: true`。
+- [tasks.ts](../../src/query/tasks.ts) 按分支顺序把展开来源冻结为 `{branch, source}` 任务。同一 `sourceList` 内，阶段序列相同且解析到同一目标键的后续路径词被去重；同一路径词上显式写出的多个分支（如 `a.txt | (lines 1; lines 1)`）和不同来源列表中的相同来源分别保留。`read` 将无匹配表达式记为 `(No files matched: …)` 顶层提示或 `DOCUMENT_NO_MATCHING_FILES`；`read_image` 与 `export` 只要任一模式无匹配就整批拒绝。
+- 冻结任务时对每个来源调用 `resolveReadSource`，得到授权后的显示路径、规范地址、目标键与版本；绑定错误按来源记录，在 `read` 中成为对应组的 `error`，在图像与导出中拒绝整批。`read` 另把每个任务译成单分支 `ReadRequest`：普通文本经 `withTextResource` 提供文件叶，文档经 `withDocumentView` 在 `WorkspaceServices.withReading` 的一次来源快照与版本绑定中访问 `DocumentAccess`。
+
+### 绑定、选区与视图计划
+
+- `withDocumentView` 按视图所需的数据打开资源：单叶连续正文使用 `WindowCandidate`，单叶字面搜索和大纲使用 `FrozenReading`；查询读取始终传入 `preferSequence: true`，因此即使只有单一来源或单一组，也经多叶序列窗口由 `planViewWindow` 生成 `docio-view`。组合视图通过 `WorkspaceServices.withReading` 在一次来源快照与版本绑定中访问 `DocumentAccess`。页数取自绑定状态或首个选中单元；工作簿以 `resolveWorkbookSelections` 解析选区，`xlsx/xlsx-areas.ts` 按实际占用范围闭合开放行列；单个带表名的固定选区可直接绑定。各叶按页序、幻灯片序或工作簿顺序打开。Word 页号对应 `layout/pages/N/reading.txt` 的排版文字层。
+- 绑定后的 URI 决定继承属性：`recalculated/` 设置重算来源，`hidden/` 与 `all/` 设置内容层；显式 `content` 与 URI 基线冲突时拒绝。`/versions` 清单只接受纯文本读取及 `lines`/`limit`；`pages` 与 `range` 只能用于根或支持的工作表容器，叠加在单元或终端叶上会被拒绝。`range` 在工作表引用解析器中规范成具体选区；`range *` 通过 `access.worksheets` 枚举全部普通工作表（含隐藏与 `veryHidden`，跳过图表页），隐藏表与隐藏行列保留来源标记。
+- `rg` 的 `--field` 先解析字段目标：工作簿按 `value`、`formula`、`comment`、`link` 过滤单元格片段；PDF、Word 与演示稿的 `comment`/`link` 绑定到各自的字段资源叶，`lines`、命中与上下文使用该叶的行号。`outline` 与 `--field` 互斥。
+- 普通文本通过 `withTextResource` 提供一个文件叶。已知大小不超过 `readMaxBytes` 时调用 `fs.readText`，其余由 `fs.streamText` 解码。行按 LF 划分，移除行尾 CR，最后一个换行符后不额外生成空行。窗口满后继续计数，正文预览受 `readMaxLineLength` 约束，搜索输入单行受 `maxArtifactBytes` 约束。
+
+### 检索、增强与上下文
+
+- `rg` 默认按区分大小写的 RE2 正则执行（RE2JS 左端最长匹配），并对被搜索文本启用增强；`-F` 切换为字面比较，`-i` 忽略大小写，`-Fi` 规范化为 `-Fi`，`--raw` 关闭增强。增强包括 NFKC 归一化、排版控制字符清理、软断行连接、中文连续拼接、拉丁文本间距与有依据的断词恢复，以及注音、格内换行和转义换行等阅读变体；`--raw` 保留主投影字符并关闭这些连接与变体。正则表达式源码保持原样编译，不参与 NFKC，避免全角字符变成元字符；增强作用于文档投影文本。
+- 字面比较使用分别可控的大小写折叠与 NFKC 键：`-Fi --raw` 只做大小写折叠，`-F --raw` 使用原字符；正则的大小写由 RE2JS 标志控制。模式解码后长度为 1 至 200 个 Unicode 码点，引号内空白保留。
+- `createSearch` 产生带行号和跨行终点的命中。`search-window.ts` 在相邻可连接行之间以 LF 构造有界输入，至多覆盖 16 行；`search-projection.ts` 提供字符映射、排版清理、原文变体和来源位置。命中返回原文行号、跨行终点与可用的单元格和字段；同一行的多格、多字段命中只交付一次，`matches` 保留全部坐标与字段组合，归一化变体的重复匹配去重。普通文件按需保留跨行候选与前文预览，候选输入受 `maxArtifactBytes` 约束。文件大纲提取以一至六个 `#` 开头的 Markdown 标题。
+- 文档内成对美元符号中的 LaTeX 命令可按[原符号](../../src/view/search-math.ts)匹配，命中范围映射到显示行中的命令，原文字面匹配优先。同一来源块的自动续行可共同确认公式定界符。连续的 Unicode 上下标同时接受 `A₁`、`A1` 和 `A_1` 或 `A_{1}` 形式的字面搜索。时序、连接图、书签的每条无前缀记录单独成块，自动续行合读。
+- 每次进入新文件、资源叶、分支、离散行范围的空隙或既有结构边界时重置匹配状态；不得跨页、跨文件、跨分支或跨独立单元格借行。`ContextExpansion` 从完整命中跨度两端计算前后文，合并重叠窗口，命中优先于上下文；扩展不越过选区、分支、文档单元或备注块边界。`-A`/`-B` 可不同，`-C` 为两侧对称；上下文行带 `role: "context"` 与所指命中行 `forHit`。窗口切开跨行命中时，恢复后只交付尚未交付的行。
+- 搜索范围覆盖告警（`SEARCH_UNREAD_SHEET_MATCH`、`SEARCH_SCANNED_SHEETS`、`SEARCH_WORKBOOK_PROJECTION`）按当前查询独立披露；未覆盖的工作表与隐藏内容以 `Add the stage range …`、`add stage all` 等阶段提示说明。
+
+### 大纲投影与大纲检索
+
+- [outline.ts](../../src/view/outline.ts) 的 `createOutlineEntries` 从 Word 标题、书签、PDF 页结构、演示稿页、工作表/电子书单元及页或表位置生成大纲条目；条目保留原行号作锚点和完整未截断文字，展示文字按 `ENTRY_CHARACTERS` 截短。Word 无结构阅读以 `[Body]` 摘要作为条目；纯图页在可用 `read_image` 时显示 `read_image(query="… | pages N")`，否则为 `[visual-only page]`；单元前缀、摘录标签等生成提示属于投影文本。条目另带只含有来源文字的检索文本，由源标题、书签与结构名称组成。
+- `outline` 作为阅读投影时返回 `role: "outline"` 的条目；`lines` 按锚点原始行号筛选条目；`pages` 在 PDF 与演示稿上按单元跨度筛选条目并保留对应页标；整份大纲的前十项用 `limit=10`。`outline | rg` 把所选条目视为检索序列，显示文字截短在匹配之后进行；匹配只读取条目的来源检索文本，完整的源标题、书签和结构名称可以命中，合成的 `[Body]`、`[page N]`、`[section N "…"]` 前缀、导航占位或正文摘录不参与匹配；命中行保持 `role: "hit"` 与锚点行号，上下文按相邻的所选条目扩展，不越过选区空隙。`outline` 与 `--field` 互斥。
+- 大纲导出复用同一份冻结条目（见 [导出与文件提交](exports.md)）。
+
+### 窗口组装、错误与续读
+
+- [query-read.ts](../../src/host/query-read.ts) 按冻结任务顺序逐任务消费窗口：每个任务在剩余 `limit` 与 `readMaxBytes` 预算下运行，组装后按完整渲染字节复核；放不下时缩小当前任务的窗口重试，仍超限则在加入该分支前停止并记 `stop: "cap"`。组头、提示与完整 `Next` 计入预算。跨任务的结果按组保留，组失败不阻止后续任务。
+- 窗口规划器 `planViewWindow` 合计各叶的行数并按完整 UTF-8 响应复核字节预算。返回的 `lines` 保存原行号、角色和适用的单元、跨行、上下文归属及来源组索引。工作簿搜索按行计数。`cell` 和 `field` 标识首个命中，多命中行的 `matches` 按顺序记录所有不同的坐标与字段组合。单行独立命中沿用正文行号及标题中的查询字段；每行单命中、连续、同字段且坐标单调相邻时可合并为区间。
+- 最终 `docio-view` 的 `path` 是来源摘要；`query` 是规范文本；`mode` 与 `find` 在全部组一致时提升到顶层，否则仅各组保留；`totalLines` 为组源行数之和，`lines` 带 `group` 索引，`notes` 带 `group`；顶层 `source` 仅单来源文档视图提供；`hints` 汇总去重后的提示。`window.stop` 为 `end`、`window`、`limit` 或 `cap`，`window.next` 为 `{"resume":"…"}` 或 `null`。
+- 全部任务失败且没有组时抛出首个错误；部分失败保留成功组并在失败组写 `error: { code, message }`（组无行、`totalLines: 0`）。普通文本分支中的文档专属阶段（如 `pages`、`range`）按分支失败处理。零命中搜索是合法空组，`next` 为 `null`；整次没有匹配来源则抛 `DOCUMENT_NO_MATCHING_FILES`。
+- [cursor.ts](../../src/query/cursor.ts) 在插件进程内按 256 项容量与 30 分钟空闲期保存检查点，token 为检查点 JSON 的 SHA-256 base64url 前 12 字符。检查点含规范查询、工作区、会话、冻结任务、来源绑定（路径、规范地址、目标键、版本、绑定错误）、当前任务与任务内 `subResume`、上一窗口的 `limit`、无匹配表达式。相同检查点得到相同 token；重放不消费，前进生成新 token。恢复时先核对工作区/会话与语法版本，再重新编译规范查询并比较文本，接着逐来源复核目标键、版本与规范 URI；`limit` 省略时继承上一窗口值；续读时显式传入只改变本次交付大小（不改变起点），并成为后续省略 `limit` 窗口继承的设置。过期、未知、跨工作区或跨会话、语法不兼容与规范查询变化以 `DOCUMENT_RESUME_EXPIRED` 拒绝并建议重跑原查询；来源缺失或版本/身份变化以 `DOCUMENT_SOURCE_CHANGED` 拒绝。
+- 默认长 PDF 读取（达到 `pdfFirstPageThreshold` 且不超过 `maxDocumentPages`）的首个窗口由单分支管线把内部计划切换为 `pages 1-` 并按页填充字节窗口；其内部延续被保存在检查点中，恢复时按同一分页计划继续交付物理页。显式 `lines`、搜索与大纲仍使用全文行号。任务内延续的重放规则（回看后文半径与跨行跨度、只交付未交付行）沿用单分支管线。
 
 ## 模型可见的窗口文本
 
-- [footer.ts](../../src/presentation/footer.ts) 将各类结果的 `window.next` 渲染为单行 `Next: {...}`。连续正文、单叶搜索及大纲调用 [resourceWindow](../../src/view/plan.ts)，由版本化叶地址绑定页、选区、内容层和计算基线，并携带下一行区间及相应的 `find` 或 `view="outline"`。分组查询使用同一 `window` 结构，凭 `resume` 定位。显式 `limit` 贯穿各类续窗；省略时沿用字节目标。JSON 字符串内的行分隔符和方向控制字符使用 Unicode 转义，解码后保留原查询。
+- [footer.ts](../../src/presentation/footer.ts) 将各类结果的 `window.next` 渲染为单行 `Next: {...}`。公开查询结果携带 `{"resume":"…"}`；单叶中间结果的 `resourceWindow`/`continuation` 可生成带版本化叶地址、页、内容层、行区间与 `find` 的内部对象，但只存入检查点而不直接暴露。显式 `limit` 贯穿续窗；省略时沿用字节目标或检查点中的上一窗口值。JSON 字符串内的行分隔符和方向控制字符使用 Unicode 转义，解码后保留原查询。
+- [view.ts](../../src/presentation/view.ts) 根据 `ViewResult` 渲染 `<path>`、`<type>` 与 `<content>`：单来源文档输出 `Base` 头和 `(Source …)` 标记；多来源或组间阶段不同时按 `来源 · 阶段 · 单元` 输出组头；失败组输出 `(Error: …)` 且不输出行；空组显示无命中、无大纲或未选中行的说明与源行总数；`Next:` 只出现一次。
 - [view-address.ts](../../src/presentation/view-address.ts) 以 `Base` 标明版本根。单叶使用同行短地址，分组的 `Source` 给出各叶的相对路径，版本清单使用挂载级地址。多页读数在标题标明总页数。工作表编号和范围保留在地址中，名称和可见性在首行标记或地址处出现一次。电子书根正文的行窗首遇开头时显示章节总数，标题与当前章节标签相同的窗口仅标章节编号。空结果按单元与原因汇总。
 - [view-window.ts](../../src/presentation/view-window.ts) 按实际交付行选择注记，区分越界行与无命中。各叶完成局部预算选择后，[view-hints.ts](../../src/presentation/view-hints.ts) 把相同路径结构和摘要的导航入口、各页数量相同的诊断入口合并为路径模板和确切编号集合。单个入口使用具体地址。`issues.txt` 按问题代码、影响、参数和具体原因汇总相符的位置。条目有示例地址时，清单在核对地址语法后列出相对路径。没有页、工作表、章节、行或示例地址的条目以 `scope unverified` 标识。
 - [notes.ts](../../src/presentation/notes.ts) 依据单元类型、风险及参数聚合同类问题。PDF 大图覆盖页共用稀疏文字说明，覆盖率齐全时给出同一数值或最小至最大值。页内标记保留各页覆盖率和图片地址。多种字符解码问题按实际共同出现的页面合并。
 - [note-lines.ts](../../src/presentation/note-lines.ts) 保留每种原因的影响范围。[image-guidance.ts](../../src/presentation/image-guidance.ts) 从实际单元编号中排除会话内分辨率足够的图片，合并余下范围，按默认建议上限、插件配置及宿主单次图片上限的最小值给出一条 `read_image` 建议（作用域无可用 `read_image` 时省略动作建议）。超出上限时标明首批。供阅读的位置摘要和可执行页选分别生成。
-- [repetitions.ts](../../src/presentation/repetitions.ts) 处理未指定 `lines`、`pages` 和 `limit` 的整篇默认正文窗口。演示文稿以 `contentLayer="notes"` 的完整连续块为单位，逐行比较同一窗口内不同幻灯片的备注。PDF 使用精确页跨度、`PDF_NO_NATIVE_TEXT` 与规范页标记共同定位仅有页号和 `[visual-only page]` 的连续页面。首份保留，后续范围在引用更短时显示原行号与对应位置。折叠的演讲者备注同时给出展开该段的 `lines` 参数。窗口行预算和续读位置取自展开的行序列。
-- `docio-text.lines` 保存展开内容。`repetitions[]` 用 `startLine`、`endLine` 和 `originalLine` 描述重复区间及其在当前响应里的首份起点。结果校验和渲染复核范围、原文逐行相等性或成对的规范页标记。显式行窗、选页、搜索和大纲按对应的叶行号交付。
+- [repetitions.ts](../../src/presentation/repetitions.ts) 服务于单叶默认正文窗口规划器（[presentation/window.ts](../../src/presentation/window.ts) 的 `planWindow`）：对未指定 `lines`、`pages` 和 `limit` 的整篇默认正文窗口，演示文稿以 `contentLayer="notes"` 的完整连续块为单位逐行比较同一窗口内不同幻灯片的备注；PDF 使用精确页跨度、`PDF_NO_NATIVE_TEXT` 与规范页标记定位仅有页号和 `[visual-only page]` 的连续页面。首份保留，后续范围在引用更短时显示原行号与对应位置；折叠的演讲者备注同时给出展开该段的 `lines`。公开查询读取的序列窗口（`planViewWindow`）按原始行交付，不设置 `repetitions`。
+- `docio-text.lines` 保存单叶规划器的展开内容。`repetitions[]` 用 `startLine`、`endLine` 和 `originalLine` 描述重复区间及其在当前响应里的首份起点。结果校验和渲染复核范围、原文逐行相等性或成对的规范页标记。`docio-view.lines` 直接保存交付行与 `group` 索引；显式行窗、选页、搜索和大纲按对应的叶行号交付。
 
 ## 结构化阅读事实与窗口候选
 
@@ -54,8 +95,8 @@
 
 - `resource-projection.ts` 在长行折行时同步重映射块、单元跨度和引用行号；`resource-index.ts` 在紧凑 `meta/source-map.json` 中透传合并块的 `mergedBlockIds` 与联合外包框。
 - 长单元格的续行窗口同时定位表头、合并区及本格的起始行。[存储行](../../src/stored-lines.ts)按所需的各段行号分别读取。正文与表格检索按同一单元格的续行标记拼接文字。演示稿目录和大纲排除重复图片提示，数学题的节选使用完整的行内公式或等式左侧。
-- `resource-window.ts` 生成 `WindowCandidate`，按内部起始行、`limit` 和 `readMaxBytes` 截取正文行，附带跨表格或工作表续读的表头上下文。`presentation/window.ts` 生成下一次续读的 `window.next.file_path` 与 `window.next.lines`。单叶正文、搜索和大纲共享注记选择与动作合并逻辑。
-- `readNavigation` 为 `find` 搜索与 `view="outline"` 提供冻结叶全行序列、单元跨度与标题起点；字面搜索做 NFKC 与大小写折叠、跨行软连接、PDF 软连字符及电子书注音双匹配，命中行保持原行号。
+- `resource-window.ts` 生成 `WindowCandidate`，按内部起始行、`limit` 和 `readMaxBytes` 截取正文行，附带跨表格或工作表续读的表头上下文。`presentation/window.ts` 的单叶规划器生成带版本化叶地址、`lines` 与内部 `resume` 摘要的 `window.next`；公开查询读取把内部延续保存在检查点中，只返回 `{resume}`。单叶正文、搜索和大纲共享注记选择与动作合并逻辑。
+- `readNavigation` 为 `rg` 搜索与 `outline` 投影提供冻结叶全行序列、单元跨度与标题起点；增强字面搜索做 NFKC 与大小写折叠、跨行软连接、PDF 软连字符及电子书注音双匹配，`--raw` 关闭增强，命中行保持原行号。
 
 [diagnostic-text.ts](../../src/diagnostic-text.ts) 在问题清单中保留每个位置和代码。相同代码的逐字相同解释在引用更短时指向首份解释的行号。页码已列在位置中时，正文里的同一物理页前缀省略。已在导航区显示的诊断地址只列一次，结构化问题记录保留完整消息。
 
@@ -68,9 +109,9 @@
 - [pdf-native-mark-contour.ts](../../src/pdf/pdf-native-mark-contour.ts) 核对专用 CFF 子集唯一可打印字形的实心圆轮廓。[pdf-native-emphasis.ts](../../src/pdf/pdf-native-emphasis.ts) 结合字体摘要、单字节名义字母或数字、独立绘制对象、水平基线、字号和墨迹框，把正下方的小圆点逐字绑定到唯一对应的汉字或假名。两种模式均以 `<span data-emphasis="underDot">` 表示着重范围。正文中的句点、间隔号、项目符号和数学点走普通字符路径。TrueType 字母或数字位于疑似着重位置时保留未决码。
 - `EmphasisMark` 声明以空逻辑区间关联原码、字形、墨点框、正文框和原生 UTF-16 偏移。独立墨点的一次绘制对应同一标记内容范围内重复的名义字符时，原替代值保存在 `source.alternate`，`underDots.alternates` 提供声明编号、正文偏移和原值。`PDF_EMPHASIS_ALTERNATE` 在阅读窗口中提示冲突和页图。其他有效替代文字按其声明范围进入正文。相邻着重字共享样式，检索使用连续正文。
 - [数学大括号](../../src/pdf/pdf-native-math-brace.ts)核对内嵌字体摘要、Identity-H 编码、GID、Unicode cmap、OpenType MATH 垂直变体、单轮廓字形和绘制尺寸。字形号直接充当字符且与文字声明相符时，左右大括号按轮廓读出，声明和原始对象路径随读值保存。[复合路径](../../src/pdf/pdfium-engine-compound.ts)按同一绘制对象的两条子路径识别成对圆括号和带三角箭头的线段。[行内括号](../../src/pdf/pdf-native-math-fences.ts)核对成对路径之间的所有字形，嵌套括号和分数按完整操作数分组，源映射保存两侧边界框。[替代文字中的符号](../../src/pdf/pdf-native-alternate-symbol.ts)按单独的符号字体槽、内嵌 cmap、绘制字形和锁定符号表核对相同的 ToUnicode 读值。
-- [白色文字](../../src/pdf/pdfium-engine-contrast.ts)在未旋转、具有其他颜色的文字且无覆盖半页的单张位图时按需核对页面像素。核对使用至多 150 万像素的合成画面，白色填充的完整字形和周边均为白色时，字形参与不可见行判断。普通文字行和重组的公式行按整行判断。首次读取页首时提示隐藏内容，`content="hidden"` 提供该页隐藏读值。默认文本、Markdown 和 HTML 导出取可见行，原生 JSON 与证据文件提供原文。
+- [白色文字](../../src/pdf/pdfium-engine-contrast.ts)在未旋转、具有其他颜色的文字且无覆盖半页的单张位图时按需核对页面像素。核对使用至多 150 万像素的合成画面，白色填充的完整字形和周边均为白色时，字形参与不可见行判断。普通文字行和重组的公式行按整行判断。首次读取页首时提示隐藏内容，`hidden` 阶段（或 `hidden/` 地址）提供该页隐藏读值。默认文本、Markdown 和 HTML 导出取可见行，原生 JSON 与证据文件提供原文。
 - [pdf-native-inline-order.ts](../../src/pdf/pdf-native-inline-order.ts) 依据横向基线、字号、文字对象内的字形顺序和字形间距，重排跨对象错序的中文行。下划线可出现在中西文混排标识中。全角标点墨迹较窄时以相邻字形起点的距离核对字宽，重排结果保留各段的 UTF-16 源范围。
-- 默认路径读取达到 `pdfFirstPageThreshold`（默认 300 页，0 关闭）且处于 `maxDocumentPages` 范围的 PDF 时，宿主先检查页数，再按页读取并按 `documentReadBytes` 填充窗口，续读参数记录 `pages="1-"` 和版本化位置。显式行号与全书搜索、大纲使用全文行号。同一窗口的页面共享[输入快照](storage-and-lifecycle.md)，每个单页任务在[子进程](worker-and-parsing.md)中校验源摘要并取得独立解析状态。
+- 默认路径读取达到 `pdfFirstPageThreshold`（默认 300 页，0 关闭）且处于 `maxDocumentPages` 范围的 PDF 时，宿主先检查页数，再按页读取并按 `documentReadBytes` 填充窗口；内部延续继续使用该分页计划，公开续读经不透明游标恢复并按页交付。显式行号与全书搜索、大纲使用全文行号。同一窗口的页面共享[输入快照](storage-and-lifecycle.md)，每个单页任务在[子进程](worker-and-parsing.md)中校验源摘要并取得独立解析状态。
 - [pdf-native-structure.ts](../../src/pdf/pdf-native-structure.ts) 从已解析的 PDF 目录和物理页字典提取书签、命名目标、批注、回复、链接与表单，深度受 `maxNestingDepth` 约束、总量受 `maxArtifactBytes` 约束。密码字段显示占位符。页索引与大纲将已解析的书签绑定到物理页。单页读取也发布文档级结构，`bookmarks.txt`、`forms.txt`、`comments.txt`、`links.txt` 和 `meta/ir.json` 的 `structure` 节复用同一份记录。后三种文本字段可按页读取。结构检索使用对应叶的行号。交叉引用按对象号、偏移和代号核验，空闲链表头（对象 0）的代号仅作占位。目录解析不可用、页数不一致或达到结构预算时，字段读取和检索显示范围不完整的提示。
 - [网格核验](../../src/pdf/pdf-native-ruled-geometry.ts)用互相连通的横、竖线划分表格单元格，按交点的实际描边厚度判断跨行或跨列区域。白色边线依靠各单元格的填充矩形复核。末列右侧有明确间隔的同行独立文字以 `[right]` 保留在表格外，来源映射保存单元格和旁注各自的区间。
 - [批注定位](../../src/pdf/pdf-native-annotation-anchors.ts)将矩形和标注四边形转换到显示页坐标。引文采用与正文相同的逻辑字符和字体替换，要求显式选区或紧贴文字的链接矩形。标有遮盖的页面、隐藏标注和不完整结构仅提供位置与批注记录。[批注阅读](../../src/pdf/pdf-annotation-reading.ts)按页内顺序排列，回复引用可见序号，重复链接按页合并计数。整篇字段在首次访问时复用已发布的页索引，[补取任务](../../src/pdf/pdf-native-annotation-index.ts)在一个工作进程内读取其余相关页，页上下文受 `maxDocumentPages` 约束。
@@ -117,6 +158,6 @@
 
 坐标表的语法说明按已投影单元格所在行和会话实际收到的提示去重。表格标记、图表前言和未命中的查询不消耗首次说明。表内跳读所需栏目在内联阅读和独立表格间共用相对行区间。列名和跨行合并的分组栏目作为带原行号的上下文，图表在预算内附加轴与系列的来源说明。相邻续读复用当前上下文中已交付的栏目。
 
-`index.txt` 依次列出 `[Summary]`、`[Units]` 与 `[Sub-resources]`。PDF 与演示稿的索引、大纲在单元内优先取标题，缺少标题时取首条可读正文，正文候选中完整文字的优先级高于孤立字符。纯图页的大纲在可用 `read_image` 时提供 `read_image(pages="...")`，否则显示 `[visual-only page]`。`issues.txt` 的 `[Actionable Gaps]` 按影响和问题代码分组，列出位置、查看参数与代表性说明，`[Summary]` 汇总计数，`[Machine Evidence]` 指向报告及源映射。`Explore` 最多显示四项，包含已列出的账本时省略重复诊断入口。Word 使用段落源文字生成标题，对象标记折叠为数量。电子书按目录目标标注章节内行号，未由目录覆盖的章节附在后面。
+`index.txt` 依次列出 `[Summary]`、`[Units]` 与 `[Sub-resources]`。PDF 与演示稿的索引、大纲在单元内优先取标题，缺少标题时取首条可读正文，正文候选中完整文字的优先级高于孤立字符。纯图页的大纲在可用 `read_image` 时提供 `read_image(query="… | pages N")`，否则显示 `[visual-only page]`。`issues.txt` 的 `[Actionable Gaps]` 按影响和问题代码分组，列出位置、查看参数与代表性说明，`[Summary]` 汇总计数，`[Machine Evidence]` 指向报告及源映射。`Explore` 最多显示四项，包含已列出的账本时省略重复诊断入口。Word 使用段落源文字生成标题，对象标记折叠为数量。电子书按目录目标标注章节内行号，未由目录覆盖的章节附在后面。
 
 [resource-report.ts](../../src/resource-report.ts) 生成文档报告，含 `source`、`coverage` 与 `issues`，并按来源附加 `provenance`、`diagnostics`、`compatibility`、`workbook`、`layout` 或 `embedded`。重算基线 `recalculated/` 位于 `meta/` 之前。

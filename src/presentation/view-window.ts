@@ -228,7 +228,7 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
       : undefined;
     const isSearch = operation.kind === 'literal' || operation.kind === 'regex';
     if (hiddenHint && isSearch && !evidence.some(n => n.code.startsWith('SEARCH_') || n.code.includes('HIDDEN')) && !groups.some(group => group.lines.some(line => line.role === 'hit'))) {
-      notes.push(`(Note: Hidden content exists (${hiddenHint}) · content="hidden")`);
+      notes.push(`(Note: Hidden content exists (${hiddenHint}) · add stage hidden)`);
     }
     return {
       kind: 'docio-view', path, ...(source && { source }), ...options.notice,

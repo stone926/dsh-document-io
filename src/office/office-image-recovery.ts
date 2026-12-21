@@ -21,6 +21,10 @@ function slidePages({ page, pages }: ServiceArgs) {
   return formatIntervals([...intervalsOf(pages.prefix), { start: pages.from, end: Infinity }]);
 }
 
+function queryPath(path: string): string {
+  return /[\s|;()'"]/u.test(path) ? "'" + path.replaceAll("'", "''") + "'" : path;
+}
+
 // Preserve the selected source, not a renderer's page index in a printed workbook.
 // A render job can be shared by callers with different public aliases.
 export function officeImageFailure(error: unknown, bound: BoundResource, args: ServiceArgs): never {
@@ -30,14 +34,15 @@ export function officeImageFailure(error: unknown, bound: BoundResource, args: S
       error.details.recovery !== undefined || error.details.diagnosticDTO || isPrivateResourceMount(mount) ||
       !layoutFailures.has(error.code) && error.reason !== 'legacy-container-padding-unproven' ||
       !isPresentation(state.format) && !isWorkbook(state.format)) throw error;
-  const recovery: Record<string, string> = { file_path: resourceUri(mount, '', version) };
+  let query = queryPath(resourceUri(mount, '', version));
   if (isPresentation(state.format)) {
     const pages = slidePages(args);
-    if (pages) recovery.pages = pages;
+    if (pages) query += ' | pages ' + pages;
   } else {
     const refs = args.worksheetReferences;
     const ref = refs ? refs.length === 1 && refs[0] : args.selection;
-    if (ref && (ref.sheet || ref.range || 'axis' in ref || 'allSheets' in ref)) recovery.range = formatReference(ref);
+    if (ref && (ref.sheet || ref.range || 'axis' in ref || 'allSheets' in ref)) query += ' | range ' + formatReference(ref);
   }
+  const recovery: Record<string, string> = { query };
   throw officeLayoutError(error, recovery);
 }

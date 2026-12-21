@@ -16,7 +16,7 @@ export function sourceChangeNotes(value: SourceChangeNotice & { source: SourceDt
     if (value.versionHistoryHelp) {
       const history = quote(resourceUri(value.source.mount, VERSION_HISTORY_ROUTE));
       const help = codePointLength(history) <= 160
-        ? `(List versions with file_path=${history}. Append /N to that URI to read version N)`
+        ? `(List versions with query=${history}. Append /N to that URI to read version N)`
         : '(List versions by reading the displayed URI through /versions. Use /versions/N to read version N)';
       notes.push(help);
     }
@@ -54,7 +54,7 @@ export function isDocumentReading(value: ReadingRoute): boolean {
 export function hiddenNotice(value: Pick<HeaderValue, 'route' | 'facts' | 'documentDisclosure'>): string | undefined {
   if (!value.facts.hiddenSummary || value.documentDisclosure === 'compact') return undefined;
   if (contentModeFromRoute(value.route) !== 'visible') return undefined;
-  return `(Hidden: ${escapeLine(truncate(value.facts.hiddenSummary, 200))} · content="hidden")`;
+  return `(Hidden: ${escapeLine(truncate(value.facts.hiddenSummary, 200))} · add stage hidden)`;
 }
 
 export function resourcePart(value: ReadingRoute & Pick<HeaderValue, 'lines'>): string | undefined {

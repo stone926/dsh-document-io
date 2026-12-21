@@ -70,7 +70,7 @@ function tableReadingMarker(table: ExtractedTable, grid: ReturnType<typeof proje
   }
   const attributes = [grid.preview.cases ? grid.preview.cases + ' cases' : dimensions];
   if (shortened) {
-    const resume = shownRows > 0 && body.length < grid.lines.length ? `; rest at lines="${body.length + 1}-"` : '';
+    const resume = shownRows > 0 && body.length < grid.lines.length ? `; rest at lines ${body.length + 1}-` : '';
     attributes.push(shownRows ? `rows 1-${shownRows} of ${rows} shown${resume}` : `0 of ${rows} rows shown`);
   }
   if (unverified && !reconstructed) attributes.push('structure unverified');

@@ -35,7 +35,7 @@
 
 - [pptx-furniture.ts](../../src/pptx/pptx-furniture.ts) 统一映射页眉、页脚、日期与幻灯片编号。正文投影使用 `[header]`、`[footer]`、`[date]` 和 `[slide-number]` 标记，索引块保留 `sourceFurniture`。搜索依据块起点和角色跳过生成的标记，保留原文字及命中偏移。
 
-- `pptx/pptx-package.ts` 按 `sldIdLst` 与主关系建立源页序并解析 `p14:sectionLst` 分节结构（融入 `index.txt` 分节分组与 `view="outline"` 节地标），受 `maxDocumentPages` 与包/XML 预算约束；单页请求仅展开目标幻灯片及其关联部件。
+- `pptx/pptx-package.ts` 按 `sldIdLst` 与主关系建立源页序并解析 `p14:sectionLst` 分节结构（融入 `index.txt` 分节分组与 `outline` 投影的节地标），受 `maxDocumentPages` 与包/XML 预算约束；单页请求仅展开目标幻灯片及其关联部件。
 - Word、PowerPoint 和 Excel 的图表共用 [chart-analysis.ts](../../src/office/chart-analysis.ts)。系列引用按图型组的 `axId` 和轴的 `crossAx` 关联。绘图证据保留源编号，[图表阅读](../../src/office/chart-reading.ts) 标明可确定的坐标轴与未决绑定。系列明细记录点索引、原值、格式码、来源与已读取单元格的差异，保留空点、显式空值和重复分类。阅读表格前列出轴位置与单位、绘制空值的规则、标签、误差棒和趋势线显示设置。ChartEx 记录已声明的小计索引。[点位说明](../../src/office/chart-labels.ts) 按系列内原始顺序匹配分类文字、空点、小计、标签与差异。图表标题和源部件随幻灯片表格保存。CSV 与 TSV 由列与行生成。
 - [版面分组](../../src/pptx/pptx-spatial-groups.ts) 在幻灯片坐标系中检查括号的开口、尖点、两端与标签列。PPT 的 [MSOSPT](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-odraw/9c0c5c01-9e90-41aa-ba15-477dacb4cc8e) 和 PPTX 的预设形状共用此投影。唯一父标签与完整子列形成 `[brace layout]` 缩进提纲。成对括号的右侧说明在整列之后显示。矩形图片阵列按唯一且完整的行标题或列标题排序。覆盖文字、标题冲突、已有连接图等情形沿用区域读序。图号和路径按源序分配。[视图序列化](../../src/pptx/pptx-serializer.ts) 合并同一标签框的短分行文字及同页同角色的相同页眉、页脚、日期与页码，行索引保留参与合并的块与位置。
 - [双栏段落](../../src/pptx/pptx-aligned-columns.ts)核对同一文本框里的并列标题、连续段落和对齐空距，按原段落位置生成两列。公式中的宽间距同时参考源文字与公式词法边界。空白段落内只有不换行空格的单个数学文本运行按间隔处理。

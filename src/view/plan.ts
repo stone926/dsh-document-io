@@ -30,15 +30,26 @@ export interface ViewPlan extends Filter {
   lines: Interval[];
   recalculate?: boolean;
   content?: ContentMode;
+  /** Project headings/structure entries; with a search operation, match only those entries. */
+  outline?: boolean;
 }
 
 export interface WindowRequest {
   defaultReading?: boolean;
   limit?: number;
   resume?: string;
+  /** Always use the multi-leaf sequence path, keeping one result shape for composed queries. */
+  preferSequence?: boolean;
 }
 
-export interface ReadWindow<Next extends TextQuery = TextQuery> {
+/** Opaque continuation returned to the model; the checkpoint lives in the plugin. */
+export interface ResumeNext {
+  resume: string;
+}
+
+export type AnyNext = TextQuery | ResourceNext | ResumeNext;
+
+export interface ReadWindow<Next = AnyNext> {
   stop: 'end' | 'window' | 'limit' | 'cap';
   next: Next | null;
 }

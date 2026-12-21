@@ -1,5 +1,5 @@
 import type { DocioTextValue, ReadingUnits } from '../read-window-types.js';
-import type { TextQuery } from '../view/plan.js';
+import type { AnyNext } from '../view/plan.js';
 import { jsonLine } from '../line-escape.js';
 import { codePointLength, quote } from './escape.js';
 
@@ -7,7 +7,7 @@ export function footerLimit(uri?: string, find?: string): number {
   return 300 + (uri ? codePointLength(jsonLine(uri)) : 0) + (find ? codePointLength(jsonLine(find)) : 0);
 }
 
-export function nextHint(args: TextQuery): string {
+export function nextHint(args: AnyNext): string {
   return 'Next: ' + jsonLine(args);
 }
 

@@ -125,6 +125,11 @@ function sandboxPolicyFor(ctx: Context, exec: ExportExecution) {
   return policy;
 }
 
+/** Resolve the sandbox policy and read-only guard for a batch destination preflight. */
+export function exportSandboxPolicy(ctx: Context, exec: ExportExecution) {
+  return sandboxPolicyFor(ctx, exec);
+}
+
 function assertCreateIntent(intent: FsWriteIntent, info: FsInfo | undefined, target: FsTarget): void {
   if (info) throw fsError('FS_NOT_OBSERVED', `Export target already exists: ${escapeLine(target.displayPath)}`);
   if (intent.kind !== 'createIfAbsent') {

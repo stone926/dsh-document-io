@@ -147,7 +147,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
   SEARCH_UNREAD_SHEET_MATCH: reader('document', note => {
     const sheet = textParam(note, 'sheet');
     return sheet
-      ? `Unsearched sheet. Read with range=${quote(sheetReference(sheet))}`
+      ? `Unsearched sheet. Add the stage range ${quote(sheetReference(sheet))} to the query`
       : 'A matching worksheet is hidden or not selected in this reading';
   }),
   SEARCH_SCANNED_SHEETS: reader('document', note => {
@@ -156,8 +156,8 @@ const POLICY: Readonly<Record<string, Policy>> = {
     const unread = numberParam(note, 'unread');
     return scanned !== undefined && total !== undefined
       ? 'Searched ' + scanned + '/' + total + ' sheets · ' + (unread ?? Math.max(0, total - scanned))
-        + ' outside scope · content="all"'
-      : 'Hidden or unselected sheets outside scope · content="all"';
+        + ' outside scope · add stage all'
+      : 'Hidden or unselected sheets outside scope · add stage all';
   }),
   SEARCH_WORKBOOK_PROJECTION: reader('document', () =>
     'Search covers displayed records and previews. Full cells in worksheet JSON'),
@@ -214,7 +214,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
     const parts: string[] = [];
     if (rows) parts.push(`${rows} hidden/filtered ${rows === 1 ? 'row' : 'rows'}`);
     if (cols) parts.push(`${cols} hidden ${cols === 1 ? 'column' : 'columns'}`);
-    return `Excluded ${parts.join(' and ') || 'hidden content'}; pass content="all" to include them`;
+    return `Excluded ${parts.join(' and ') || 'hidden content'}; add stage all to include them`;
   }),
   DELIMITED_FORMULA_LEGEND: reader('document', note => delimitedFormulaLegend(note.params?.recalculated === true)),
   WORKBOOK_FORMULA_ORIGIN: reader('located', note =>

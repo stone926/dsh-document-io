@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { isAbsolute, join, resolve, sep } from 'node:path';
+import { createReadDefinition } from '../dist/host/read-tool.js';
+import { AdapterRuntime } from '../dist/host/adapter-runtime.js';
+import { resolveAdapterCaps } from '../dist/config.js';
+import { assertDocioRead } from '../dist/contracts.js';
+import { readBaseSchema } from '../dist/contracts.js';
+import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
+import { renderView } from '../dist/presentation/view.js';
+import { queryCursors } from '../dist/query/cursor.js';
+
+const workspace = resolve('/work');
+
+function harness(files) {
+  const version = new Map(Object.keys(files).map(path => [path, 'v1']));
+  const targetFor = path => ({ targetKey: path.toLowerCase(), displayPath: path });
+  const absolute = (path, cwd) => isAbsolute(path) ? resolve(path) : resolve(cwd ?? workspace, path);
+  const fs = {
+    async resolve(path, options) {
+      const full = absolute(path, options?.cwd);
+      return targetFor(full);
+    },
+    async stat(target) {
+      const content = files[target.displayPath];
+      if (content !== undefined) return { type: 'file', size: Buffer.byteLength(content), version: version.get(target.displayPath) };
+      const prefix = target.displayPath.replace(/[\\/]+$/u, '') + sep;
+      if (Object.keys(files).some(file => file.startsWith(prefix))) return { type: 'directory', version: 'dir' };
+      return undefined;
+    },
+    async readText(target) { return files[target.displayPath]; },
+    async readByteRange(target, { offset, length }) {
+      return Buffer.from(files[target.displayPath]).subarray(offset, offset + length);
+    },
+    processPath(target) { return target.displayPath; },
+    async lstat(path, options) {
+      const full = absolute(path, options?.cwd);
+      if (files[full] !== undefined) return { type: 'file', version: version.get(full) };
+      if (Object.keys(files).some(file => file.startsWith(full + '/'))) return { type: 'directory', version: 'dir' };
+      return undefined;
+    },
+    async listDir(target) {
+      const prefix = target.displayPath.replace(/[\\/]+$/u, '') + sep;
+      const entries = new Map();
+      for (const path of Object.keys(files)) {
+        if (!path.startsWith(prefix)) continue;
+        const rest = path.slice(prefix.length).split(/[\\/]/u);
+        const name = rest[0];
+        const child = join(target.displayPath, name);
+        if (rest.length === 1) entries.set(name, { name, type: 'file', target: targetFor(child), version: version.get(path), size: Buffer.byteLength(files[path]) });
+        else if (!entries.has(name)) entries.set(name, { name, type: 'directory', target: targetFor(child) });
+      }
+      return [...entries.values()].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    },
+  };
+  const ctx = { fs, get: () => undefined, emit: () => {} };
+  const caps = resolveAdapterCaps({ readLimit: 40, readMaxBytes: 4096, documentReadBytes: 1024, maxInputBytes: 1024 * 1024 });
+  const runtime = new AdapterRuntime({}, caps, assert.fail);
+  const original = {
+    description: 'Read text', parameters: { type: 'object', properties: {} },
+    output: { schema: {}, render: () => [], presentationMeta: () => null },
+    async execute() { throw new Error('native read is not used by query reads'); },
+  };
+  const definition = createReadDefinition(ctx, original, runtime, new Set());
+  const agent = { session: { header: { id: 'query-read-session', cwd: workspace } }, options: {} };
+  const exec = { agent, signal: new AbortController().signal, callId: 'call-1' };
+  return {
+    async call(args) {
+      const raw = await definition.execute(args, exec);
+      const branch = raw?.kind === 'docio-view'
+        ? readBaseSchema.oneOf.find(item => item.properties.kind.const === 'docio-view')
+        : readBaseSchema.oneOf.find(item => item.properties.kind.const === raw?.kind);
+      const errors = branch ? validateJsonSchemaValue(branch, raw) : ['no branch'];
+      if (errors.length) throw new Error('schema: ' + errors.slice(0, 8).join(' | '));
+      const value = assertDocioRead(raw);
+      return { value, text: renderView(value) };
+    },
+    setFile(path, content) {
+      files[path] = content;
+      version.set(path, 'v' + (Number(version.get(path)?.slice(1) ?? 1) + 1));
+    },
+    definition,
+  };
+}
+
+const files = {
+  [join(workspace, 'a.txt')]: 'alpha\nBeta\ngamma\nbeta delta\n',
+  [join(workspace, 'b.txt')]: 'one\ntwo\nthree\n',
+  [join(workspace, 'raw.txt')]: 'Machine learn\u00AD\ning\n',
+  [join(workspace, 'wide.txt')]: '\uFF32\uFF25\uFF36\uFF25\uFF2E\uFF35\uFF25\n',
+};
+
+function lines(value) { return value.lines.map(line => line.text); }
+function groups(value) { return value.groups.map(group => [group.file_path.split(/[\\/]/u).at(-1), group.query]); }
+
+test('single text query returns one grouped view with local line numbers', async () => {
+  const h = harness({ ...files });
+  const { value, text } = await h.call({ query: 'a.txt | lines 2-3' });
+  assert.equal(value.kind, 'docio-view');
+  assert.deepEqual(lines(value), ['Beta', 'gamma']);
+  assert.equal(value.window.next, null);
+  assert.equal(value.window.stop, 'end');
+  assert.deepEqual(value.lines.map(line => line.number), [2, 3]);
+  assert.match(text, /<path>/);
+  assert.match(text, /2: Beta/);
+  assert.match(text, /3: gamma/);
+});
+
+test('top-level sources and branches stay in query order', async () => {
+  const h = harness({ ...files });
+  const { value } = await h.call({ query: 'a.txt | lines 1; b.txt | lines 1' });
+  assert.equal(value.groups.length, 2);
+  assert.deepEqual(lines(value), ['alpha', 'one']);
+  assert.deepEqual(value.lines.map(line => line.group), [0, 1]);
+  assert.deepEqual(value.groups.map(group => group.query), ['lines 1', 'lines 1']);
+  assert.equal(value.source, undefined);
+});
+
+test('a right grouping applies per input and keeps branch order', async () => {
+  const h = harness({ ...files });
+  const { value } = await h.call({ query: 'a.txt b.txt | (lines 1; lines 2)' });
+  assert.deepEqual(lines(value), ['alpha', 'Beta', 'one', 'two']);
+  assert.deepEqual(value.groups.map(group => group.query), ['lines 1', 'lines 2', 'lines 1', 'lines 2']);
+});
+
+test('glob expansion is sorted and deduplicated within a source list', async () => {
+  const h = harness({ ...files });
+  const { value } = await h.call({ query: '*.txt | lines 1' });
+  assert.ok(value.groups.length >= 4);
+  assert.deepEqual(value.groups.slice(0, 2).map(group => group.file_path.split(/[\\/]/u).at(-1)), ['a.txt', 'b.txt']);
+  const duplicate = harness({ ...files });
+  const single = await duplicate.call({ query: 'a.txt a.txt a.txt | lines 1' });
+  assert.equal(single.value.groups.length, 1);
+  const explicit = harness({ ...files });
+  const arms = await explicit.call({ query: 'a.txt | (lines 1; lines 1)' });
+  assert.equal(arms.value.groups.length, 2);
+});
+
+test('search modes honour -F, -i and case sensitivity', async () => {
+  const h = harness({ ...files });
+  const caseSensitive = await h.call({ query: "a.txt | rg '^Beta$'" });
+  assert.deepEqual(lines(caseSensitive.value), ['Beta']);
+  assert.equal(caseSensitive.value.mode, 'regex');
+  assert.equal(caseSensitive.value.find.regex, '^Beta$');
+
+  const insensitive = await h.call({ query: 'a.txt | rg -i beta' });
+  assert.deepEqual(lines(insensitive.value), ['Beta', 'beta delta']);
+
+  const literal = await h.call({ query: 'a.txt | rg -F Beta' });
+  assert.deepEqual(lines(literal.value), ['Beta']);
+  assert.equal(literal.value.mode, 'literal');
+
+  const literalInsensitive = await h.call({ query: 'a.txt | rg -Fi beta' });
+  assert.deepEqual(lines(literalInsensitive.value), ['Beta', 'beta delta']);
+  assert.equal(literalInsensitive.value.find.ignoreCase, undefined);
+
+  const literalUpper = await h.call({ query: 'a.txt | rg -F BETA' });
+  assert.equal(lines(literalUpper.value).length, 0);
+  assert.equal(literalUpper.value.window.next, null);
+});
+
+test('--raw disables normalization and layout joins', async () => {
+  const h = harness({ ...files });
+  const enhancedWide = await h.call({ query: 'wide.txt | rg -i revenue' });
+  assert.deepEqual(lines(enhancedWide.value), ['\uFF32\uFF25\uFF36\uFF25\uFF2E\uFF35\uFF25']);
+  const rawWide = await h.call({ query: 'wide.txt | rg -i --raw revenue' });
+  assert.equal(lines(rawWide.value).length, 0);
+
+  const joined = await h.call({ query: "raw.txt | rg -Fi 'Machine learning'" });
+  assert.ok(lines(joined.value).length > 0);
+  const rawJoined = await h.call({ query: "raw.txt | rg -Fi --raw 'Machine learning'" });
+  assert.equal(lines(rawJoined.value).length, 0);
+});
+
+test('context expansion is bounded by the selected lines and preserves roles', async () => {
+  const h = harness({ ...files });
+  const { value } = await h.call({ query: 'a.txt | lines 2-4 | rg -Fi -C 1 beta' });
+  assert.equal(value.find.before, 1);
+  assert.equal(value.find.after, 1);
+  assert.deepEqual(value.lines.map(line => [line.number, line.text, line.role]), [
+    [2, 'Beta', 'hit'],
+    [3, 'gamma', 'context'],
+    [4, 'beta delta', 'hit'],
+  ]);
+  const asymmetric = await h.call({ query: 'a.txt | lines 1-4 | rg -Fi -A 2 -B 0 beta' });
+  assert.equal(asymmetric.value.find.before, 0);
+  assert.equal(asymmetric.value.find.after, 2);
+});
+
+test('outline for text finds markdown headings and lines filters anchors', async () => {
+  const h = harness({
+    ...files,
+    [join(workspace, 'heads.txt')]: '# One\nbody\n## Two\n# Three\n',
+  });
+  const { value } = await h.call({ query: 'heads.txt | outline | lines 2-3' });
+  assert.deepEqual(value.lines.map(line => [line.number, line.text, line.role]), [[3, '## Two', 'outline']]);
+});
+
+test('limit windows resume opaquely and replay does not consume the cursor', async () => {
+  const h = harness({ ...files });
+  const first = await h.call({ query: 'a.txt | lines 1-4', limit: 2 });
+  assert.deepEqual(lines(first.value), ['alpha', 'Beta']);
+  assert.equal(first.value.window.stop, 'limit');
+  const token = first.value.window.next.resume;
+  assert.equal(typeof token, 'string');
+  assert.match(first.text, /Next: \{"resume":"[^"]+"\}/);
+  assert.equal((first.text.match(/Next:/g) ?? []).length, 1);
+
+  const second = await h.call({ resume: token });
+  assert.deepEqual(lines(second.value), ['gamma', 'beta delta']);
+  assert.equal(second.value.window.stop, 'end');
+  assert.equal(second.value.window.next, null);
+
+  // The same cursor can be replayed in parallel without being consumed.
+  const replay = await h.call({ resume: token });
+  assert.deepEqual(lines(replay.value), ['gamma', 'beta delta']);
+
+  const smaller = await h.call({ resume: token, limit: 1 });
+  assert.deepEqual(lines(smaller.value), ['gamma']);
+  const last = await h.call({ resume: smaller.value.window.next.resume });
+  assert.deepEqual(lines(last.value), ['beta delta']);
+  assert.equal(last.value.window.stop, 'end');
+});
+
+test('resume validates workspace, session, expiry and source versions', async () => {
+  const h = harness({ ...files });
+  const first = await h.call({ query: 'a.txt | lines 1-2', limit: 1 });
+  const token = first.value.window.next.resume;
+  await assert.rejects(() => h.call({ resume: 'not-a-real-token' }), /resume value is unknown|Resume/i);
+  await assert.rejects(() => h.call({ resume: token, query: 'a.txt' }), /either query or resume/);
+  h.setFile(join(workspace, 'a.txt'), 'changed\n');
+  await assert.rejects(() => h.call({ resume: token }), /source changed|Repeat the original query/i);
+  queryCursors.clear();
+});
+
+test('no-match queries distinguish globbed sources from search hits', async () => {
+  const h = harness({ ...files });
+  await assert.rejects(() => h.call({ query: '*.pdf' }), /No files matched/);
+  const search = await h.call({ query: "a.txt | rg -Fi 'does-not-exist'" });
+  assert.equal(search.value.window.next, null);
+  assert.equal(search.value.lines.length, 0);
+  assert.match(search.text, /No matches/);
+});
+
+test('legacy arguments and invalid syntax are rejected before reading', async () => {
+  const h = harness({ ...files });
+  await assert.rejects(() => h.call({ file_path: 'a.txt' }), /not a declared argument/);
+  await assert.rejects(() => h.call({ query: 'a.txt | pages 1 | all' }), /Invalid query/);
+  await assert.rejects(() => h.call({ query: 'a.txt | lines 0' }), /Invalid query/);
+  await assert.rejects(() => h.call({ query: "a.txt | rg 'unclosed" }), /Invalid query/);
+  await assert.rejects(() => h.call({ query: 'a.txt', limit: 0 }), /limit must be an integer/);
+  await assert.rejects(() => h.call({}), /query is required/);
+});
+
+test('ordinary text rejects selectors that only documents support as branch failures', async () => {
+  const h = harness({ ...files });
+  const { value } = await h.call({ query: 'a.txt | pages 1; b.txt | lines 1' });
+  assert.equal(value.groups.length, 2);
+  assert.equal(value.groups[0].error.code, 'INVALID_ARGS');
+  assert.deepEqual(lines(value), ['one']);
+  await assert.rejects(() => h.call({ query: 'a.txt | pages 1; b.txt | recalc | lines 1' }), /pages applies only to documents/);
+});

@@ -256,7 +256,7 @@ export function buildWorkbookIndex(
     addRef(`${prefix}hidden/reading.txt`, 'Hidden workbook content', 'text', lines.length);
   }
   if (hasFormulas && !prefix) {
-    lines.push('- Recalculate formulas: recalculate=true');
+    lines.push('- Recalculate formulas: add the stage recalc');
     addRef('recalculated/reading.txt', 'Recalculated workbook', 'text', lines.length);
   }
   lines.push(`- Issues: ${prefix}issues.txt`);

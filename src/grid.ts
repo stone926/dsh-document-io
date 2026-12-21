@@ -881,7 +881,7 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
     const names = unavailable.slice(0, 8);
     const inventory = () => `[Workbook: ${raw.sheets.length} sheets; not read: ${names.join(', ')}`
       + (unavailable.length > names.length ? ` (+${unavailable.length - names.length} more)` : '')
-      + '; read one with range="name"]';
+      + '; read one with the stage range name]';
     while (names.length && inventory().length > width) names.pop();
     append(inventory(), 'workbook:inventory');
   }

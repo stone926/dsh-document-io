@@ -50,7 +50,7 @@ export function buildIssuesLedger(alerts: readonly ResourceAlert[], prefix = '',
   const counts = issueCounts(alerts);
   const lines = ['[Actionable Gaps]'];
   for (const name of unreadSheets) {
-    lines.push(`- Worksheet outside the root reading | range=${JSON.stringify(sheetReference(name))}`);
+    lines.push(`- Worksheet outside the root reading | add the stage range ${JSON.stringify(sheetReference(name))}`);
   }
   const add = diagnosticWriter(lines);
   const groups = new Map<string, ResourceAlert[]>();
@@ -70,10 +70,10 @@ export function buildIssuesLedger(alerts: readonly ResourceAlert[], prefix = '',
     const pages = [...new Set(group.flatMap(a => a.unit && ['page', 'slide'].includes(a.unit.kind) ? [a.unit.index] : []))];
     const ranges = mergeRanges(group.flatMap(item => item.lines ?? []));
     const example = first.params?.exampleRoute;
-    const where = pages.length ? 'pages="' + formatIntervals(intervalsOf(pages.sort((a, b) => a - b))) + '"'
+    const where = pages.length ? 'pages ' + formatIntervals(intervalsOf(pages.sort((a, b) => a - b)))
       : first.unit?.kind === 'sheet' ? prefix + 'sheets/' + first.unit.index
       : first.unit?.kind === 'section' ? 'sections/' + first.unit.index
-      : ranges.length ? 'lines="' + formatIntervals(ranges) + '"'
+      : ranges.length ? 'lines ' + formatIntervals(ranges)
       : typeof example === 'string' && isResourceRoute(example) ? 'example ' + example
       : 'scope unverified';
     const occurrences = group.reduce((sum, a) => sum + (a.count ?? 1), 0);

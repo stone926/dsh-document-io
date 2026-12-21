@@ -284,7 +284,7 @@ test('PDF outlines distinguish readable headings from graphics prompts and isola
     ] },
   });
   const result = await planOutline(reading, settings);
-  assert.deepEqual(result.lines.map(line => line.text), ['[page 1] Pipeline stages', '[page 2] read_image(pages="2")']);
+  assert.deepEqual(result.lines.map(line => line.text), ['[page 1] Pipeline stages', '[page 2] read_image(query="… | pages 2")']);
   const hidden = await planOutline(reading, { ...settings, disclosure: { header: true, explore: true, notes: true, allowImageGuidance: false } });
   assert.deepEqual(hidden.lines.map(line => line.text), ['[page 1] Pipeline stages', '[page 2] [visual-only page]']);
 });
@@ -396,7 +396,7 @@ test('search handles invisible layout controls, markup boundaries, ruby, soft hy
   const unreadMiss = await search(workbook, '修订对照');
   assert.deepEqual(numbers(unreadMiss), []);
   assert.equal(unreadMiss.notes[0]?.code, 'SEARCH_UNREAD_SHEET_MATCH');
-  assert.match(renderNavigation(unreadMiss), /Unsearched sheet\. Read with range="修订对照"/u);
+  assert.match(renderNavigation(unreadMiss), /Unsearched sheet\. Add the stage range "修订对照" to the query/u);
 });
 
 function slideProse() {

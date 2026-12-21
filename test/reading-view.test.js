@@ -328,8 +328,8 @@ test('a zero-hit selection reports the visual-only pages inside its bounds', asy
   const result = await read({ lines: '2', find: { regex: 'name' } });
   const text = renderView(result);
   assert.match(text, /No matches/u);
-  assert.match(text, /pages="2"/u);
-  assert.doesNotMatch(text, /pages="1/u);
+  assert.match(text, /pages 2/u);
+  assert.doesNotMatch(text, /pages 1/u);
   const empty = await read({ lines: '9-', find: { regex: 'name' } });
   assert.match(renderView(empty), /No selected lines/u);
 });

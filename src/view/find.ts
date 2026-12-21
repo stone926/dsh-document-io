@@ -3,21 +3,36 @@ import { DocumentError } from '../errors.js';
 
 export const SEARCH_FIELDS = ['value', 'formula', 'comment', 'link'] as const;
 export type SearchField = typeof SEARCH_FIELDS[number];
-export type Find = string | { text: string; field?: SearchField }
-  | { regex: string; field?: SearchField; normalize?: boolean };
+export type Find = string
+  | { text: string; field?: SearchField; ignoreCase?: boolean; raw?: boolean; before?: number; after?: number }
+  | { regex: string; field?: SearchField; normalize?: boolean; ignoreCase?: boolean; raw?: boolean; before?: number; after?: number };
 export type Context = number;
 
-export function describeFind(find: Find) {
+export interface DescribedFind {
+  mode: 'literal' | 'regex';
+  pattern: string;
+  field?: SearchField;
+  /** True when layout restoration, NFKC and variants are enabled (regex only). */
+  normalize: boolean;
+  ignoreCase: boolean;
+  raw: boolean;
+}
+
+export function describeFind(find: Find): DescribedFind {
   const spec = typeof find === 'string' ? { text: find } : find;
-  return 'regex' in spec
-    ? { mode: 'regex', pattern: spec.regex, field: spec.field, normalize: spec.normalize ?? false }
-    : { mode: 'literal', pattern: spec.text, field: spec.field, normalize: false };
+  if ('regex' in spec) {
+    const raw = spec.raw ?? !(spec.normalize ?? false);
+    return { mode: 'regex', pattern: spec.regex, field: spec.field, normalize: !raw,
+      ignoreCase: spec.ignoreCase ?? false, raw };
+  }
+  return { mode: 'literal', pattern: spec.text, field: spec.field, normalize: false,
+    ignoreCase: spec.ignoreCase ?? true, raw: spec.raw ?? false };
 }
 
 export type Operation =
   | { kind: 'text' | 'outline' }
-  | { kind: 'literal'; pattern: string }
-  | { kind: 'regex'; pattern: string; compiled: RE2JS; normalize: boolean };
+  | { kind: 'literal'; pattern: string; ignoreCase: boolean; raw: boolean }
+  | { kind: 'regex'; pattern: string; compiled: RE2JS; ignoreCase: boolean; raw: boolean };
 
 export interface Filter {
   operation: Operation;
@@ -37,7 +52,7 @@ function object(value: unknown, keys: string[], name: string): void {
 
 function matcher(find: Find): Pick<Filter, 'operation' | 'field'> {
   const spec = typeof find === 'string' ? { text: find } : find;
-  object(spec, ['text', 'regex', 'field', 'normalize'], 'find');
+  object(spec, ['text', 'regex', 'field', 'normalize', 'ignoreCase', 'raw'], 'find');
   const { field } = spec;
   if (field !== undefined && !SEARCH_FIELDS.includes(field)) {
     invalid('find.field must be value, formula, comment or link');
@@ -45,15 +60,23 @@ function matcher(find: Find): Pick<Filter, 'operation' | 'field'> {
   if (('text' in spec) === ('regex' in spec)) invalid('find requires exactly one of text or regex');
   if ('text' in spec) {
     if ('normalize' in spec) invalid('find.normalize applies only to regex');
+    const { ignoreCase = true, raw = false } = spec;
+    if (typeof ignoreCase !== 'boolean') invalid('find.ignoreCase must be a boolean');
+    if (typeof raw !== 'boolean') invalid('find.raw must be a boolean');
     const pattern = typeof spec.text === 'string' ? spec.text.trim() : '';
     if (!pattern || [...pattern].length > 200) invalid('find text must contain 1 to 200 characters after trimming');
-    return { operation: { kind: 'literal', pattern }, field };
+    return { operation: { kind: 'literal', pattern, ignoreCase, raw }, field };
   }
-  const { regex: pattern, normalize = false } = spec;
-  if (typeof normalize !== 'boolean') invalid('find.normalize must be a boolean');
+  const { regex: pattern, normalize, ignoreCase = false, raw: explicitRaw } = spec;
+  if (normalize !== undefined && typeof normalize !== 'boolean') invalid('find.normalize must be a boolean');
+  if (typeof ignoreCase !== 'boolean') invalid('find.ignoreCase must be a boolean');
+  if (explicitRaw !== undefined && typeof explicitRaw !== 'boolean') invalid('find.raw must be a boolean');
+  // Legacy regex values without normalize are exact; raw overrides the legacy default.
+  const raw = explicitRaw ?? !(normalize ?? false);
   if (typeof pattern !== 'string' || !pattern || [...pattern].length > 200) invalid('find.regex must contain 1 to 200 characters');
   try {
-    return { operation: { kind: 'regex', pattern, compiled: RE2JS.compile(pattern, RE2JS.LONGEST_MATCH), normalize }, field };
+    const compiled = RE2JS.compile(pattern, RE2JS.LONGEST_MATCH | (ignoreCase ? RE2JS.CASE_INSENSITIVE : 0));
+    return { operation: { kind: 'regex', pattern, compiled, ignoreCase, raw }, field };
   } catch (error) {
     return invalid('Invalid RE2 regex. ' + (error instanceof Error ? error.message : 'Check the expression.'));
   }
@@ -75,8 +98,15 @@ export function parseFilter(args: { find?: Find; context?: Context; view?: strin
 }
 
 export function formatFilter({ operation, before, field }: Filter): { find?: Find; context?: Context } {
-  const find = operation.kind === 'literal' ? field ? { text: operation.pattern, field } : operation.pattern
-    : operation.kind === 'regex' ? { regex: operation.pattern, ...(field && { field }), ...(operation.normalize && { normalize: true }) }
-    : undefined;
+  let find: Find | undefined;
+  if (operation.kind === 'literal') {
+    find = field || !operation.ignoreCase || operation.raw
+      ? { text: operation.pattern, ...(field && { field }),
+        ...(!operation.ignoreCase && { ignoreCase: false }), ...(operation.raw && { raw: true }) }
+      : operation.pattern;
+  } else if (operation.kind === 'regex') {
+    find = { regex: operation.pattern, ...(field && { field }),
+      ...(!operation.raw && { normalize: true }), ...(operation.ignoreCase && { ignoreCase: true }) };
+  }
   return { ...(find && { find }), ...(before ? { context: before } : {}) };
 }

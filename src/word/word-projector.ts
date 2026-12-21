@@ -1069,7 +1069,7 @@ function readingContext(graph: WordGraph, options: WordProjectionOptions, plain?
   if (graph.media?.length) documentReferenceUris.push(ref(ctx, 'media/index.txt', 'Embedded audio and video', 'text'));
   if (graph.objects.some(reviewObject)) {
     documentReferenceUris.push(ref(ctx, 'all/reading.txt', 'All content including revisions and hidden items', 'text'));
-    alert(ctx, 'WORD_CURRENT_CONTENT_VIEW', 'Visible reading includes stored insertions. Hidden text and deletions are available via content="hidden" or content="all".', 'info');
+    alert(ctx, 'WORD_CURRENT_CONTENT_VIEW', 'Visible reading includes stored insertions. Hidden text and deletions are available with the stage hidden or all.', 'info');
   }
   const readingReferenceCount = ctx.refs.size;
   for (const story of graph.stories) if (!['body', 'textbox'].includes(story.kind)

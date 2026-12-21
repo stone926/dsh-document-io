@@ -1,5 +1,5 @@
 import { isAbsolute, join, relative } from 'node:path';
-import type { ExportResult, OutputTargetKind } from '../export/types.js';
+import type { DirectoryExportResult, ExportResult, FileExportResult, OutputTargetKind } from '../export/types.js';
 import { escapeLine } from './escape.js';
 import { formatNoteLines } from './note-lines.js';
 
@@ -20,7 +20,7 @@ function displayPath(targetPath: string, rootDir?: string): string {
   return escapeLine(rel ?? targetPath);
 }
 
-function summaryStats(value: ExportResult, bytes: number, fileCount?: number): string {
+function summaryStats(value: FileExportResult | DirectoryExportResult, bytes: number, fileCount?: number): string {
   const parts: string[] = [];
   if (fileCount !== undefined) {
     parts.push(`${fileCount} file${fileCount === 1 ? '' : 's'}`);
@@ -35,9 +35,19 @@ function summaryStats(value: ExportResult, bytes: number, fileCount?: number): s
   return `(${parts.join(', ')})`;
 }
 
-export function renderExportText(value: ExportResult, target: OutputTargetKind = value.delivery): string {
-  const label = `${value.recalculated ? 'recalculated ' : ''}${escapeLine(value.format)}`;
+export function renderExportText(value: ExportResult, target: OutputTargetKind = value.delivery === 'file' ? 'file' : 'directory'): string {
   const lines: string[] = [];
+  if (value.delivery === 'batch') {
+    const { directory, manifestPath, count, tasks } = value.batch;
+    lines.push('Exported ' + escapeLine(value.format) + ' batch · ' + count + ' task' + (count === 1 ? '' : 's') + ' · ' + escapeLine(directory));
+    lines.push('Manifest: ' + escapeLine(manifestPath));
+    const names = tasks.slice(0, 8).map(task => escapeLine(task.entry));
+    if (tasks.length > names.length) names.push(`+${tasks.length - names.length} more`);
+    if (names.length) lines.push('Tasks: ' + names.join(', '));
+    lines.push(...formatNoteLines(value.notes, { target, evidence: false }).map(line => escapeLine(line)));
+    return lines.join('\n');
+  }
+  const label = `${value.recalculated ? 'recalculated ' : ''}${escapeLine(value.format)}`;
   const rootDir = value.delivery === 'directory' ? value.directory.path : undefined;
 
   if (value.delivery === 'file') {

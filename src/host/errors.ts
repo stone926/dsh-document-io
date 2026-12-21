@@ -60,6 +60,11 @@ const RESIDUAL_PATH_CAP = 2048;
 const RESIDUAL_NOTICE = 'An incomplete export remains in the output directory; choose a new directory for retry';
 
 function safeRecovery(value: unknown): RecoveryCall | null {
+  if (isRecord(value) && typeof value.query === 'string' && value.query.length > 0 && value.query.length <= 2048) {
+    const call: Record<string, string | number> = { query: value.query };
+    if (typeof value.dpi === 'number' && Number.isSafeInteger(value.dpi) && value.dpi > 0) call.dpi = value.dpi;
+    return { label: 'Repeat the corrected document query', ...(value.tool === 'read_image' ? { tool: 'read_image' as const } : {}), call };
+  }
   if (!isRecord(value) || typeof value.file_path !== 'string' || !value.file_path.length) {
     return null;
   }

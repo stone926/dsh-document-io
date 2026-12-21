@@ -24,6 +24,14 @@
 - [test-package.mjs](../../scripts/test-package.mjs) 在系统临时目录的真实路径下建立隔离安装目录。原生模块位置、安装边界和清理范围共用这一物理路径。验收分别模拟 Sharp 包缺失和绑定缺失。后者临时移走原生绑定及可用的 WebAssembly 后备入口，检查文本读取和图像错误。npm 请求的超时为 20 秒，临时网络错误可重试一次。
 - [supervisor.test.js](../../test/supervisor.test.js) 在子进程报告进程号后推进超时时钟，按空闲期限触发回收并等待停止操作完成。[pdfium-public-reading.test.js](../../test/pdfium-public-reading.test.js) 分别核对 PDFium 原生字符范围和文档 `ActualText` 声明的逻辑字符范围。
 
+## 查询与批次回归范围
+
+- [query-syntax.test.js](../../test/query-syntax.test.js) 覆盖词法片段、引号与转义、优先级、分组、区间、`rg` 选项、`--`、字符范围与规范格式化往返。
+- [query-compile.test.js](../../test/query-compile.test.js) 覆盖右侧/左侧分组的逐叶与臂优先顺序、共享后缀、区域规范化、阶段顺序、工具能力与选项校验。
+- [query-sources.test.js](../../test/query-sources.test.js) 覆盖字面、Glob、`?`、`**`、花括号、`file://`、`docio://`、码点排序、点规则、链接环、展开预算与真实 LocalFileSystem 展开。
+- [query-read.test.js](../../test/query-read.test.js) 与 [search-flags.test.js](../../test/search-flags.test.js) 覆盖分组 `docio-view`、模式与 `-F`/`-i`/`--raw`、字段、上下文、大纲检索、窗口与游标重放，以及跨工作区、会话、过期和版本失效。
+- [read-image-query.test.js](../../test/read-image-query.test.js) 与 [export-query.test.js](../../test/export-query.test.js) 覆盖图像批次与总览、整批拒绝；导出的单件与批次、清单、多区域与 `range *`、大纲导出、内容层、重算、证据/资产选项与提交回滚。
+
 ## 常用验证命令
 
 | 命令 | 作用 |

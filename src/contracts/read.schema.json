@@ -742,6 +742,48 @@
             "locationKind"
           ]
         },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "displayPath": {
+                "type": "string"
+              },
+              "format": {
+                "type": "string"
+              },
+              "mount": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              },
+              "versionRoot": {
+                "type": "string"
+              },
+              "locationKind": {
+                "type": "string",
+                "enum": [
+                  "pdf-page",
+                  "slide",
+                  "structural",
+                  "ebook-section",
+                  "worksheet",
+                  "rendered-page",
+                  "resource"
+                ]
+              }
+            },
+            "required": [
+              "displayPath",
+              "format",
+              "mount",
+              "locationKind"
+            ]
+          }
+        },
         "sourceChanged": {
           "type": "boolean",
           "const": true

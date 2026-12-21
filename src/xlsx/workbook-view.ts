@@ -20,7 +20,7 @@ export async function resolveWorkbookSelections(owner: WorkbookSelectionResource
   const index = match ? Number(match.selector) : undefined;
   let names: string[], selections: Selection[];
   if (references[0]?.allSheets) {
-    if (index !== undefined || references.length !== 1) invalidSelection('range-invalid', 'Use range="*" from the workbook root.');
+    if (index !== undefined || references.length !== 1) invalidSelection('range-invalid', 'Use the stage range * from the workbook root.');
     bound.state = await ensureWorkbookSheets(owner, bound, args.signal);
     const { sheetNames, chartSheets } = bound.state.workbook!;
     names = sheetNames;

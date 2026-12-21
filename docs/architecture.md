@@ -5,37 +5,43 @@
 ## 主调用链路
 
 ```text
-DSH read → host/request.ts → ViewPlan
-  ├─ 普通文本 → host/text-resource.ts → DSH fs 的 UTF-8 行流
-  └─ 文档文本 → WorkspaceServices → DocumentService → DocumentResources
-                ↕ ResourceRegistry / Worker / OfficeKit
-                → 版本化正文、页、工作表或明细资源
+DSH read → host/read-tool.ts → host/query-read.ts
+  ├─ query/compile.ts 解析、规范化与阶段/工具校验
+  ├─ query/sources.ts → query/tasks.ts 路径、Glob、花括号与 docio:// 展开，冻结有序任务
+  ├─ query/plan.ts → 逐分支 ViewPlan → host/read-execute.ts（单分支管线）
+  │    ├─ 普通文本 → host/text-resource.ts → DSH fs 的 UTF-8 行流
+  │    └─ 文档文本 → WorkspaceServices → DocumentService → DocumentResources
+  │                    ↕ ResourceRegistry / Worker / OfficeKit
+  │                    → 版本化正文、页、工作表或明细资源
+  ├─ 分组 ViewResult → presentation/view.ts 渲染与会话交付确认
+  └─ query/cursor.ts 保存不透明续读检查点
 
-DSH read_image → host/request.ts (parseImageRequest) → host/image-tool.ts
-  ├─ 普通图片 → 宿主图片工具
-  └─ 文档图片 → renderDocumentImage → ctx.attachments → 图片响应
+DSH read_image → host/image-tool.ts → host/query-image.ts
+  ├─ 普通图片 → 宿主图片工具（单图调用）
+  └─ 文档图片 → WorkspaceServices.renderResources → ctx.attachments → docio-image
 
-文本资源 → ReadingView → deliverWindow → 结果校验、展示与会话交付确认
-DSH export → host/export-tool.ts → 文档服务及导出管线 → 文件提交
+DSH export → host/export-tool.ts → host/query-export.ts
+  ├─ 单任务 → host/export-publisher.ts → 文件/目录提交
+  └─ 批次 → export/outline.ts 等生产器 → 逐件发布 + manifest.json
 ```
 
 二进制 Office 的普通读取在插件内完成。[DOC](../src/doc/doc-binary-graph.ts) 由字符片段和格式记录构建 Word 源图，OfficeArt 编组按锚点保存几何记录。[组合图阅读](../src/word/word-drawing-reading.ts) 按相对位置组织标签、图像和几何摘要，示意图由 Word 线程按请求生成，[PPT](../src/pptx/ppt-binary-reader.ts) 由活动幻灯片和形状构建页面，[XLS](../src/xlsx/biff-workbook.ts) 由工作簿流与工作表子流生成稀疏单元格。OfficeKit 处理请求的版面、整页或区域渲染、Office 格式转换和重算。原稿、保存预览与引擎生成的结果各自记录来源。
 
 在 DSH `0.3.0-rc.3` 中，[mount.ts](../src/host/mount.ts) 按作用域注册工具定义。宿主通过 `ToolStep` 捕获模型步骤的工具声明，`read` 的 `guidance` 随定义注册和释放。
 
-[guidance.ts](../src/presentation/guidance.ts) 提供 DSH 的工具说明和参数示例。读数、图片和导出回执共用 [note-policy.ts](../src/presentation/note-policy.ts) 的告警语义与 [note-lines.ts](../src/presentation/note-lines.ts) 的提示渲染。单元位置、原因和后续动作分开处理，同一窗口的读图建议合并为一组可直接使用的页码。阅读与导出按同一会话的来源、版本、页图和分辨率记录筛选所需页码。续读参数包含版本化地址与查询条件。
+[guidance.ts](../src/presentation/guidance.ts) 提供 DSH 的共享查询引导、工具说明和参数示例。读数、图片和导出回执共用 [note-policy.ts](../src/presentation/note-policy.ts) 的告警语义与 [note-lines.ts](../src/presentation/note-lines.ts) 的提示渲染。单元位置、原因和后续动作分开处理，同一窗口的读图建议合并为一组可直接使用的页码。阅读与导出按同一会话的来源、版本、页图和分辨率记录筛选所需页码。公开续读使用 [cursor.ts](../src/query/cursor.ts) 的不透明游标；检查点保存规范查询、冻结来源身份与版本、任务位置和上一窗口的 `limit`，在恢复时重新编译并核验来源。
 
 `src/view/intervals.ts` 解析 `lines` 与 `pages` 的编号区间。文本视图在获取资源总页数后展开页码。图片和导出通过 `src/view/pages.ts` 对已知页码和延伸至末页的区间做有界展开。
 
 [数学符号搜索](../src/view/search-math.ts) 与 Office 公式、演示稿上下限共用符号表。转置和负指数可用上下标字形、下划线与脱字符检索，命中沿用显示行号和位置。[课件代码块](../src/pptx/pptx-code-reading.ts) 按同一形状内的连续段落恢复缩进与代码边界。文档表格的[短列阅读](../src/table-records.ts)按行号描述数据和连续空位，来源位置保留行范围。
 
-`src/view/` 将 `pages`、`range`、`lines`、`find` 与 `context` 编译为文本视图计划。`xlsx/workbook-view.ts` 在绑定工作簿版本后解析多区域选区，`xlsx/xlsx-areas.ts` 在 Worker 中按稀疏内容确定整行和整列的边界。`src/presentation/` 负责窗口预算与渲染。文档的连续正文、稀疏导航和按资源分组的输出共享文本窗口入口。单叶和分组窗口共用版本化的 `Base`。展示地址经相同工具的容器解析核对，分组保留各叶行号和跨页注记。默认正文窗口在选定行后生成重复备注和纯图像页标记的行号引用。会话披露按挂载、版本、来源层和可见性隔离。宿主返回文本经交付清单核对，图片按实际附件和 DPI 记账。[图片说明](../src/office/object-caption.ts) 筛选标题、替代文字和形状名称，随图片地址进入阅读、搜索和导出。幻灯片的[公式图片](../src/pptx/pptx-latex-pictures.ts)经图片说明和本地对象标签双重核对，数学内容可投影到正文、关系图、时序目标和表格单元格，保存的图片沿用该页原始图号。[工作表图像](../src/xlsx/worksheet-images.ts) 将图片绑定到单元格或锚定区域。[附件编码](../src/image/attachment-image-encoder.ts) 为有透明区域的静态图按边缘笔画的明暗选择阅读底色，图像回执记录合成所用的背景。普通文本每次打开当前文件，续读绑定文件系统目标、查询和位置。首次文件状态查询提供宿主写入保护所需的观察记录。文档对象使用带版本的 `docio://` 地址。`DocumentResources` 按需回调 `DocumentService.derive` 和 `render`。
+`src/query/` 将路径、分组、呈现、选区、检索与上下文编译为有类型的计划与有序任务：[compile.ts](../src/query/compile.ts) 解析 AST、展开分组并校验阶段顺序与工具能力，[sources.ts](../src/query/sources.ts) 展开来源，[tasks.ts](../src/query/tasks.ts) 去重并冻结任务，[plan.ts](../src/query/plan.ts) 生成逐分支 `ViewPlan`，[format.ts](../src/query/format.ts) 输出规范查询，[cursor.ts](../src/query/cursor.ts) 管理续读检查点。`rg` 的 `-F`/`-i`/`-Fi`/`--raw`、`-A`/`-B`/`-C` 与 `--field` 绑定到 `ViewPlan` 的匹配器，`outline | rg` 在投影后的大纲条目上检索。`xlsx/workbook-view.ts` 在绑定工作簿版本后解析多区域选区，`xlsx/xlsx-areas.ts` 在 Worker 中按稀疏内容确定整行和整列的边界。公开 `read` 统一经 [view-window.ts](../src/presentation/view-window.ts) 生成分组 `docio-view` 序列窗口，`src/presentation/` 负责窗口预算与渲染。单叶和分组窗口共用版本化的 `Base`。展示地址经相同工具的容器解析核对，分组保留各叶行号和跨页注记。会话披露按挂载、版本、来源层和可见性隔离。宿主返回文本经交付清单核对，图片按实际附件和 DPI 记账。[图片说明](../src/office/object-caption.ts) 筛选标题、替代文字和形状名称，随图片地址进入阅读、搜索和导出。幻灯片的[公式图片](../src/pptx/pptx-latex-pictures.ts)经图片说明和本地对象标签双重核对，数学内容可投影到正文、关系图、时序目标和表格单元格，保存的图片沿用该页原始图号。[工作表图像](../src/xlsx/worksheet-images.ts) 将图片绑定到单元格或锚定区域。[附件编码](../src/image/attachment-image-encoder.ts) 为有透明区域的静态图按边缘笔画的明暗选择阅读底色，图像回执记录合成所用的背景。普通文本每次打开当前文件，续读游标在冻结来源后按保存的位置读取；首次文件状态查询提供宿主写入保护所需的观察记录。文档对象使用带版本的 `docio://` 地址。`DocumentResources` 按需回调 `DocumentService.derive` 和 `render`。
 
-[阅读合同](../src/read-contracts.ts) 为原生与 PTC 注册同一个文本结果 schema。正文、导航和分组窗口都从 `lines` 取行，从 `window.next` 取完整续读参数。分组行与结构化告警按 `group` 关联当前窗口的资源描述。图像沿用同一渲染和授权管线；程序绑定收到多张图时，[总览投影](../src/image/overview.ts) 在附件编码线程内生成带位置标签的单张图片。
+[阅读合同](../src/read-contracts.ts) 为原生与 PTC 注册同一个文本结果 schema。公开 `read` 始终返回 `docio-view`：顶层含 `path`、`query`、`mode`、必要时统一的 `find`、`hints`、`notes`、`groups`、带 `group` 的 `lines` 和 `window`；每组带 `file_path`、`totalLines`、`mode`、`find`、`outline`、`source`、`query` 或 `error`。`window.next` 是 `{resume}` 或 `null`。单分支管线的 `docio-text`、`docio-search` 与 `docio-outline` 形态由 `contracts.ts` 校验，再由 `query-read.ts` 组装为分组结果。分组行与结构化告警按 `group` 关联当前窗口的资源描述。图像沿用同一渲染和授权管线；多源结果附 `sources`；程序绑定收到多张图时，[总览投影](../src/image/overview.ts) 在附件编码线程内生成带位置标签的单张图片，`panels` 记录各原图地址。
 
-[导出合同](../src/export-contracts.ts) 与阅读合同复用来源和告警结构。宿主 SDK 展开一个导出对象，发布器按交付类型核验回执后写入文件。阅读版本中的恢复模式也用于演示稿搜索、电子书大纲和 PDF 版面投影。
+[导出合同](../src/export-contracts.ts) 与阅读合同复用来源和告警结构。单任务沿用文件或目录回执；批次使用 `delivery: "batch"`，在批次根写入 `manifest.json`，回执记录目录、清单、任务数及紧凑任务摘要。[outline.ts](../src/export/outline.ts) 将冻结大纲投影为 text、markdown、html、json 四种完整结构。宿主 SDK 展开一个导出对象，发布器按交付类型核验回执后写入文件。阅读版本中的恢复模式也用于演示稿搜索、电子书大纲和 PDF 版面投影。
 
-DSH 网页端通过 [client/index.ts](../src/client/index.ts) 注册 `read` 的展示组件。文本由原生阅读卡片展示，[read-card.ts](../src/presentation/read-card.ts) 将分组窗口投影为单调递增的卡片行号。带图片的成功结果复用原生图片行和会话图库。
+DSH 网页端通过 [client/index.ts](../src/client/index.ts) 注册 `read` 的展示组件。文本由原生阅读卡片展示，[read-card.ts](../src/presentation/read-card.ts) 将分组窗口投影为单调递增的卡片行号，同时保留各行的组内局部行号。带图片的成功结果复用原生图片行和会话图库。
 
 [配置页面](../src/client/settings/page.tsx) 通过 `plugins.row.config` 注册到 `dsh-document-io#document-io`。宿主的 [可编辑配置](../src/host/live-config.ts) 从 [配置定义](../src/config.ts) 派生，DSH 负责修订号校验和持久化。[AdapterRuntime](../src/host/adapter-runtime.ts) 在工具执行期间持有一组服务和参数。配置更新和服务释放流程见[宿主接入](modules/host-contracts.md)。
 
@@ -43,7 +49,8 @@ DSH 网页端通过 [client/index.ts](../src/client/index.ts) 注册 `read` 的�
 
 | 模块 | 文档 | 核心职责 | 主要源码入口 |
 | --- | --- | --- | --- |
-| 宿主接入、配置与展示 | [host-contracts.md](modules/host-contracts.md) | 统一 `Config` 与默认值、agent scope 工具覆写、参数与权限校验、写保护、窗口规划、搜索/大纲渲染、输入输出合同 | `src/index.ts`, `src/config.ts`, `src/tool-registry.ts`, `src/host/`, `src/presentation/`, `src/resource-uri.ts`, `src/contracts.ts` |
+| 统一查询编译与执行 | [host-contracts.md](modules/host-contracts.md)、[resources-and-reading.md](modules/resources-and-reading.md) | 词法与语法、规范格式、分组展开与阶段校验、路径/Glob/花括号/`docio://` 展开、任务冻结、逐分支 `ViewPlan`、不透明续读游标、按工具交付 | `src/query/`（`syntax-types`, `lexer`, `parser`, `format`, `compile`, `sources`, `tasks`, `plan`, `cursor`）, `src/host/query-args.ts`, `src/host/query-read.ts`, `src/host/read-execute.ts`, `src/host/query-image.ts`, `src/host/query-export.ts`, `src/export/outline.ts` |
+| 宿主接入、配置与展示 | [host-contracts.md](modules/host-contracts.md) | 统一 `Config` 与默认值、agent scope 工具覆写、参数与权限校验、写保护、分组窗口规划、搜索/大纲渲染、输入输出合同 | `src/index.ts`, `src/config.ts`, `src/tool-registry.ts`, `src/host/`, `src/presentation/`, `src/resource-uri.ts`, `src/contracts.ts` |
 | 资源、阅读视图与交付窗口 | [resources-and-reading.md](modules/resources-and-reading.md) | 稳定别名与版本化挂载、阅读事实（告警/引用/单元）、统一目录/问题账本/单行源映射、PDF 原生整篇与单页提取、搜索与大纲、叶投影 | `src/document-resources.ts`, `src/resource-binding.ts`, `src/view/`, `src/resource-window.ts`, `src/resource-index.ts`, `src/resource-projection.ts`, `src/reading-facts.ts`, `src/pdf/` |
 | 存储、服务与生命周期 | [storage-and-lifecycle.md](modules/storage-and-lifecycle.md) | Workspace 服务实例、只读快照、SingleFlight、LRU 缓存、跨进程锁、内容寻址 payload 树与内存解码缓存 | `src/workspace-services.ts`, `src/document-service.ts`, `src/document-render-service.ts`, `src/pdf/pdf-document-service.ts`, `src/module-digest.ts`, `src/resource-registry.ts`, `src/resource-payloads.ts`, `src/decoded-states.ts`, `src/cache.ts`, `src/paths.ts`, `src/addressed-files.ts`, `src/stored-text.ts` |
 | Office 结构提取与子进程 | [worker-and-parsing.md](modules/worker-and-parsing.md) | Node 子进程监督与 JSONL 协议、CFB 校验、PPT/PPTX 全文与按页原生解析、嵌入对象 | `src/worker-supervisor.ts`, `src/worker-termination.ts`, `src/node-worker-launch.ts`, `src/node-worker-server.ts`, `src/office-worker.ts`, `src/office/`, `src/pptx/`, `src/doc/`, `src/cfb/` |
@@ -51,8 +58,8 @@ DSH 网页端通过 [client/index.ts](../src/client/index.ts) 注册 `read` 的�
 | 数学公式与符号解码 | [math-readability.md](modules/math-readability.md) | OMML/EQ/MTEF/AxMath 转 LaTeX、可读性整理、字体绑定符号与 PUA 候选排序规则 | `src/office/office-math-*.ts`, `src/word/word-omml*.ts`, `src/word/word-eq*.ts`, `src/word/word-mtef*.ts`, `src/word/word-axmath.ts`, `src/font/` |
 | 工作簿与文档表格 | [workbooks-and-grids.md](modules/workbooks-and-grids.md) | 稀疏 XLSX 与原生 BIFF5/BIFF8 Worker 解析、批注与绘图、图表序列与缓存核验、单元格坐标记录、合并扫描、规范工作表/范围路由与重算 | `src/xlsx-worker.ts`, `src/xlsx/biff-workbook.ts`, `src/xlsx/`, `src/selection.ts`, `src/grid.ts`, `src/cell-records.ts`, `src/table-records.ts`, `src/merge-sweep.ts` |
 | 电子书阅读 | [ebooks.md](modules/ebooks.md) | EPUB/AZW3/MOBI 解析线程复用、逐章压缩与共享样式索引、静态 CSS、Ruby、MathML、排版与数据表、图文和媒体、字体解混淆、压缩证据块、离线 HTML 导出 | `src/ebook-worker.ts`, `src/ebook/`, `src/node-document-jobs.ts` |
-| 图片与 Office 渲染路径 | [images-and-office.md](modules/images-and-office.md) | PDFium 单页与批量页图渲染及字体回退、Sharp 按需图像编码、Windows GDI+ / 跨平台 SVG 图元渲染、`ctx.officeKit` 适配与格式转换 | `src/pdf/pdfium-*.ts`, `src/image/`, `src/office/office-gdi*.ts`, `src/office/office-metafile*.ts`, `src/office/office-host.ts`, `src/office/office-package-validation.ts`, `src/office/office-conversion.ts`, `src/office/office-pdf-adapter.ts`, `src/office/office-range-renderer.ts`, `src/office/office-slide-renderer.ts` |
-| 导出与文件提交 | [exports.md](modules/exports.md) | 声明式导出能力矩阵与四阶段管线（转换/渲染/原始/提取）、单一 `output` 单文件与目录交付、纯媒体 `assets` 与 `evidence`（含 `manifest.json`）三层物理分离、排他原子提交与远程纯文本支持 | `src/export/`, `src/portable-export.ts`, `src/portable-text.ts`, `src/export-options.ts`, `src/office/office-export.ts`, `src/host/export-tool.ts`, `src/host/export-publisher.ts`, `src/host/export-paths.ts` |
+| 图片与 Office 渲染路径 | [images-and-office.md](modules/images-and-office.md) | 图像查询与多源批次、PDFium 单页与批量页图渲染及字体回退、Sharp 按需图像编码、Windows GDI+ / 跨平台 SVG 图元渲染、`ctx.officeKit` 适配与格式转换 | `src/host/query-image.ts`, `src/pdf/pdfium-*.ts`, `src/image/`, `src/office/office-gdi*.ts`, `src/office/office-metafile*.ts`, `src/office/office-host.ts`, `src/office/office-package-validation.ts`, `src/office/office-conversion.ts`, `src/office/office-pdf-adapter.ts`, `src/office/office-range-renderer.ts`, `src/office/office-slide-renderer.ts` |
+| 导出与文件提交 | [exports.md](modules/exports.md) | 声明式导出能力矩阵与四阶段管线（转换/渲染/原始/提取）、统一查询导出与批次（`0001-<stem>/`、`manifest.json`）、完整大纲导出、单一 `output` 单文件与目录交付、纯媒体 `assets` 与 `evidence` 三层物理分离、排他原子提交与远程纯文本支持 | `src/host/query-export.ts`, `src/export/`, `src/export/outline.ts`, `src/portable-export.ts`, `src/portable-text.ts`, `src/export-options.ts`, `src/office/office-export.ts`, `src/host/export-tool.ts`, `src/host/export-publisher.ts`, `src/host/export-paths.ts` |
 | 输入校验与错误语义 | [validation-and-errors.md](modules/validation-and-errors.md) | 容器探测、产物协议校验、内存耗尽与预算区分、宿主单行错误归一化与恢复提示 | `src/cfb/cfb-directory.ts`, `src/validate-result.ts`, `src/pdf/validate-pdf-result.ts`, `src/errors.ts`, `src/office/office-errors.ts`, `src/host/errors.ts`, `src/presentation/error.ts` |
 | 启动与插件入口 | [initialization.md](modules/initialization.md) | 插件加载、配置派生与服务初始化入口 | `src/index.ts` |
 | 开发验证与发布边界 | [development-and-packaging.md](modules/development-and-packaging.md) | 构建模式、包内容清单、测试命令与语料审计 | `package.json`, `scripts/`, `test/` |
@@ -60,6 +67,7 @@ DSH 网页端通过 [client/index.ts](../src/client/index.ts) 注册 `read` 的�
 ## 跨格式共享基础设施
 
 - **配置与预算**：[config.ts](../src/config.ts) 集中定义 `Config`、`DEFAULT_CONFIG`、`resolveConfig` 与 `resolveWorkerHeapMb`。
+- **统一查询**：[syntax-types.ts](../src/query/syntax-types.ts) 定义 AST、词法片段、搜索选项与带字符范围的错误；[lexer.ts](../src/query/lexer.ts) 保留每个路径片段的引号、原拼写与范围；[parser.ts](../src/query/parser.ts) 生成优先级与分组；[format.ts](../src/query/format.ts) 生成可往返的规范查询；[compile.ts](../src/query/compile.ts) 展开有序分支并校验阶段、工具与静态参数；[sources.ts](../src/query/sources.ts) 展开路径、Glob、花括号与 URI；[tasks.ts](../src/query/tasks.ts) 按来源列表去重并冻结任务；[plan.ts](../src/query/plan.ts) 生成 `ViewPlan`；[cursor.ts](../src/query/cursor.ts) 保存进程内续读检查点。
 - **后端指纹**：[module-digest.ts](../src/module-digest.ts) 按解析或渲染后端选择 Worker 入口与开发构建模块，计算实现摘要。各后端将摘要与对应的映射资源、依赖或处理参数组合为指纹。
 - **格式与路由**：[document-formats.ts](../src/document-formats.ts) 统一格式判定；[resource-uri.ts](../src/resource-uri.ts) 统一 `docio://` 路由解析、默认叶与阅读层、`meta/` 证据层的语法。[resource-report.ts](../src/resource-report.ts) 组合源摘要、覆盖、问题及格式专属记录。[resource-index.ts](../src/resource-index.ts) 与 [outline.ts](../src/view/outline.ts) 共用物理页和幻灯片的标题提取。
 - **字体与符号**：`font/font-sfnt.ts`（SFNT/TTC/WOFF/WOFF2 解析）、`font/font-charset.ts`（字符集与跨区域别名）、`font/font-catalog.ts`（跨平台系统/用户字体索引）、`font/font-theme.ts`（DrawingML 主题字体）、`font/symbol-maps.ts`（锁定符号编码表）、`font/font-pua.ts` 与 `font/font-pua-policy.ts`（嵌入字面、名义映射与候选消歧）。`recovery-policy.ts` 记录请求的恢复模式与决策性质。阅读配方将模式绑定到具体文档版本，搜索、续读与阅读导出使用该版本的投影。

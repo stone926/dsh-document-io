@@ -119,4 +119,89 @@ export interface DirectoryExportResult extends ExportResultBase {
   };
 }
 
-export type ExportResult = FileExportResult | DirectoryExportResult;
+/** One ordered entry of a batch export, addressed by its stable index and directory. */
+export interface BatchExportTaskResult {
+  /** 1-based task ordinal in query order. */
+  index: number;
+  /** Entry directory name under the batch root, e.g. `0001-report`. */
+  entry: string;
+  /** Display path of the entry directory. */
+  directory: string;
+  /** Authorized source display path or canonical resource URI. */
+  source: string;
+  format: ExportFormat;
+  selection: string;
+  /** Main exported file relative to the entry directory. */
+  mainFile?: string;
+  status: 'complete';
+  recalculated?: true;
+  pageCount?: number;
+  dpi?: number;
+}
+
+export interface BatchExportManifestTask {
+  index: number;
+  entry: string;
+  directory: string;
+  source: {
+    id: string;
+    path: string;
+    displayPath: string;
+    queryPath: string;
+    format: string;
+    mount: string;
+    locationKind: string;
+    version?: number;
+    versionRoot?: string;
+    hostVersion?: string;
+  };
+  presentation: {
+    content: 'visible' | 'hidden' | 'all';
+    recalc: boolean;
+    outline: boolean;
+    pages?: string;
+    range?: string;
+  };
+  selection: string;
+  representation: string;
+  mainFiles: string[];
+  files: string[];
+  status: 'complete';
+  options: { dpi?: number; assets: boolean; evidence: boolean };
+  notes: ReadingNote[];
+}
+
+export interface BatchExportManifest {
+  kind: 'docio-export-batch';
+  schemaVersion: 1;
+  query: string;
+  format: ExportFormat;
+  directory: string;
+  count: number;
+  tasks: BatchExportManifestTask[];
+}
+
+/**
+ * A batch keeps every source × branch task separate under a new directory with
+ * a root manifest. It has no single source, so it carries only aggregated
+ * coverage and notes in addition to the compact task list.
+ */
+export interface BatchExportResult {
+  kind: 'docio-export';
+  status: 'complete' | 'partial-assets';
+  delivery: 'batch';
+  format: ExportFormat;
+  category: ExportCategory;
+  representation: string;
+  selection: string;
+  coverage: BundleCoverage;
+  notes: ReadingNote[];
+  batch: {
+    directory: string;
+    manifestPath: string;
+    count: number;
+    tasks: BatchExportTaskResult[];
+  };
+}
+
+export type ExportResult = FileExportResult | DirectoryExportResult | BatchExportResult;

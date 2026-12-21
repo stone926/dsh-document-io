@@ -7,7 +7,7 @@ import type { ViewResult } from './view/result.js';
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools';
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import type { DocioNavigationValue, DocioTextValue } from './read-window-types.js';
-import type { ImageReadResult } from './resource-types.js';
+import type { ImageReadResult, SourceDto } from './resource-types.js';
 import { createRequire } from 'node:module';
 import { packagePath } from './package-root.js';
 import { parseResourceUri, readingContinuationUri, resourceUri } from './resource-uri.js';
@@ -110,7 +110,8 @@ export function assertDocioRead(input: unknown): PublicRead {
 export function assertDocioInvariants<T extends PublicRead>(value: T): T {
   if (value.kind !== 'docio-image') {
     const { stop, next } = value.window;
-    requireValue((stop === 'end') === (next === null) && (next?.limit === undefined || positive(next.limit) && value.lines.length <= next.limit),
+    const nextLimit = next && 'limit' in next ? next.limit : undefined;
+    requireValue((stop === 'end') === (next === null) && (nextLimit === undefined || positive(nextLimit) && value.lines.length <= nextLimit),
       'Invalid reading window.');
     requireValue(!value.source || value.path === value.source.displayPath, 'Invalid reading path.');
   }
@@ -125,22 +126,48 @@ export function assertDocioInvariants<T extends PublicRead>(value: T): T {
   }
   if (value.kind === 'docio-view') {
     assertView(value);
-    if (value.source) value.groups.forEach(validateDetails);
+    if (value.source) value.groups.forEach(group => { if (!group.error) validateDetails(group as unknown as Details); });
     return value;
   }
   if (value.kind === 'docio-image') {
     requireValue(value.images.length >= 1, 'Document image result requires at least one image.');
     requireValue(value.dpi === undefined || positive(value.dpi), 'Invalid document image DPI.');
     requireValue(value.unitTotal === undefined || positive(value.unitTotal), 'Invalid document image unit total.');
-    requireValue(value.source.version === undefined || positive(value.source.version), 'Invalid document source version.');
-    const expectedRoot = value.source.versionRoot ?? resourceUri(value.source.mount, '');
-    requireValue(value.root === expectedRoot, 'Document root does not identify the image reading.');
+    const multipleSources = value.sources !== undefined;
+    requireValue(!multipleSources || value.sources!.length >= 2, 'A multi-source image result must list at least two sources.');
+    const sources = value.sources ?? [value.source];
+    for (const source of sources) {
+      requireValue(source.version === undefined || positive(source.version), 'Invalid document source version.');
+      requireValue(source.versionRoot === undefined
+        || (source.version !== undefined && source.versionRoot === resourceUri(source.mount, '', source.version)),
+        'Document source version root does not match its version.');
+    }
+    const sourceKey = (source: SourceDto) => source.mount + '\0' + (source.version ?? '') + '\0' + source.displayPath;
+    if (multipleSources) {
+      requireValue(sources.every((source, index) => sources.findIndex(candidate => sourceKey(candidate) === sourceKey(source)) === index),
+        'Document image sources must be unique.');
+      requireValue(sources.some(source => sourceKey(source) === sourceKey(value.source)),
+        'Document image source must be one of the listed sources.');
+    }
+    const sourceRoot = (source: SourceDto) => source.versionRoot ?? resourceUri(source.mount, '');
+    requireValue(multipleSources
+      ? sources.some(source => value.root === sourceRoot(source))
+      : value.root === sourceRoot(value.source), 'Document root does not identify the image reading.');
     const checkImageAddress = (uri: string) => {
       const { mount, version } = parseResourceUri(uri);
-      requireValue(value.source.mount === mount, 'Document source and resource mount do not match.');
-      requireValue((version === undefined || value.source.version === version)
-        && value.source.versionRoot === (version === undefined ? undefined : resourceUri(mount, '', version)),
-      'Document source and resource version do not match.');
+      if (!multipleSources) {
+        requireValue(value.source.mount === mount, 'Document source and resource mount do not match.');
+        requireValue((version === undefined || value.source.version === version)
+          && value.source.versionRoot === (version === undefined ? undefined : resourceUri(mount, '', version)),
+        'Document source and resource version do not match.');
+        return value.source;
+      }
+      for (const source of sources) {
+        if (source.mount !== mount) continue;
+        if (version === undefined ? source.versionRoot === undefined
+          : source.version === version && source.versionRoot === resourceUri(mount, '', version)) return source;
+      }
+      throw new TypeError('Document source and resource version do not match.');
     };
     if (value.panels) {
       requireValue(value.panels.length >= 2 && value.images.length === 1 && value.images[0]!.resourceUri === value.root
@@ -148,9 +175,9 @@ export function assertDocioInvariants<T extends PublicRead>(value: T): T {
       for (const panel of value.panels) checkImageAddress(panel.resourceUri);
     }
     for (const item of value.images) {
-      checkImageAddress(item.resourceUri);
+      const itemSource = checkImageAddress(item.resourceUri);
       requireValue((item.label.evidence === 'overview') === !!value.panels, 'Missing overview panels.');
-      requireValue(item.label.format === value.source.format && (item.label.index === undefined || positive(item.label.index))
+      requireValue(item.label.format === itemSource.format && (item.label.index === undefined || positive(item.label.index))
         && (item.label.total === undefined || (positive(item.label.total) && (item.label.index ?? 1) <= item.label.total)),
       'Invalid document image label.');
       requireValue(positive(item.image.bytes) && positive(item.image.width) && positive(item.image.height),

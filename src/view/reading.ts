@@ -55,8 +55,9 @@ export async function withDocumentView<T>(service: WorkspaceServices, input: Doc
     });
   }
   const contiguousTail = plan.lines.length === 1 && plan.lines[0]!.end === Infinity;
-  if (isMultiple(selector) || !contiguousTail || (selector.kind === 'sheets' && !target.selection)
-    || operation.kind === 'regex' || before || after || field || request.resume) {
+  const literalNeedsProjection = operation.kind === 'literal' && (operation.raw || !operation.ignoreCase);
+  if (request.preferSequence || isMultiple(selector) || !contiguousTail || (selector.kind === 'sheets' && !target.selection)
+    || operation.kind === 'regex' || literalNeedsProjection || plan.outline || before || after || field || request.resume) {
     return service.withReading(target, access => bind({
       kind: 'sequence', plan, resources: documentResources(access, plan, input.resourceUri, caps),
     }, access));
