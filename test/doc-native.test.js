@@ -14,6 +14,7 @@ import { projectWordReading, projectWordResource } from '../dist/word/word-proje
 import { wordEvidencePath } from '../dist/word/word-routes.js';
 import { resourceUri } from '../dist/resource-uri.js';
 import { workspaceTemporary, removeTemporaryWorkspace } from './workspace-temporary.js';
+import { readQuery } from './query-test-support.js';
 
 const u32 = (...values) => {
   const bytes = Buffer.alloc(4 * values.length);
@@ -138,10 +139,10 @@ test('host publishes an inline DOC picture once and reads its validated original
   const direct = new Map([[0, Buffer.concat([flag(0x855), docSprm(0x6a03, u32(0))])]]);
   const h = await hostHarness(t);
   await writeFile(join(h.directory, 'native.doc'), fieldFixture('\x01\r', { picture: data, direct }).bytes);
-  const reply = await h.call('read', { file_path: 'native.doc' });
+  const reply = await h.call('read', { query: 'native.doc' });
   assert.equal(reply.isError, false, JSON.stringify(reply.error));
   assert.match(reply.content[0].text, /\[image figures\/1\]/);
-  const image = await h.call('read_image', { file_path: reply.value.root + '/figures/1' });
+  const image = await h.call('read_image', { query: 'docio://native.doc/versions/1/figures/1' });
   assert.equal(image.isError, false, JSON.stringify(image.error));
   assert.match(image.content[0].text, /2x3 px/);
 });
@@ -156,7 +157,7 @@ test('ordinary reads of every legacy format avoid converter discovery, even with
     ['SimpleWithFormula.xls', 'CONCATENATE', { range: 'Sheet1!A1:A3' }],
   ]) {
     await writeFile(join(h.directory, file), await readFile(new URL('fixtures/office/' + file, import.meta.url)));
-    const result = await h.call('read', { file_path: file, ...args });
+    const result = await h.call('read', { query: readQuery(file, args) });
     assert.equal(result.isError, false, JSON.stringify(result.error));
     assert.ok(result.content[0].text.includes(marker));
     assert.doesNotMatch(result.content[0].text, /binary\/reading|via (?:DOCX|XLSX|PPTX)/u);
@@ -178,12 +179,12 @@ test('a live ObjectPool child has its own native route and verified graph even w
   child.word.copy(bytes, offset(nativeStream.start));
   child.table.copy(bytes, offset(extra.readUInt32LE(116)));
   await writeFile(join(h.directory, 'outer.doc'), bytes);
-  const root = await h.call('read', { file_path: 'outer.doc' });
+  const root = await h.call('read', { query: 'outer.doc' });
   assert.equal(root.isError, false, JSON.stringify(root.error));
   const uri = root.content[0].text.match(/\[embedded DOC (docio:\/\/[^;\]]+)\]/u)?.[1];
   assert.match(uri ?? '', /\/embedded\/[^/]+\.doc\/versions\/1$/, root.content[0].text);
   assert.doesNotMatch(root.content[0].text, /Child only|image unavailable/);
-  const nested = await h.call('read', { file_path: uri });
+  const nested = await h.call('read', { query: uri });
   assert.equal(nested.isError, false, JSON.stringify(nested.error));
   assert.match(nested.content[0].text, /1: Child only/);
 });
@@ -254,15 +255,15 @@ test('a cached field image in a text box resolves the same evidence after native
   pair(f, 57, 1500, Buffer.concat([u32(0, sep, sep + 2, box.length + 1), Buffer.of(19, 35, 20, 0, 21, 128)]));
   const h = await hostHarness(t);
   await writeFile(join(h.directory, 'box.doc'), store(f));
-  const result = await h.call('read', { file_path: 'box.doc' });
+  const result = await h.call('read', { query: 'box.doc' });
   assert.equal(result.isError, false, JSON.stringify(result.error));
-  const root = result.value.root;
-  const story = await h.call('read', { file_path: root + '/stories/textboxes/1' });
+  const root = 'docio://box.doc/versions/1';
+  const story = await h.call('read', { query: root + '/stories/textboxes/1' });
   assert.match(story.content[0].text, /stories\/textboxes\/1\/figures\/1/);
-  const picture = await h.call('read_image', { file_path: root + '/stories/textboxes/1/figures/1' });
+  const picture = await h.call('read_image', { query: root + '/stories/textboxes/1/figures/1' });
   assert.equal(picture.isError, false, JSON.stringify(picture.error));
   assert.match(picture.content[0].text, /2x3 px/);
-  const proof = await h.call('read', { file_path: root + '/binary/fields/1' });
+  const proof = await h.call('read', { query: root + '/binary/fields/1' });
   assert.match(proof.content[0].text, /textboxes\/1 CP 5/);
 });
 
@@ -455,24 +456,25 @@ test('a single OfficeArt arrow uses direction and a unique paragraph-relative bl
 test('a binary drawing shares its text and image address, retaining the independent picture with the same ordinal', async t => {
   const h = await hostHarness(t);
   await writeFile(join(h.directory, 'geometry.doc'), store(drawingFixture()));
-  const result = await h.call('read', { file_path: 'geometry.doc' });
+  const result = await h.call('read', { query: 'geometry.doc' });
   assert.equal(result.isError, false, JSON.stringify(result.error));
   assert.match(result.content[0].text, /schematic.*drawings\/1/);
   assert.match(result.content[0].text, /image figures\/1/);
-  const file_path = result.value.root + '/drawings/1';
-  const source = await h.call('read', { file_path });
+  const root = 'docio://geometry.doc/versions/1';
+  const file_path = root + '/drawings/1';
+  const source = await h.call('read', { query: file_path });
   assert.equal(source.isError, false, JSON.stringify(source.error));
   assert.match(source.content[0].text, /arrow → \(center\) · top ellipse/);
   assert.doesNotMatch(source.content[0].text, /twips|#102[68]|1440/);
-  const image = await h.call('read_image', { file_path, dpi: 144 });
+  const image = await h.call('read_image', { query: file_path, dpi: 144 });
   assert.equal(image.isError, false, JSON.stringify(image.error));
   assert.match(image.content[0].text, /source schematic.*152x80 px/);
-  const repeated = await h.call('read_image', { file_path, dpi: 144 });
+  const repeated = await h.call('read_image', { query: file_path, dpi: 144 });
   assert.equal(repeated.isError, false, JSON.stringify(repeated.error));
   assert.equal(repeated.content[0].text, image.content[0].text);
-  const original = await h.call('read_image', { file_path: result.value.root + '/figures/1' });
+  const original = await h.call('read_image', { query: root + '/figures/1' });
   assert.match(original.content[0].text, /saved preview, 2x3 px/);
-  const again = await h.call('read', { file_path });
+  const again = await h.call('read', { query: 'geometry.doc' });
   assert.doesNotMatch(again.content[0].text, /read_image drawings\/1/);
 });
 

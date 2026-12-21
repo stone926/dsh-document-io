@@ -9,6 +9,7 @@ import { projectPdfLineText } from '../dist/pdf/pdf-native-line-text.js';
 import { pdfProjectionPolicy } from '../dist/pdf/pdf-native-policy.js';
 import { PDFDocument, StandardFonts, rgb } from '@cantoo/pdf-lib';
 import sharp from 'sharp';
+import { readQuery } from './query-test-support.js';
 
 async function compositePdf({ bar = true, second = true } = {}) {
   const illustration = await PDFDocument.create();
@@ -42,20 +43,22 @@ test('composite PDF labels use the containing form, preserve captions and publis
   const host = await hostHarness(t);
   for (const [file_path, config] of [['figure.pdf', {}], ['no-line.pdf', { bar: false }], ['one-image.pdf', { second: false }]]) {
     await writeFile(join(host.directory, file_path), await compositePdf(config));
-    const page = await host.call('read', { file_path, pages: '1' });
+    const page = await host.call('read', { query: readQuery(file_path, { pages: '1' }) });
     assert.equal(page.isError, false, JSON.stringify(page.error));
     const text = page.content[0].text;
     if (!Object.keys(config).length) {
       assert.match(text, /Main heading\n3: \[figure labels · pages\/1\]\n4: Left panel\n5: Right panel/);
       assert.match(text, /6: x = \(1\/3\) T\n7: \[end figure labels\]\n8: Figure 7\. Caption outside the illustration\.\n9: Body after figure\./);
-      const exported = await host.call('export', { file_path, format: 'text' });
+      const exported = await host.call('export', { query: readQuery(file_path), format: 'text' });
       assert.equal(exported.isError, false, JSON.stringify(exported.error));
       const body = await readFile(exported.value.file.path, 'utf8');
       assert.ok(body.includes('[figure labels · page image omitted]'));
       assert.ok(body.includes('Caption outside the illustration.'));
-      const hit = await host.call('read', { file_path, pages: '1', find: { text: '(1/3) T' } });
+      const hit = await host.call('read', { query: readQuery(file_path, { pages: '1', find: { text: '(1/3) T' } }) });
       assert.match(hit.content[0].text, /6: x = \(1\/3\) T/);
-      const map = await host.call('read', { file_path: page.value.root + '/meta/pages/1/source-map.json', lines: '10-10' });
+      const map = await host.call('read', {
+        query: readQuery('docio://figure.pdf/versions/1/meta/pages/1/source-map.json', { lines: '10-10' }),
+      });
       assert.match(map.content[0].text, /"fractionBar":\[/);
       assert.match(map.content[0].text, /"spans":\[\[3,0,3\],\[4,0,1\],\[5,0,1\],\[6,0,1\]\]/);
     } else {

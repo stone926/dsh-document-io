@@ -293,9 +293,19 @@ function absorbFromPending(
   }
   if (pending.view) {
     const view = deliveredView(text);
-    if (!view || view.mount !== pending.mount || view.version !== pending.version) return false;
-    absorbLegends(facts, text, pending.receipt);
-    recordReading(facts, text, view.mount, view.version, { body: view.body, route: view.route, receipt: pending.receipt });
+    if (view) {
+      if (view.mount !== pending.mount || view.version !== pending.version) return false;
+      absorbLegends(facts, text, pending.receipt);
+      recordReading(facts, text, view.mount, view.version, { body: view.body, route: view.route, receipt: pending.receipt });
+    } else {
+      // A compact view omits the Base header that deliveredView needs. Its
+      // source/route are still known from the pending delivery; gate body rows
+      // on the receipt so search/outline contexts are not counted as read text.
+      absorbLegends(facts, text, pending.receipt);
+      recordReading(facts, text, pending.mount, pending.version, {
+        body: pending.isDocumentReading, route: pending.route, receipt: pending.receipt,
+      });
+    }
   }
   if (pending.isImage && !absorbImageBlocksFromMessage(facts, blocks, pending.deliveredImages)) return false;
   addSeenVersion(facts, pending.mount, pending.version);

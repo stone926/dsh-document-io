@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { resolveAdapterCaps } from '../dist/config.js';
 import { assertDocioRead } from '../dist/contracts.js';
-import { parseImageRequest, parseReadRequest } from '../dist/host/request.js';
+import { parseReadQueryArgs } from '../dist/host/query-args.js';
 import { planWindow } from '../dist/presentation/window.js';
+import { compileQuery } from '../dist/query/compile.js';
 import { embeddedResourceMount, isEmbeddedResourceMount, parseResourceUri, resourceUri, VERSION_HISTORY_ROUTE } from '../dist/resource-uri.js';
 
 test('version addresses accept canonical positive safe integers after the complete document mount', () => {
@@ -76,15 +78,27 @@ test('a bare top-level presentation URI selects the explicit reading route', () 
 
 test('a bare embedded document uses its reading leaf even if the supplied name looks like an image', () => {
   const resource = 'docio://deck.pptx/embedded/source.png';
-  const caps = { readLimit: 40 };
+  const caps = resolveAdapterCaps({ readLimit: 40 });
   for (const address of [resource, resource + '/', resource + '/reading.txt']) {
-    assert.equal(parseReadRequest({ file_path: address, limit: 1 }, caps).kind, 'document-text');
-    assert.equal(parseReadRequest({ file_path: address, find: 'title' }, caps).plan.operation.kind, 'literal');
+    assert.equal(parseResourceUri(address, { preferImage: false }).route, 'reading.txt');
+    const compiled = compileQuery(address, { tool: 'read', caps });
+    assert.equal(compiled.branches.length, 1);
+    assert.equal(compiled.branches[0].path.text, address);
+    assert.equal(compiled.branches[0].outline, false);
+    assert.equal(compiled.branches[0].search, undefined);
   }
-  assert.throws(() => parseReadRequest({ file_path: resource + '/figures/1/image.png' }, caps), { code: 'INVALID_ARGS', message: /Try read_image/ });
-  assert.throws(() => parseReadRequest({ file_path: 'source.png' }, caps), { code: 'INVALID_ARGS', message: /Try read_image/ });
-  assert.equal(parseImageRequest({ file_path: resource + '/figures/1/image.png' }, caps).kind, 'document-image');
-  assert.equal(parseImageRequest({ file_path: 'source.png' }, caps).kind, 'ordinary-image');
+  const search = compileQuery(resource + " | rg -Fi 'title'", { tool: 'read', caps });
+  assert.deepEqual([search.branches[0].search.literal, search.branches[0].search.ignoreCase, search.branches[0].search.pattern],
+    [true, true, 'title']);
+  // The same literal URI still names a virtual image leaf when read_image binds it.
+  const leaf = resource + '/figures/1/image.png';
+  assert.equal(parseResourceUri(leaf).route, 'figures/1/image.png');
+  assert.equal(compileQuery(leaf, { tool: 'read_image', caps }).branches[0].path.text, leaf);
+  assert.equal(compileQuery('source.png', { tool: 'read_image', caps }).branches[0].path.text, 'source.png');
+  // The legacy argument vocabulary is rejected with an actionable query hint.
+  for (const legacy of [{ file_path: resource, limit: 1 }, { file_path: leaf }, { file_path: 'source.png' }]) {
+    assert.throws(() => parseReadQueryArgs(legacy, caps), { code: 'INVALID_ARGS', message: /put paths and stages in query/u });
+  }
 });
 
 test('virtual image leaves normalize accepted aliases and keep their resource owner', () => {
@@ -92,14 +106,19 @@ test('virtual image leaves normalize accepted aliases and keep their resource ow
   const base = 'figures/1/';
   const root = resourceUri(mount, '');
   const canonical = base + 'image.png';
+  const caps = resolveAdapterCaps({ readLimit: 40 });
   for (const leaf of ['image.png', 'image', 'image.jpg', 'image.gif', 'image.webp', 'preview.png', 'preview.jpg']) {
     const path = `${root}/${base}${leaf}`;
     const parsed = parseResourceUri(path);
     assert.equal(parsed.mount, mount);
     assert.equal(parsed.route, canonical);
     assert.equal(resourceUri(mount, base + leaf), `${root}/${canonical}`);
-    assert.throws(() => parseReadRequest({ file_path: path }, { readLimit: 40 }), { code: 'INVALID_ARGS', message: /Try read_image/ });
-    assert.equal(parseImageRequest({ file_path: path }, { readLimit: 40 }).kind, 'document-image');
+    assert.equal(parseResourceUri(path, { preferImage: true }).route, canonical);
+    const image = compileQuery(path, { tool: 'read_image', caps });
+    assert.equal(image.branches.length, 1);
+    assert.equal(image.branches[0].path.text, path);
+    assert.equal(image.branches[0].pages, undefined);
+    assert.throws(() => compileQuery(path + ' | hidden', { tool: 'read_image', caps }), /read_image does not support hidden/u);
   }
   for (const route of ['figures/1/imageXpng', 'figures/1/image.png.png', 'body/paragraphs/image.png']) {
     assert.throws(() => parseResourceUri(`${root}/${route}`), { code: 'DOCUMENT_INVALID_URI' });
@@ -152,5 +171,40 @@ test('the public read contract and continuation identify the full child root', (
   for (const other of [resourceUri(embeddedResourceMount(parent, 'another.xlsx'), route, version), resourceUri(mount, route, 1)]) {
     assert.throws(() => assertDocioRead({ ...value, window: { ...value.window, next: { ...value.window.next, file_path: other } } }),
       /document continuation/);
+  }
+});
+
+test('image queries route virtual leaves and ordinary files to read_image while read points images there', async t => {
+  const { hostHarness, makePdf } = await import('./host-document-fixture.js');
+  const { writeFile } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const { default: sharp } = await import('sharp');
+  const h = await hostHarness(t);
+  const png = await sharp({
+    create: { width: 32, height: 24, channels: 4, background: { r: 20, g: 120, b: 220, alpha: 1 } },
+  }).png().toBuffer();
+  await writeFile(join(h.directory, 'source.png'), png);
+  await writeFile(join(h.directory, 'doc.pdf'), await makePdf(['One', 'Two']));
+  assert.equal((await h.call('read', { query: 'doc.pdf | pages 1' })).isError, false);
+
+  // A virtual image leaf becomes a rendered document-image item.
+  const leaf = await h.call('read_image', { query: 'docio://doc.pdf/pages/1/image.png' });
+  assert.equal(leaf.isError, false, JSON.stringify(leaf.error));
+  assert.equal(leaf.value.kind, 'docio-image');
+  assert.equal(leaf.value.images.length, 1);
+  assert.equal(leaf.value.images[0].resourceUri, 'docio://doc.pdf/pages/1/image.png');
+
+  // An ordinary image file keeps the host original-image result rather than a docio-image batch.
+  const image = await h.call('read_image', { query: 'source.png' });
+  assert.equal(image.isError, false, JSON.stringify(image.error));
+  assert.equal(image.value.kind, undefined);
+  assert.match(image.value.path, /source\.png$/u);
+
+  // The read tool points both image forms at read_image with a copyable query.
+  for (const query of ['docio://doc.pdf/pages/1/image.png', 'source.png']) {
+    const result = await h.call('read', { query });
+    assert.equal(result.isError, true, query);
+    assert.equal(result.error.info.code, 'INVALID_ARGS', query);
+    assert.match(result.error.message, /is an image.*read_image.*same query/u, query);
   }
 });

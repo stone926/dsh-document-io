@@ -9,7 +9,7 @@ import { pdfDocumentBytes } from './pdf-native-fixture.js';
 
 function rows(value) {
   return value.lines.map(({ group, number, text, role, cell }) => [
-    group === undefined ? value.part?.index : value.groups[group].part?.index, number, text, role, cell,
+    value.groups[group].part?.index, number, text, role, cell,
   ]);
 }
 
@@ -22,17 +22,18 @@ test('all reads share a flat program interface and the exact Next shown to the m
   assert.equal(schema.oneOf, undefined);
   for (const field of ['path', 'mode', 'totalLines', 'lines', 'notes', 'window']) assert.ok(schema.required.includes(field));
   for (const query of [
-    { file_path: 'plain.txt' },
-    { file_path: 'plain.txt', find: { regex: 'test' }, context: 1 },
-    { file_path: 'matches.pdf' },
-    { file_path: 'matches.pdf', view: 'outline' },
-    { file_path: 'matches.pdf', find: 'test' },
-    { file_path: 'matches.pdf', pages: '1,3', find: { regex: 'test' }, context: 1 },
-    { file_path: 'matches.pdf', pages: '2', lines: '1-' },
-    { file_path: 'sheets.xlsx', range: ['Sheet1!A1:B1', 'Sheet2!A1'] },
+    { query: 'plain.txt' },
+    { query: "plain.txt | rg --raw -C 1 'test'" },
+    { query: 'matches.pdf | lines 1-' },
+    { query: 'matches.pdf | outline' },
+    { query: 'matches.pdf | rg -Fi test' },
+    { query: "matches.pdf | pages 1,3 | rg --raw -C 1 'test'" },
+    { query: 'matches.pdf | pages 2 | lines 1-' },
+    { query: 'sheets.xlsx | range Sheet1!A1:B1 Sheet2!A1' },
   ]) {
     const full = await h.call('read', query);
     assert.equal(full.isError, false, JSON.stringify(full.error));
+    assert.equal(full.value.kind, 'docio-view');
     const expected = rows(full.value);
     assert.ok(expected.length > 1, JSON.stringify(query));
     for (const call of [h.call, h.programCall]) {
@@ -43,16 +44,23 @@ test('all reads share a flat program interface and the exact Next shown to the m
         assert.ok(++count <= expected.length + 2, 'continuation stopped advancing');
         const { value, isError, error, content } = await call('read', args);
         assert.equal(isError, false, JSON.stringify(error));
+        assert.equal(value.kind, 'docio-view');
         assert.deepEqual(validateJsonSchemaValue(schema, value), []);
         assertDocioRead(value);
         assert.ok(value.lines.length <= 1);
         assert.ok(value.lines.every(row => row.role && typeof row.text === 'string'));
         actual.push(...rows(value));
         const printed = /Next: (\{.*\})\)\n<\/content>$/u.exec(content[0].text);
-        args = value.window.next;
-        assert.deepEqual(printed ? JSON.parse(printed[1]) : null, args);
-        if (args) assert.equal(args.limit, 1);
-        else assert.equal(value.window.stop, 'end');
+        const next = value.window.next;
+        assert.deepEqual(printed ? JSON.parse(printed[1]) : null, next);
+        if (next) {
+          assert.deepEqual(Object.keys(next), ['resume']);
+          assert.equal(typeof next.resume, 'string');
+          args = { resume: next.resume, limit: 1 };
+        } else {
+          assert.equal(value.window.stop, 'end');
+          args = null;
+        }
       }
       assert.deepEqual(actual, expected, JSON.stringify(query));
     }
@@ -61,11 +69,11 @@ test('all reads share a flat program interface and the exact Next shown to the m
 
 test('disjoint selections keep machine-readable warnings and resource-local row coordinates', async t => {
   const h = await hostHarness(t);
-  const file_path = 'parts.pdf';
-  await writeFile(join(h.directory, file_path), pdfDocumentBytes([[], ['only match'], []]));
-  const result = await h.programCall('read', { file_path, pages: '1-3', find: 'match' });
+  await writeFile(join(h.directory, 'parts.pdf'), pdfDocumentBytes([[], ['only match'], []]));
+  const result = await h.programCall('read', { query: 'parts.pdf | pages 1-3 | rg -Fi match' });
   assert.equal(result.isError, false, JSON.stringify(result.error));
   const { value } = result;
+  assert.equal(value.kind, 'docio-view');
   assert.deepEqual(value.lines.map(row => [row.group, row.role]), [[1, 'hit']]);
   assert.equal(value.groups.length, 3);
   assert.equal(value.groups[0].facts.quality, 'known-loss');

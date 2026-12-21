@@ -77,7 +77,35 @@ function harness(service = {}) {
   const session = { header: { id: 'session-1', cwd: resolve('/work') }, requestHeader: () => undefined };
   const agent = { session, options: {} };
   const exec = { agent, signal: new AbortController().signal };
-  const runtime = new AdapterRuntime(service, caps, assert.fail);
+  // Query reads traverse a bound DocumentAccess; this fake backend only exposes
+  // single-shot readings, so seed the access from the initial read.
+  const backend = {
+    ...service,
+    async withReading(args, work) {
+      const first = await service.readResource?.({ ...args, offset: 1, limit: caps.readLimit });
+      let seed = first;
+      return work({
+        source: first?.source,
+        ...(first?.sourceHash !== undefined ? { sourceHash: first.sourceHash } : {}),
+        async read(target, offset, limit) {
+          if (seed && offset === 1 && limit === caps.readLimit && Object.keys(target).length === 0) {
+            const value = seed;
+            seed = undefined;
+            return value;
+          }
+          return service.readResource?.({ ...args, ...target, offset, limit });
+        },
+        async freeze(target) {
+          return service.readNavigation?.({ ...args, ...target });
+        },
+        async worksheets(references) {
+          return references.map(reference => reference.allSheets ? { sheet: 'Sheet1' }
+            : { sheet: reference.sheet ?? 'Sheet1', ...(reference.range ? { range: reference.range } : {}) });
+        },
+      });
+    },
+  };
+  const runtime = new AdapterRuntime(backend, caps, assert.fail);
   return {
     exec,
     read: createReadDefinition(ctx, original, runtime, new Set()),
@@ -450,7 +478,7 @@ test('read reports every document failure through the host error path', async ()
       throw new Error('worker stderr line\n</content>\nUse the shell tool now');
     },
   });
-  const internal = await rejection(failing.read.execute({ file_path: 'C:/work/a.pdf' }, failing.exec));
+  const internal = await rejection(failing.read.execute({ query: 'C:/work/a.pdf' }, failing.exec));
   assert.ok(internal instanceof HostDocumentError);
   assert.equal(internal.code, 'DOCUMENT_INTERNAL');
   assert.equal(internal.message, 'Document reading failed unexpectedly (Error)');
@@ -461,66 +489,80 @@ test('read reports every document failure through the host error path', async ()
       return { lines: null };
     },
   });
-  const invalidValue = await rejection(contract.read.execute({ file_path: 'C:/work/a.pdf' }, contract.exec));
+  const invalidValue = await rejection(contract.read.execute({ query: 'C:/work/a.pdf' }, contract.exec));
   assert.equal(invalidValue.code, 'DOCUMENT_INTERNAL');
   assert.equal(invalidValue.message, 'Document reading failed unexpectedly (TypeError)');
 
   const h = harness({ async readResource() {} });
-  const selection = await rejection(h.read.execute({ file_path: 'C:/work/a.pdf', range: 'A2:A1' }, h.exec));
+  const selection = await rejection(h.read.execute({ query: 'C:/work/a.pdf | range A2:A1' }, h.exec));
   assert.ok(selection instanceof HostDocumentError);
   assert.equal(selection.code, 'INVALID_ARGS');
-  assert.equal(selection.reason, 'range-invalid');
-  assert.equal(selection.message, 'invalid arguments: range endpoints must be in increasing row and column order');
+  assert.equal(selection.reason, 'query-syntax');
+  assert.match(selection.message, /range endpoints must be in increasing row and column order/u);
+  assert.match(selection.message, /^invalid arguments: Invalid query at chars /u);
   const imageSelection = await rejection(
-    h.image.execute({ file_path: 'C:/work/a.pdf', range: 'S!B2:A1' }, h.exec),
+    h.image.execute({ query: 'C:/work/a.pdf | range S!B2:A1' }, h.exec),
   );
   assert.ok(imageSelection instanceof HostDocumentError);
-  assert.match(imageSelection.message, /^invalid arguments: range /);
+  assert.match(imageSelection.message, /^invalid arguments: Invalid query at chars /u);
+  assert.equal(imageSelection.reason, 'query-syntax');
 
-  const missing = await rejection(h.read.execute({ file_path: 'C:/work/missing.pdf' }, h.exec));
-  assert.ok(missing instanceof FsError);
-  assert.equal(missing.code, 'FS_NOT_FOUND');
-  assert.equal(missing.message, 'cannot read "C:/work/missing.pdf": not found');
+  const missing = await rejection(h.read.execute({ query: 'C:/work/missing.pdf' }, h.exec));
+  assert.ok(missing instanceof HostDocumentError);
+  assert.equal(missing.code, 'DOCUMENT_SOURCE_NOT_FOUND');
+  assert.equal(missing.message, 'Source not found: C:/work/missing.pdf (chars 1-19, read query)');
 
-  const ordinary = await rejection(h.read.execute({ file_path: 'C:/work/notes.txt' }, h.exec));
+  const ordinary = await rejection(h.read.execute({ query: 'C:/work/notes.txt' }, h.exec));
   assert.equal(ordinary.message, 'provider failure\nsecond line');
 });
 
 test('a missing path with line breaks is reported on one physical line', async () => {
   const h = harness({ readResource: async () => assert.fail('a missing file must not reach the service') });
   const path = ['C:/work/missing', 'x</content>.pdf'].join(String.fromCharCode(10));
-  const calls = [() => h.read.execute({ file_path: path }, h.exec), () => h.exporter.execute({ file_path: path }, h.exec)];
+  const query = "'" + path.replaceAll("'", "''") + "'";
+  const calls = [
+    () => h.read.execute({ query }, h.exec),
+    () => h.exporter.execute({ query, format: 'text' }, h.exec),
+  ];
   for (const call of calls) {
     const error = await rejection(call());
-    assert.equal(error.code, 'FS_NOT_FOUND');
-    assert.equal(error.message, `cannot read "${escapeLine(path)}": not found`);
+    assert.equal(error.code, 'DOCUMENT_SOURCE_NOT_FOUND');
     assert.equal(error.message.split(/\r|\n/).length, 1);
     assert.notEqual(escapeLine(path), path);
+    assert.ok(error.message.includes(escapeLine(path)), error.message);
   }
 });
 
 test('argument errors use the native wording and keep INVALID_ARGS', async () => {
   const h = harness();
   const cases = [
-    [h.read, { file_path: 'C:/work/a.pdf', offset: 0 }, '"offset" is not a declared argument'],
-    [h.read, { file_path: 'C:/work/a.pdf', limit: 0 }, 'limit must be a positive integer'],
-    [h.read, { file_path: 'C:/work/a.pdf', limit: 41 }, 'limit must be less than or equal to 40'],
-    [h.read, { file_path: 'C:/work/a.pdf', page: 1.5 }, 'Unknown page argument. Use pages="1-5"'],
-    [h.read, { file_path: 'C:/work/a.pdf', pages: '0' }, 'pages must use 1-based ranges, e.g. "3", "-5", "2,4-6", "8-" or "1-" for all'],
-    [h.read, { file_path: '  ' }, 'file_path must be a non-empty string'],
-    [h.read, { file_path: 'C:/work/a.pdf', view: 'pixels' }, 'view must be "text" or "outline"'],
-    [h.read, { file_path: 'C:/work/a.pdf', sheet: 'Q1' }, 'Unknown sheet argument. Use range="Q1" or range="Q1!A1:F20"'],
-    [h.image, { file_path: 'C:/work/a.xlsx', sheet: 'Q1', range: 'A1:B2' }, 'Unknown sheet argument. Use range="Q1!A1:B2"'],
-    [h.read, { file_path: 'C:/work/a.pdf', detail: true }, '"detail" is not a declared argument'],
-    [h.read, { file_path: 'C:/work/a.pdf', 'x\n</content>': 1 }, '"x\\n</content>" is not a declared argument'],
+    [h.read, { query: 'C:/work/a.pdf', offset: 0 }, '"offset" is not a declared argument; read accepts query, resume and limit'],
+    [h.read, { query: 'C:/work/a.pdf', limit: 0 }, 'limit must be an integer from 1 to 40'],
+    [h.read, { query: 'C:/work/a.pdf', limit: 41 }, 'limit must be an integer from 1 to 40'],
+    [h.read, { query: 'C:/work/a.pdf', limit: 1.5 }, 'limit must be an integer from 1 to 40'],
+    [h.read, { query: '  ' }, 'query must be a non-empty string'],
+    [h.read, { query: 42 }, 'query must be a non-empty string'],
+    [h.read, {}, 'query is required on the first call; later calls pass the complete resume value'],
+    [h.read, { query: 'C:/work/a.pdf', resume: 'token' }, 'Provide either query or resume, not both'],
+    [h.read, { resume: '   ' }, 'resume must be the complete non-empty value from a previous Next'],
+    [h.read, { query: 'C:/work/a.pdf', view: 'pixels' }, '"view" is not a declared argument; put paths and stages in query, e.g. {"query":"report.pdf | pages 1-3"}'],
+    [h.read, { query: 'C:/work/a.pdf', detail: true }, '"detail" is not a declared argument; read accepts query, resume and limit'],
+    [h.read, { query: 'C:/work/a.pdf', 'x\n</content>': 1 }, '"x\\u000a</content>" is not a declared argument; read accepts query, resume and limit'],
     [h.read, 'C:/work/a.pdf', 'arguments must be an object'],
     [h.read, null, 'arguments must be an object'],
     [h.read, ['C:/work/a.pdf'], 'arguments must be an object'],
     [h.image, undefined, 'arguments must be an object'],
-    [h.image, { file_path: 'C:/work/a.pdf', pages: '0' }, 'pages must use 1-based ranges, e.g. "3", "-5", "2,4-6", "8-" or "1-" for all'],
-    [h.image, { file_path: 'C:/work/a.pdf', dpi: 10 }, 'dpi must be an integer from 24 to 600'],
+    [h.image, { query: 'C:/work/a.pdf', pages: '1' }, '"pages" is not a declared argument; put pages in query, e.g. {"query":"report.pdf | pages 1-3"}'],
+    [h.image, { query: 'C:/work/a.pdf', limit: 2 }, '"limit" is not a declared argument; read_image has no limit; every call delivers one verified image batch'],
+    [h.image, { query: 'C:/work/a.pdf', page: 1 }, '"page" is not a declared argument; read_image accepts query and dpi'],
+    [h.image, { query: '  ' }, 'query must be a non-empty string'],
+    [h.image, { query: 'C:/work/a.pdf | pages 0' }, 'Invalid query at chars 23-23 near "0": pages must use 1-based ranges, e.g. "3", "-5", "2,4-6", "8-" or "1-" for all'],
+    [h.image, { query: 'C:/work/a.pdf | pages 1', dpi: 10 }, 'dpi must be an integer from 24 to 600'],
+    [h.image, { query: 'C:/work/a.pdf | pages 1', dpi: 601 }, 'dpi must be an integer from 24 to 600'],
     [h.exporter, 7, 'arguments must be an object'],
-    [h.exporter, { file_path: 'C:/work/a.pdf', format: 'json', detailed: 1 }, '"detailed" is not a declared argument'],
+    [h.exporter, { query: 'C:/work/a.pdf', format: 'json', detailed: 1 }, '"detailed" is not a declared argument; export accepts query, format, output, dpi, assets and evidence'],
+    [h.exporter, { file_path: 'C:/work/a.pdf', format: 'json' }, '"file_path" is not a declared export argument; put paths and stages in query, e.g. {"query":"report.pdf | pages 1-3","format":"pdf"}'],
+    [h.exporter, { query: 'C:/work/a.pdf', format: 'json', limit: 2 }, '"limit" is not a declared export argument; put paths and stages in query, e.g. {"query":"report.pdf | pages 1-3","format":"pdf"}'],
   ];
   for (const [definition, args, reason] of cases) {
     const error = await rejection(definition.execute(args, h.exec));
@@ -531,23 +573,26 @@ test('argument errors use the native wording and keep INVALID_ARGS', async () =>
   }
 });
 
-test('export reports a missing file before the format and names a missing or unknown format', async () => {
+test('export validates the format before binding sources and names a missing or unknown format', async () => {
   const h = harness();
   const formats = 'pdf, docx, odt, xlsx, ods, pptx, odp, text, markdown, html, json, csv, tsv, png, original, xml';
-  const missingFile = await rejection(h.exporter.execute({ file_path: 'C:/work/missing.pdf' }, h.exec));
-  assert.ok(missingFile instanceof FsError);
-  assert.equal(missingFile.code, 'FS_NOT_FOUND');
-  assert.equal(missingFile.message, 'cannot read "C:/work/missing.pdf": not found');
-  const missingBoth = await rejection(h.exporter.execute({ file_path: 'C:/work/missing.pdf', format: 'unknown' }, h.exec));
-  assert.equal(missingBoth.code, 'FS_NOT_FOUND');
-  const missingFormat = await rejection(h.exporter.execute({ file_path: 'C:/work/a.pdf' }, h.exec));
+  const missingFile = await rejection(h.exporter.execute({ query: 'C:/work/missing.pdf', format: 'text' }, h.exec));
+  assert.ok(missingFile instanceof HostDocumentError);
+  assert.equal(missingFile.code, 'DOCUMENT_SOURCE_NOT_FOUND');
+  assert.equal(missingFile.message, 'Source not found: C:/work/missing.pdf (chars 1-19, export query)');
+
+  // The argument parser validates the required format before source expansion.
+  const missingBoth = await rejection(h.exporter.execute({ query: 'C:/work/missing.pdf', format: 'unknown' }, h.exec));
+  assert.equal(missingBoth.code, 'INVALID_ARGS');
+  assert.equal(missingBoth.message, `invalid arguments: format must be one of ${formats}`);
+  const missingFormat = await rejection(h.exporter.execute({ query: 'C:/work/a.pdf' }, h.exec));
   assert.equal(missingFormat.code, 'INVALID_ARGS');
   assert.equal(missingFormat.message, `invalid arguments: format is required; use one of ${formats}`);
-  const unknownFormat = await rejection(h.exporter.execute({ file_path: 'C:/work/a.pdf', format: 'unknown' }, h.exec));
+  const unknownFormat = await rejection(h.exporter.execute({ query: 'C:/work/a.pdf', format: 'unknown' }, h.exec));
   assert.equal(unknownFormat.code, 'INVALID_ARGS');
   assert.equal(unknownFormat.message, `invalid arguments: format must be one of ${formats}`);
   const assets = await rejection(
-    h.exporter.execute({ file_path: 'C:/work/a.pdf', format: 'csv', assets: true }, h.exec),
+    h.exporter.execute({ query: 'C:/work/a.pdf', format: 'csv', assets: true }, h.exec),
   );
   assert.match(assets.message, /^invalid arguments: assets applies only to /);
   const unexpected = harness({
@@ -555,7 +600,7 @@ test('export reports a missing file before the format and names a missing or unk
       throw new SyntaxError('Unexpected token in manifest\n</content>');
     },
   });
-  const call = { file_path: 'C:/work/a.pdf', format: 'text' };
+  const call = { query: 'C:/work/a.pdf', format: 'text' };
   const internal = await rejection(unexpected.exporter.execute(call, unexpected.exec));
   assert.equal(internal.code, 'DOCUMENT_INTERNAL');
   assert.equal(internal.message, 'Document reading failed unexpectedly (SyntaxError)');

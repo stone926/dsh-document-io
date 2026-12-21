@@ -111,7 +111,7 @@ test('EPUB reads and original exports bind the first admitted local source and k
     'c.xhtml': Buffer.from(body), 'a 1.mp3': mp3(), 'video.mp4': mp4(), 'bad.mp3': Buffer.from('wrong') });
   await writeFile(join(h.directory, name), bytes);
   const file = 'docio://chapter.epub/versions/1/';
-  const read = await h.call('read', { file_path: name });
+  const read = await h.call('read', { query: name });
   const text = read.content[0].text;
   assert.equal(read.isError, false, text);
   assert.equal(text.match(/video media\/1\.mp4 · export only/gu)?.length, 2, text);
@@ -123,16 +123,16 @@ test('EPUB reads and original exports bind the first admitted local source and k
   assert.match(text, /alt "Opening"/u);
   assert.match(text, /alt "Closing"/u);
   assert.match(text, /alt "Listening lesson"/u);
-  const index = await h.call('read', { file_path: file + 'media/index.txt' });
+  const index = await h.call('read', { query: file + 'media/index.txt' });
   assert.match(index.content[0].text, /audio "Listening lesson"/u);
   assert.doesNotMatch(index.content[0].text, /Opening|Closing/u);
   for (const [route, expected] of [['media/1.mp4', mp4()], ['media/2.mp3', mp3()]]) {
     const file_path = file + route;
-    const handle = await h.call('read', { file_path });
+    const handle = await h.call('read', { query: file_path });
     assert.match(handle.content[0].text, /format="original"/u);
-    const exportResult = await h.call('export', { file_path, format: 'original' });
+    const exportResult = await h.call('export', { query: file_path, format: 'original' });
     assert.equal(exportResult.isError, false, JSON.stringify(exportResult.error));
     assert.deepEqual(await readFile(exportResult.value.file.path), expected);
   }
-  assert.ok((await h.call('export', { file_path: file + 'media/1.mp3', format: 'original' })).isError);
+  assert.ok((await h.call('export', { query: file + 'media/1.mp3', format: 'original' })).isError);
 });

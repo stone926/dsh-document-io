@@ -56,6 +56,32 @@ function harness({ readResource, readNavigation, renderResource, resolveResource
   const calls = [];
   const service = {
     ...(registry ? { forWorkspace: () => ({ resources: { registry } }) } : {}),
+    // Query reads bind one revision and traverse it through a DocumentAccess. This
+    // fake backend exposes single-shot readings, so seed the access from the
+    // initial slice and reuse that reading for the matching first request.
+    async withReading(args, work) {
+      const first = await service.readResource({ ...args, offset: 1, limit: caps.readLimit });
+      let seed = first;
+      return work({
+        source: first.source,
+        ...(first.sourceHash !== undefined ? { sourceHash: first.sourceHash } : {}),
+        async read(target, offset, limit) {
+          if (seed && offset === 1 && limit === caps.readLimit && Object.keys(target).length === 0) {
+            const value = seed;
+            seed = undefined;
+            return value;
+          }
+          return service.readResource({ ...args, ...target, offset, limit });
+        },
+        async freeze(target) {
+          return service.readNavigation({ ...args, ...target });
+        },
+        async worksheets(references) {
+          return references.map(reference => reference.allSheets ? { sheet: 'Sheet1' }
+            : { sheet: reference.sheet ?? 'Sheet1', ...(reference.range ? { range: reference.range } : {}) });
+        },
+      });
+    },
     async readResource(args) { calls.push(['read', args]); return readResource ? readResource(args) : textValue(args.source.path); },
     async readNavigation(args) { calls.push(['navigation', args]); return readNavigation?.(args); },
     async renderResource(args) { calls.push(['render', args]); return renderResource?.(args) ?? { image: PNG, resourceUri: 'docio://a.pdf/versions/1/pages/1/image.png', source: textValue().source, label: { format: 'pdf', unitKind: 'page', index: 1, total: 1, evidence: 'rendered page' }, selectionLabel: 'page 1', evidenceKind: 'rendered-page', alerts: [] }; },
@@ -82,13 +108,13 @@ test('a derived Word filename in a resource URI retains the original source form
       return value;
     },
   });
-  await h.definition.execute({ file_path: 'docio://a.doc/original.doc' }, { agent: h.agent, signal: new AbortController().signal });
+  await h.definition.execute({ query: 'docio://a.doc/original.doc' }, { agent: h.agent, signal: new AbortController().signal });
   assert.equal(h.calls.find(([name]) => name === 'read')[1].format, 'doc');
 });
 
 function navigationValue(path, format = 'pdf') {
   const lines = ['[page 1]', 'First match', 'plain', '[page 2]', 'Second MATCH'];
-  const shape = textValue(path);
+  const { offset: _offset, ...shape } = textValue(path);
   return {
     ...shape, source: { ...shape.source, format }, totalLines: lines.length, lines, headingStarts: new Set([2, 5]),
     units: { kind: 'page', exact: true, total: 2, spans: [
@@ -97,11 +123,11 @@ function navigationValue(path, format = 'pdf') {
   };
 }
 
-for (const [kind, options, useImage] of [
-  ['docio-text', {}, false], ['docio-search', { find: 'match' }, false],
-  ['docio-outline', { view: 'outline' }, false], ['docio-image', { pages: '1' }, true],
+for (const [label, query, useImage] of [
+  ['text', pdfPath, false], ['search', `${pdfPath} | rg -Fi match`, false],
+  ['outline', `${pdfPath} | outline`, false], ['image', `${pdfPath} | pages 1`, true],
 ]) {
-  test(`the first changed ${kind} response offers version history once`, async () => {
+  test(`the first changed ${label} response offers version history once`, async () => {
     let pending = 'history-help';
     const registry = {
       async readChangeNotice(alias, hash, _signal, version) {
@@ -137,48 +163,79 @@ for (const [kind, options, useImage] of [
       },
     });
     const exec = { agent: h.agent };
-    const archived = await h.definition.execute({ file_path: 'docio://a.pdf/versions/1/reading.txt' }, exec);
+    const archived = await h.definition.execute({ query: 'docio://a.pdf/versions/1/reading.txt' }, exec);
     assert.equal(archived.sourceChanged, undefined);
     assert.equal(pending, 'history-help');
 
-    const args = { file_path: pdfPath, ...options };
+    const args = { query };
     const tool = useImage ? h.imageDefinition : h.definition;
     const read = async () => {
       const value = await tool.execute(args, exec);
-      assert.equal(value.kind, kind);
+      assert.equal(value.kind, useImage ? 'docio-image' : 'docio-view');
       return [value, ...tool.output.render(args, value)[0].text.split('\n').slice(3, 5)];
     };
     const [first, note, help] = await read();
     assert.equal(note, '(Note: The document content has changed)');
-    assert.equal(help, '(List versions with file_path="docio://a.pdf/versions". Append /N to that URI to read version N)');
+    assert.equal(help, '(List versions with query="docio://a.pdf/versions". Append /N to that URI to read version N)');
     assert.equal(first.versionHistoryHelp, true);
-    assert.equal(tool.output.presentationMeta(args, first).docio.versionHistoryHelp, true);
+    const meta = tool.output.presentationMeta(args, first);
+    assert.equal(meta.docio.kind, useImage ? 'docio-image' : 'docio-view');
+    if (useImage) {
+      assert.equal(meta.docio.versionHistoryHelp, true);
+      assert.equal(meta.docio.imageCount, 1);
+    } else {
+      assert.equal(meta.docio.groups.length, 1);
+      assert.equal(meta.docio.window.stop, 'end');
+    }
     assert.equal((await read())[0].sourceChanged, undefined);
 
     pending = 'change';
     const [changed, secondNote, header] = await read();
     assert.equal(secondNote, note);
-    assert.match(header, kind === 'docio-image' ? /^\(pdf .*docio:\/\/a\.pdf\/versions\/2\//u : /^\(Base docio:\/\/.+ · pdf/u);
+    assert.match(header, useImage ? /^\(pdf .*docio:\/\/a\.pdf\/versions\/2\//u : /^\(Base docio:\/\/.+ · pdf/u);
     assert.equal(changed.versionHistoryHelp, undefined);
   });
 }
 
-test('navigation arguments reject incompatible plain text selectors, image routes, incompatible views and invalid patterns', async () => {
+test('invalid query text, undeclared arguments and unsupported selectors are rejected before reading', async () => {
   const h = harness();
+  assert.deepEqual(Object.keys(h.definition.parameters.properties).sort(), ['limit', 'query', 'resume']);
+  assert.deepEqual(Object.keys(h.imageDefinition.parameters.properties).sort(), ['dpi', 'query']);
+  assert.equal(h.definition.parameters.additionalProperties, false);
+  assert.equal(h.imageDefinition.parameters.additionalProperties, false);
+  assert.deepEqual(h.imageDefinition.parameters.required, ['query']);
+  const plainPath = join(workspace, 'plain.txt');
   const cases = [
-    { file_path: join(workspace, 'plain.txt'), find: { text: 'term', find: { regex: 'other' } } },
-    { file_path: join(workspace, 'plain.txt'), view: 'outline', context: 1 },
-    { file_path: pdfPath, view: 'image', find: 'term' },
-    { file_path: pdfPath, view: 'outline', find: 'term' },
-    { file_path: 'docio://fixture/pages/1/image.png', view: 'outline' },
-    { file_path: pdfPath, find: '\t\n ' },
-    { file_path: pdfPath, find: '漢'.repeat(201) },
-    { file_path: pdfPath, find: 42 },
+    // The contract accepts only query/resume/limit; legacy argument names point at the query.
+    { query: pdfPath, view: 'outline' },
+    { query: pdfPath, find: 'term', context: 1 },
+    { query: pdfPath, pages: '1' },
+    { query: pdfPath, lines: '1-' },
+    { query: pdfPath, range: 'A1:B2' },
+    { query: pdfPath, content: 'hidden' },
+    { query: pdfPath, recalculate: true },
+    { file_path: plainPath, find: { text: 'term', find: { regex: 'other' } } },
+    // Invalid query text is reported with a character range before any source is opened.
+    { query: 'a.pdf | rg' },
+    { query: 'a.pdf | rg -Z term' },
+    { query: 'a.pdf | rg -C 1' },
+    { query: 'a.pdf | pages 0' },
+    { query: 'a.pdf | lines 1 | pages 1' },
+    { query: 'a.pdf | outline | outline' },
+    { query: 'a.pdf | outline | rg --field value term' },
+    { query: `a.pdf | rg '${'漢'.repeat(201)}'` },
+    // Stage capabilities that plain text files do not support fail the branch.
+    { query: `${plainPath} | pages 1` },
+    { query: `${plainPath} | range A1:B2` },
+    { query: `${plainPath} | recalc` },
+    { query: `${plainPath} | hidden` },
+    // An image resource address belongs to read_image.
+    { query: 'docio://fixture/pages/1/image.png | outline' },
   ];
   for (const args of cases) {
-    await assert.rejects(h.definition.execute(args, { agent: h.agent }), { code: 'INVALID_ARGS' });
+    await assert.rejects(h.definition.execute(args, { agent: h.agent }), { code: 'INVALID_ARGS' }, JSON.stringify(args));
   }
-  assert.deepEqual(h.calls, []);
+  assert.deepEqual(h.calls.filter(([name]) => name !== 'resolve'), []);
 });
 
 test('mounted search and outline compose strict schema branches and use the native sparse read card', async () => {
@@ -187,44 +244,54 @@ test('mounted search and outline compose strict schema branches and use the nati
     presentResult: (_args, result) => result.meta.lines.map(line => line.number),
   });
   const exec = { agent: h.agent };
-  const searchArgs = { file_path: pdfPath, find: '  match  ', limit: 1 };
+  const searchArgs = { query: `${pdfPath} | rg -Fi match`, limit: 1 };
   const search = await h.definition.execute(searchArgs, exec);
-  assert.equal(search.kind, 'docio-search');
-  assert.equal(search.find, 'match');
+  assert.equal(search.kind, 'docio-view');
+  assert.equal(search.mode, 'literal');
+  assert.deepEqual(search.find, { text: 'match', before: 0, after: 0 });
   assert.equal(search.lines[0].number, 2);
   assert.equal(search.window.stop, 'limit');
-  assert.equal(h.calls[0][0], 'navigation');
+  assert.deepEqual(search.window.next, { resume: search.window.next.resume });
+  assert.equal(typeof search.window.next.resume, 'string');
+  assert.equal(h.calls.filter(([kind]) => kind === 'navigation').length, 1);
   const meta = h.definition.output.presentationMeta(searchArgs, search);
-  assert.equal(meta.docio.kind, 'docio-search');
-  assert.equal(meta.docio.nextOffset, 3);
+  assert.equal(meta.docio.kind, 'docio-view');
+  assert.equal(meta.offset, 2);
+  assert.equal(meta.totalLines, 5);
+  assert.deepEqual(meta.lines, [{ number: 2, text: 'First match' }]);
+  assert.equal(meta.docio.groups[0].file_path, search.groups[0].file_path);
+  assert.equal(meta.docio.window.stop, 'limit');
+  assert.equal(meta.docio.window.next.resume, search.window.next.resume);
   assert.deepEqual(h.definition.presentResult(searchArgs, { meta }), [2]);
   const text = h.definition.output.render(searchArgs, search)[0].text;
-  assert.deepEqual(JSON.parse(text.match(/Next: (\{.*\})\)\n<\/content>$/u)[1]),
-    { file_path: search.resourceUri, find: 'match', lines: '3-', limit: 1 });
-  assert.deepEqual(search.window.next, JSON.parse(text.match(/Next: (\{.*\})\)\n<\/content>$/u)[1]));
+  assert.equal((text.match(/Next:/g) ?? []).length, 1);
+  assert.deepEqual(JSON.parse(text.match(/Next: (\{.*\})\)\n<\/content>$/u)[1]), search.window.next);
 
-  const outlineArgs = { file_path: searchArgs.file_path, view: 'outline' };
+  const outlineArgs = { query: `${pdfPath} | outline` };
   const outline = await h.definition.execute(outlineArgs, exec);
-  assert.equal(outline.kind, 'docio-outline');
+  assert.equal(outline.kind, 'docio-view');
+  assert.equal(outline.mode, 'outline');
   assert.deepEqual(outline.lines.map(line => line.number), [1, 4]);
+  assert.deepEqual(outline.lines.map(line => line.role), ['outline', 'outline']);
   assert.equal(outline.window.next, null);
+  assert.equal(outline.window.stop, 'end');
   for (const value of [search, outline]) {
     assert.equal(readBaseSchema.oneOf.filter(branch => !validateJsonSchemaValue(branch, value).length).length, 1);
     assert.equal(assertDocioRead(value), value);
   }
   for (const invalid of [
-    { ...search, omitted: { ...search.omitted, notes: -1 } },
-    { ...outline, facts: { ...outline.facts, unitTotal: Number.MAX_SAFE_INTEGER + 1 } },
-    { ...search, facts: { ...search.facts, recalculated: false } },
-    { ...outline, notes: [{ code: 'SAMPLE', severity: 'warning', scope: 'unit', unit: { kind: 'page', index: 0 } }] },
+    { ...search, groups: [{ ...search.groups[0], omitted: { ...search.groups[0].omitted, notes: -1 } }] },
+    { ...outline, groups: [{ ...outline.groups[0], facts: { ...outline.groups[0].facts, unitTotal: Number.MAX_SAFE_INTEGER + 1 } }] },
+    { ...search, groups: [{ ...search.groups[0], facts: { ...search.groups[0].facts, recalculated: false } }] },
+    { ...outline, notes: [{ group: 0, code: 'SAMPLE', severity: 'warning', scope: 'unit', unit: { kind: 'page', index: 0 } }] },
+    { ...search, window: { ...search.window, next: { ...search.window.next, lines: '4-' } } },
   ]) assert.throws(() => assertDocioRead(invalid), TypeError);
-  assert.throws(() => assertDocioRead({ ...search, window: { ...search.window, next: { ...search.window.next, lines: '4-' } } }), /Invalid document navigation continuation/u);
-  assert.throws(() => assertDocioRead({ ...outline, lines: outline.lines.toReversed() }), /Invalid sparse navigation lines/u);
+  assert.throws(() => assertDocioRead({ ...outline, lines: outline.lines.toReversed() }), TypeError);
   assert.throws(() => assertDocioRead({ ...outline, pattern: 'undeclared' }), /invalid read value/u);
 });
 
 test('mounted navigation rejects unauthorized candidate paths and source changes during a scan', async () => {
-  const args = { file_path: pdfPath, find: 'match' };
+  const args = { query: `${pdfPath} | rg -Fi match` };
   const incorrectPath = harness({ readNavigation: () => navigationValue(resolve('elsewhere', 'other.pdf')) });
   await assert.rejects(incorrectPath.definition.execute(args, { agent: incorrectPath.agent }),
     { code: 'DOCUMENT_WORKER_PROTOCOL' });
@@ -263,27 +330,28 @@ for (const checkpoint of ['normalize', 'publish']) {
     h.ctx.fs.stat = async () => ({ type: 'file', size: 4, version });
     h.ctx.emit = (event, target, fact) => observations.push([event, target.targetKey, fact]);
     const file_path = join(workspace, 'a.doc');
-    const result = await h.definition.execute({ file_path, lines: '1-', limit: 1 }, { agent: h.agent });
-    const reads = h.calls.map(([, args]) => args);
+    const result = await h.definition.execute({ query: `${file_path} | lines 1-`, limit: 1 }, { agent: h.agent });
+    const reads = h.calls.filter(([kind]) => kind === 'read').map(([, args]) => args);
 
     assert.deepEqual(reads.map(({ source, offset, limit }) => [source.version, offset, limit]),
-      [['v1', 1, 1], ['v2', 1, 1]]);
-    assert.deepEqual(resolutions, Array.from({ length: 2 }, () => ({
-      path: file_path, cwd: workspace, signal: reads[0].signal,
-    })));
+      [['v1', 1, caps.readLimit], ['v2', 1, caps.readLimit]]);
     assert.equal(reads[1].signal, reads[0].signal);
-    assert.deepEqual(result.lines, [{ number: 1, text: 'v2', role: 'body' }]);
+    const attempted = resolutions.filter(entry => entry.signal === reads[0].signal);
+    assert.deepEqual(attempted.map(entry => entry.path), [file_path, file_path]);
+    assert.ok(resolutions.every(entry => entry.cwd === workspace && entry.path === file_path));
+    assert.deepEqual(result.lines.map(({ number, text, role }) => ({ number, text, role })),
+      [{ number: 1, text: 'v2', role: 'body' }]);
     assert.equal(result.source.version, 2);
     assert.deepEqual(observations, [['fs/observed', 'provider-target-1', { kind: 'present', version: 'v2' }]]);
   });
 }
 
 test('source-change recovery is bounded and preserves fixed window requests', async () => {
-  const native = { file_path: pdfPath };
+  const native = { query: pdfPath };
   const cases = [
     [native, 2, 'DOCUMENT_SOURCE_CHANGED'],
-    [{ ...native, lines: '2-' }, 1, 'DOCUMENT_SOURCE_CHANGED'],
-    [{ file_path: 'docio://a.pdf/versions/1/reading.txt' }, 1, 'DOCUMENT_SOURCE_CHANGED'],
+    [{ query: `${pdfPath} | lines 2-` }, 1, 'DOCUMENT_SOURCE_CHANGED'],
+    [{ query: 'docio://a.pdf/versions/1/reading.txt' }, 1, 'DOCUMENT_SOURCE_CHANGED'],
     [native, 1, 'DOCUMENT_RESOURCE_SOURCE_CHANGED'],
   ];
   for (const [args, attempts, code] of cases) {
@@ -298,17 +366,18 @@ test('source-change recovery is bounded and preserves fixed window requests', as
 
 test('docio URI is re-resolved through provider and identity mismatch fails closed', async () => {
   const h = harness({ resolveResource: () => ({ sourcePath: pdfPath, sourceIdentity: 'wrong-target', format: 'pdf', uri: 'docio://r_0123456789abcdef01234567/reading.txt' }) });
-  await assert.rejects(h.definition.execute({ file_path: 'docio://r_0123456789abcdef01234567/reading.txt' }, { agent: h.agent, signal: new AbortController().signal }), { code: 'DOCUMENT_RESOURCE_UNAVAILABLE' });
+  await assert.rejects(h.definition.execute({ query: 'docio://r_0123456789abcdef01234567/reading.txt' }, { agent: h.agent, signal: new AbortController().signal }), { code: 'DOCUMENT_RESOURCE_UNAVAILABLE' });
   assert.equal(h.calls.filter(([kind]) => kind === 'read').length, 0);
 });
 
 test('image view persists the attachment before rendering a native DSH image block', async () => {
   const h = harness();
-  const value = await h.imageDefinition.execute({ file_path: pdfPath, pages: '1' }, { agent: h.agent, signal: new AbortController().signal });
+  const args = { query: `${pdfPath} | pages 1` };
+  const value = await h.imageDefinition.execute(args, { agent: h.agent, signal: new AbortController().signal });
   assert.equal(value.kind, 'docio-image');
   assert.equal(value.images.length, 1);
   assert.equal(value.images[0].image.bytes, PNG.length);
-  const content = h.imageDefinition.output.render({ file_path: pdfPath, pages: '1' }, value);
+  const content = h.imageDefinition.output.render(args, value);
   assert.equal(content[1].type, 'image');
   assert.equal(content[1].attachment.bytes, PNG.length);
   assert.equal(String(content[1].attachment.attachmentId), 'a'.repeat(64));
@@ -317,25 +386,30 @@ test('image view persists the attachment before rendering a native DSH image blo
 test('malformed docio locators and unsupported text/image argument combinations are rejected', async () => {
   const h = harness();
   const exec = { agent: h.agent, signal: new AbortController().signal };
-  await assert.rejects(h.definition.execute({ file_path: 'docio://r_0123456789abcdef01234567/pages/1/../secret' }, exec), { code: 'INVALID_ARGS' });
-  await assert.rejects(h.definition.execute({ file_path: pdfPath, view: 'image', lines: '2-' }, exec), { code: 'INVALID_ARGS' });
-  await assert.rejects(h.definition.execute({ file_path: join(workspace, 'figure.png'), lines: '1-' }, exec), { code: 'INVALID_ARGS' });
-  await assert.rejects(h.definition.execute({ file_path: pdfPath, cursor: 'c_0000000000000001' }, exec), { code: 'INVALID_ARGS' });
-  for (const key of ['detail', 'detailed']) await assert.rejects(h.definition.execute({ file_path: pdfPath, [key]: true }, exec), { code: 'INVALID_ARGS' });
+  await assert.rejects(h.definition.execute({ query: 'docio://r_0123456789abcdef01234567/pages/1/../secret' }, exec), { code: 'INVALID_ARGS' });
+  await assert.rejects(h.definition.execute({ query: 'docio://a.pdf/versions/1/pages/1/image.png' }, exec), { code: 'INVALID_ARGS' });
+  await assert.rejects(h.definition.execute({ query: join(workspace, 'figure.png') }, exec), { code: 'INVALID_ARGS' });
+  await assert.rejects(h.definition.execute({ query: pdfPath, cursor: 'c_0000000000000001' }, exec), { code: 'INVALID_ARGS' });
+  for (const key of ['detail', 'detailed']) await assert.rejects(h.definition.execute({ query: pdfPath, [key]: true }, exec), { code: 'INVALID_ARGS' });
   const exporter = createExportDefinition(h.ctx, new AdapterRuntime({}, caps, assert.fail), new Set());
-  for (const key of ['detail', 'detailed']) await assert.rejects(exporter.execute({ file_path: pdfPath, format: 'json', [key]: true }, exec), { code: 'INVALID_ARGS' });
+  assert.deepEqual(Object.keys(exporter.parameters.properties).sort(), ['assets', 'dpi', 'evidence', 'format', 'output', 'query']);
+  assert.equal(exporter.parameters.additionalProperties, false);
+  assert.deepEqual(exporter.parameters.required, ['query', 'format']);
+  for (const key of ['detail', 'detailed']) await assert.rejects(exporter.execute({ query: pdfPath, format: 'json', [key]: true }, exec), { code: 'INVALID_ARGS' });
+  await assert.rejects(exporter.execute({ file_path: pdfPath, format: 'json' }, exec), { code: 'INVALID_ARGS' });
 });
 
 test('structured recovery diagnostics preserve retry class, committed progress, and a safe next call', async () => {
+  const recovery = { tool: 'read_image', query: `${pdfPath} | pages 3` };
   const error = Object.assign(new Error('Parser temporarily busy'), { code: 'DOCUMENT_BUSY', stage: 'parse', retryable: true,
-    details: { retryClass: 'after-capacity', committedUnits: 2, lastStage: 'ocr', failedPage: 3, recovery: { tool: 'read_image', file_path: pdfPath, page: 3 } } });
+    details: { retryClass: 'after-capacity', committedUnits: 2, lastStage: 'ocr', failedPage: 3, recovery } });
   const h = harness({ readResource: () => { throw error; } });
-  await assert.rejects(h.definition.execute({ file_path: pdfPath }, { agent: h.agent, signal: new AbortController().signal }), e => {
+  await assert.rejects(h.definition.execute({ query: pdfPath }, { agent: h.agent, signal: new AbortController().signal }), e => {
     assert.equal(e.diagnosticDTO.retryClass, 'after-capacity');
     assert.equal(e.diagnosticDTO.progress.committedUnits, 2);
     assert.equal(e.diagnosticDTO.recovery.tool, 'read_image');
-    assert.deepEqual(e.diagnosticDTO.recovery.call, { file_path: pdfPath, pages: '3' });
-    assert.equal(e.message, 'Parser temporarily busy. Try read_image ' + JSON.stringify({ file_path: pdfPath, pages: '3' }));
+    assert.deepEqual(e.diagnosticDTO.recovery.call, { query: recovery.query });
+    assert.equal(e.message, 'Parser temporarily busy. Try read_image ' + JSON.stringify({ query: recovery.query }));
     return true;
   });
 });
@@ -346,23 +420,39 @@ test('text reads use the configured byte default, return native card metadata an
   const h = harness({
     limits: { documentReadBytes: 224 },
     readResource(args) {
-      assert.equal(args.limit, undefined);
-      return { ...textValue(args.source.path), lines, totalLines: lines.length };
+      const offset = args.offset ?? 1;
+      const limit = args.limit ?? lines.length;
+      return { ...textValue(args.source.path), offset, totalLines: lines.length, lines: lines.slice(offset - 1, offset - 1 + limit) };
     },
   });
-  const args = { file_path: pdfPath };
+  const args = { query: pdfPath };
   const value = await h.definition.execute(args, { agent: h.agent });
   assert.ok(value.lines.length > 0 && value.lines.length < lines.length);
   assert.equal(value.window.stop, 'window');
-  assert.equal(value.window.next.lines, (value.lines.length + 1) + '-');
-  assert.equal(value.window.next.file_path, value.resourceUri);
+  const token = value.window.next.resume;
+  assert.equal(typeof token, 'string');
   assert.equal(h.calls[0][1].source.scope, 'session-1');
   assert.equal(h.calls[0][1].source.world, 'test-fs-v4');
   const meta = h.definition.output.presentationMeta(args, value);
-  assert.equal(meta.path, args.file_path);
+  assert.equal(meta.path, pdfPath);
+  assert.equal(meta.offset, value.lines[0].number);
+  assert.equal(meta.totalLines, 30);
   assert.deepEqual(meta.lines, value.lines.map(({ number, text }) => ({ number, text })));
-  assert.deepEqual(meta.docio.nextOffset, Number.parseInt(value.window.next.lines, 10));
+  assert.equal(meta.docio.kind, 'docio-view');
+  assert.equal(meta.docio.groups.length, 1);
+  assert.equal(meta.docio.groups[0].file_path, value.groups[0].file_path);
+  assert.deepEqual(meta.docio.window, value.window);
   assert.deepEqual(JSON.parse(JSON.stringify(meta)), meta);
+
+  let rest = await h.definition.execute({ resume: token }, { agent: h.agent });
+  assert.equal(rest.lines[0].number, value.lines.length + 1);
+  let delivered = value.lines.length + rest.lines.length;
+  while (rest.window.next) {
+    rest = await h.definition.execute({ resume: rest.window.next.resume }, { agent: h.agent });
+    delivered += rest.lines.length;
+  }
+  assert.equal(delivered, lines.length);
+  assert.equal(rest.window.stop, 'end');
 });
 
 test('every format has exactly one wire-schema branch and a one-line envelope around numbered source text', async () => {
@@ -375,10 +465,10 @@ test('every format has exactly one wire-schema branch and a one-line envelope ar
       value.lines[0].text = raw;
       return value;
     } });
-    const args = { file_path: join(workspace, 'a.' + format) };
+    const args = { query: `a.${format}` };
     const value = await h.definition.execute(args, { agent: h.agent });
     assert.equal(readBaseSchema.oneOf.filter(s => !validateJsonSchemaValue(s, value).length).length, 1, format);
-    assert.equal(readBaseSchema.oneOf.filter(s => !validateJsonSchemaValue(s, {path: args.file_path, lines: []}).length).length, 0);
+    assert.equal(readBaseSchema.oneOf.filter(s => !validateJsonSchemaValue(s, {path: value.path, lines: []}).length).length, 0);
     const before = structuredClone(value);
     const rendered = h.definition.output.render(args, value)[0].text;
     assert.equal(rendered.split('\n').filter(line => line === '</content>').length, 1);
@@ -391,24 +481,36 @@ test('every format has exactly one wire-schema branch and a one-line envelope ar
 });
 
 test('hard byte clipping preserves the visible physical page span and a contiguous continuation', async () => {
-  const h = harness({ limits: { readMaxBytes: 650 }, readResource: args => ({
-    ...textValue(args.source.path), offset: 21, totalLines: 22,
-    lines: [{ number: 21, text: 'inside page four' }, { number: 22, text: '界'.repeat(900) }],
-    units: { kind: 'page', total: 5, exact: true, spans: [
-      { unit: 4, startLine: 21, endLine: 21 }, { unit: 5, startLine: 22, endLine: 22 },
-    ] },
-  }) });
-  const args = { file_path: pdfPath, lines: '21-', limit: 2 };
+  const all = [{ number: 21, text: 'inside page four' }, { number: 22, text: '界'.repeat(900) }];
+  const units = { kind: 'page', total: 5, exact: true, spans: [
+    { unit: 4, startLine: 21, endLine: 21 }, { unit: 5, startLine: 22, endLine: 22 },
+  ] };
+  const h = harness({ limits: { readMaxBytes: 1200 }, readResource: args => {
+    const offset = args.offset ?? 21;
+    return {
+      ...textValue(args.source.path), offset, totalLines: 22, units,
+      lines: all.slice(offset - 21, offset - 21 + (args.limit ?? all.length)),
+    };
+  } });
+  const args = { query: `${pdfPath} | lines 21-`, limit: 2 };
   const value = await h.definition.execute(args, { agent: h.agent });
-  assert.deepEqual(value.units.spans, [{ unit: 4, startLine: 21, endLine: 21 }]);
+  assert.deepEqual(value.lines.map(line => line.number), [21]);
+  assert.deepEqual(value.lines.map(line => line.unit?.index), [4]);
   assert.equal(value.window.stop, 'cap');
-  assert.equal(value.window.next.lines, '22-');
   const rendered = h.definition.output.render(args, value)[0].text;
-  assert.match(rendered, /page 4 of 5/);
-  assert.ok(Buffer.byteLength(rendered) <= 650);
-  for (const spans of [[], [{ unit: 5, startLine: 22, endLine: 22 }], [{ unit: 4, startLine: 21, endLine: 23 }]]) {
-    assert.throws(() => assertDocioRead({ ...value, units: { ...value.units, spans } }), TypeError);
-  }
+  assert.match(rendered, /\(page 4\)/);
+  assert.ok(Buffer.byteLength(rendered) <= 1200);
+
+  const continued = await h.definition.execute({ resume: value.window.next.resume }, { agent: h.agent });
+  assert.deepEqual(continued.lines.map(line => line.number), [22]);
+  assert.deepEqual(continued.lines.map(line => line.unit?.index), [5]);
+  assert.equal(continued.window.next, null);
+  assert.ok(continued.lines[0].text.length < 900, 'the continuation is clipped to the byte budget');
+  assert.ok(Buffer.byteLength(h.definition.output.render({ resume: value.window.next.resume }, continued)[0].text) <= 1200);
+
+  assert.throws(() => assertDocioRead({ ...value, lines: [{ ...value.lines[0], unit: { kind: 'page', index: 0 } }] }), TypeError);
+  assert.throws(() => assertDocioRead({ ...value, lines: [{ ...value.lines[0], number: 23 }] }), TypeError);
+  assert.throws(() => assertDocioRead({ ...value, lines: [value.lines[0], { ...value.lines[0] }] }), TypeError);
 });
 
 test('only available non-inline resources whose ranges intersect the window reach Related', () => {
@@ -495,7 +597,7 @@ test('image and export messages escape source boundaries and replay the committe
 test('a plain-text read resolves the Session project directory when no working-directory service is mounted', async () => {
   const h = harness();
   const signal = new AbortController().signal;
-  const value = await h.definition.execute({ file_path: join(workspace, 'plain.txt') }, { agent: h.agent, signal });
+  const value = await h.definition.execute({ query: join(workspace, 'plain.txt') }, { agent: h.agent, signal });
   assertDocioRead(value);
   assert.deepEqual(value.lines.map(line => line.text), ['alpha', 'beta']);
   assert.equal(h.resolves.at(-1).options.cwd, workspace);
@@ -508,7 +610,7 @@ test('a plain-text read resolves the live working directory when its owner is mo
     workingDirectory: { async ensure(agent, signal) { asked.push([agent, signal instanceof AbortSignal]); return join(workspace, 'sub'); } },
   });
   const signal = new AbortController().signal;
-  const value = await h.definition.execute({ file_path: 'plain.txt' }, { agent: h.agent, signal });
+  const value = await h.definition.execute({ query: 'plain.txt' }, { agent: h.agent, signal });
   assertDocioRead(value);
   assert.deepEqual(value.lines.map(line => line.text), ['plain']);
   assert.equal(asked.length, 1);

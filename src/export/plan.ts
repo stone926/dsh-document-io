@@ -225,11 +225,14 @@ export function validateExportOptions(input: ExportRequestInput): { format: Expo
     const noun = input.nodeLevel === 'B' ? 'unit' : 'leaf';
     const reason = `${selector} cannot be combined with a ${noun} URI`;
     if (input.rootUri) {
-      const suggested: Record<string, unknown> = { file_path: input.rootUri, format };
-      if (typeof input.pages === 'string' && input.pages.trim()) suggested.pages = input.pages;
-      if (typeof input.range === 'string' && input.range.trim()) suggested.range = input.range;
+      const stages: string[] = [];
+      if (input.recalculate === true) stages.push('recalc');
+      if (typeof input.content === 'string' && input.content.trim()) stages.push(input.content.trim());
+      if (typeof input.range === 'string' && input.range.trim()) stages.push(`range ${input.range.trim()}`);
+      if (typeof input.pages === 'string' && input.pages.trim()) stages.push(`pages ${input.pages.trim()}`);
+      const query = [input.rootUri, ...stages.map(stage => `| ${stage}`)].join(' ');
+      const suggested: Record<string, unknown> = { query, format };
       if (input.dpi !== undefined) suggested.dpi = input.dpi;
-      if (typeof input.recalculate === 'boolean') suggested.recalculate = input.recalculate;
       if (typeof input.output === 'string' && input.output.trim()) suggested.output = input.output;
       if (typeof input.assets === 'boolean' || (typeof input.assets === 'string' && input.assets.trim())) suggested.assets = input.assets;
       if (typeof input.evidence === 'boolean' || (typeof input.evidence === 'string' && input.evidence.trim())) suggested.evidence = input.evidence;

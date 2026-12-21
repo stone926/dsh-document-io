@@ -17,6 +17,7 @@ import { fieldDiagram } from './office-image-fixtures.js';
 import { mathTypeOle } from './embedded-equation-fixture.js';
 import { docx } from './word-docx-fixture.js';
 import { fixtureWorkbook } from '../scripts/fixture-workbook.mjs';
+import { readQuery } from './query-test-support.js';
 
 const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -1232,11 +1233,11 @@ test('the host preserves table overlay cautions across cached and rescaled slide
     },
   } });
   await writeFile(join(h.directory, 'overlap.pptx'), zipSync(parts));
-  const owner = await h.call('read', { file_path: 'overlap.pptx', pages: '1' });
+  const owner = await h.call('read', { query: readQuery('overlap.pptx', { pages: '1' }) });
   assert.equal(owner.isError, false, JSON.stringify(owner.error));
   const file_path = 'docio://overlap.pptx/versions/1/slides/1/tables/1';
   for (const dpi of [96, 96, 144]) {
-    const crop = await h.call('read_image', { file_path, dpi });
+    const crop = await h.call('read_image', { query: file_path, dpi });
     assert.equal(crop.isError, false, JSON.stringify(crop.error));
     assert.match(crop.content[0].text, /page crop/);
     assert.match(crop.content[0].text, /overlapping layers/);
@@ -1244,7 +1245,7 @@ test('the host preserves table overlay cautions across cached and rescaled slide
     assert.equal(crop.value.images[0].image.width, dpi * 3 / 8);
   }
   assert.deepEqual(renders, [96, 144]);
-  assert.match((await h.call('read', { file_path })).content[0].text, /read_image\(pages="1"\)/);
+  assert.match((await h.call('read', { query: file_path })).content[0].text, /read_image\(query="… \| pages 1"\)/);
 });
 
 test('table notation follows visible records across the slide and its table routes', async t => {
@@ -1252,16 +1253,16 @@ test('table notation follows visible records across the slide and its table rout
   parts['ppt/slides/first.xml'] = strToU8(slide(table(3, 200) + table(4, 210)));
   const h = await hostHarness(t);
   await writeFile(join(h.directory, 'records.pptx'), zipSync(parts));
-  const start = await h.call('read', { file_path: 'records.pptx', pages: '1', lines: '1-2' });
+  const start = await h.call('read', { query: readQuery('records.pptx', { pages: '1', lines: '1-2' }) });
   assert.equal(start.isError, false, JSON.stringify(start.error));
   assert.match(start.content[0].text, /\[table /);
   assert.doesNotMatch(start.content[0].text, /rNcM/);
   const base = 'docio://records.pptx/versions/1/slides/1';
-  const record = await h.call('read', { file_path: base + '/tables/2', lines: '1' });
+  const record = await h.call('read', { query: readQuery(base + '/tables/2', { lines: '1' }) });
   assert.equal(record.isError, false, JSON.stringify(record.error));
   assert.match(record.content[0].text, /\(Note: rNcM="text".*merged/);
   assert.match(record.content[0].text, /1: r1c1:r1c2="Merged heading"/);
-  const again = await h.call('read', { file_path: base, lines: '3-4,6-7' });
+  const again = await h.call('read', { query: readQuery(base, { lines: '3-4,6-7' }) });
   assert.equal(again.isError, false, JSON.stringify(again.error));
   assert.match(again.content[0].text, /overlapping tables/);
   assert.match(again.content[0].text, /3: r1c1:r1c2="Merged heading"/);

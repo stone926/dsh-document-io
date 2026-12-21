@@ -74,11 +74,12 @@ test('PDF read_image composites a masked icon for contrast and PNG export keeps 
   pdf.addPage([240, 240]).drawImage(await pdf.embedPng(png), { x: 100, y: 160, width: 16, height: 16 });
   const h = await hostHarness(t);
   await writeFile(join(h.directory, 'opacity.pdf'), await pdf.save());
-  const body = await h.call('read', { file_path: 'opacity.pdf', pages: '1' });
-  const file_path = body.value.root + '/pages/1/figures/1';
-  const image = await h.call('read_image', { file_path });
+  const body = await h.call('read', { query: 'opacity.pdf | pages 1' });
+  assert.ok(body.value.groups[0].explore.some(item => item.route === 'pages/1/figures/index.txt'));
+  const file_path = 'docio://opacity.pdf/versions/1/pages/1/figures/1';
+  const image = await h.call('read_image', { query: file_path });
   assert.match(image.content[0].text, /embedded image on white background/);
-  const asset = await h.call('export', { file_path, format: 'png' });
+  const asset = await h.call('export', { query: file_path, format: 'png' });
   const output = await sharp(await readFile(asset.value.file.path)).raw().toBuffer();
   assert.deepEqual(output, data);
 });

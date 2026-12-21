@@ -38,6 +38,7 @@ function renderValue(value: unknown): ContentBlock[] {
       : read.kind === 'docio-text' ? renderText(read) : renderNavigation(read);
     return [{ type: 'text', text }];
   } catch (error) {
+    if (process.env.DOCIO_DEBUG_RENDER) console.error('read output render failed:', error, JSON.stringify(value).slice(0, 4000));
     throw toHostError(error);
   }
 }
@@ -104,13 +105,32 @@ export function createReadDefinition(
         if (read.kind !== 'docio-view') return presentationMeta(read);
         const groups = groupLines(read);
         const flat = { path: read.path, ...readCardWindow(groups) };
+        const extra = !read.source && typeof original.output.presentationMeta === 'function'
+          ? original.output.presentationMeta({ file_path: read.path }, flat)
+          : undefined;
         return {
+          ...(isRecord(extra) ? extra : {}),
           ...flat,
           docio: { kind: read.kind, mode: read.mode, ...(read.query ? { query: read.query } : {}), groups, window: read.window },
         } as unknown as JsonValue;
       },
     },
     presentCall: input => presentReadCall(input, original),
+    presentResult: (input, result) => {
+      if (!isRecord(input) || (typeof input.query !== 'string' && typeof input.resume !== 'string')) return undefined;
+      const legacy = original.presentResult?.({}, result);
+      if (legacy) return legacy;
+      const record = result as unknown as { isError?: boolean; meta?: unknown; content?: ContentBlock[] };
+      if (record.isError || !isRecord(record.meta)) return undefined;
+      const meta = record.meta;
+      if (typeof meta.path !== 'string' || typeof meta.offset !== 'number'
+        || typeof meta.totalLines !== 'number' || !Array.isArray(meta.lines)) return undefined;
+      return {
+        card: 'read' as const, path: meta.path, offset: meta.offset, lines: meta.lines, totalLines: meta.totalLines,
+        ...(typeof meta.lang === 'string' ? { lang: meta.lang } : {}),
+        content: (record.content ?? []).filter(block => block.type === 'text'),
+      };
+    },
     execute: runtime.bind(({ service, caps }, input, exec) => executeQueryRead(
       { ctx, service, protectedTargets, caps, canUseImageTool, disclosure }, input, exec)),
     finalizeContent: (exec, result) => {

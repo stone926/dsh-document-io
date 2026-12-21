@@ -16,6 +16,10 @@ export interface QuerySourceBinding {
   key: string;
   /** Host file version observed at freeze time (when available). */
   version?: string;
+  /** Document revision observed when the source was read; derived recipe changes bump it without a host file version change. */
+  documentVersion?: number;
+  /** A version-pinned docio address stays valid when the source gains newer versions. */
+  versionPinned?: boolean;
   displayPath: string;
   /** Set when the source could not be bound; the branch is reported as failed in place. */
   bindError?: { code: string; message: string };
@@ -87,7 +91,8 @@ export class QueryCursorStore {
     const identity = JSON.stringify([
       state.query, state.workspace, state.sessionId, state.tasks, state.taskIndex,
       state.subResume ?? null, state.limit ?? null, state.emptyExpressions ?? [],
-      state.bindings.map(binding => [binding.path, binding.canonical, binding.key, binding.version ?? null, binding.bindError?.code ?? null]),
+      state.bindings.map(binding => [binding.path, binding.canonical, binding.key, binding.version ?? null,
+        binding.documentVersion ?? null, binding.bindError?.code ?? null]),
     ]);
     const token = createHash('sha256').update(identity).digest('base64url').slice(0, 12);
     if (this.#entries.has(token)) {

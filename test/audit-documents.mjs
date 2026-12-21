@@ -6,7 +6,7 @@ import { dirname, extname, join, relative, resolve, isAbsolute } from 'node:path
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { assertAuditedRuntime, auditRange, ContinuationTracker, readSummary, bundleSummary, copyDevelopmentAudit, linkIsolatedPeers, auditSelection } from './audit-contracts.js';
+import { assertAuditedRuntime, auditRange, ContinuationTracker, readSummary, bundleSummary, copyDevelopmentAudit, linkIsolatedPeers, auditSelection, quoteQueryPath } from './audit-contracts.js';
 
 const pluginSource = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const types = ['pdf', 'docx', 'pptx', 'xlsx', 'doc', 'xls', 'ppt'];
@@ -132,6 +132,25 @@ function failure(result) {
     classification: resourcePolicy || /(?:ISOLATION|POLICY|PERMISSION|SANDBOX|DENIED)/.test(code) ? 'policy-blocked' : coverageBoundary ? 'validation-coverage-limit' : 'unreviewed' };
 }
 
+/**
+ * Stable initial-window signature for replay comparison. The canonical query
+ * spelling, session disclosure state (compact headers, notes, Explore hints or
+ * omitted counts) and opaque resume tokens legitimately differ on a replay.
+ */
+function replayWindow(value) {
+  const normalizeSource = source => source && { displayPath: source.displayPath, format: source.format, mount: source.mount,
+    locationKind: source.locationKind, version: source.version };
+  return {
+    source: normalizeSource(value.source), mode: value.mode, totalLines: value.totalLines, lines: value.lines,
+    groups: value.groups.map(group => ({
+      file_path: group.file_path, totalLines: group.totalLines, mode: group.mode, find: group.find, query: group.query,
+      part: group.part, facts: group.facts, error: group.error, outline: group.outline, outside: group.outside,
+      source: normalizeSource(group.source),
+    })),
+    window: { stop: value.window?.stop, next: Boolean(value.window?.next) },
+  };
+}
+
 async function run() {
   const require = createRequire(import.meta.url);
   const host = name => import(pathToFileURL(require.resolve(name)).href);
@@ -183,7 +202,7 @@ async function run() {
     agent.ctx = createScope(ctx, agent, { parent: presetKey }).ctx;
     agents.list = () => [agent];
     new OfficeKit(ctx, OfficeKit.Config({ outputDirectory: join(attachmentRoot, 'office-output'), maxConcurrentConversions: 1,
-      maxInputBytes: limits.maxInputBytes, maxOutputBytes: limits.maxArtifactBytes ?? 100 * 1024 * 1024 }));
+      maxInputBytes: limits.maxInputBytes, maxSourceBytes: limits.maxInputBytes, maxOutputBytes: limits.maxArtifactBytes ?? 100 * 1024 * 1024 }));
     await ctx.fiber.await();
     const owner = ctx.plugin({ name: 'docio-corpus-audit', apply: scope => values.mode === 'installed' ? apply(scope, config) : mountAdapters(scope, services, config) });
     await owner.await();
@@ -225,7 +244,7 @@ async function run() {
       const invoke = async (key, name, args) => {
         const started = performance.now();
         const batch = await ctx.tools.execute({
-          calls: [{ type: 'tool-call', id: `corpus-${++serial}`, name, arguments: JSON.stringify({ file_path: path, ...args }) }],
+          calls: [{ type: 'tool-call', id: `corpus-${++serial}`, name, arguments: JSON.stringify(args) }],
           agent,
           signal,
         });
@@ -239,14 +258,20 @@ async function run() {
         record.operations[key] = operation;
         if (!result.isError && name === 'export') {
           operation.result = bundleSummary(result.value);
-          const bundle = operation.result.bundle;
-          const manifestBytes = await readFile(bundle.manifestPath);
-          const manifest = JSON.parse(manifestBytes);
-          if (manifest.status !== 'complete' || !Array.isArray(manifest.files)) throw new Error(`${id} invalid export manifest`);
-          operation.result.manifest = { status: manifest.status, source: manifest.source, format: manifest.format,
-            representation: manifest.representation, selection: manifest.selection, main: manifest.main, sha256: digest(manifestBytes) };
-          bundle.files = manifest.files.map(item => ({ ...item, path: resolve(bundle.directory, item.relativePath) }));
-          for (const item of bundle.files) {
+          const { bundle, delivery } = operation.result;
+          if (delivery === 'batch') {
+            const manifestBytes = await readFile(bundle.manifestPath);
+            const manifest = JSON.parse(manifestBytes);
+            if (manifest.kind !== 'docio-export-batch' || manifest.count !== bundle.count || !Array.isArray(manifest.tasks)) throw new Error(`${id} invalid export manifest`);
+            operation.result.manifest = { kind: manifest.kind, query: manifest.query, format: manifest.format,
+              count: manifest.count, sha256: digest(manifestBytes) };
+            for (const task of manifest.tasks) for (const file of task.files ?? []) {
+              const path = resolve(task.directory, file);
+              const inside = relative(bundle.directory, path), inOutput = relative(output, path);
+              if (!inside || isAbsolute(inside) || inside.startsWith('..') || !inOutput || isAbsolute(inOutput) || inOutput.startsWith('..')) throw new Error(`${id} invalid export file`);
+              await readFile(path);
+            }
+          } else for (const item of bundle.files) {
             const inside = relative(bundle.directory, item.path), inOutput = relative(output, item.path);
             if (!inside || isAbsolute(inside) || inside.startsWith('..') || !inOutput || isAbsolute(inOutput) || inOutput.startsWith('..')) throw new Error(`${id} invalid export file`);
             const bytes = await readFile(item.path);
@@ -255,7 +280,7 @@ async function run() {
             item.sha256 = digest(bytes);
           }
         }
-        if (!result.isError && name === 'read' && result.value.kind === 'docio-image') {
+        if (!result.isError && name === 'read_image' && result.value.kind === 'docio-image') {
           const ref = result.content.find(block => block.type === 'image')?.attachment;
           if (!ref) throw new Error(`${id} missing attachment`);
           const image = await attachments.readImage(ref);
@@ -264,18 +289,20 @@ async function run() {
             source: result.value.source };
           attachmentChecks.push({ ref, sha256: operation.image.sha256 });
         }
-        if (!result.isError && name === 'read' && result.value.kind === 'docio-text') {
+        if (!result.isError && name === 'read' && result.value.kind === 'docio-view') {
           operation.view = readSummary(result.value);
-          operation.noteCodes = result.value.notes.map(note => note.code);
+          operation.noteCodes = (result.value.notes ?? []).map(note => note.code);
         }
         await save();
         console.log(JSON.stringify({ event: 'operation', id, operation: key, status: operation.status, code: operation.code, reason: operation.reason, milliseconds: operation.milliseconds }));
         return result;
       };
-      const read = await invoke('read', 'read', { limit: selection.readLimit });
-      if (!read.isError && read.value?.kind === 'docio-text') {
-        const replay = await invoke('read-resource-replay', 'read', { file_path: read.value.resourceUri, limit: selection.readLimit });
-        record.resourceReplayIdentical = !replay.isError && JSON.stringify(replay.value) === JSON.stringify(read.value);
+      const read = await invoke('read', 'read', { query: quoteQueryPath(path), limit: selection.readLimit });
+      if (!read.isError && read.value?.kind !== 'docio-view') throw new Error(`${id} read did not return a view`);
+      if (!read.isError) {
+        const replay = await invoke('read-resource-replay', 'read', { query: quoteQueryPath(read.value.groups[0].file_path), limit: selection.readLimit });
+        record.resourceReplayIdentical = !replay.isError && replay.value?.kind === 'docio-view'
+          && JSON.stringify(replayWindow(replay.value)) === JSON.stringify(replayWindow(read.value));
         if (!record.resourceReplayIdentical) throw new Error(`${id} resource replay changed the initial window`);
       }
       const continuation = new ContinuationTracker();
@@ -285,16 +312,16 @@ async function run() {
         record.continuation = { windows: window, stop: current.value?.window?.stop, nextAvailable: Boolean(current.value?.window?.next),
           selectedBoundary: values.smoke && Boolean(current.value?.window?.next) ? 'smoke-window-selection' : null };
       } catch (error) { record.operations['read-continuation-boundary'] = { status: 'blocked', code: error.message, classification: 'runner-boundary' }; }
-      const references = [...(read.value?.related ?? []), ...(current.value?.related ?? [])];
+      const references = [...(read.value?.groups ?? []), ...(current.value?.groups ?? [])].flatMap(group => group.related ?? []);
       const picture = references.find(ref => ref.kind === 'image' && /figures\/|assets\//.test(ref.uri ?? ''));
       const grid = references.find(ref => ref.kind === 'grid');
       const data = references.find(ref => ref.kind === 'data');
-      if (picture) await invoke('read-image-resource', 'read', { file_path: picture.uri });
+      if (picture) await invoke('read-image-resource', 'read_image', { query: quoteQueryPath(picture.uri) });
       if (grid) {
-        await invoke('read-grid-resource', 'read', { file_path: grid.uri, limit: 80 });
-        await invoke('export-grid-csv', 'export', { file_path: grid.uri, format: 'csv', output: join(directory, 'grid-csv') });
+        await invoke('read-grid-resource', 'read', { query: quoteQueryPath(grid.uri), limit: 80 });
+        await invoke('export-grid-csv', 'export', { query: quoteQueryPath(grid.uri), format: 'csv', output: join(directory, 'grid-csv') });
       }
-      if (data) await invoke('read-data-resource', 'read', { file_path: data.uri, limit: 20 });
+      if (data) await invoke('read-data-resource', 'read', { query: quoteQueryPath(data.uri), limit: 20 });
       for (const [kind, pattern] of Object.entries({
         native: /\/pages\/\d+\/native\.txt$/,
         structure: /^docio:\/\/[^/]+\/(?:pages\/[1-9]\d*\/)?data\.json$/,
@@ -305,31 +332,33 @@ async function run() {
       })) {
         const reference = references.find(ref => pattern.test(ref.uri ?? ''));
         if (reference) await invoke(`read-resource-${kind}`, reference.kind === 'image' ? 'read_image' : 'read', {
-          file_path: reference.uri, ...(reference.kind === 'image' ? {} : { limit: 80 }),
+          query: quoteQueryPath(reference.uri), ...(reference.kind === 'image' ? {} : { limit: 80 }),
         });
       }
-      await invoke('read-image', 'read_image', { pages: '1' });
+      await invoke('read-image', 'read_image', { query: `${quoteQueryPath(path)} | pages 1` });
       for (const exported of ['json', 'text', 'markdown', 'html']) {
         if (Object.entries(record.operations).some(([name, operation]) => name.startsWith('read') && ['DOCUMENT_TIMEOUT', 'DOCUMENT_PROCESS_CLEANUP_FAILED'].includes(operation.code))) {
           record.operations[`export-${exported}`] = { status: 'blocked', blockedBy: 'read', classification: 'unreviewed' };
           continue;
         }
-        await invoke(`export-${exported}`, 'export', { format: exported, ...(selection.exportPages ? { pages: selection.exportPages } : {}), output: join(directory, exported) });
+        await invoke(`export-${exported}`, 'export', { query: `${quoteQueryPath(path)}${selection.exportPages ? ` | pages ${selection.exportPages}` : ''}`,
+          format: exported, output: join(directory, exported) });
       }
-      const images = await invoke('export-png', 'export', { format: 'png', pages: selection.imagePages, output: join(directory, 'png') });
+      const images = await invoke('export-png', 'export', { query: `${quoteQueryPath(path)} | pages ${selection.imagePages}`,
+        format: 'png', output: join(directory, 'png') });
       const imageFiles = !images.isError ? (images.value.delivery === 'directory' ? images.value.directory.files : []) : [];
       const lastImagePage = Math.max(0, ...imageFiles.map(item => /(?:page|slide)-(\d+)\.png$/.exec(item.relativePath)?.[1] ?? 0).map(Number));
-      if (lastImagePage > 1) await invoke('read-image-last', 'read_image', { pages: String(lastImagePage) });
+      if (lastImagePage > 1) await invoke('read-image-last', 'read_image', { query: `${quoteQueryPath(path)} | pages ${lastImagePage}` });
       if (!read.isError && ['xls', 'xlsx'].includes(format)) {
         const exportResult = record.operations['export-json']?.result;
-        const book = exportResult?.delivery === 'file' ? exportResult.file?.path : exportResult?.directory?.mainFilePath ?? null;
+        const book = exportResult?.bundle?.mainFilePath ?? exportResult?.bundle?.files?.[0]?.path ?? null;
         const parsed = book ? JSON.parse(await readFile(book, 'utf8')) : null;
         const sheet = parsed?.sheets?.find(item => item.state === 'visible' || item.visibility === 'visible') ?? parsed?.sheets?.[0];
         if (sheet) {
           const range = auditRange(sheet.name, 'A1:D6');
-          await invoke('read-selected', 'read', { range, limit: 40 });
-          await invoke('export-selected-json', 'export', { format: 'json', range, output: join(directory, 'selected-json') });
-          await invoke('read-image-range', 'read_image', { range });
+          await invoke('read-selected', 'read', { query: `${quoteQueryPath(path)} | range ${range}`, limit: 40 });
+          await invoke('export-selected-json', 'export', { query: `${quoteQueryPath(path)} | range ${range}`, format: 'json', output: join(directory, 'selected-json') });
+          await invoke('read-image-range', 'read_image', { query: `${quoteQueryPath(path)} | range ${range}` });
         }
       }
       record.sourceUnchanged = digest(await readFile(path)) === sourceSha256;

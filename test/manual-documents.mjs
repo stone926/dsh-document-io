@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { assertAuditedRuntime, auditRange, ContinuationTracker, copyDevelopmentAudit, linkIsolatedPeers } from './audit-contracts.js';
+import { assertAuditedRuntime, auditRange, ContinuationTracker, copyDevelopmentAudit, linkIsolatedPeers, quoteQueryPath } from './audit-contracts.js';
 import { imageHasVariation } from './image-pixels.js';
 
 const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -34,6 +34,23 @@ function runtimeRoot() {
   return join(result.stdout.trim(), '@deepseek-ai/dsh');
 }
 function errorCode(error) { return error?.error?.info?.code ?? error?.code ?? 'UNCLASSIFIED_ERROR'; }
+function viewIdentity(value) {
+  const group = value?.groups?.[0];
+  const source = value?.source ?? group?.source;
+  return group ? `${group.file_path}\u0000${source?.mount ?? ''}\u0000${source?.version ?? ''}` : '';
+}
+/** An opaque resume window starts at the next line of the same leaf, or at line 1 of a new leaf. */
+function continuesWindow(previous, next) {
+  if (next?.isError) return false;
+  const first = next?.value?.lines?.[0];
+  if (!first) return false;
+  const last = previous?.value?.lines?.at(-1);
+  if (!last) return first.number === 1;
+  const previousGroup = previous.value.groups?.[last.group];
+  const nextGroup = next.value.groups?.[first.group];
+  if (previousGroup && nextGroup && previousGroup.file_path === nextGroup.file_path) return first.number === last.number + 1;
+  return first.number === 1;
+}
 async function pdfLanguage(worker, snapshot, pageCount, config) {
   try {
     let text = '';
@@ -88,7 +105,7 @@ async function run() {
     const workingDirectory = new Service(ctx, 'workingDirectory');
     workingDirectory.ensure = async agent => agent.session.header.cwd;
     workingDirectory.get = session => session.header.cwd;
-    const agent = { session: { header: { id: SessionId('docio-manual'), cwd: resolve(input) }, requestHeader: () => ({ config: { provider: 'manual-contract', model: 'declared-vision' } }) }, options: {} };
+    const agent = { session: { header: { id: 'docio-manual', cwd: resolve(input) }, requestHeader: () => ({ config: { provider: 'manual-contract', model: 'declared-vision' } }) }, options: {} };
     agents.list = () => [agent];
     const presetKey = {}, preset = createScope(ctx, presetKey);
     agent.ctx = createScope(ctx, agent, { parent: presetKey }).ctx;
@@ -97,7 +114,7 @@ async function run() {
     const owner = ctx.plugin({ name: 'manual-document-adapters', apply: scoped => mountAdapters(scoped, services, {}) });
     await owner.await();
     new OfficeKit(ctx, OfficeKit.Config({ outputDirectory: join(privateRoot, 'office-output'), maxConcurrentConversions: 1,
-      maxInputBytes: service.config.maxInputBytes, maxOutputBytes: service.config.maxInputBytes }));
+      maxInputBytes: service.config.maxInputBytes, maxSourceBytes: service.config.maxInputBytes, maxOutputBytes: service.config.maxInputBytes }));
     await ctx.fiber.await();
     let callNumber = 0;
     const call = async (name, args) => {
@@ -172,7 +189,7 @@ async function run() {
         metric.images = []; item.imageRefs = [];
         for (const page of pages) {
           const before = performance.now();
-          const result = await call('read_image', { file_path: item.path, pages: String(page) });
+          const result = await call('read_image', { query: `${quoteQueryPath(item.path)} | pages ${page}` });
           const imageMetric = { page, outcome: result.isError ? errorCode(result) : 'ok', milliseconds: Math.round(performance.now() - before) };
           metric.images.push(imageMetric);
           if (!result.isError) {
@@ -182,7 +199,7 @@ async function run() {
             const previous = item.imageRefs.at(-1);
             item.imageRefs.push({ page, ref, hash });
             Object.assign(imageMetric, { width: ref.width, height: ref.height, bytes: ref.bytes, nonuniformPixels: await imageHasVariation(stored.data), differentFromPreviousPage: previous ? previous.hash !== hash : null });
-            const session = Session.create(SessionId(`manual-replay-${item.id}-${page}`));
+            const session = createSession(`manual-replay-${item.id}-${page}`);
             const event = session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({ callId: `manual-image-${item.id}-${page}`, content: result.content, isError: false }), meta: result.meta }, { surfaceOp: 'append' });
             const restored = createSession(session.id, { events: JSON.parse(JSON.stringify([event])), header: session.header });
             imageMetric.nativeAttachmentReplay = Boolean((await attachments.readImage(restored.deriveMessages()[0].content.find(block => block.type === 'image').attachment)).data.length);
@@ -196,23 +213,24 @@ async function run() {
         if (phase === 'continuation' && !item.read.value.window?.next) { metric.continuation = 'not-needed'; continue; }
         const before = performance.now();
         const continuation = new ContinuationTracker();
-        const args = phase === 'image' ? { file_path: item.path, pages: '1' }
-          : phase === 'continuation' ? continuation.next(item.read) : { file_path: item.path, lines: '1-', limit: 40 };
+        const args = phase === 'image' ? { query: `${quoteQueryPath(item.path)} | pages 1` }
+          : phase === 'continuation' ? continuation.next(item.read) : { query: `${quoteQueryPath(item.path)} | lines 1-`, limit: 40 };
         let result = await call(phase === 'image' ? 'read_image' : 'read', args);
         metric[`${phase}Ms`] = Math.round(performance.now() - before); metric[phase] = result.isError ? errorCode(result) : 'ok';
         if (!result.isError) {
           metric[`${phase}OutputBytes`] = result.content.filter(block => block.type === 'text').reduce((total, block) => total + Buffer.byteLength(block.text), 0);
-          if (phase === 'coldRead') { item.read = result; metric.virtualLines = result.value.totalLines; metric.part = result.value.part; metric.stop = result.value.window.stop; }
-          if (phase === 'warmRead') metric.warmViewStable = JSON.stringify(result.value.lines) === JSON.stringify(item.read.value.lines) && result.value.resourceUri === item.read.value.resourceUri;
+          if (phase === 'coldRead') { item.read = result; metric.virtualLines = result.value.totalLines; metric.part = result.value.groups?.[0]?.part; metric.stop = result.value.window.stop; }
+          if (phase === 'warmRead') metric.warmViewStable = JSON.stringify(result.value.lines) === JSON.stringify(item.read.value.lines) && viewIdentity(result.value) === viewIdentity(item.read.value);
           if (phase === 'continuation') {
-            metric.contiguousWindows = result.value.lines[0]?.number === Number.parseInt(args.lines, 10);
+            metric.contiguousWindows = continuesWindow(item.read, result);
             metric.continuationWindows = 1;
             try {
               for (let next; (next = continuation.next(result));) {
+                const previous = result;
                 result = await call('read', next);
                 metric.continuationWindows++;
                 if (result.isError) { metric.continuation = errorCode(result); break; }
-                metric.contiguousWindows &&= result.value.lines[0]?.number === Number.parseInt(next.lines, 10);
+                metric.contiguousWindows &&= continuesWindow(previous, result);
               }
             } catch (error) { metric.continuation = error.message; }
             metric.continuationStop = result.value?.window?.stop;
@@ -233,8 +251,8 @@ async function run() {
         console.log(JSON.stringify({ event: 'phase', id: item.id, format: item.format, phase, outcome: metric[phase], milliseconds: metric[`${phase}Ms`] }));
       }
       if (metric.image === 'ok') {
-        const reread = await call('read', { file_path: item.path, limit: 40 });
-        metric.textStableAfterImage = !reread.isError && JSON.stringify(reread.value.lines) === JSON.stringify(item.read.value.lines) && reread.value.resourceUri === item.read.value.resourceUri;
+        const reread = await call('read', { query: `${quoteQueryPath(item.path)} | lines 1-`, limit: 40 });
+        metric.textStableAfterImage = !reread.isError && JSON.stringify(reread.value.lines) === JSON.stringify(item.read.value.lines) && viewIdentity(reread.value) === viewIdentity(item.read.value);
       }
       if (sampleWorksheetRanges && ['xlsx', 'xls'].includes(item.format) && metric.coldRead === 'ok') {
         const rawExport = await service.exportResource({ source: (await resolveSource(ctx, { agent, signal: new AbortController().signal }, item.path, service.config.maxInputBytes)).source,
@@ -244,7 +262,7 @@ async function run() {
         const sheet = workbook?.sheets?.find(sheet => sheet.visibility === 'visible' || sheet.state === 'visible') ?? workbook?.sheets?.[0];
         if (sheet) {
           const before = performance.now();
-          const region = await call('read_image', { file_path: item.path, range: auditRange(sheet.name, 'A1:D8') });
+          const region = await call('read_image', { query: `${quoteQueryPath(item.path)} | range ${auditRange(sheet.name, 'A1:D8')}` });
           metric.rangeImage = region.isError ? errorCode(region) : 'ok'; metric.rangeImageMs = Math.round(performance.now() - before);
           if (!region.isError) {
             const ref = region.content.find(block => block.type === 'image').attachment;
@@ -264,7 +282,7 @@ async function run() {
     ].filter(Boolean);
     for (const item of [...new Set(safetyCases)]) {
       const before = performance.now();
-      const result = await call('read_image', { file_path: item.path, pages: '1' });
+      const result = await call('read_image', { query: `${quoteQueryPath(item.path)} | pages 1` });
       item.metrics.safetyProbe = result.isError ? errorCode(result) : 'unexpected-success';
       item.metrics.safetyProbeMs = Math.round(performance.now() - before);
       item.metrics.safetyProbeAttachmentCount = result.content.filter(block => block.type === 'image').length;

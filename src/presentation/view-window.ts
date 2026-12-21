@@ -70,7 +70,8 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
   }
   if (part) group.part = part;
   group.facts = facts;
-  const explore = plan.operation.kind === 'text' && lines[0]?.number === 1 && !shown.has(route + ':explore')
+  const explore = (disclosure?.explore !== false || disclosure?.documentReading !== true)
+    && plan.operation.kind === 'text' && lines[0]?.number === 1 && !shown.has(route + ':explore')
     ? selectExplore(undisclosedExplore(evidence, disclosure?.seenNotice,
       (start, end) => !!disclosure?.coveredLines?.(route, start, end)
         || lines.filter(line => line.role === 'body' && line.number >= start && line.number <= end).length === end - start + 1,
@@ -96,7 +97,7 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
     if (hidden) group.hints.push(hidden);
   }
   const page = part?.kind === 'page' || part?.kind === 'slide';
-  const notes = notesInWindow(pool, { first, last, part, selected, showDocument: true,
+  const notes = notesInWindow(pool, { first, last, part, selected, showDocument: disclosure?.notes !== false,
     showTableLegend: disclosure?.tableLegend,
     showFormulaLegend: disclosure?.formulaLegend !== false && !shown.has(FORMULA_LEGEND_NOTE_CODE),
     visibleImageRoutes: disclosure?.visibleImageRoutes,
@@ -232,6 +233,8 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
     }
     return {
       kind: 'docio-view', path, ...(source && { source }), ...options.notice,
+      ...(options.disclosure?.documentReading === true && options.disclosure.header === false
+        ? { documentDisclosure: 'compact' as const } : {}),
       mode: operation.kind, ...(resume.find && { find: resume.find }),
       notes: evidence, ...(notes.length && { hints: notes }),
       ...flattenGroups(groups), window: { stop: next === pending ? stop : 'cap', next: next ? resume.next(next) : null },

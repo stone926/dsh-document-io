@@ -9,6 +9,7 @@ import { annotationReading, pdfFormReading } from '../dist/pdf/pdf-annotation-re
 import { extractNativePdf } from '../dist/pdf/pdf-native-extraction.js';
 import { validPdfVisual } from '../dist/pdf/pdf-structure.js';
 import { hostHarness } from './host-document-fixture.js';
+import { readQuery } from './query-test-support.js';
 
 const rect = [10, 60, 50, 70];
 const quad = [10, 70, 50, 70, 10, 60, 50, 60];
@@ -81,16 +82,16 @@ test('field-first, single-page, full-document and parallel extraction select ide
   const h = await hostHarness(t), file_path = 'marks.pdf', path = join(h.directory, file_path);
   await writeFile(path, await highlightedPdf());
   const base = 'docio://marks.pdf/versions/1/';
-  const first = await h.call('read', { file_path, find: { text: 'Oranges', field: 'comment' } });
+  const first = await h.call('read', { query: readQuery(file_path, { find: { text: 'Oranges', field: 'comment' } }) });
   assert.match(first.content[0].text, /\[page 4 · underline · top left\] "Oranges"/);
-  const comments = async () => (await h.call('read', { file_path: base + 'comments.txt' })).value.lines;
+  const comments = async () => (await h.call('read', { query: readQuery(base + 'comments.txt') })).value.lines;
   const before = await comments();
-  const single = await h.call('read', { file_path: base + 'pages/4/comments.txt' });
+  const single = await h.call('read', { query: readQuery(base + 'pages/4/comments.txt') });
   assert.match(single.content[0].text, /\[underline · top left\] "Oranges"/);
-  const links = await h.call('read', { file_path: base + 'links.txt' });
+  const links = await h.call('read', { query: readQuery(base + 'links.txt') });
   assert.match(links.content[0].text, /page 3 ×2\] Details → https:\/\/example\.org/);
   assert.equal(links.value.lines.length, 3);
-  await h.call('read', { file_path, lines: '1-8' });
+  await h.call('read', { query: readQuery(file_path, { lines: '1-8' }) });
   assert.deepEqual(await comments(), before);
   const dir = await mkdtemp(join(tmpdir(), 'pdf-marks-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

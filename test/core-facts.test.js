@@ -820,8 +820,8 @@ test('page diagnostics keep each affected location and link only identical expla
   const issue = (index, code = 'PDF_X') => ({ code, severity: 'warning', unit: { kind: 'page', index },
     message: 'Physical page ' + index + ': A long explanation for this page.' });
   const { lines } = buildIssuesLedger([issue(2), issue(4), issue(5, 'PDF_Y')]);
-  assert.equal(lines[1], '- degraded PDF_X ×2 (pages="2,4"): A long explanation for this page');
-  assert.equal(lines[2], '- degraded PDF_Y (pages="5"): A long explanation for this page');
+  assert.equal(lines[1], '- degraded PDF_X ×2 (pages 2,4): A long explanation for this page');
+  assert.equal(lines[2], '- degraded PDF_Y (pages 5): A long explanation for this page');
 });
 
 test('issue counts use alert records independently of the affected character count', () => {
@@ -893,8 +893,8 @@ test('issue ledger separates unrelated losses of one code and merges actual loca
     ...(line && { lines: [{ start: line, end: line }] }) });
   const { lines } = buildIssuesLedger([alert('Unknown date', 1), alert('Unknown date', 4), alert('Loss of precision', 2),
     alert('Unknown date', 9, { format: 'year' }), alert('Unknown date')]);
-  assert.match(lines[1], /×2 \(lines="1,4"\).*Unknown date/u);
-  assert.match(lines[2], /lines="2".*Loss of precision/u);
-  assert.match(lines[3], /lines="9".*see line 2/u);
+  assert.match(lines[1], /×2 \(lines 1,4\).*Unknown date/u);
+  assert.match(lines[2], /lines 2.*Loss of precision/u);
+  assert.match(lines[3], /lines 9.*see line 2/u);
   assert.match(lines[4], /scope unverified/u);
 });

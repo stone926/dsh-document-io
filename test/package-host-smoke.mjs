@@ -23,6 +23,9 @@ const nativeOffice = [
   ['basic_test_ppt_file.ppt', /This is a test title/],
 ];
 
+const quoteQueryPath = path => "'" + String(path).replaceAll("'", "''") + "'";
+const documentRoot = value => `docio://${value.source.mount}`;
+
 const sharpFailure = process.argv[2];
 const workspace = join(process.cwd(), sharpFailure ? `workspace-${sharpFailure}` : 'workspace');
 const rangeFixture = process.env.DSH_DOCUMENT_PACKAGED_RANGE_FIXTURE;
@@ -92,32 +95,32 @@ async function runHostChecks() {
     ];
     for (const [name, expected] of cases) {
       await copyFile(join(process.cwd(), 'workspace', name), join(workspace, name));
-      const read = await call('read', { file_path: name });
+      const read = await call('read', { query: quoteQueryPath(name) });
       assert.equal(read.isError, false, JSON.stringify(read));
       const body = read.value.lines.map(line => line.text).join('\n');
       assert.match(body, expected, name);
       if (name === 'installed.pptx') {
         assert.match(body, /\[figure slides\/1\/figures\/1 · name "Saved artwork"\]/);
         assert.doesNotMatch(body, /\/image\.png/);
-        const provenance = await call('read', { file_path: `${read.value.root}/meta/slides/1/figures/1/record.json` });
+        const provenance = await call('read', { query: quoteQueryPath(`${documentRoot(read.value)}/meta/slides/1/figures/1/record.json`) });
         assert.equal(provenance.isError, false, JSON.stringify(provenance));
         assert.match(provenance.value.lines.map(line => line.text).join('\n'), /embedded-asset/);
       }
     }
-    const preview = await call('read_image', { file_path: 'installed.pdf', pages: '1' });
+    const preview = await call('read_image', { query: 'installed.pdf | pages 1' });
     assert.equal(preview.isError, true, 'Missing Sharp should be reported for PDF image encoding');
     assert.match(JSON.stringify(preview), /DOCUMENT_BACKEND_UNAVAILABLE/);
-    const text = await call('read', { file_path: 'installed.pdf' });
+    const text = await call('read', { query: 'installed.pdf' });
     assert.equal(text.isError, false, JSON.stringify(text));
     assert.match(JSON.stringify(text.value), /Installed PDFium text/);
     console.log(JSON.stringify({ sharpFailure, textReads: cases.length, imageFailureIsolated: true }));
     return;
   }
   await writeFile(join(workspace, 'hello.txt'), 'installed package ordinary text fixture\n');
-  const ordinary = await call('read', { file_path: 'hello.txt' });
+  const ordinary = await call('read', { query: 'hello.txt' });
   assert.equal(ordinary.isError, false, JSON.stringify(ordinary));
   assert.equal(ordinary.value.kind, 'docio-view');
-  const match = await call('read', { file_path: 'hello.txt', find: { regex: '^installed (package|plugin)' }, lines: '-2' });
+  const match = await call('read', { query: "hello.txt | lines -2 | rg --raw '^installed (package|plugin)'" });
   assert.equal(match.isError, false, JSON.stringify(match));
   assert.equal(match.value.lines[0].role, 'hit');
   assert.match(JSON.stringify(ordinary), /installed package ordinary text fixture/);
@@ -130,10 +133,10 @@ async function runHostChecks() {
     'diagram.svg': strToU8('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="green"/></svg>'),
   });
   await writeFile(join(workspace, 'installed.epub'), epub);
-  const ebook = await call('read', { file_path: 'installed.epub' });
+  const ebook = await call('read', { query: 'installed.epub' });
   assert.equal(ebook.isError, false, JSON.stringify(ebook));
   assert.match(JSON.stringify(ebook), /Packaged worker reads the complete tail/);
-  const ebookExport = await call('export', { file_path: 'installed.epub', format: 'text', output: 'ebook-export' });
+  const ebookExport = await call('export', { query: 'installed.epub', format: 'text', output: 'ebook-export' });
   assert.equal(ebookExport.isError, false, JSON.stringify(ebookExport));
   assert.match(await readFile(ebookExport.value.directory.mainFilePath, 'utf8'), /complete tail/);
   const relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -155,15 +158,15 @@ async function runHostChecks() {
   const wordText = '<w:p><w:r><w:t xml:space="preserve">Installed Word </w:t><w:sym w:font="Symbol" w:char="F0CD"/></w:r></w:p>';
   const wordTable = '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Packaged table cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>';
   await writeDocx('installed.docx', wordText + wordTable);
-  const wordRead = await call('read', { file_path: 'installed.docx' });
+  const wordRead = await call('read', { query: 'installed.docx' });
   assert.equal(wordRead.isError, false, JSON.stringify(wordRead));
   const wordLines = wordRead.value.lines.map(line => line.text);
   assert.match(wordLines.join('\n'), /Installed Word ⊆[\s\S]*Packaged table cell/);
-  const wordCached = await call('read', { file_path: wordRead.value.resourceUri });
+  const wordCached = await call('read', { query: quoteQueryPath(wordRead.value.groups[0].file_path) });
   assert.equal(wordCached.isError, false, JSON.stringify(wordCached));
   assert.deepEqual(wordCached.value.lines, wordRead.value.lines);
   await writeDocx('word-export.docx', wordText + wordTable);
-  const wordExport = await call('export', { file_path: 'word-export.docx', format: 'text', output: 'word-export.txt' });
+  const wordExport = await call('export', { query: 'word-export.docx', format: 'text', output: 'word-export.txt' });
   assert.equal(wordExport.isError, false, JSON.stringify(wordExport));
   assert.match(await readFile(wordExport.value.file.path, 'utf8'), /Installed Word ⊆[\s\S]*Packaged table cell/);
 
@@ -173,11 +176,11 @@ async function runHostChecks() {
     assert.match(text, /\\frac\{x\}\{y\}[\s\S]*\\sqrt\{z\}/);
   };
   await writeDocx('word-math.docx', nativeMath);
-  const mathRead = await call('read', { file_path: 'word-math.docx' });
+  const mathRead = await call('read', { query: 'word-math.docx' });
   assert.equal(mathRead.isError, false, JSON.stringify(mathRead));
   expectMath(mathRead.value.lines.map(line => line.text).join('\n'));
   await writeDocx('word-math-export.docx', nativeMath);
-  const mathExport = await call('export', { file_path: 'word-math-export.docx', format: 'text', output: 'word-math-export.txt' });
+  const mathExport = await call('export', { query: 'word-math-export.docx', format: 'text', output: 'word-math-export.txt' });
   assert.equal(mathExport.isError, false, JSON.stringify(mathExport));
   expectMath(await readFile(mathExport.value.file.path, 'utf8'));
 
@@ -195,12 +198,12 @@ async function runHostChecks() {
   } });
   await writeDocx('word-ole.docx', wordText + '<w:p><w:r><w:object><o:OLEObject ProgID="Equation.3" r:id="object"/></w:object></w:r></w:p>',
     [['object', 'oleObject', 'embeddings/math.bin']], { 'word/embeddings/math.bin': ole });
-  const oleReading = await call('read', { file_path: 'word-ole.docx' });
+  const oleReading = await call('read', { query: 'word-ole.docx' });
   assert.equal(oleReading.isError, false, JSON.stringify(oleReading));
   assert.match(oleReading.value.lines.map(line => line.text).join('\n'), /\\frac\{x\}\{2\}/);
   for (const [name, expected] of nativeOffice) {
     await copyFile(join(process.cwd(), name), join(workspace, name));
-    const native = await call('read', { file_path: name });
+    const native = await call('read', { query: quoteQueryPath(name) });
     assert.equal(native.isError, false, JSON.stringify(native));
     assert.match(native.value.lines.map(line => line.text).join('\n'), expected, name);
     assert.deepEqual(await readFile(join(workspace, name)), await readFile(join(process.cwd(), name)));
@@ -215,26 +218,26 @@ async function runHostChecks() {
   const picture = id => `<w:p><w:r><w:pict><v:shape><v:imagedata r:id="${id}"/></v:shape></w:pict></w:r></w:p>`;
   await writeDocx('word-images.docx', wordText + picture('png') + picture('bmp'),
     [['png', 'image', 'media/image.png'], ['bmp', 'image', 'media/image.bmp']], { 'word/media/image.png': png, 'word/media/image.bmp': bitmap });
-  const pictureReading = await call('read', { file_path: 'word-images.docx' });
+  const pictureReading = await call('read', { query: 'word-images.docx' });
   assert.equal(pictureReading.isError, false, JSON.stringify(pictureReading));
   const pictureUri = index => `docio://word-images.docx/figures/${index}/image.png`;
   for (let round = 0; round < 2; round++) {
-    const nativeImage = await call('read_image', { file_path: pictureUri(1) });
+    const nativeImage = await call('read_image', { query: quoteQueryPath(pictureUri(1)) });
     assert.equal(nativeImage.isError, false, JSON.stringify(nativeImage));
     const image = nativeImage.content.find(block => block.type === 'image')?.attachment;
     assert.ok(image);
     const pixels = await sharp((await attachments.readImage(image)).data).removeAlpha().raw().toBuffer();
     assert.deepEqual([...pixels], [160, 80, 144]);
   }
-  const bitmapPreview = await call('read_image', { file_path: pictureUri(2) });
+  const bitmapPreview = await call('read_image', { query: quoteQueryPath(pictureUri(2)) });
   assert.equal(bitmapPreview.isError, false, JSON.stringify(bitmapPreview));
   const bitmapImage = bitmapPreview.content.find(block => block.type === 'image')?.attachment;
   assert.ok(bitmapImage);
   const bitmapPixels = await sharp((await attachments.readImage(bitmapImage)).data).removeAlpha().raw().toBuffer();
   assert.deepEqual([...bitmapPixels], [0, 0, 0]);
 
-  const metafileCenter = async file_path => {
-    const rendered = await call('read_image', { file_path });
+  const metafileCenter = async uri => {
+    const rendered = await call('read_image', { query: quoteQueryPath(uri) });
     assert.equal(rendered.isError, false, JSON.stringify(rendered));
     const found = rendered.content.find(block => block.type === 'image')?.attachment;
     assert.ok(found);
@@ -246,7 +249,7 @@ async function runHostChecks() {
     const binding = `@koromix/koffi-win32-${process.arch}`;
     assert.ok(pluginRequire.resolve(binding));
     await writeDocx('word-vector.docx', picture('wmf'), [['wmf', 'image', 'media/image.wmf']], { 'word/media/image.wmf': redWmf() });
-    const vectorReading = await call('read', { file_path: 'word-vector.docx' });
+    const vectorReading = await call('read', { query: 'word-vector.docx' });
     assert.equal(vectorReading.isError, false, JSON.stringify(vectorReading));
     assert.deepEqual(await metafileCenter('docio://word-vector.docx/figures/1/image.png'), [255, 0, 0, 255]);
   }
@@ -273,23 +276,23 @@ async function runHostChecks() {
       [name, typeof value === 'string' ? strToU8(value) : value]))));
   }
   await writeSlideDeck('installed.pptx', 'png', png);
-  const slideshow = await call('read', { file_path: 'installed.pptx' });
+  const slideshow = await call('read', { query: 'installed.pptx' });
   assert.equal(slideshow.isError, false, JSON.stringify(slideshow));
   assert.match(slideshow.value.lines.map(line => line.text).join('\n'), /Installed native slide/);
   for (const [format, extension] of [['jpeg', 'jpg'], ['gif', 'gif'], ['webp', 'webp'], ['png', 'png']]) {
     const photo = await sharp({ create: { width: 18, height: 12, channels: 3, background: '#ab6840' } })[format]().toBuffer();
     const deck = `photo-${format}.pptx`;
     await writeSlideDeck(deck, format, photo);
-    const reading = await call('read', { file_path: deck });
+    const reading = await call('read', { query: quoteQueryPath(deck) });
     assert.equal(reading.isError, false, JSON.stringify(reading));
-    const uri = `${reading.value.root}/slides/1/figures/1/image.${extension}`;
+    const uri = `${documentRoot(reading.value)}/slides/1/figures/1/image.${extension}`;
     const saveImages = attachments.saveImages.bind(attachments);
     const imageLimits = attachments.imageLimits;
     let submitted;
     try {
       attachments.imageLimits = { ...imageLimits, mediaTypes: ['image/' + format] };
       attachments.saveImages = inputs => { submitted = inputs[0]; return saveImages(inputs); };
-      const shown = await call('read_image', { file_path: uri });
+      const shown = await call('read_image', { query: quoteQueryPath(uri) });
       assert.equal(shown.isError, false, JSON.stringify(shown));
       assert.equal(submitted.mediaType, 'image/' + format);
       assert.ok(submitted.name.endsWith('.' + extension));
@@ -300,38 +303,38 @@ async function runHostChecks() {
       attachments.saveImages = saveImages;
     }
     const output = `export-${format}-as-png`;
-    const exported = await call('export', { file_path: uri, format: 'png', output });
+    const exported = await call('export', { query: quoteQueryPath(uri), format: 'png', output });
     assert.equal(exported.isError, false, JSON.stringify(exported));
     const metadata = await sharp(await readFile(join(workspace, output, 'image.png'))).metadata();
     assert.deepEqual([metadata.format, metadata.width, metadata.height], ['png', 18, 12]);
   }
   if (windowsMetafile) {
     await writeSlideDeck('presentation-metafile.pptx', 'emf', blueEmf());
-    const metafileReading = await call('read', { file_path: 'presentation-metafile.pptx' });
+    const metafileReading = await call('read', { query: 'presentation-metafile.pptx' });
     assert.equal(metafileReading.isError, false, JSON.stringify(metafileReading));
     assert.deepEqual(await metafileCenter('docio://presentation-metafile.pptx/slides/1/figures/1/image.png'), [0, 0, 255, 255]);
   }
-  const slideExport = await call('export', { file_path: 'installed.pptx', format: 'text', output: 'slide-export' });
+  const slideExport = await call('export', { query: 'installed.pptx', format: 'text', output: 'slide-export' });
   assert.equal(slideExport.isError, false, JSON.stringify(slideExport));
   assert.match(await readFile(slideExport.value.directory.mainFilePath, 'utf8'), /Installed native slide/);
-  const invalidSelection = await call('read', { file_path: 'missing.pdf', range: 'Sheet1!B:A' });
+  const invalidSelection = await call('read', { query: 'missing.pdf | range Sheet1!B:A' });
   assert.equal(invalidSelection.isError, true);
   assert.match(invalidSelection.error.message, /range endpoints must be in increasing order/);
   const pdf = pdfDocumentBytes([['Installed PDFium text']]);
   await writeFile(join(workspace, 'installed.pdf'), pdf);
-  const pdfRead = await call('read', { file_path: 'installed.pdf' });
+  const pdfRead = await call('read', { query: 'installed.pdf' });
   assert.equal(pdfRead.isError, false, JSON.stringify(pdfRead));
   assert.match(JSON.stringify(pdfRead.value), /Installed PDFium text/);
   assert.deepEqual(await readFile(join(workspace, 'installed.pdf')), pdf);
 
   const calibration = pdfRenderCalibration();
   await writeFile(join(workspace, 'calibration.pdf'), calibration.bytes);
-  const pdfImage = await call('read_image', { file_path: 'calibration.pdf', pages: '1' });
+  const pdfImage = await call('read_image', { query: 'calibration.pdf | pages 1' });
   assert.equal(pdfImage.isError, false, JSON.stringify(pdfImage));
   const attachment = pdfImage.content.find(block => block.type === 'image')?.attachment;
   assert.ok(attachment);
   const stored = await attachments.readImage(attachment);
-  const pdfExport = await call('export', { file_path: 'calibration.pdf', format: 'png', pages: '1', output: 'pdf-export' });
+  const pdfExport = await call('export', { query: 'calibration.pdf | pages 1', format: 'png', output: 'pdf-export' });
   assert.equal(pdfExport.isError, false, JSON.stringify(pdfExport));
   const exported = await readFile(join(workspace, 'pdf-export/page-0001.png'));
   for (const png of [stored.data, exported]) {
@@ -347,7 +350,7 @@ async function runHostChecks() {
   if (rangeFixture) {
     const bytes = await readFile(rangeFixture);
     await writeFile(join(workspace, 'range-styled.xlsx'), bytes);
-    const result = await call('read_image', { file_path: 'range-styled.xlsx', range: "'预算 表'!A1:D6" });
+    const result = await call('read_image', { query: "range-styled.xlsx | range '预算 表'!A1:D6" });
     assert.equal(result.isError, false, JSON.stringify(result));
     assert.equal(result.value.images[0].label.evidence, 'worksheet range');
     assert.equal(result.value.images[0].label.sheet, '预算 表');

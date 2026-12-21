@@ -36,6 +36,8 @@ export interface ViewGroup extends GroupSource {
 export interface ViewResult extends SourceChangeNotice {
   kind: 'docio-view';
   path: string;
+  /** Root document header/Explore/notes were already disclosed in this session. */
+  documentDisclosure?: 'compact';
   /** Canonical query spelling when the view was produced by a composed query. */
   query?: string;
   source?: SourceDto;

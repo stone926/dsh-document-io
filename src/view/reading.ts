@@ -50,6 +50,9 @@ export async function withDocumentView<T>(service: WorkspaceServices, input: Doc
         const paged: ViewPlan = { ...plan, selector: { kind: 'pages', intervals: [{ start: 1, end: Infinity }] } };
         return bind({ kind: 'sequence', plan: paged, resources: documentResources(access, paged, input.resourceUri, caps) }, access);
       }
+      if (request.preferSequence) {
+        return bind({ kind: 'sequence', plan, resources: documentResources(access, plan, input.resourceUri, caps) }, access);
+      }
       const reading = await access.read({}, 1, caps.readLimit);
       return bind({ kind: 'body', plan, reading }, reading);
     });

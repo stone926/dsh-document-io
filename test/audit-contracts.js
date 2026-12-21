@@ -1,5 +1,5 @@
 import { cp, mkdir, readdir, readFile, symlink } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 export async function assertAuditedRuntime(runtime, pluginSource) {
   const [host, plugin] = await Promise.all([runtime, pluginSource].map(async directory =>
@@ -45,15 +45,26 @@ export function auditSelection({ smoke = false, imagePages } = {}, format) {
     imagePages: imagePages ?? (smoke ? '1' : '1-'),
     exportPages: smoke && format === 'pdf' ? '1' : undefined, officeInputPolicy: 'source-content' };
 }
+
+/** Quote a literal path or URI as a single query word; quoted wildcard characters stay literal. */
+export function quoteQueryPath(path) {
+  return "'" + String(path).replaceAll("'", "''") + "'";
+}
+
 export function readSummary(value) {
-  return { resourceUri: value.resourceUri, part: value.part, facts: value.facts,
-    sourceVersion: value.source?.version,
-    offset: value.offset, totalLines: value.totalLines, lineCount: value.lines?.length ?? 0,
+  const group = value.groups?.[0] ?? {};
+  return { resourceUri: group.file_path, part: group.part, facts: group.facts,
+    sourceVersion: value.source?.version ?? group.source?.version,
+    offset: value.lines?.[0]?.number ?? 0, totalLines: value.totalLines, lineCount: value.lines?.length ?? 0,
     stop: value.window?.stop, next: value.window?.next ?? null };
 }
 
 export function auditRange(sheet, area) {
   return "'" + sheet.replaceAll("'", "''") + "'!" + area;
+}
+
+function sourceIdentity(source) {
+  return `${source.mount}@${source.version ?? ''}`;
 }
 
 export class ContinuationTracker {
@@ -62,38 +73,92 @@ export class ContinuationTracker {
     this.maxNoProgress = maxNoProgress;
     this.windows = 0;
     this.positions = new Map();
+    this.addresses = new Map();
+    this.mounts = new Map();
     this.stalled = 0;
+  }
+  #observeMount(source) {
+    const identity = sourceIdentity(source);
+    const known = this.mounts.get(source.mount);
+    if (known !== undefined && known !== identity) throw new Error('AUDIT_INVALID_CONTINUATION');
+    this.mounts.set(source.mount, identity);
+    return identity;
   }
   next(result) {
     if (result.isError) return null;
     const value = result.value, next = value?.window?.next;
     if (!next) return null;
-    const version = value.source?.version;
-    const root = value.source?.versionRoot ?? `${value.root}/versions/${version}`;
-    const start = Number.parseInt(next.lines, 10);
-    if (typeof next.file_path !== 'string' || !next.file_path.startsWith('docio://') ||
-        !Number.isSafeInteger(version) || version < 1 || !root.endsWith('/versions/' + version) ||
-        next.file_path !== root + '/' + value.route || !Number.isSafeInteger(start) || start < 1 || next.lines !== start + '-' ||
-        (next.limit !== undefined && (!Number.isSafeInteger(next.limit) || next.limit < 1)) ||
-        next.find !== value.find || next.view !== (value.mode === 'outline' ? 'outline' : undefined) ||
-        Object.keys(next).some(key => !['file_path', 'lines', 'limit', 'find', 'view'].includes(key))) {
+    // The public cursor is the opaque `resume` object; the host revalidates
+    // query, workspace, session, source identity and version on every resume.
+    if (value?.kind !== 'docio-view' || !Array.isArray(value.groups) || !value.groups.length || !Array.isArray(value.lines)
+        || typeof next !== 'object' || next === null || Array.isArray(next)
+        || Object.keys(next).length !== 1 || typeof next.resume !== 'string' || next.resume.trim().length === 0) {
       throw new Error('AUDIT_INVALID_CONTINUATION');
     }
+    const identities = new Set();
+    for (const group of value.groups) {
+      if (typeof group.file_path !== 'string' || !group.file_path) throw new Error('AUDIT_INVALID_CONTINUATION');
+      if (!group.source) continue;
+      const identity = this.#observeMount(group.source);
+      const known = this.addresses.get(group.file_path);
+      if (known !== undefined && known !== identity) throw new Error('AUDIT_INVALID_CONTINUATION');
+      this.addresses.set(group.file_path, identity);
+      identities.add(identity);
+    }
+    if (value.source) {
+      const identity = this.#observeMount(value.source);
+      if (identities.size && !identities.has(identity)) throw new Error('AUDIT_INVALID_CONTINUATION');
+    }
     if (++this.windows > this.maxWindows) throw new Error('AUDIT_WINDOW_BUDGET');
-    const position = value.lines?.at(-1)?.number ?? (value.offset ?? start) - 1;
-    const prior = this.positions.get(next.file_path) ?? 0;
-    this.stalled = position > prior ? 0 : this.stalled + 1;
-    this.positions.set(next.file_path, Math.max(position, prior));
+    let progressed = false;
+    for (let index = 0; index < value.groups.length; index++) {
+      const address = value.groups[index].file_path;
+      let position = 0;
+      for (const line of value.lines) {
+        if (line.group === index && Number.isSafeInteger(line.number) && line.number > position) position = line.number;
+      }
+      const prior = this.positions.get(address) ?? 0;
+      if (position > prior) progressed = true;
+      this.positions.set(address, Math.max(position, prior));
+    }
+    this.stalled = progressed ? 0 : this.stalled + 1;
     if (this.stalled >= this.maxNoProgress) throw new Error('AUDIT_NO_PROGRESS');
     return structuredClone(next);
   }
 }
 
 export function bundleSummary(value) {
-  if (value?.kind !== 'docio-export' || value.status !== 'complete' || !value.bundle?.directory || !value.bundle.manifestPath || !Array.isArray(value.bundle.files)) {
-    throw new Error('AUDIT_INVALID_BUNDLE');
-  }
-  return { format: value.format, representation: value.representation, selection: value.selection, source: value.source,
-    bundle: structuredClone(value.bundle), coverage: value.coverage,
+  if (value?.kind !== 'docio-export' || value.status !== 'complete') throw new Error('AUDIT_INVALID_BUNDLE');
+  const summary = { format: value.format, representation: value.representation, selection: value.selection, source: value.source,
+    delivery: value.delivery, coverage: value.coverage,
     notes: (value.notes ?? []).map(note => ({ code: note.code, severity: note.severity })) };
+  if (value.delivery === 'file') {
+    const file = value.file;
+    if (typeof file?.path !== 'string' || !file.path || !Number.isSafeInteger(file.bytes) || typeof file.sha256 !== 'string') {
+      throw new Error('AUDIT_INVALID_BUNDLE');
+    }
+    return { ...summary, bundle: { directory: dirname(file.path),
+      files: [{ relativePath: basename(file.path), bytes: file.bytes, sha256: file.sha256, path: file.path }] } };
+  }
+  if (value.delivery === 'directory') {
+    const directory = value.directory;
+    if (typeof directory?.path !== 'string' || !directory.path || !Array.isArray(directory.files) || !directory.files.length
+        || directory.files.some(item => typeof item?.relativePath !== 'string' || !item.relativePath
+          || !Number.isSafeInteger(item.bytes) || typeof item.sha256 !== 'string')
+        || (directory.mainFilePath !== undefined && typeof directory.mainFilePath !== 'string')) {
+      throw new Error('AUDIT_INVALID_BUNDLE');
+    }
+    return { ...summary, bundle: { directory: directory.path,
+      ...(directory.mainFilePath ? { mainFilePath: directory.mainFilePath } : {}),
+      files: directory.files.map(item => ({ ...item, path: resolve(directory.path, item.relativePath) })) } };
+  }
+  if (value.delivery === 'batch') {
+    const batch = value.batch;
+    if (typeof batch?.directory !== 'string' || !batch.directory || typeof batch.manifestPath !== 'string' || !batch.manifestPath
+        || !Number.isSafeInteger(batch.count) || batch.count < 1 || !Array.isArray(batch.tasks) || batch.tasks.length !== batch.count) {
+      throw new Error('AUDIT_INVALID_BUNDLE');
+    }
+    return { ...summary, bundle: structuredClone(batch) };
+  }
+  throw new Error('AUDIT_INVALID_BUNDLE');
 }

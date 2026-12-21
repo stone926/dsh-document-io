@@ -65,6 +65,7 @@ export function readContracts(base: typeof textContracts, _args: typeof argument
   const noteFields = { ...note.properties, group: integer };
   const view = {
     kind: { ...string, const: 'docio-view' }, path: string, query: string,
+    documentDisclosure: { ...string, const: 'compact' },
     source, sourceChanged, versionHistoryHelp, totalLines,
     mode: { ...string, enum: ['text', 'outline', 'literal', 'regex'] }, find: findSchema,
     hints: list(string), groups: list(group),

@@ -138,7 +138,7 @@ test('layout recovery is scoped to a public revision and preserves the original 
     assert.equal(error.reason, cause.reason);
     assert.equal(error.stage, cause.stage);
     assert.match(error.message, /layout copy.*CFB FAT/);
-    assert.deepEqual(error.details.recovery, { file_path: 'docio://sample.ppt/versions/7', pages: '1-2,5-' });
+    assert.deepEqual(error.details.recovery, { query: 'docio://sample.ppt/versions/7 | pages 1-2,5-' });
     return true;
   });
   assert.equal(cause.details.recovery, undefined);

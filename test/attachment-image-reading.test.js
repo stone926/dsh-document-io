@@ -83,15 +83,16 @@ test('the host reports the chosen background and delivers a visible mark while s
   await writeFile(join(h.directory, 'transparent.docx'), docx(picture, {
     rels: [['media', R + 'image', 'media/picture.png']], extra: { 'word/media/picture.png': bytes },
   }));
-  const text = await h.call('read', { file_path: 'transparent.docx' });
-  const file_path = text.value.root + '/figures/1';
-  const result = await h.call('read_image', { file_path });
+  const text = await h.call('read', { query: 'transparent.docx' });
+  assert.match(text.content[0].text, /\[image figures\/1\]/);
+  const file_path = 'docio://transparent.docx/versions/1/figures/1';
+  const result = await h.call('read_image', { query: file_path });
   assert.equal(result.isError, false, JSON.stringify(result.error));
   assert.match(result.content[0].text, /saved preview on dark background/);
   const stored = await h.attachments.readImage(result.content[1].attachment);
   const raw = await sharp(stored.data).removeAlpha().raw().toBuffer();
   assert.ok(raw[0] > 230 && raw[15] < 65);
-  const original = await h.call('export', { file_path, format: 'png' });
+  const original = await h.call('export', { query: file_path, format: 'png' });
   assert.equal(original.isError, false, JSON.stringify(original.error));
   const exported = await readFile(original.value.file.path);
   const pixels = await sharp(exported).raw().toBuffer({ resolveWithObject: true });

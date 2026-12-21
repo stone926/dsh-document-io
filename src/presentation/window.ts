@@ -19,6 +19,8 @@ export interface DocumentDisclosureFlags extends ImageGuidance {
   header: boolean;
   explore: boolean;
   notes: boolean;
+  /** The current call selects the root document rather than a page/sheet/leaf. */
+  documentReading?: boolean;
   formulaLegend?: boolean;
   tableLegend?: boolean;
   allowOffice?: boolean;

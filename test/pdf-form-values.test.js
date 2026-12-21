@@ -6,6 +6,7 @@ import { PDFDocument, PDFHexString, PDFName } from '@cantoo/pdf-lib';
 import { openPdfDeclarationSource } from '../dist/pdf/pdf-native-declaration-source.js';
 import { validPdfStructure } from '../dist/pdf/pdf-structure.js';
 import { hostHarness } from './host-document-fixture.js';
+import { readQuery } from './query-test-support.js';
 
 const text = s => PDFHexString.fromText(s);
 const save = pdf => pdf.save({ updateFieldAppearances: false });
@@ -46,10 +47,10 @@ test('form text groups sibling widgets per physical page and preserves the origi
   assert.ok(controls.every(c => c.fieldId && c.rect.length === 4 && c.value === '1' && c.exportValue === 'Express'));
   const host = await hostHarness(t);
   await writeFile(join(host.directory, 'options.pdf'), bytes);
-  const base = await host.call('read', { file_path: 'options.pdf', pages: '1' });
+  const base = await host.call('read', { query: readQuery('options.pdf', { pages: '1' }) });
   assert.match(base.content[0].text, /pages\/1\/forms\.txt/);
   for (const path of ['forms.txt', 'pages/1/forms.txt', 'pages/2/forms.txt']) {
-    const response = await host.call('read', { file_path: base.value.root + '/' + path });
+    const response = await host.call('read', { query: readQuery('docio://options.pdf/versions/1/' + path) });
     assert.equal(response.isError, false, JSON.stringify(response.error));
     const output = response.content[0].text;
     assert.equal(output.match(/Delivery = Express/g)?.length, path === 'forms.txt' ? 2 : 1);

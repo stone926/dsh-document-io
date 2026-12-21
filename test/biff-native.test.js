@@ -9,6 +9,7 @@ import { DEFAULT_CONFIG } from '../dist/config.js';
 import { biffFormula } from '../dist/xlsx/biff-formula.js';
 import { readBiffWorkbook, inspectBiffInventory } from '../dist/xlsx/biff-workbook.js';
 import { prepareBiffRange } from '../dist/xlsx/biff-visibility.js';
+import { readQuery } from './query-test-support.js';
 
 const raw = (...values) => Buffer.from(values);
 const words = (...values) => {
@@ -110,22 +111,24 @@ test('the host follows native XLS aliases, evidence, search, continuation and ex
   const h = await hostHarness(t);
   const file_path = 'native.xls';
   await writeFile(join(h.directory, file_path), await readFile(new URL('./fixtures/office/SimpleWithFormula.xls', import.meta.url)));
-  const first = await h.call('read', { file_path, range: 'Sheet1!A:A', limit: 2 });
+  const first = await h.call('read', { query: readQuery(file_path, { range: 'Sheet1!A:A' }), limit: 2 });
   assert.equal(first.isError, false, JSON.stringify(first.error));
   assert.doesNotMatch(first.content[0].text, /via XLSX|cachedValue/);
-  const next = await h.call('read', first.value.window.next);
+  const next = await h.call('read', { resume: first.value.window.next.resume });
   assert.match(next.content[0].text, /Saved cache .* unverified .*cachedValue/);
   assert.match(next.content[0].text, /replacemereplaceme.*=CONCATENATE\(A1,A2\)/);
   const base = 'docio://native.xls/versions/1/';
-  const index = await h.call('read', { file_path: base + 'index.txt' });
+  const index = await h.call('read', { query: base + 'index.txt' });
   assert.match(index.content[0].text, /sheets\/1 "Sheet1"/);
   assert.doesNotMatch(index.content[0].text, /converted|via XLSX/i);
-  const found = await h.call('read', { file_path: base + 'sheets/1', find: 'CONCATENATE' });
+  const found = await h.call('read', { query: readQuery(base + 'sheets/1', { find: 'CONCATENATE' }) });
   assert.match(found.content[0].text, /A3=.*CONCATENATE/);
-  const cell = await h.call('read', { file_path: base + 'meta/sheets/1/cells/A3.json' });
+  const cell = await h.call('read', { query: base + 'meta/sheets/1/cells/A3.json' });
   assert.match(cell.content[0].text, /"stream": "Workbook"/);
   assert.match(cell.content[0].text, /"origin": "source-file"/);
-  const exported = await h.call('export', { file_path, format: 'csv', range: 'Sheet1!A1:A3', output: 'native.csv' });
+  const exported = await h.call('export', {
+    query: readQuery(file_path, { range: 'Sheet1!A1:A3' }), format: 'csv', output: 'native.csv',
+  });
   assert.match(await readFile(exported.value.file.path, 'utf8'), /"=CONCATENATE\(A1,A2\)"/);
 });
 

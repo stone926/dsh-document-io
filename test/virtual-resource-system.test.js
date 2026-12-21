@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
-import { rm } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
 import { resolveAdapterCaps } from '../dist/config.js';
 import { DocumentService } from '../dist/document-service.js';
-import { parseImageRequest, parseReadRequest } from '../dist/host/request.js';
-import { READ_TOOL_DESCRIPTION, SYSTEM_PROMPT_GUIDANCE, READ_PARAMETER_DESCRIPTIONS } from '../dist/presentation/guidance.js';
+import { exportArgumentsSchema, readArgumentsSchema } from '../dist/contracts.js';
+import { parseImageQueryArgs } from '../dist/host/query-image.js';
+import { compileQuery } from '../dist/query/compile.js';
+import {
+  EXPORT_PARAMETER_DESCRIPTIONS, IMAGE_PARAMETER_DESCRIPTIONS, READ_PARAMETER_DESCRIPTIONS,
+  READ_TOOL_DESCRIPTION, SYSTEM_PROMPT_GUIDANCE,
+} from '../dist/presentation/guidance.js';
 import { DOCUMENT_EXTENSIONS } from '../dist/host/source.js';
 import { renderNavigation } from '../dist/presentation/navigation.js';
 import { planOutline } from '../dist/presentation/outline.js';
@@ -19,6 +25,7 @@ import { memorySource } from './core-facts-fixtures.js';
 import { pdfDocumentBytes } from './pdf-native-fixture.js';
 import { docx } from './word-docx-fixture.js';
 import { workspaceTemporary } from './workspace-temporary.js';
+import { hostHarness, makePdf } from './host-document-fixture.js';
 
 function makeXlsx(sheets) {
   const rels = sheets.map((_, i) =>
@@ -89,10 +96,23 @@ test('read advertises every supported document extension without front-loading n
   for (const ext of DOCUMENT_EXTENSIONS) assert.ok(words.has(ext.slice(1)), ext);
   assert.ok(words.has('text'));
   const intro = SYSTEM_PROMPT_GUIDANCE + READ_TOOL_DESCRIPTION;
-  assert.doesNotMatch(intro, /raw\.json|\.txt|versions|embedded|docio|repeats|\bNext\b/iu);
+  assert.doesNotMatch(intro, /raw\.json|\.txt|versions|embedded|repeats|\bNext\b/iu);
   assert.ok(intro.length < 500);
-  assert.match(SYSTEM_PROMPT_GUIDANCE, /\bread\b.*\bread_image\b.*\bexport\b/u);
-  assert.ok(Object.values(READ_PARAMETER_DESCRIPTIONS).every(text => !text.endsWith('.')));
+  assert.match(SYSTEM_PROMPT_GUIDANCE, /\bread for text, read_image for images, export for files/u);
+  assert.match(SYSTEM_PROMPT_GUIDANCE, /Quote spaces and operators with '\.\.\.'/u);
+  assert.match(SYSTEM_PROMPT_GUIDANCE, /Group with \(A; B\)/u);
+  for (const descriptions of [READ_PARAMETER_DESCRIPTIONS, IMAGE_PARAMETER_DESCRIPTIONS, EXPORT_PARAMETER_DESCRIPTIONS]) {
+    assert.ok(Object.values(descriptions).every(text => !text.endsWith('.')));
+  }
+  assert.deepEqual(Object.keys(readArgumentsSchema.properties).sort(), ['limit', 'query', 'resume']);
+  assert.deepEqual(Object.keys(exportArgumentsSchema.properties).sort(), ['assets', 'dpi', 'evidence', 'format', 'output', 'query']);
+  assert.deepEqual(Object.keys(readArgumentsSchema.properties).sort(), Object.keys(READ_PARAMETER_DESCRIPTIONS).sort());
+  assert.deepEqual(Object.keys(IMAGE_PARAMETER_DESCRIPTIONS).sort(), ['dpi', 'query']);
+  assert.deepEqual(Object.keys(EXPORT_PARAMETER_DESCRIPTIONS).sort(), Object.keys(exportArgumentsSchema.properties).sort());
+  assert.deepEqual(readArgumentsSchema.oneOf.map(branch => branch.required), [['query'], ['resume']]);
+  assert.deepEqual(exportArgumentsSchema.required, ['query', 'format']);
+  assert.equal(readArgumentsSchema.additionalProperties, false);
+  assert.equal(exportArgumentsSchema.additionalProperties, false);
 });
 
 test('URI normalization handles repeated slashes, mount punctuation and default container leaves', () => {
@@ -129,15 +149,29 @@ test('URI normalization handles repeated slashes, mount punctuation and default 
   );
 });
 
-test('invalid selectors and URIs include a concrete read call', () => {
-  const caps = resolveAdapterCaps({});
+test('invalid selectors and URIs are rejected with actionable query guidance', async t => {
+  const h = await hostHarness(t, { sessionId: 'vrs-selectors', prefix: 'vrs-selectors-' });
+  await writeFile(join(h.directory, 'report.pdf'), await makePdf(['One', 'Two']));
+  const registered = await h.call('read', { query: 'report.pdf | pages 1' });
+  assert.equal(registered.isError, false, JSON.stringify(registered.error));
 
-  assert.throws(
-    () => parseReadRequest({ file_path: 'docio://report.pdf/versions/1/pages/2/reading.txt', pages: '5' }, caps),
-    err => err.code === 'INVALID_ARGS'
-      && err.message.includes('pages cannot be combined with a leaf URI')
-      && err.message.includes('Try read {"file_path":"docio://report.pdf/versions/1","pages":"5"}'),
-  );
+  const leaf = await h.call('read', { query: 'docio://report.pdf/versions/1/pages/2/reading.txt | pages 5' });
+  assert.equal(leaf.isError, true);
+  assert.equal(leaf.error.info.code, 'INVALID_ARGS');
+  assert.match(leaf.error.message, /pages cannot be combined with a leaf URI/u);
+  assert.match(leaf.error.message, /use the selector on the document root/u);
+
+  const imageLeaf = await h.call('read_image', { query: 'docio://report.pdf/versions/1/pages/2/reading.txt | pages 5' });
+  assert.equal(imageLeaf.isError, true);
+  assert.equal(imageLeaf.error.info.code, 'INVALID_ARGS');
+  assert.match(imageLeaf.error.message, /pages cannot be combined with a leaf URI/u);
+  assert.match(imageLeaf.error.message, /"query":"docio:\/\/report\.pdf\/versions\/1 \| pages 5"/u);
+
+  const badAlias = await h.call('read', { query: "'docio://报告 #1.pptx/slides/1/reading.txt'" });
+  assert.equal(badAlias.isError, true);
+  assert.equal(badAlias.error.info.code, 'INVALID_ARGS');
+  assert.match(badAlias.error.message, /"#" and "\?"/u);
+  assert.ok(badAlias.error.message.includes('docio://报告%20%231.pptx/slides/1/reading.txt'));
 
   const child = parseResourceUri('docio://deck.pptx/versions/2/embedded/Forecast.xlsx');
   assert.equal(child.canonicalUri, 'docio://deck.pptx/embedded/Forecast.xlsx');
@@ -147,41 +181,33 @@ test('invalid selectors and URIs include a concrete read call', () => {
   assert.equal(parseResourceUri('docio://book.xlsx/sheets/Q1%20Sales', { preferImage: true }).route, 'sheets/Q1%20Sales/image.png');
   assert.throws(() => parseResourceUri('docio://book.xlsx/sheets/%2e%2e'), /worksheet name/);
   assert.throws(() => parseResourceUri('docio://book.xlsx/sheets/A%2FB'), /worksheet name/);
-
-  assert.throws(
-    () => parseReadRequest({ file_path: 'docio://报告 #1.pptx/slides/1/reading.txt' }, caps),
-    err => err.code === 'INVALID_ARGS'
-      && err.message.includes('"#" and "?"')
-      && err.message.includes('docio://报告%20%231.pptx/slides/1/reading.txt'),
-  );
 });
 
 test('three-tier addressing matrix unlocks selectors and dpi on Level A roots for read, read_image and export', () => {
   const caps = resolveAdapterCaps({});
 
-  const versionPages = parseImageRequest({ file_path: 'docio://report.pdf/versions/1', dpi: 300, pages: '1-3' }, caps);
-  assert.equal(versionPages.kind, 'document-image');
-  assert.equal(versionPages.dpi, 300);
-  assert.deepEqual(versionPages.pagesSelection, [1, 2, 3]);
+  const versionPages = compileQuery('docio://report.pdf/versions/1 | pages 1-3', { tool: 'read_image', caps });
+  assert.deepEqual(versionPages.branches[0].pages, [{ start: 1, end: 3 }]);
+  assert.equal(parseImageQueryArgs({ query: versionPages.query, dpi: 300 }).dpi, 300);
 
-  const embeddedSheet = parseReadRequest({ file_path: 'docio://deck.pptx/embedded/Model.xlsx', range: 'Budget!A1:C5' }, caps);
-  assert.equal(embeddedSheet.kind, 'document-text');
-  assert.deepEqual(embeddedSheet.plan.selector, { kind: 'sheets', selections: [{ sheet: 'Budget', range: 'A1:C5' }] });
+  const embeddedSheet = compileQuery("docio://deck.pptx/embedded/Model.xlsx | range 'Budget'!A1:C5", { tool: 'read', caps });
+  assert.deepEqual(embeddedSheet.branches[0].rangeReferences, [{ sheet: 'Budget', range: 'A1:C5' }]);
 
-  const recalcRead = parseReadRequest({ file_path: 'book.xlsx', range: 'Model', recalculate: true }, caps);
-  assert.equal(recalcRead.kind, 'document-text');
-  assert.equal(recalcRead.plan.recalculate, true);
+  const recalcRead = compileQuery('book.xlsx | recalc | range Model', { tool: 'read', caps });
+  assert.equal(recalcRead.branches[0].recalc, true);
+  assert.deepEqual(recalcRead.branches[0].rangeReferences, [{ sheet: 'Model' }]);
 
-  const unitImage = parseImageRequest({ file_path: 'docio://report.pdf/pages/2', dpi: 200 }, caps);
-  assert.equal(unitImage.kind, 'document-image');
-  assert.equal(unitImage.args.file_path, 'docio://report.pdf/pages/2/image.png');
-  assert.equal(unitImage.dpi, 200);
+  const unitImage = compileQuery('docio://report.pdf/pages/2', { tool: 'read_image', caps });
+  assert.equal(unitImage.branches[0].pages, undefined);
+  assert.equal(parseImageQueryArgs({ query: unitImage.query, dpi: 200 }).dpi, 200);
 
-  const leafDpi = parseImageRequest({ file_path: 'docio://report.pdf/pages/2/image.png', dpi: 300 }, caps);
-  assert.equal(leafDpi.kind, 'document-image');
-  assert.equal(leafDpi.dpi, 300);
+  const leafDpi = compileQuery('docio://report.pdf/pages/2/image.png', { tool: 'read_image', caps });
+  assert.equal(parseImageQueryArgs({ query: leafDpi.query, dpi: 300 }).dpi, 300);
 
-  const exportRoot = validateExportOptions({
+  const exportRoot = compileQuery('docio://deck.pptx/embedded/Model.xlsx | range Budget', { tool: 'export', caps, format: 'csv' });
+  assert.deepEqual(exportRoot.branches[0].rangeReferences, [{ sheet: 'Budget' }]);
+
+  const exportRootOptions = validateExportOptions({
     format: 'csv',
     range: 'Budget',
     isResourceUri: true,
@@ -189,7 +215,7 @@ test('three-tier addressing matrix unlocks selectors and dpi on Level A roots fo
     rootUri: 'docio://deck.pptx/embedded/Model.xlsx',
     sourceFormat: 'xlsx',
   });
-  assert.equal(exportRoot.format, 'csv');
+  assert.equal(exportRootOptions.format, 'csv');
 
   assert.throws(
     () => validateExportOptions({
@@ -200,7 +226,9 @@ test('three-tier addressing matrix unlocks selectors and dpi on Level A roots fo
       rootUri: 'docio://report.pdf/versions/1',
       sourceFormat: 'pdf',
     }),
-    err => err.code === 'INVALID_ARGS' && err.message.includes('Try export {"file_path":"docio://report.pdf/versions/1"'),
+    err => err.code === 'INVALID_ARGS'
+      && err.message.includes('pages cannot be combined with a leaf URI')
+      && err.message.includes('Try export {"query":"docio://report.pdf/versions/1 | pages 2","format":"text"}'),
   );
 });
 

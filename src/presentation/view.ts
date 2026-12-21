@@ -1,7 +1,8 @@
 import { cellLabels } from '../view/cell-matches.js';
 import { escapeLine, quote } from './escape.js';
 import { numberedLine } from './text.js';
-import { sourceChangeNotes } from './header.js';
+import { hiddenNotice, sourceChangeNotes } from './header.js';
+import { parseResourceUri } from '../resource-uri.js';
 import { nextHint } from './footer.js';
 import { viewAddress } from './view-address.js';
 import { diagnosticHint } from './disclosed.js';
@@ -148,6 +149,20 @@ function partLabel(group: ViewGroup): string {
   return part.kind + ' ' + part.index;
 }
 
+/** Root visible readings name their hidden layers in the first window, like the single-leaf envelope. */
+function rootHiddenHint(group: ViewGroup, compact: boolean): string | undefined {
+  if (compact) return undefined;
+  if (!group.facts?.hiddenSummary) return undefined;
+  if (group.hints.some(hint => hint.includes('Hidden:'))) return undefined;
+  let route: string;
+  try {
+    route = parseResourceUri(group.file_path).route;
+  } catch {
+    return undefined;
+  }
+  return hiddenNotice({ route, facts: group.facts, documentDisclosure: undefined });
+}
+
 export function renderView(value: ViewResult): string {
   const { source, window } = value;
   const groups = groupLines(value);
@@ -168,7 +183,7 @@ export function renderView(value: ViewResult): string {
       + (spec.normalize ? ' (normalized)' : '') + (spec.field ? ' in ' + spec.field : '')
       + (groups[0]?.outline ? ' in outline' : '')
       : uniformMode && !search ? modes[0]! : 'query';
-    if (address) out.push(address.header(title));
+    if (address && value.documentDisclosure !== 'compact') out.push(address.header(title));
     if (value.hints) out.push(...value.hints);
   } else if (value.hints) {
     out.push(...value.hints);
@@ -210,6 +225,8 @@ export function renderView(value: ViewResult): string {
     const marker = address?.marker(group);
     if (marker) out.push(marker);
     out.push(...group.hints);
+    const hidden = rootHiddenHint(group, value.documentDisclosure === 'compact');
+    if (hidden) out.push(hidden);
     if (!group.lines.length) {
       if (source || value.groups.length > 1 || mode !== 'text' || group.totalLines) {
         const scope = group.outside || mode === 'text' ? '' : ' in selection';

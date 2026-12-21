@@ -3,8 +3,6 @@ import test from 'node:test';
 import { DEFAULT_HOST_MAX_READ_IMAGES, resolveConfig } from '../dist/config.js';
 import { assertDocioRead } from '../dist/contracts.js';
 import { diagnosticText, diagnosticWriter } from '../dist/diagnostic-text.js';
-import { validateExportOptions } from '../dist/export/plan.js';
-import { parseImageRequest, parseReadRequest } from '../dist/host/request.js';
 import { compactSeenFigures } from '../dist/presentation/related.js';
 import { notesInWindow } from '../dist/presentation/notes.js';
 import { SessionDisclosureTracker } from '../dist/host/session-disclosure.js';
@@ -24,6 +22,7 @@ import { POLICIES } from '../dist/presentation/note-policy.js';
 import { noteText, resultNotes } from '../dist/presentation/notes.js';
 import { planViewWindow } from '../dist/presentation/view-window.js';
 import { renderView } from '../dist/presentation/view.js';
+import { compileQuery } from '../dist/query/compile.js';
 import { parseResourceUri } from '../dist/resource-uri.js';
 import { planView } from '../dist/view/plan.js';
 import { documentResources } from '../dist/view/resources.js';
@@ -35,7 +34,7 @@ const sparse = 'PDF_SPARSE_TEXT_OVER_IMAGE', graphic = 'PDF_VISUAL_GRAPHICS_PRES
 const alert = (code, index, params, count) => ({
   code, unit: { kind: 'page', index }, severity: 'warning', message: 'Diagnostic.', params, count,
 });
-const selectors = text => [...text.matchAll(/read_image\(pages="([^"]+)"\)/gu)].map(match => match[1]);
+const selectors = text => [...text.matchAll(/read_image\(query="[^"]*\| pages ([^"]+)"\)/gu)].map(match => match[1]);
 
 async function pages(alarms, args, disclosure, entries = () => ({})) {
   const access = {
@@ -104,7 +103,9 @@ test('a long location summary never enters a selector, including root summaries 
   assert.match(text, /\+\d+ more.*first batch/u);
   const [selector] = selectors(text);
   assert.deepEqual(selector.split(',').map(Number), indices.slice(0, DEFAULT_HOST_MAX_READ_IMAGES));
-  assert.equal(parseImageRequest({ file_path: root, pages: selector }, caps).pagesSelection.length, DEFAULT_HOST_MAX_READ_IMAGES);
+  const compiled = compileQuery(`${root} | pages ${selector}`, { tool: 'read_image', caps });
+  const pageCount = compiled.branches[0].pages.reduce((sum, interval) => sum + interval.end - interval.start + 1, 0);
+  assert.equal(pageCount, DEFAULT_HOST_MAX_READ_IMAGES);
 });
 
 test('real indexed routes share an exact list only inside the window. Delivery covers subsets and expires by version', async () => {
@@ -209,17 +210,17 @@ test('export keeps warnings and limits image suggestions to unseen pages at the 
   const file = join(h.directory, file_path);
   await writeFile(file, pdfDocumentBytes([[], [], ['Body']]));
   const output = async () => {
-    const result = await h.call('export', { file_path, format: 'text' });
+    const result = await h.call('export', { query: file_path, format: 'text' });
     assert.equal(result.isError, false, JSON.stringify(result.error));
     assert.match(result.content[0].text, /No extractable text on pages 1-2/u);
     return result.content[0].text;
   };
   assert.deepEqual(selectors(await output()), ['1']);
-  assert.equal((await h.call('read_image', { file_path, pages: '1', dpi: 72 })).isError, false);
+  assert.equal((await h.call('read_image', { query: file_path + ' | pages 1', dpi: 72 })).isError, false);
   assert.deepEqual(selectors(await output()), ['1']);
-  assert.equal((await h.call('read_image', { file_path, pages: '1' })).isError, false);
+  assert.equal((await h.call('read_image', { query: file_path + ' | pages 1' })).isError, false);
   assert.deepEqual(selectors(await output()), ['2']);
-  assert.equal((await h.call('read_image', { file_path, pages: '2' })).isError, false);
+  assert.equal((await h.call('read_image', { query: file_path + ' | pages 2' })).isError, false);
   const seen = await output();
   assert.deepEqual(selectors(seen), []);
   assert.doesNotMatch(seen, /already in context/u);
@@ -249,39 +250,54 @@ test('asset and evidence hints follow the input target, including managed single
   assert.doesNotMatch(withEvidence, /Set evidence/u);
 });
 
-test('read and export corrections are single, copyable, version-pinned and never truncated mid-JSON', () => {
-  const failure = run => {
-    let message;
-    assert.throws(run, error => { message = error.message; return true; });
+test('read and export corrections are single, copyable, version-pinned and never truncated mid-JSON', async t => {
+  const { hostHarness, makePdf } = await import('./host-document-fixture.js');
+  const { writeFile } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const h = await hostHarness(t);
+  const failure = async run => {
+    const result = await run();
+    assert.equal(result.isError, true);
+    const message = result.error.message;
     assert.doesNotMatch(message, /\.$/u);
     return message;
   };
-  const correction = (args, tool = 'read') => {
-    const message = failure(() => tool === 'read'
-      ? parseReadRequest(args, caps)
-      : tool === 'read_image'
-        ? parseImageRequest(args, caps)
-        : validateExportOptions(args));
-    const [, json, ...extra] = message.split('Try ' + tool + ' ');
-    assert.ok(json && !extra.length);
-    return JSON.parse(json);
-  };
   for (const container of ['pages/7', 'slides/7', 'sheets/3']) {
     const path = root + '/' + container + '/figures/2';
-    const suggested = correction({ file_path: root + '/meta/' + container + '/figures/2/record.json', dpi: 90 }, 'read_image');
-    assert.deepEqual(suggested, { file_path: path + '/image.png', dpi: 90 });
-    assert.equal(parseImageRequest(suggested, caps).kind, 'document-image');
+    const message = await failure(() => h.call('read_image', {
+      query: root + '/meta/' + container + '/figures/2/record.json', dpi: 90,
+    }));
+    const marker = 'use read_image with ';
+    assert.equal(message.split(marker).length, 2);
+    const suggested = JSON.parse(message.slice(message.indexOf(marker) + marker.length));
+    assert.deepEqual(suggested, { query: path + '/image.png', dpi: 90 });
+    assert.equal(compileQuery(suggested.query, { tool: 'read_image', caps }).branches[0].path.text, path + '/image.png');
   }
+  await writeFile(join(h.directory, 'test.pdf'), await makePdf(['Page one']));
+  assert.equal((await h.call('read', { query: 'test.pdf | pages 1' })).isError, false);
+  const leaf = 'docio://test.pdf/versions/1/pages/1/reading.txt';
+  const long = await failure(() => h.call('read', {
+    query: leaf + ' | pages 3 | lines ' + Array(350).fill('1').join(','),
+  }));
+  assert.doesNotMatch(long, /Try read/u);
+  assert.match(long, /document root/u);
+  const short = await failure(() => h.call('read', { query: leaf + ' | pages 3' }));
+  assert.doesNotMatch(short, /Try read/u);
+  assert.match(short, /document root/u);
   const book = 'docio://report.xlsx/versions/9';
   const name = "2025 sales' \u{e0001}";
   const sheet = parseResourceUri(book + '/sheets/' + encodeURIComponent(name) + '/reading.txt');
   assert.equal(decodeURIComponent(sheet.route.split('/')[1]), name);
-  const long = failure(() => parseReadRequest({ file_path: root + '/pages/1/reading.txt', pages: '3', lines: Array(350).fill('1').join(',') }, caps));
-  assert.doesNotMatch(long, /Try read/u);
-  assert.match(long, /document root/u);
-  const args = { format: 'png', isResourceUri: true, nodeLevel: 'C', rootUri: root, pages: '5', output: 'out.png' };
-  assert.deepEqual(correction(args, 'export'), { file_path: root, format: 'png', pages: '5', output: 'out.png' });
-  const huge = failure(() => validateExportOptions({ ...args, output: 'a'.repeat(700) + '.png' }));
+  const request = { query: leaf + ' | pages 3', format: 'png', output: 'out.png', dpi: 144, evidence: 'logs' };
+  const exportMessage = await failure(() => h.call('export', request));
+  assert.equal(exportMessage.match(/Try export /gu)?.length, 1);
+  const [, json = '', ...extra] = exportMessage.split('Try export ');
+  assert.deepEqual(extra, []);
+  assert.deepEqual(JSON.parse(json), {
+    query: 'docio://test.pdf/versions/1 | pages 3', format: 'png', dpi: 144, output: 'out.png', evidence: 'logs',
+  });
+  assert.equal(compileQuery('docio://test.pdf/versions/1 | pages 3', { tool: 'export', caps, format: 'png' }).branches.length, 1);
+  const huge = await failure(() => h.call('export', { ...request, output: 'a'.repeat(700) + '.png' }));
   assert.doesNotMatch(huge, /Try export/u);
   assert.match(huge, /document root/u);
 });

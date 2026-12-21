@@ -28,17 +28,21 @@ export function assertView(value: ViewResult): ViewResult {
   requireValue(value.notes.every(note => Number.isSafeInteger(note.group) && !!groups[note.group]));
   requireValue(Number.isSafeInteger(value.totalLines) && value.totalLines === groups.reduce((n, group) => n + group.totalLines, 0));
   if (source) {
-    requireValue(source.version && Number.isSafeInteger(source.version) && source.version > 0);
-    requireValue(!source.versionRoot || source.versionRoot === resourceUri(source.mount, '', source.version));
+    requireValue(source.version === undefined || Number.isSafeInteger(source.version) && source.version > 0);
+    requireValue(!source.versionRoot || source.version === undefined || source.versionRoot === resourceUri(source.mount, '', source.version));
   }
   const checkSource = (candidate: NonNullable<ViewResult['source']>) => {
-    requireValue(candidate.version && Number.isSafeInteger(candidate.version) && candidate.version > 0);
-    requireValue(!candidate.versionRoot || candidate.versionRoot === resourceUri(candidate.mount, '', candidate.version));
+    requireValue(candidate.version === undefined || Number.isSafeInteger(candidate.version) && candidate.version > 0);
+    requireValue(!candidate.versionRoot || candidate.version === undefined || candidate.versionRoot === resourceUri(candidate.mount, '', candidate.version));
   };
   const checkPath = (uri: string, against?: ViewResult['source']) => {
     if (against) {
       const parsed = parseResourceUri(uri);
-      requireValue((parsed.version === against.version || parsed.route === VERSION_HISTORY_ROUTE) && parsed.mount === against.mount);
+      requireValue(parsed.mount === against.mount);
+      if (parsed.version === against.version || parsed.route === VERSION_HISTORY_ROUTE) return;
+      // Model reads without a pinned version may use the stable alias root
+      // (`docio://mount`); the source still carries its effective version.
+      requireValue(parsed.version === undefined && against.versionRoot === undefined && parsed.route === 'reading.txt');
     }
   };
   if (window.next) {

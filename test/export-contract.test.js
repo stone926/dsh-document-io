@@ -168,7 +168,7 @@ test('single-file and directory exports enforce three-layer separation, clean bo
   await writeFile(join(h.directory, 'plain.docx'), makeDocx({ text: 'No images here' }));
   await writeFile(join(h.directory, 'two-pages.pdf'), await makePdf(['Page One', 'Page Two']));
 
-  const cleanSingle = await h.call('export', { file_path: 'spec.docx', format: 'markdown', output: 'docs/spec.md' });
+  const cleanSingle = await h.call('export', { query: 'spec.docx', format: 'markdown', output: 'docs/spec.md' });
   assert.equal(cleanSingle.isError, false, JSON.stringify(cleanSingle.error));
   assert.deepEqual(validateJsonSchemaValue(exportSchema, cleanSingle.value), []);
   assert.equal(cleanSingle.value.delivery, 'file');
@@ -182,7 +182,7 @@ test('single-file and directory exports enforce three-layer separation, clean bo
   assert.deepEqual(await readdir(join(h.directory, 'docs')), ['spec.md']);
 
   const separated = await h.call('export', {
-    file_path: 'spec.docx',
+    query: 'spec.docx',
     format: 'markdown',
     output: 'out/spec.md',
     assets: 'out/spec-media',
@@ -209,11 +209,11 @@ test('single-file and directory exports enforce three-layer separation, clean bo
   assert.equal(manifest.main, separated.value.file.path);
   assert.equal(manifest.files[0].relativePath, 'spec.md');
 
-  const wordHtml = await h.call('export', { file_path: 'spec.docx', format: 'html', output: 'out/spec.html' });
+  const wordHtml = await h.call('export', { query: 'spec.docx', format: 'html', output: 'out/spec.html' });
   assert.equal(wordHtml.isError, false, JSON.stringify(wordHtml.error));
   assert.match(await readFile(join(h.directory, 'out/spec.html'), 'utf8'), /<title>spec<\/title>/);
 
-  const wordTextEv = await h.call('export', { file_path: 'spec.docx', format: 'text', output: 'out/spec-text-ev', evidence: true });
+  const wordTextEv = await h.call('export', { query: 'spec.docx', format: 'text', output: 'out/spec-text-ev', evidence: true });
   assert.equal(wordTextEv.isError, false, JSON.stringify(wordTextEv.error));
   const textEvFiles = await readdir(join(h.directory, 'out/spec-text-ev/evidence'));
   assert.ok(textEvFiles.includes('reading.txt'));
@@ -221,7 +221,7 @@ test('single-file and directory exports enforce three-layer separation, clean bo
   assert.equal(textSourceMap.textFile, 'reading.txt');
 
   const noEmptyAssets = await h.call('export', {
-    file_path: 'plain.docx',
+    query: 'plain.docx',
     format: 'markdown',
     output: 'out/plain.md',
     assets: 'out/plain-media',
@@ -230,14 +230,14 @@ test('single-file and directory exports enforce three-layer separation, clean bo
   assert.equal(noEmptyAssets.value.assets, undefined);
   await assert.rejects(readdir(join(h.directory, 'out/plain-media')), { code: 'ENOENT' });
 
-  const explicitDirWithDot = await h.call('export', { file_path: 'spec.docx', format: 'markdown', output: 'spec.md/' });
+  const explicitDirWithDot = await h.call('export', { query: 'spec.docx', format: 'markdown', output: 'spec.md/' });
   assert.equal(explicitDirWithDot.isError, false, JSON.stringify(explicitDirWithDot.error));
   assert.equal(explicitDirWithDot.value.delivery, 'directory');
   assert.deepEqual((await readdir(join(h.directory, 'spec.md'))).sort(), ['assets', 'spec.md']);
   assert.deepEqual(await readdir(join(h.directory, 'spec.md/assets')), ['image-001.png']);
   assert.equal(explicitDirWithDot.value.evidence, undefined);
 
-  const nonExtDir = await h.call('export', { file_path: 'two-pages.pdf', format: 'png', output: 'hello.world' });
+  const nonExtDir = await h.call('export', { query: 'two-pages.pdf', format: 'png', output: 'hello.world' });
   assert.equal(nonExtDir.isError, false, JSON.stringify(nonExtDir.error));
   assert.equal(nonExtDir.value.delivery, 'directory');
   assert.equal(nonExtDir.value.directory.mainFilePath, undefined);
@@ -245,31 +245,31 @@ test('single-file and directory exports enforce three-layer separation, clean bo
   assert.deepEqual((await readdir(join(h.directory, 'hello.world'))).sort(), ['page-0001.png', 'page-0002.png']);
   assert.doesNotMatch(nonExtDir.content[0].text, /\b2 pages\b/);
 
-  const multiToFile = await h.call('export', { file_path: 'two-pages.pdf', format: 'png', output: 'pages.png' });
+  const multiToFile = await h.call('export', { query: 'two-pages.pdf', format: 'png', output: 'pages.png' });
   assert.equal(multiToFile.isError, true);
   assert.equal(multiToFile.error.info.code, 'INVALID_ARGS');
   assert.match(multiToFile.error.message, /cannot be written to a single file path/);
   await assert.rejects(readFile(join(h.directory, 'pages.png')), { code: 'ENOENT' });
 
-  const dirWithEvidence = await h.call('export', { file_path: 'two-pages.pdf', format: 'png', output: 'pages-ev', evidence: true });
+  const dirWithEvidence = await h.call('export', { query: 'two-pages.pdf', format: 'png', output: 'pages-ev', evidence: true });
   assert.equal(dirWithEvidence.isError, false, JSON.stringify(dirWithEvidence.error));
   assert.deepEqual(validateJsonSchemaValue(exportSchema, dirWithEvidence.value), []);
   assert.deepEqual((await readdir(join(h.directory, 'pages-ev'))).sort(), ['evidence', 'page-0001.png', 'page-0002.png']);
   assert.ok((await readdir(join(h.directory, 'pages-ev/evidence'))).includes('manifest.json'));
 
-  const managedMd = await h.call('export', { file_path: 'spec.docx', format: 'markdown' });
+  const managedMd = await h.call('export', { query: 'spec.docx', format: 'markdown' });
   assert.equal(managedMd.isError, false, JSON.stringify(managedMd.error));
   assert.equal(managedMd.value.delivery, 'directory');
   assert.ok(managedMd.value.assets?.fileCount === 1);
   assert.equal(managedMd.value.evidence, undefined);
 
-  const managedMdNoAssets = await h.call('export', { file_path: 'spec.docx', format: 'markdown', assets: false });
+  const managedMdNoAssets = await h.call('export', { query: 'spec.docx', format: 'markdown', assets: false });
   assert.equal(managedMdNoAssets.isError, false, JSON.stringify(managedMdNoAssets.error));
   assert.equal(managedMdNoAssets.value.delivery, 'file');
   assert.match(managedMdNoAssets.value.file.path, /\.md$/);
 
   const overlap = await h.call('export', {
-    file_path: 'spec.docx',
+    query: 'spec.docx',
     format: 'markdown',
     output: 'overlap/spec.md',
     assets: 'overlap',
@@ -277,16 +277,13 @@ test('single-file and directory exports enforce three-layer separation, clean bo
   assert.equal(overlap.isError, true);
   assert.equal(overlap.error.info.code, 'INVALID_ARGS');
 
-  for (const [legacyArgs, pattern] of [
-    [{ file_path: 'spec.docx', format: 'markdown', output_dir: 'x' }, /use output/],
-    [{ file_path: 'spec.docx', format: 'markdown', output_path: 'x.md' }, /use output/],
-    [{ file_path: 'spec.docx', format: 'markdown', include_assets: false }, /Use assets \(boolean\)/],
-    [{ file_path: 'spec.docx', format: 'markdown', include_evidence: true }, /Use evidence \(boolean\)/],
+  for (const [key, value] of [
+    ['output_dir', 'x'], ['output_path', 'x.md'], ['include_assets', false], ['include_evidence', true],
   ]) {
-    const res = await h.call('export', legacyArgs);
+    const res = await h.call('export', { query: 'spec.docx', format: 'markdown', [key]: value });
     assert.equal(res.isError, true);
     assert.equal(res.error.info.code, 'INVALID_ARGS');
-    assert.match(res.error.message, pattern);
+    assert.match(res.error.message, new RegExp(`"${key}" is not a declared export argument`));
   }
 });
 
@@ -319,21 +316,22 @@ test('Word table CSV/TSV, universal original (including archived versions), Word
     tableRows: [['Item', 'Value'], ['Alpha', '42'], ['Beta', '99']],
   });
   await writeFile(join(h.directory, 'table.docx'), docxBytes);
-  const wordRead = await h.call('read', { file_path: 'table.docx' });
+  const wordRead = await h.call('read', { query: 'table.docx' });
   assert.equal(wordRead.isError, false, JSON.stringify(wordRead.error));
+  const wordRoot = `docio://${wordRead.value.source.mount}`;
 
-  const origHint = await h.call('read', { file_path: `${wordRead.value.root}/original.docx` });
+  const origHint = await h.call('read', { query: `${wordRoot}/original.docx` });
   assert.equal(origHint.isError, false, JSON.stringify(origHint.error));
   assert.match(origHint.content[0].text, /format="original"/);
   assert.doesNotMatch(origHint.content[0].text, /format=source/);
 
-  const tableUri = `${wordRead.value.root}/tables/1/reading.txt`;
-  const wordCsv = await h.call('export', { file_path: tableUri, format: 'csv', output: 'table.csv' });
+  const tableUri = `${wordRoot}/tables/1/reading.txt`;
+  const wordCsv = await h.call('export', { query: tableUri, format: 'csv', output: 'table.csv' });
   assert.equal(wordCsv.isError, false, JSON.stringify(wordCsv.error));
   assert.equal(wordCsv.value.delivery, 'file');
   assert.match(await readFile(join(h.directory, 'table.csv'), 'utf8'), /Item,Value[\r\n]+Alpha,42[\r\n]+Beta,99/);
 
-  const wordXml = await h.call('export', { file_path: tableUri, format: 'xml', output: 'table.xml' });
+  const wordXml = await h.call('export', { query: tableUri, format: 'xml', output: 'table.xml' });
   assert.equal(wordXml.isError, false, JSON.stringify(wordXml.error));
   assert.equal(wordXml.value.delivery, 'file');
   assert.match(await readFile(join(h.directory, 'table.xml'), 'utf8'), /<w:tbl\b/);
@@ -341,12 +339,12 @@ test('Word table CSV/TSV, universal original (including archived versions), Word
   const pdfV1 = await makePdf(['Version One']);
   const pdfV2 = await makePdf(['Version Two']);
   await writeFile(join(h.directory, 'history.pdf'), pdfV1);
-  const readV1 = await h.call('read', { file_path: 'history.pdf' });
+  const readV1 = await h.call('read', { query: 'history.pdf' });
   assert.equal(readV1.isError, false);
   await writeFile(join(h.directory, 'history.pdf'), pdfV2);
 
   const restoredV1 = await h.call('export', {
-    file_path: 'docio://history.pdf/versions/1/reading.txt',
+    query: 'docio://history.pdf/versions/1/reading.txt',
     format: 'original',
     output: 'restored-v1.pdf',
   });
@@ -355,10 +353,11 @@ test('Word table CSV/TSV, universal original (including archived versions), Word
   assert.deepEqual(await readFile(join(h.directory, 'restored-v1.pdf')), pdfV1);
 
   await writeFile(join(h.directory, 'book.xlsx'), makeXlsx({ cachedB1: '10' }));
-  const xlsxRead = await h.call('read', { file_path: 'book.xlsx' });
+  const xlsxRead = await h.call('read', { query: 'book.xlsx' });
   assert.equal(xlsxRead.isError, false);
+  const xlsxRoot = `docio://${xlsxRead.value.source.mount}`;
   const autoRecalcJson = await h.call('export', {
-    file_path: `${xlsxRead.value.root}/recalculated/reading.txt`,
+    query: `${xlsxRoot}/recalculated/reading.txt`,
     format: 'json',
     output: 'recalc.json',
   });
@@ -370,9 +369,8 @@ test('Word table CSV/TSV, universal original (including archived versions), Word
   const xlsFixture = await readFile(new URL('./fixtures/office/SimpleWithFormula.xls', import.meta.url));
   await writeFile(join(h.directory, 'legacy.xls'), xlsFixture);
   const xlsRecalcJson = await h.call('export', {
-    file_path: 'legacy.xls',
+    query: 'legacy.xls | recalc',
     format: 'json',
-    recalculate: true,
     output: 'legacy-recalc.json',
     evidence: 'audit/legacy-recalc-ev',
   });

@@ -26,7 +26,7 @@ import { groupLines, type ViewGroup, type ViewResult } from '../view/result.js';
 import type { ViewLine } from '../view/project.js';
 import type { SourceDto } from '../resource-types.js';
 import type { ReadingNote } from '../read-window-types.js';
-import { parseResourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
+import { isImageResourceRoute, parseResourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import { parseWorksheetRoute } from '../xlsx/workbook-routes.js';
 import { renderView } from '../presentation/view.js';
 import type { TextResult } from '../presentation/reading.js';
@@ -46,7 +46,7 @@ function sessionIdentity(exec: ToolRunContext): string {
 }
 
 function buildTaskRequest(
-  branch: CompiledBranch, path: string, subResume: TextQuery | undefined, caps: AdapterCaps,
+  branch: CompiledBranch, path: string, subResume: TextQuery | undefined, caps: AdapterCaps, allowImageGuidance = true,
 ): { request: ReadRequest; plan: ViewPlan; args: TextQuery } {
   const plan = buildQueryViewPlan(branch);
   // A long PDF opened with default reading is switched to a paged internal
@@ -64,7 +64,10 @@ function buildTaskRequest(
   const format = isResource ? undefined : documentFormat(path);
   if (!format && !isResource) {
     if (IMAGE_EXTENSIONS.has(extname(path).toLowerCase())) {
-      throw new HostDocumentError('INVALID_ARGS', `"${path}" is an image; use read_image with the same query`, { stage: 'inspect', reason: 'image-on-read' });
+      const message = allowImageGuidance
+        ? `"${path}" is an image; Try read_image with the same query`
+        : `"${path}" is an image; read supports text and outline views only`;
+      throw new HostDocumentError('INVALID_ARGS', message, { stage: 'inspect', reason: 'image-on-read' });
     }
     if (branch.pages) throw new HostDocumentError('INVALID_ARGS', 'pages applies only to documents', { stage: 'inspect' });
     if (branch.rangeReferences) throw new HostDocumentError('INVALID_ARGS', 'range applies only to XLS and XLSX workbooks', { stage: 'inspect' });
@@ -77,12 +80,9 @@ function buildTaskRequest(
     }
     return { request: { kind: 'ordinary-text', args, plan }, plan, args };
   }
-  if (branch.recalc && format && !isWorkbook(format)) {
-    throw new HostDocumentError('INVALID_ARGS', 'recalculate applies only to XLS and XLSX workbooks', { stage: 'inspect' });
-  }
-  if (branch.rangeReferences && format && !isWorkbook(format)) {
-    throw new HostDocumentError('INVALID_ARGS', 'range applies only to XLS and XLSX workbooks', { stage: 'inspect' });
-  }
+  // The extension is only a hint: a .docx payload may in fact be an XLSX
+  // workbook. Format-specific selector and recalculation rules are therefore
+  // checked after the reader has bound the detected source format.
   let parsedResource;
   if (isResource) {
     try {
@@ -94,6 +94,12 @@ function buildTaskRequest(
     // declaration may confirm them but never silently switch the scope.
     if (parsedResource.contentBasis && branch.content && branch.content !== parsedResource.contentBasis) {
       throw new HostDocumentError('INVALID_ARGS', `content="${branch.content}" conflicts with the ${parsedResource.contentBasis}/ resource URI`, { stage: 'inspect' });
+    }
+    if (isImageResourceRoute(parsedResource.route)) {
+      const message = allowImageGuidance
+        ? `"${path}" is an image resource; Try read_image with the same query`
+        : `"${path}" is an image resource; read supports text and outline views only`;
+      throw new HostDocumentError('INVALID_ARGS', message, { stage: 'inspect', reason: 'image-on-read' });
     }
     if (parsedResource.contentBasis) plan.content = parsedResource.contentBasis;
     if (parsedResource.sourceBasis === 'recalculated') plan.recalculate = true;
@@ -126,6 +132,7 @@ interface Chunk {
   mode: Operation['kind'];
   find?: Find;
   source?: SourceDto;
+  documentDisclosure?: 'compact';
   sourceChanged?: true;
   versionHistoryHelp?: true;
   next: TextQuery | null;
@@ -145,6 +152,7 @@ function chunkFromResult(result: TextResult, branch: CompiledBranch): Chunk {
       totalLines: result.totalLines,
       mode: result.mode, ...(result.find !== undefined && { find: withContext(result.find, branch) }),
       ...(result.source ? { source: result.source } : {}),
+      ...(result.documentDisclosure && { documentDisclosure: 'compact' as const }),
       ...(result.sourceChanged && { sourceChanged: true as const }),
       ...(result.versionHistoryHelp && { versionHistoryHelp: true as const }),
       next: (result.window.next as TextQuery | null) ?? null,
@@ -177,6 +185,7 @@ function chunkFromResult(result: TextResult, branch: CompiledBranch): Chunk {
     groups: [{ ...group, lines }], notes: result.notes.map(note => ({ ...note, group: 0 })),
     hints: [], totalLines: result.totalLines, mode,
     ...(find !== undefined && { find: withContext(find, branch) }), source: result.source,
+    ...(result.documentDisclosure && { documentDisclosure: 'compact' as const }),
     ...(result.sourceChanged && { sourceChanged: true as const }),
     ...(result.versionHistoryHelp && { versionHistoryHelp: true as const }),
     next: (result.window.next as TextQuery | null) ?? null, stop: result.window.stop,
@@ -191,6 +200,7 @@ interface Assembly {
   totalLines: number;
   sourceChanged?: true;
   versionHistoryHelp?: true;
+  documentDisclosure?: 'compact';
   sources: SourceDto[];
 }
 
@@ -219,6 +229,7 @@ function appendChunk(assembly: Assembly, chunk: Chunk, branch: CompiledBranch): 
   assembly.totalLines += chunk.groups.reduce((sum, group) => sum + group.totalLines, 0);
   if (chunk.sourceChanged) assembly.sourceChanged = true;
   if (chunk.versionHistoryHelp) assembly.versionHistoryHelp = true;
+  if (chunk.documentDisclosure) assembly.documentDisclosure = 'compact';
   if (chunk.source) assembly.sources.push(chunk.source);
 }
 
@@ -264,6 +275,7 @@ function finalizeValue(assembly: Assembly, query: string, window: ReadWindow): V
     ...(sources.length === 1 ? { source: sources[0]! } : {}),
     ...(assembly.sourceChanged ? { sourceChanged: true as const } : {}),
     ...(assembly.versionHistoryHelp ? { versionHistoryHelp: true as const } : {}),
+    ...(assembly.documentDisclosure ? { documentDisclosure: 'compact' as const } : {}),
     mode,
     ...(uniformFind ? { find: firstFind } : {}),
     ...(assembly.hints.length ? { hints: assembly.hints } : {}),
@@ -298,12 +310,21 @@ interface TaskOutcome {
 async function bindSource(tool: ReadTool, exec: ToolRunContext, path: string): Promise<QuerySourceBinding> {
   const resolved = await resolveReadSource(tool.ctx, exec, path, tool.caps, tool.service);
   const isDocio = looksLikeDocioPath(path);
+  let versionPinned = false;
+  if (isDocio) {
+    try {
+      versionPinned = parseResourceUri(path, { maxEmbeddedDepth: tool.caps.maxEmbeddedDepth, preferImage: false }).version !== undefined;
+    } catch {
+      versionPinned = false;
+    }
+  }
   return {
     path,
     isDocio,
     canonical: resolved.resource?.uri ?? path,
     key: isDocio ? (resolved.resource?.uri ?? path) : resolved.target.targetKey,
-    version: resolved.source.version === undefined ? undefined : String(resolved.source.version),
+    ...(versionPinned ? { versionPinned: true } : {}),
+    version: versionPinned || resolved.source.version === undefined ? undefined : String(resolved.source.version),
     displayPath: resolved.target.displayPath,
   };
 }
@@ -327,15 +348,36 @@ async function runTaskAttempt(
   const { tool, exec, compiled, bindings } = context;
   const branch = compiled.branches[task.branch]!;
   const binding = bindings[task.source]!;
-  const { request } = buildTaskRequest(branch, binding.path, subResume, tool.caps);
+  const { request } = buildTaskRequest(branch, binding.path, subResume, tool.caps, context.allowImageGuidance);
   const taskTool: ReadTool = { ...tool, caps };
-  const result = await readText(taskTool, request, exec, context.allowImageGuidance, {
-    caps,
-    preferSequence: true,
-    defaultReading,
-    ...(limit !== undefined ? { limit } : {}),
-    ...(subResume?.resume !== undefined ? { resume: subResume.resume } : {}),
-  });
+  let result: Awaited<ReturnType<typeof readText>>;
+  try {
+    result = await readText(taskTool, request, exec, context.allowImageGuidance, {
+      caps,
+      preferSequence: true,
+      defaultReading,
+      ...(limit !== undefined ? { limit } : {}),
+      ...(subResume?.resume !== undefined ? { resume: subResume.resume } : {}),
+    });
+  } catch (error) {
+    // A derived document revision can change without touching the host file
+    // version (for example when the reader recipe changes). A stored legacy
+    // position then no longer matches the rebuilt plan; report it as a source
+    // change so the caller repeats the original query instead of resuming.
+    const message = error instanceof Error ? error.message : '';
+    if (binding.documentVersion !== undefined && subResume !== undefined
+      && /source, query or resume position changed/iu.test(message)) {
+      throw sourceChangedError(compiled.query);
+    }
+    throw error;
+  }
+  const observedVersion = result.source?.version;
+  if (observedVersion !== undefined) {
+    if (binding.documentVersion !== undefined && binding.documentVersion !== observedVersion) {
+      throw sourceChangedError(compiled.query);
+    }
+    binding.documentVersion = observedVersion;
+  }
   const chunk = chunkFromResult(result, branch);
   return { chunk, next: chunk.next, stop: chunk.stop };
 }
@@ -357,6 +399,7 @@ function cloneAssembly(assembly: Assembly): Assembly {
     totalLines: assembly.totalLines,
     ...(assembly.sourceChanged && { sourceChanged: true as const }),
     ...(assembly.versionHistoryHelp && { versionHistoryHelp: true as const }),
+    ...(assembly.documentDisclosure && { documentDisclosure: 'compact' as const }),
     sources: [...assembly.sources],
   };
 }
@@ -497,9 +540,10 @@ async function verifyBindings(
     try {
       const current = await bindSource(tool, exec, binding.path);
       const changed = current.key !== binding.key
-        || (binding.version !== undefined && current.version !== binding.version)
+        || (!binding.versionPinned && binding.version !== undefined && current.version !== binding.version)
         || (binding.isDocio && current.canonical !== binding.canonical);
       if (changed) throw sourceChangedError(query);
+      if (binding.documentVersion !== undefined) current.documentVersion = binding.documentVersion;
       next.push(current);
     } catch (error) {
       if (error instanceof HostDocumentError) throw error;

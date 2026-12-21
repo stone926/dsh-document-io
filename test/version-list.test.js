@@ -5,8 +5,8 @@ import { FsError } from '@deepseek-ai/dsh-fs';
 import { resolveAdapterCaps } from '../dist/config.js';
 import { assertDocioRead } from '../dist/contracts.js';
 import { DocumentService } from '../dist/document-service.js';
-import { parseReadRequest } from '../dist/host/request.js';
-import { resolveReadSource } from '../dist/host/source.js';
+import { AdapterRuntime } from '../dist/host/adapter-runtime.js';
+import { createReadDefinition } from '../dist/host/read-tool.js';
 import { renderText } from '../dist/presentation/text.js';
 import { planWindow } from '../dist/presentation/window.js';
 import { memorySource } from './core-facts-fixtures.js';
@@ -101,21 +101,79 @@ test('the DSH adapter requires source read permission for version history and ex
   const caps = resolveAdapterCaps({});
   const file_path = 'docio://brief.pdf/versions';
   const target = { targetKey: 'brief-id', displayPath: 'brief.pdf' };
-  const fs = {
-    resolve: async () => target,
-    stat: async () => ({ type: 'file', version: 'v1', size: 10 }),
-    async readByteRange(actualTarget, range) {
-      assert.equal(actualTarget, target);
-      assert.deepEqual(range, { offset: 0, length: 1 });
-      throw new FsError('Source content is restricted.', 'FS_PERMISSION_DENIED');
-    },
+  const entries = [
+    'v1 (historical; initial) | 2026-01-01T00:00:00.000Z | 10 B | sha256:aaaaaaaaaaaa | 1 page | docio://brief.pdf/versions/1',
+    'v2 (historical; bytes-changed) | 2026-01-01T00:00:01.000Z | 10 B | sha256:bbbbbbbbbbbb | 1 page | docio://brief.pdf/versions/2',
+    'v3 (current; bytes-changed) | 2026-01-01T00:00:02.000Z | 10 B | sha256:cccccccccccc | 1 page | docio://brief.pdf/versions/3',
+  ];
+  const source = { displayPath: 'brief.pdf', mount: 'brief.pdf', version: 3, format: 'pdf', locationKind: 'pdf-page' };
+  const read = async ({ query, ...rest }, { denied = false } = {}) => {
+    const fs = {
+      config: { resourceNamespace: caps.resourceNamespace },
+      resolve: async () => target,
+      stat: async () => ({ type: 'file', version: 'v1', size: 10 }),
+      async readByteRange(actualTarget, range) {
+        assert.equal(actualTarget, target);
+        assert.deepEqual(range, { offset: 0, length: 1 });
+        if (denied) throw new FsError('Source content is restricted.', 'FS_PERMISSION_DENIED');
+        return Buffer.from('%PDF');
+      },
+    };
+    const service = {
+      config: {},
+      resolveResource: async () => ({
+        sourcePath: target.displayPath, sourceIdentity: target.targetKey,
+        world: caps.resourceNamespace, format: 'pdf', route: 'versions',
+      }),
+      async withReading(_input, work) {
+        return work({
+          source,
+          async read(_target, offset, limit) {
+            return {
+              source, root: 'docio://brief.pdf', resourceUri: file_path, route: 'versions', offset,
+              totalLines: entries.length, facts: { quality: 'not-verified' },
+              lines: entries.slice(offset - 1, offset - 1 + limit).map((text, index) => ({ number: offset + index, text })),
+              alerts: [], references: [],
+            };
+          },
+          async freeze() { assert.fail('version history is not a frozen navigation reading'); },
+          async worksheets() { return []; },
+        });
+      },
+    };
+    const ctx = {
+      fs, get: () => undefined, emit: () => {},
+      workingDirectory: { async ensure(agent) { return agent.session.header.cwd; } },
+    };
+    const runtime = new AdapterRuntime(service, caps, assert.fail);
+    const original = {
+      description: 'Read text', parameters: { type: 'object', properties: {} },
+      output: { schema: {}, render: () => [], presentationMeta: () => null },
+      async execute() { throw new Error('native read is not used by query reads'); },
+    };
+    const definition = createReadDefinition(ctx, original, runtime, new Set());
+    const agent = { session: { header: { id: 'version-list-session', cwd: process.cwd() } }, options: {} };
+    const exec = { agent, signal: new AbortController().signal, callId: 'call-1' };
+    return definition.execute({ query, ...rest }, exec);
   };
-  const service = { resolveResource: async () => ({ sourcePath: target.displayPath, sourceIdentity: target.targetKey,
-    world: caps.resourceNamespace, format: 'pdf', route: 'versions' }) };
-  const exec = { agent: { session: { header: { id: 'session', cwd: process.cwd() } } } };
-  await assert.rejects(resolveReadSource({ fs }, exec, file_path, caps, service), { code: 'FS_PERMISSION_DENIED' });
-  for (const selector of [{ view: 'outline' }, { view: 'image' }, { find: 'current' }]) {
-    assert.throws(() => parseReadRequest({ file_path, ...selector }, caps), { code: 'INVALID_ARGS' });
+
+  // Reading a version list authorizes the source content before exposing any entries.
+  await assert.rejects(read({ query: file_path }, { denied: true }), { code: 'FS_PERMISSION_DENIED' });
+  for (const stage of ['outline', 'rg current', 'hidden', 'all', 'visible', 'pages 1', 'range Sheet1', 'recalc']) {
+    const error = await read({ query: file_path + ' | ' + stage }).catch(caught => caught);
+    assert.equal(error.code, 'INVALID_ARGS', stage);
+    assert.match(error.message, /Version history accepts a plain text read; use lines or limit to select entries/u, stage);
   }
-  assert.equal(parseReadRequest({ file_path, lines: '2-', limit: 1 }, caps).kind, 'document-text');
+
+  // Plain-text selection and limit are the supported version-history window controls.
+  const first = await read({ query: file_path + ' | lines 2-', limit: 1 });
+  assertDocioRead(first);
+  assert.equal(first.kind, 'docio-view');
+  assert.equal(first.groups[0].file_path, file_path);
+  assert.deepEqual(first.lines.map(line => [line.number, line.text]), [[2, entries[1]]]);
+  assert.equal(typeof first.window.next.resume, 'string');
+  const second = await read({ resume: first.window.next.resume });
+  assert.deepEqual(second.lines.map(line => [line.number, line.text]), [[3, entries[2]]]);
+  assert.equal(second.window.next, null);
+  assert.equal(second.window.stop, 'end');
 });

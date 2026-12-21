@@ -16,7 +16,8 @@ export function viewAddress(source: SourceDto, groups: readonly ViewGroup[]) {
   const extent = common && part.total ? part.total + ' ' + part.kind + (part.total === 1 ? '' : 's') : '';
   const label = (group: ViewGroup) => {
     const { route, mount, version } = parseResourceUri(group.file_path);
-    if (mount !== source.mount || version !== source.version) return group.file_path;
+    if (mount !== source.mount) return group.file_path;
+    if (version !== undefined ? version !== source.version : source.versionRoot !== undefined) return group.file_path;
     return resourcePart({ source, route, part: group.part, lines: group.lines });
   };
   return {

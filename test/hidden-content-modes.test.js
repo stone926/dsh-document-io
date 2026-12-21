@@ -5,8 +5,9 @@ import { join } from 'node:path';
 import { PDFDocument, rgb, PDFName, PDFNumber, PDFString, StandardFonts, pushGraphicsState, popGraphicsState, PDFOperator, PDFOperatorNames } from '@cantoo/pdf-lib';
 import { zipSync, strToU8 } from 'fflate';
 import { resolveAdapterCaps } from '../dist/config.js';
-import { parseImageRequest, parseReadRequest } from '../dist/host/request.js';
+import { parseReadQueryArgs } from '../dist/host/query-args.js';
 import { validateExportOptions } from '../dist/export/plan.js';
+import { compileQuery } from '../dist/query/compile.js';
 import { parseResourceUri } from '../dist/resource-uri.js';
 import { hostHarness, makePptx } from './host-document-fixture.js';
 import { docx, W } from './word-docx-fixture.js';
@@ -49,13 +50,48 @@ test('content basis URI grammar supports hidden/ and all/, normalizes compound o
     assert.throws(() => parseResourceUri(invalid), { code: 'DOCUMENT_INVALID_URI' }, invalid);
   }
 
-  assert.throws(() => parseReadRequest({ file_path: 'docio://deck.pptx/all/reading.txt', content: 'visible' }, caps), { code: 'INVALID_ARGS' });
-  assert.throws(() => parseReadRequest({ file_path: 'deck.pptx', view: 'outline', content: 'hidden' }, caps), { code: 'INVALID_ARGS' });
-  assert.throws(() => parseReadRequest({ file_path: 'notes.txt', content: 'hidden' }, caps), { code: 'INVALID_ARGS' });
-  assert.throws(() => parseImageRequest({ file_path: 'docio://deck.pptx/hidden/reading.txt' }, caps), { code: 'INVALID_ARGS' });
+  // Stage order and tool capability are validated before binding a source.
+  assert.throws(() => compileQuery('deck.pptx | outline | hidden', { tool: 'read', caps }), /must come before 'outline'/u);
+  assert.throws(() => compileQuery('notes.txt | outline | hidden', { tool: 'read', caps }), /must come before 'outline'/u);
+  assert.throws(() => compileQuery('docio://deck.pptx | hidden | outline', { tool: 'read_image', caps }), /read_image does not support hidden/u);
+  // Legacy arguments are rejected before any source is read.
+  for (const legacy of [
+    { file_path: 'docio://deck.pptx/all/reading.txt', content: 'visible' },
+    { file_path: 'deck.pptx', view: 'outline', content: 'hidden' },
+    { file_path: 'notes.txt', content: 'hidden' },
+  ]) {
+    assert.throws(() => parseReadQueryArgs(legacy, caps), { code: 'INVALID_ARGS', message: /put paths and stages in query/u });
+  }
   assert.throws(() => validateExportOptions({ format: 'pdf', content: 'all' }), { code: 'INVALID_ARGS' });
   assert.throws(() => validateExportOptions({ format: 'png', content: 'hidden' }), { code: 'INVALID_ARGS' });
   assert.equal(validateExportOptions({ format: 'markdown', content: 'all' }).content, 'all');
+});
+
+test('content stages reject plain text and URI conflicts through the query path', async t => {
+  const h = await hostHarness(t);
+  await writeFile(join(h.directory, 'notes.txt'), 'plain text only\n');
+  await writeFile(join(h.directory, 'contract.docx'), docx('<w:p><w:r><w:t>Public clause</w:t></w:r></w:p>'));
+  const plainHidden = await h.call('read', { query: 'notes.txt | hidden' });
+  assert.equal(plainHidden.isError, true);
+  assert.equal(plainHidden.error.info.code, 'INVALID_ARGS');
+  assert.match(plainHidden.error.message, /content applies only to documents/u);
+
+  const mounted = await h.call('read', { query: 'contract.docx' });
+  assert.equal(mounted.isError, false, JSON.stringify(mounted.error));
+  for (const [query, pattern] of [
+    ['docio://contract.docx/all | visible', /content="visible" conflicts with the all\/ resource URI/u],
+    ['docio://contract.docx/all | hidden', /content="hidden" conflicts with the all\/ resource URI/u],
+    ['docio://contract.docx/hidden | all', /content="all" conflicts with the hidden\/ resource URI/u],
+  ]) {
+    const conflict = await h.call('read', { query });
+    assert.equal(conflict.isError, true, query);
+    assert.equal(conflict.error.info.code, 'INVALID_ARGS', query);
+    assert.match(conflict.error.message, pattern, query);
+  }
+  const imageHidden = await h.call('read_image', { query: 'docio://contract.docx/hidden' });
+  assert.equal(imageHidden.isError, true);
+  assert.equal(imageHidden.error.info.code, 'INVALID_ARGS');
+  assert.match(imageHidden.error.message, /hidden\/ is a text content view and cannot be rendered as an image/u);
 });
 
 test('Word supports visible, hidden, and all modes across vanish, webHidden, specVanish, hidden drawings, and tracked revisions', async t => {
@@ -75,21 +111,21 @@ test('Word supports visible, hidden, and all modes across vanish, webHidden, spe
     + '<w:ins w:id="3" w:author="Ben"><w:r><w:t>Inserted clause</w:t></w:r></w:ins></w:p>';
   await writeFile(join(h.directory, 'contract.docx'), docx(body));
 
-  const visible = await h.call('read', { file_path: 'contract.docx' });
+  const visible = await h.call('read', { query: 'contract.docx' });
   assert.equal(visible.isError, false, JSON.stringify(visible.error));
   const visText = visible.content[0].text;
   assert.match(visText, /Public clause/);
   assert.match(visText, /Inserted clause/);
   assert.doesNotMatch(visText, /Vanish secret|WebHidden secret|SpecVanish secret|Hidden textbox note|Deleted clause|\[hidden text/);
-  assert.match(visText, /\(Hidden: .*content="hidden"\)/);
+  assert.match(visText, /\(Hidden: 3 hidden texts, 1 hidden drawing, 1 deleted revision, 1 tracked insertion · add stage hidden\)/);
 
-  // Zero-hit search on visible text suggests content="hidden" or content="all".
-  const miss = await h.call('read', { file_path: 'contract.docx', find: 'Deleted clause' });
+  // Zero-hit search on visible text suggests adding the hidden stage.
+  const miss = await h.call('read', { query: "contract.docx | rg -Fi 'Deleted clause'" });
   assert.equal(miss.isError, false);
-  assert.match(miss.content[0].text, /hidden content excluded · content="hidden"/);
+  assert.match(miss.content[0].text, /Hidden content exists \(.*\) · add stage hidden/);
 
-  // content="hidden" and docio://.../hidden return identical hidden items.
-  const hiddenByParam = await h.call('read', { file_path: 'contract.docx', content: 'hidden' });
+  // The hidden stage and docio://.../hidden return identical hidden items.
+  const hiddenByParam = await h.call('read', { query: 'contract.docx | hidden' });
   assert.equal(hiddenByParam.isError, false, JSON.stringify(hiddenByParam.error));
   const hiddenText = hiddenByParam.content[0].text;
   assert.match(hiddenText, /Vanish secret/);
@@ -99,12 +135,12 @@ test('Word supports visible, hidden, and all modes across vanish, webHidden, spe
   assert.match(hiddenText, /Deleted clause/);
   assert.doesNotMatch(hiddenText, /Public clause/);
 
-  const hiddenByUri = await h.call('read', { file_path: 'docio://contract.docx/hidden' });
+  const hiddenByUri = await h.call('read', { query: 'docio://contract.docx/hidden' });
   assert.equal(hiddenByUri.isError, false, JSON.stringify(hiddenByUri.error));
   assert.deepEqual(hiddenByUri.value.lines, hiddenByParam.value.lines);
 
-  // content="all" shows visible + hidden + revisions inline.
-  const all = await h.call('read', { file_path: 'contract.docx', content: 'all' });
+  // The all stage shows visible + hidden + revisions inline.
+  const all = await h.call('read', { query: 'contract.docx | all' });
   assert.equal(all.isError, false, JSON.stringify(all.error));
   const allText = all.content[0].text;
   assert.match(allText, /Public clause/);
@@ -112,14 +148,14 @@ test('Word supports visible, hidden, and all modes across vanish, webHidden, spe
   assert.match(allText, /Deleted clause/);
   assert.match(allText, /Inserted clause/);
 
-  // Export respects content="all" and content="hidden".
-  const expAll = await h.call('export', { file_path: 'contract.docx', format: 'markdown', content: 'all', output: 'all.md' });
+  // Export respects the all and hidden content stages.
+  const expAll = await h.call('export', { query: 'contract.docx | all', format: 'markdown', output: 'all.md' });
   assert.equal(expAll.isError, false, JSON.stringify(expAll.error));
   const expAllBody = await readFile(expAll.value.file.path, 'utf8');
   assert.match(expAllBody, /Public clause/);
   assert.match(expAllBody, /Deleted clause/);
 
-  const expHidden = await h.call('export', { file_path: 'contract.docx', format: 'text', content: 'hidden', output: 'hidden.txt' });
+  const expHidden = await h.call('export', { query: 'contract.docx | hidden', format: 'text', output: 'hidden.txt' });
   assert.equal(expHidden.isError, false, JSON.stringify(expHidden.error));
   const expHiddenBody = await readFile(expHidden.value.file.path, 'utf8');
   assert.match(expHiddenBody, /Vanish secret/);
@@ -148,20 +184,20 @@ test('PowerPoint isolates hidden shapes, hidden groups, and hidden slides while 
   ));
   await writeFile(join(h.directory, 'deck.pptx'), files);
 
-  const visible = await h.call('read', { file_path: 'deck.pptx' });
+  const visible = await h.call('read', { query: 'deck.pptx' });
   assert.equal(visible.isError, false, JSON.stringify(visible.error));
   assert.match(visible.content[0].text, /Visible slide one/);
   assert.doesNotMatch(visible.content[0].text, /Hidden shape draft|Inherited group hidden|Backup hidden slide/);
   assert.match(visible.content[0].text, /\(Hidden: 1 hidden slide, 2 hidden shapes/);
 
-  const hidden = await h.call('read', { file_path: 'deck.pptx', content: 'hidden' });
+  const hidden = await h.call('read', { query: 'deck.pptx | hidden' });
   assert.equal(hidden.isError, false, JSON.stringify(hidden.error));
   assert.match(hidden.content[0].text, /Hidden shape draft/);
   assert.match(hidden.content[0].text, /Inherited group hidden/);
   assert.match(hidden.content[0].text, /Backup hidden slide/);
   assert.doesNotMatch(hidden.content[0].text, /Visible slide one/);
 
-  const all = await h.call('read', { file_path: 'deck.pptx', content: 'all' });
+  const all = await h.call('read', { query: 'deck.pptx | all' });
   assert.equal(all.isError, false, JSON.stringify(all.error));
   assert.match(all.content[0].text, /Visible slide one/);
   assert.match(all.content[0].text, /Hidden shape draft/);
@@ -169,7 +205,7 @@ test('PowerPoint isolates hidden shapes, hidden groups, and hidden slides while 
   assert.match(all.content[0].text, /Backup hidden slide/);
 
   // Explicit page read of a hidden slide still delivers it with [Slide 2 (hidden)].
-  const explicitHiddenSlide = await h.call('read', { file_path: 'deck.pptx', pages: '2' });
+  const explicitHiddenSlide = await h.call('read', { query: 'deck.pptx | pages 2' });
   assert.equal(explicitHiddenSlide.isError, false, JSON.stringify(explicitHiddenSlide.error));
   assert.match(explicitHiddenSlide.content[0].text, /Backup hidden slide/);
 });
@@ -207,32 +243,32 @@ test('Excel unifies zero-height/zero-width hidden detection and supports visible
   }));
   await writeFile(join(h.directory, 'metrics.xlsx'), wb);
 
-  const visible = await h.call('read', { file_path: 'metrics.xlsx' });
+  const visible = await h.call('read', { query: 'metrics.xlsx' });
   assert.equal(visible.isError, false, JSON.stringify(visible.error));
   assert.match(visible.content[0].text, /VisibleRow/);
   assert.match(visible.content[0].text, /\[row 2 hidden\]/);
   assert.doesNotMatch(visible.content[0].text, /ZeroHeightRow|ZeroWidthCol|HiddenSheetCell/);
   assert.match(visible.content[0].text, /\(Hidden: 1 hidden sheet, 1 hidden row, 1 hidden col/);
 
-  const hidden = await h.call('read', { file_path: 'metrics.xlsx', content: 'hidden' });
+  const hidden = await h.call('read', { query: 'metrics.xlsx | hidden' });
   assert.equal(hidden.isError, false, JSON.stringify(hidden.error));
   assert.match(hidden.content[0].text, /ZeroHeightRow/);
   assert.match(hidden.content[0].text, /ZeroWidthCol/);
   assert.match(hidden.content[0].text, /HiddenSheetCell/);
   assert.doesNotMatch(hidden.content[0].text, /VisibleRow/);
 
-  const all = await h.call('read', { file_path: 'metrics.xlsx', content: 'all' });
+  const all = await h.call('read', { query: 'metrics.xlsx | all' });
   assert.equal(all.isError, false, JSON.stringify(all.error));
   assert.match(all.content[0].text, /VisibleRow/);
   assert.match(all.content[0].text, /ZeroHeightRow.*\[hidden\]/);
   assert.match(all.content[0].text, /HiddenSheetCell/);
 
-  const csvVisible = await h.call('export', { file_path: 'metrics.xlsx', format: 'csv', range: 'Main', output: 'vis.csv' });
+  const csvVisible = await h.call('export', { query: 'metrics.xlsx | range Main', format: 'csv', output: 'vis.csv' });
   assert.equal(csvVisible.isError, false, JSON.stringify(csvVisible.error));
   assert.equal(await readFile(csvVisible.value.file.path, 'utf8'), 'Item\r\nVisibleRow\r\n');
-  assert.match(csvVisible.content[0].text, /Excluded 1 hidden\/filtered row and 1 hidden column; pass content="all" to include them/);
+  assert.match(csvVisible.content[0].text, /Excluded 1 hidden\/filtered row and 1 hidden column; add stage all to include them/);
 
-  const csvAll = await h.call('export', { file_path: 'metrics.xlsx', format: 'csv', range: 'Main', content: 'all', output: 'all.csv' });
+  const csvAll = await h.call('export', { query: 'metrics.xlsx | all | range Main', format: 'csv', output: 'all.csv' });
   assert.equal(csvAll.isError, false, JSON.stringify(csvAll.error));
   assert.match(await readFile(csvAll.value.file.path, 'utf8'), /ZeroHeightRow,77/);
 });
@@ -271,26 +307,26 @@ test('PDF separates non-scan invisible Tr=3 text, reads annotation /F hidden fla
   }));
   await writeFile(join(h.directory, 'layered.pdf'), Buffer.from(await doc.save()));
 
-  const visible = await h.call('read', { file_path: 'layered.pdf' });
+  const visible = await h.call('read', { query: 'layered.pdf' });
   assert.equal(visible.isError, false, JSON.stringify(visible.error));
   assert.match(visible.content[0].text, /Visible paragraph line/);
   assert.doesNotMatch(visible.content[0].text, /Invisible watermark text/);
   assert.match(visible.content[0].text, /\(Hidden: .*invisible text line.*hidden layer.*hidden form field/);
 
-  const hidden = await h.call('read', { file_path: 'layered.pdf', content: 'hidden' });
+  const hidden = await h.call('read', { query: 'layered.pdf | hidden' });
   assert.equal(hidden.isError, false, JSON.stringify(hidden.error));
   assert.match(hidden.content[0].text, /\[hidden text\] Invisible watermark text/);
   assert.match(hidden.content[0].text, /\[hidden form\] InternalCode = SECRET-99/);
   assert.match(hidden.content[0].text, /\[Hidden PDF layers \(OCG\): InternalMarks\]/);
   assert.doesNotMatch(hidden.content[0].text, /Visible paragraph line/);
 
-  const all = await h.call('read', { file_path: 'layered.pdf', content: 'all' });
+  const all = await h.call('read', { query: 'layered.pdf | all' });
   assert.equal(all.isError, false, JSON.stringify(all.error));
   assert.match(all.content[0].text, /Visible paragraph line/);
   assert.match(all.content[0].text, /\[hidden text\] Invisible watermark text/);
   assert.match(all.content[0].text, /InternalMarks/);
 
-  const forms = await h.call('read', { file_path: 'docio://layered.pdf/forms.txt' });
+  const forms = await h.call('read', { query: 'docio://layered.pdf/forms.txt' });
   assert.equal(forms.isError, false, JSON.stringify(forms.error));
   assert.match(forms.content[0].text, /InternalCode = SECRET-99 \[hidden\]/);
 });
@@ -305,16 +341,16 @@ test('PDF white text on blank paper stays out of visible reading and prose expor
   page.drawText('Visible formula', { x: 30, y: 60, size: 15, color: rgb(1,1,1) });
   await writeFile(join(h.directory, 'contrast.pdf'), Buffer.from(await doc.save()));
   const file_path = 'contrast.pdf';
-  const visible = await h.call('read', { file_path, pages: '1' });
+  const visible = await h.call('read', { query: file_path + ' | pages 1' });
   assert.equal(visible.isError, false, JSON.stringify(visible.error));
   assert.match(visible.content[0].text, /Worked example[\s\S]*Visible formula/u);
-  assert.match(visible.content[0].text, /Hidden: 1 invisible text line.*content="hidden"/u);
+  assert.match(visible.content[0].text, /Hidden: 1 invisible text line.*add stage hidden/u);
   assert.doesNotMatch(visible.content[0].text, /Later proof/u);
-  const hidden = await h.call('read', { file_path, pages: '1', content: 'hidden' });
+  const hidden = await h.call('read', { query: file_path + ' | hidden | pages 1' });
   assert.match(hidden.content[0].text, /\[hidden text\] Later proof/u);
   assert.doesNotMatch(hidden.content[0].text, /Visible formula/u);
   for (const [format, ext] of [['text','txt'], ['html','html'], ['markdown','md']]) {
-    const out = await h.call('export', { file_path, format, output: 'contrast.' + ext });
+    const out = await h.call('export', { query: file_path, format, output: 'contrast.' + ext });
     assert.equal(out.isError, false, JSON.stringify(out.error));
     const body = await readFile(out.value.file.path, 'utf8');
     assert.doesNotMatch(body, /Later proof/u);
@@ -350,7 +386,7 @@ test('Ebook separates static hidden elements and nonlinear chapters while exempt
   }));
   await writeFile(join(h.directory, 'book.epub'), epub);
 
-  const visible = await h.call('read', { file_path: 'book.epub' });
+  const visible = await h.call('read', { query: 'book.epub' });
   assert.equal(visible.isError, false, JSON.stringify(visible.error));
   assert.match(visible.content[0].text, /Visible sentence/);
   // Popup footnote referenced by body anchor must be preserved in visible reading!
@@ -358,7 +394,7 @@ test('Ebook separates static hidden elements and nonlinear chapters while exempt
   assert.doesNotMatch(visible.content[0].text, /HtmlHidden secret|DisplayNone secret|VisibilityHidden secret/);
   assert.match(visible.content[0].text, /\(Hidden: 3 hidden blocks, 1 nonlinear section/);
 
-  const hidden = await h.call('read', { file_path: 'book.epub', content: 'hidden' });
+  const hidden = await h.call('read', { query: 'book.epub | hidden' });
   assert.equal(hidden.isError, false, JSON.stringify(hidden.error));
   assert.match(hidden.content[0].text, /\[hidden \(html-hidden\)\] HtmlHidden secret/);
   assert.match(hidden.content[0].text, /\[hidden \(display-none\)\] DisplayNone secret/);
@@ -366,7 +402,7 @@ test('Ebook separates static hidden elements and nonlinear chapters while exempt
   assert.match(hidden.content[0].text, /Nonlinear answer 42/);
   assert.doesNotMatch(hidden.content[0].text, /Visible sentence/);
 
-  const all = await h.call('read', { file_path: 'book.epub', content: 'all' });
+  const all = await h.call('read', { query: 'book.epub | all' });
   assert.equal(all.isError, false, JSON.stringify(all.error));
   assert.match(all.content[0].text, /Visible sentence/);
   assert.match(all.content[0].text, /DisplayNone secret/);
@@ -380,12 +416,12 @@ test('Ebook separates static hidden elements and nonlinear chapters while exempt
     'c1.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Clean body only</p></body></html>'),
   }));
   await writeFile(join(h.directory, 'clean.epub'), cleanEpub);
-  const cleanVis = await h.call('read', { file_path: 'clean.epub' });
+  const cleanVis = await h.call('read', { query: 'clean.epub' });
   assert.doesNotMatch(cleanVis.content[0].text, /\(Hidden:/);
-  const cleanHidden = await h.call('read', { file_path: 'clean.epub', content: 'hidden' });
+  const cleanHidden = await h.call('read', { query: 'clean.epub | hidden' });
   assert.equal(cleanHidden.isError, false, JSON.stringify(cleanHidden.error));
   assert.match(cleanHidden.content[0].text, /No hidden content in this document/);
-  const cleanAll = await h.call('read', { file_path: 'clean.epub', content: 'all' });
+  const cleanAll = await h.call('read', { query: 'clean.epub | all' });
   assert.equal(cleanAll.isError, false, JSON.stringify(cleanAll.error));
   assert.match(cleanAll.content[0].text, /Clean body only/);
 });

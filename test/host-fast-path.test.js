@@ -15,14 +15,14 @@ test('non-vision route fails with MODEL_DOES_NOT_SUPPORT_IMAGES and valid capabi
   const h = await createHost(t, { modalities: ['text'] });
   await writeFile(join(h.directory, 'sample.pdf'), await makePdf(['Hello']));
 
-  const res = await h.call('read_image', { file_path: 'sample.pdf', pages: '1' });
+  const res = await h.call('read_image', { query: 'sample.pdf | pages 1' });
   assert.equal(res.isError, true);
   assert.equal(res.error.info.code, 'MODEL_DOES_NOT_SUPPORT_IMAGES');
   assert.match(res.error.message, /does not accept images/);
 
   const imageTool = h.ctx.tools.get('read_image', h.agent);
   await assert.rejects(
-    imageTool.execute({ file_path: 'sample.pdf', pages: '1' }, { agent: h.agent, signal: new AbortController().signal }),
+    imageTool.execute({ query: 'sample.pdf | pages 1' }, { agent: h.agent, signal: new AbortController().signal }),
     error => {
       assert.equal(error.code, 'MODEL_DOES_NOT_SUPPORT_IMAGES');
       assert.equal(error.diagnosticDTO.category, 'capability');
@@ -39,31 +39,45 @@ test('presentCall, isConcurrencySafe, cross-tool argument guidance, and unavaila
   const imageTool = h.ctx.tools.get('read_image', h.agent);
   const exportTool = h.ctx.tools.get('export', h.agent);
 
-  assert.equal(readTool.isConcurrencySafe({ file_path: 'a.pdf', view: 'outline', pages: '1-3' }), true);
-  assert.equal(readTool.isConcurrencySafe({ file_path: 'a.pdf', view: 'image@96', pages: '1-3' }), false);
-  assert.equal(readTool.isConcurrencySafe({ file_path: 'a.xlsx', range: 'Q1!A1:D10' }), true);
-  assert.equal(readTool.isConcurrencySafe({}), false);
-  assert.equal(imageTool.isConcurrencySafe({ file_path: 'a.xlsx', range: 'Q1', dpi: 144 }), true);
-  assert.equal(imageTool.isConcurrencySafe({ file_path: 'a.xlsx', range: ['Q1!A1:C5', 'Q2'] }), true);
-  assert.equal(imageTool.isConcurrencySafe({}), false);
-  assert.equal(exportTool.isConcurrencySafe({ file_path: 'a.xlsx', format: 'pdf' }), false);
+  for (const [tool, args] of [
+    ['read', { query: 'a.pdf | outline | pages 1-3' }],
+    ['read', { query: 'a.xlsx | range Q1!A1:D10' }],
+    ['read', {}],
+    ['read_image', { query: 'a.xlsx | range Q1', dpi: 144 }],
+    ['read_image', { query: 'a.xlsx | range Q1!A1:C5 Q2' }],
+    ['read_image', {}],
+    ['export', { query: 'a.xlsx', format: 'pdf' }],
+  ]) {
+    const definition = { read: readTool, read_image: imageTool, export: exportTool }[tool];
+    assert.equal(definition.isConcurrencySafe(args), false, tool + ' ' + JSON.stringify(args));
+  }
 
-  assert.equal(readTool.presentCall({ file_path: 'a.pdf', view: 'outline' }).title, 'Outline a.pdf');
-  assert.equal(readTool.presentCall({ file_path: 'a.pdf', find: 'revenue' }).title, 'Search a.pdf for "revenue"');
-  assert.equal(readTool.presentCall({ file_path: 'a.xlsx', range: 'Q1!A1:D10' }).title, 'Read a.xlsx (Q1!A1:D10)');
-  assert.equal(imageTool.presentCall({ file_path: 'a.xlsx', range: 'Q1', dpi: 144 }).title, 'Render a.xlsx (Q1, 144 DPI)');
-  assert.equal(exportTool.presentCall({ file_path: 'a.xlsx', format: 'pdf', recalculate: true }).title, 'Export a.xlsx as pdf (recalculated)');
+  assert.equal(readTool.presentCall({ query: 'a.pdf | outline' }).title, 'Read a.pdf | outline');
+  assert.equal(readTool.presentCall({ query: 'a.pdf | rg -Fi revenue' }).title, 'Read a.pdf | rg -Fi revenue');
+  assert.equal(readTool.presentCall({ query: 'a.xlsx | range Q1!A1:D10' }).title, 'Read a.xlsx | range Q1!A1:D10');
+  assert.equal(readTool.presentCall({ query: 'a.pdf', limit: 2 }).title, 'Read a.pdf (limit 2)');
+  assert.equal(readTool.presentCall({ resume: 'c_0123456789abcdef01234567' }).title, 'Resume read');
+  assert.equal(imageTool.presentCall({ query: 'a.xlsx | range Q1', dpi: 144 }).title, 'Render a.xlsx | range Q1 (144 DPI)');
+  assert.equal(exportTool.presentCall({ query: 'a.xlsx | recalc', format: 'pdf' }).title, 'Export a.xlsx | recalc as pdf');
 
   await writeFile(join(h.directory, 'a.pdf'), await makePdf(['Alpha']));
-  for (const [args, expected] of [
-    [{ file_path: 'a.pdf', view: 'outline' }, /applies only to read/],
-    [{ file_path: 'a.pdf', lines: '1-' }, /applies only to read/],
-    [{ file_path: 'a.pdf', format: 'pdf' }, /applies only to export/],
-    [{ file_path: 'a.pdf', page: 1 }, /Use pages="1"/],
-    [{ file_path: 'a.xlsx', sheet: 'Q1' }, /Unknown sheet argument\. Use range="Q1"/],
+  await writeFile(join(h.directory, 'figure.png'), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  for (const [tool, args, expected] of [
+    ['read_image', { query: 'a.pdf | outline' }, /read_image does not support outline/u],
+    ['read_image', { query: 'a.pdf | lines 1-' }, /read_image does not support lines/u],
+    ['read_image', { query: 'a.pdf | rg -Fi Alpha' }, /read_image does not support rg/u],
+    ['read_image', { query: 'a.pdf | visible' }, /read_image does not support visible/u],
+    ['read_image', { file_path: 'a.pdf', pages: '1' }, /"file_path" is not a declared argument; put paths and stages in query/u],
+    ['read_image', { query: 'a.pdf | pages 1', format: 'pdf' }, /"format" is not a declared argument; read_image accepts query and dpi/u],
+    ['read_image', { query: 'a.pdf | pages 1', page: 1 }, /"page" is not a declared argument; read_image accepts query and dpi/u],
+    ['read_image', { query: 'a.xlsx | range Q1', sheet: 'Q1' }, /"sheet" is not a declared argument; read_image accepts query and dpi/u],
+    ['read', { query: 'a.pdf', view: 'outline' }, /"view" is not a declared argument; put paths and stages in query/u],
+    ['read', { query: 'a.pdf', detail: true }, /"detail" is not a declared argument; read accepts query, resume and limit/u],
+    ['read', { query: 'figure.png' }, /figure\.png" is an image; Try read_image with the same query/u],
+    ['read', { query: 'a.pdf | pages 0' }, /Invalid query at chars? \d/u],
   ]) {
-    const res = await h.call('read_image', args);
-    assert.equal(res.isError, true);
+    const res = await h.call(tool, args);
+    assert.equal(res.isError, true, tool + ' ' + JSON.stringify(args));
     assert.equal(res.error.info.code, 'INVALID_ARGS');
     assert.match(res.error.message, expected);
   }
@@ -127,7 +141,7 @@ test('one-byte auth fast path avoids redundant snapshots on warm reads while enf
     return bytes;
   };
 
-  const first = await h.call('read', { file_path: 'report.pdf', limit: 2 });
+  const first = await h.call('read', { query: 'report.pdf', limit: 2 });
   assert.equal(first.isError, false, JSON.stringify(first.error));
   assert.ok(readRanges.some(entry => entry.length > 1));
 
@@ -140,40 +154,40 @@ test('one-byte auth fast path avoids redundant snapshots on warm reads while enf
   };
 
   readRanges.length = 0;
-  const continued = await h.call('read', { file_path: first.value.window.next.file_path, lines: first.value.window.next.lines, limit: 2 });
+  const continued = await h.call('read', { resume: first.value.window.next.resume, limit: 2 });
   assert.equal(continued.isError, false, JSON.stringify(continued.error));
   assert.equal(snapshotCalls, 0);
   assert.deepEqual(readRanges, [{ offset: 0, length: 1 }]);
 
   readRanges.length = 0;
-  const outline = await h.call('read', { file_path: 'report.pdf', view: 'outline' });
+  const outline = await h.call('read', { query: 'report.pdf | outline' });
   assert.equal(outline.isError, false, JSON.stringify(outline.error));
   assert.equal(snapshotCalls, 0);
   assert.deepEqual(readRanges, [{ offset: 0, length: 1 }]);
 
   readRanges.length = 0;
-  const search = await h.call('read', { file_path: 'report.pdf', find: 'Gamma' });
+  const search = await h.call('read', { query: 'report.pdf | rg -Fi Gamma' });
   assert.equal(search.isError, false, JSON.stringify(search.error));
   assert.equal(snapshotCalls, 0);
   assert.deepEqual(readRanges, [{ offset: 0, length: 1 }]);
 
   denyReads = true;
-  const deniedNative = await h.call('read', { file_path: 'report.pdf' });
+  const deniedNative = await h.call('read', { query: 'report.pdf' });
   assert.equal(deniedNative.isError, true);
   assert.equal(deniedNative.error.info.code, 'FS_SANDBOX_DENIED');
-  const deniedUri = await h.call('read', { file_path: first.value.resourceUri, lines: '2-' });
+  const deniedUri = await h.call('read', { query: `${first.value.groups[0].file_path} | lines 2-` });
   assert.equal(deniedUri.isError, true);
   assert.equal(deniedUri.error.info.code, 'FS_SANDBOX_DENIED');
   denyReads = false;
 
   mutateDuringProbe = true;
-  const midProbe = await h.call('read', { file_path: 'report.pdf', lines: '2-' });
+  const midProbe = await h.call('read', { query: 'report.pdf | lines 2-' });
   assert.equal(midProbe.isError, true);
   assert.equal(midProbe.error.info.code, 'DOCUMENT_SOURCE_CHANGED');
 
   readRanges.length = 0;
   snapshotCalls = 0;
-  const v2 = await h.call('read', { file_path: 'report.pdf' });
+  const v2 = await h.call('read', { query: 'report.pdf' });
   assert.equal(v2.isError, false, JSON.stringify(v2.error));
   assert.equal(v2.value.sourceChanged, true);
   assert.equal(v2.value.source.version, 2);
@@ -182,7 +196,7 @@ test('one-byte auth fast path avoids redundant snapshots on warm reads while enf
 
   readRanges.length = 0;
   snapshotCalls = 0;
-  const archived = await h.call('read', { file_path: 'docio://report.pdf/versions/1/reading.txt' });
+  const archived = await h.call('read', { query: 'docio://report.pdf/versions/1/reading.txt' });
   assert.equal(archived.isError, false, JSON.stringify(archived.error));
   assert.equal(snapshotCalls, 0);
   assert.deepEqual(readRanges, [{ offset: 0, length: 1 }]);
@@ -204,12 +218,12 @@ test('Office layout errors offer one executable native read pinned to the failed
     assert.ok(!result.isError, result.error?.message);
     return result.value.lines.map(line => line.text).join('\n');
   }
-  const pages = { file_path: 'docio://deck.pptx/versions/1', pages: '1,3' };
-  const slides = await recover({ file_path: 'deck.pptx', pages: '1,3' }, pages);
+  const pages = { query: 'docio://deck.pptx/versions/1 | pages 1,3' };
+  const slides = await recover({ query: 'deck.pptx | pages 1,3' }, pages);
   assert.match(slides, /First[\s\S]*Last/);
   assert.doesNotMatch(slides, /Unselected/);
-  assert.match(await recover({ file_path: pages.file_path + '/slides/3' }, { ...pages, pages: '3' }), /Last/);
-  const sheet = { file_path: 'docio://book.xlsx/versions/1', range: 'Sheet1!A1:B1' };
-  assert.match(await recover({ file_path: 'book.xlsx', range: sheet.range }, sheet), /A1\*4/);
-  assert.match(await recover({ file_path: sheet.file_path + '/sheets/1/ranges/A1:B1' }, sheet), /A1\*4/);
+  assert.match(await recover({ query: 'docio://deck.pptx/versions/1/slides/3' }, { query: 'docio://deck.pptx/versions/1 | pages 3' }), /Last/);
+  const sheet = { query: 'docio://book.xlsx/versions/1 | range Sheet1!A1:B1' };
+  assert.match(await recover({ query: 'book.xlsx | range Sheet1!A1:B1' }, sheet), /A1\*4/);
+  assert.match(await recover({ query: 'docio://book.xlsx/versions/1/sheets/1/ranges/A1:B1' }, sheet), /A1\*4/);
 });
