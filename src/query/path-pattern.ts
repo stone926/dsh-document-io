@@ -136,6 +136,13 @@ export function isPathSeparator(ch: string): boolean {
   return ch === '/' || (WINDOWS && ch === '\\');
 }
 
+/** End of the path segment beginning at `start` (index of its separator or end). */
+function segmentEnd(chars: readonly MaskedChar[], start: number): number {
+  let end = start;
+  while (end < chars.length && !isPathSeparator(chars[end]!.ch)) end += 1;
+  return end;
+}
+
 export function escapeRegExp(text: string): string {
   return text.replace(/[\\^$.*+?()[\]{}|]/gu, '\\$&');
 }
@@ -289,8 +296,12 @@ export function createPathSegment(chars: readonly MaskedChar[], start = 0, end =
         index = parsed.close + 1;
         continue;
       }
-      // An unclosed `[` is only itself literal; following characters keep
-      // their normal pattern meaning (Bash behavior).
+      // An unclosed `[` makes the rest of its path segment literal, including
+      // any `*`, `?` or `{` inside the unfinished bracket text.
+      const end = segmentEnd(chars, index);
+      literal += textOf(chars.slice(index, end));
+      index = end;
+      continue;
     }
     literal += char.ch;
     index += 1;
@@ -357,6 +368,8 @@ function findClosingBrace(chars: readonly MaskedChar[], open: number): number | 
         index = close;
         continue;
       }
+      index = segmentEnd(chars, index) - 1;
+      continue;
     }
     if (char.ch === '{') depth += 1;
     else if (char.ch === '}') {
@@ -381,6 +394,8 @@ function splitBraceAlternatives(chars: readonly MaskedChar[], open: number, clos
         index = classClose;
         continue;
       }
+      index = segmentEnd(chars, index) - 1;
+      continue;
     }
     if (char.ch === '{') depth += 1;
     else if (char.ch === '}') depth -= 1;
@@ -501,6 +516,10 @@ export function expandBraces(chars: readonly MaskedChar[], word: QueryWord, dept
         index = close + 1;
         continue;
       }
+      const end = segmentEnd(chars, index);
+      literal.push(...inactive(chars.slice(index, end)));
+      index = end;
+      continue;
     }
     if (char.active && char.ch === '{') {
       const close = findClosingBrace(chars, index);

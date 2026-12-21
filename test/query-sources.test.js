@@ -1014,6 +1014,7 @@ test('invalid or unclosed bracket text falls back to literal without reinterpret
   const tree = createFakeFs();
   for (const name of [
     'c-[z-a].pdf', 'c-[z-a]1.pdf', 'c-[z-*].pdf', 'c-[!].pdf', 'c-[a*.pdf', 'c-[abc.pdf', 'c-[a1.pdf',
+    'u1[a*.pdf', 'u1[aX.pdf', 'z{[a,b}.pdf', 'u2/[a*.pdf', 'u2/[a1.pdf',
   ]) tree.addFile(name);
 
   const literalNames = ['c-[z-a].pdf', 'c-[z-*].pdf', 'c-[!].pdf'];
@@ -1029,11 +1030,21 @@ test('invalid or unclosed bracket text falls back to literal without reinterpret
   assert.equal(invalidThenStar.kind, 'pattern');
   assert.deepEqual(relativeNames(invalidThenStar.sources), ['c-[z-a].pdf', 'c-[z-a]1.pdf']);
 
-  // An unclosed `[` is only itself literal; following characters keep their
-  // pattern meaning: literal `[` + `a*` + `.pdf`.
+  // An unclosed `[` makes the rest of its path segment literal, including the
+  // internal `*`. Active prefix patterns in the same segment still work.
   const [unclosed] = await expand(tree.fs, [makeWord('c-[a*.pdf')]);
-  assert.equal(unclosed.kind, 'pattern');
-  assert.deepEqual(relativeNames(unclosed.sources), ['c-[a*.pdf', 'c-[a1.pdf', 'c-[abc.pdf']);
+  assert.equal(unclosed.kind, 'literal');
+  assert.deepEqual(relativeNames(unclosed.sources), ['c-[a*.pdf']);
+  const [prefixThenUnclosed] = await expand(tree.fs, [makeWord('u*[a*.pdf')]);
+  assert.equal(prefixThenUnclosed.kind, 'pattern');
+  assert.deepEqual(relativeNames(prefixThenUnclosed.sources), ['u1[a*.pdf']);
+  const [braceInsideUnclosed] = await expand(tree.fs, [makeWord('z{[a,b}.pdf')]);
+  assert.equal(braceInsideUnclosed.kind, 'literal');
+  assert.deepEqual(relativeNames(braceInsideUnclosed.sources), ['z{[a,b}.pdf']);
+  // The next path segment is outside the unfinished bracket text.
+  const [acrossSegments] = await expand(tree.fs, [makeWord('u2/[a*.pdf')]);
+  assert.equal(acrossSegments.kind, 'literal');
+  assert.deepEqual(relativeNames(acrossSegments.sources), ['u2/[a*.pdf']);
 });
 
 test('bracket ranges follow the host case-insensitivity decision', async () => {
