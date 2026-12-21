@@ -1496,8 +1496,9 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
     const text = await h.call('read', { query: readQuery(path) });
     assert.equal(text.isError, false, `${file}: ${JSON.stringify(text.error)}`);
     assert.ok(text.value.lines.map(line => line.text).join('\n').includes(marker), `${file}: missing generated fixture marker`);
-    assert.equal(text.meta.docio.kind, 'docio-text');
-    assert.equal(text.meta.docio.resourceUri, `docio://${file}`);
+    assert.equal(text.meta.docio.kind, 'docio-view');
+    assert.equal(text.meta.docio.groups[0].file_path, text.value.groups[0].file_path);
+    assert.match(text.value.groups[0].file_path, /^docio:\/\//u);
     if (file.endsWith('.docx')) assert.equal(text.value.source.locationKind, 'structural');
     if (pageCount > 1) {
       const args = { query: readQuery(path, { pages: '1-2' }) };
@@ -1524,7 +1525,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
     await assertRealImagePixels(await captureModelImage(image, h.attachments));
     const reread = await h.call('read', { query: readQuery(path) });
     assert.deepEqual(reread.value.lines, text.value.lines);
-    assert.equal(reread.meta.docio.resourceUri, text.meta.docio.resourceUri);
+    assert.equal(reread.meta.docio.groups[0].file_path, text.meta.docio.groups[0].file_path);
   }
   const workbookSource = await readFile(join(fixtures, 'sample.xlsx'));
   const beforeWorkbookCalls = officeCalls;
@@ -1535,7 +1536,8 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
   for (const token of ['A1="Workbook fixture"', 'A2="Equipment"', 'C2=130{=B2*0.13}', 'D2="00123"', 'E2=FALSE', 'C3={=SUM(B2:B3)}']) {
     assert.ok(workbookText.includes(token), `XLSX missing ${token}`);
   }
-  const structure = { uri: workbook.value.root + '/meta/ir.json' };
+  const workbookRoot = `docio://${workbook.value.source.mount}`;
+  const structure = { uri: workbookRoot + '/meta/ir.json' };
   const auditLines = [];
   let auditNext = { query: readQuery(structure.uri), limit: 2000 };
   for (let count = 0; auditNext && count < 32; count++) {
@@ -1555,8 +1557,8 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
   assert.equal(cell('C3').cached.status, 'missing');
   assert.equal(cell('D2').value, '00123');
   assert.equal(cell('E2').value, false);
-  assert.match(workbook.value.part.label, /预算 Sheet/);
-  assert.match(workbook.value.part.range, /A1:E5/);
+  assert.match(workbook.value.groups[0].part.label, /预算 Sheet/);
+  assert.match(workbook.value.groups[0].part.range, /A1:E5/);
   assert.equal(officeCalls, beforeWorkbookCalls, 'native XLSX structural read must not use Office PDF engine');
   const collected = [];
   let resume = null;
@@ -1565,7 +1567,7 @@ nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> s
       ? { query: readQuery(join(fixtures, 'sample.xlsx'), { range: "'预算 Sheet'!$A$1:$E$5", lines: '1-' }), limit: 2 }
       : { resume, limit: 2 });
     assert.equal(window.isError, false, JSON.stringify(window.error));
-    assert.equal(window.meta.docio.resourceUri, workbook.meta.docio.resourceUri);
+    assert.equal(window.meta.docio.groups[0].file_path, workbook.meta.docio.groups[0].file_path);
     collected.push(...window.value.lines);
     resume = window.value.window.next?.resume ?? null;
   } while (resume !== null);
