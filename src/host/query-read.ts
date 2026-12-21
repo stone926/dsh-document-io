@@ -573,6 +573,7 @@ async function compileAndExpand(tool: ReadTool, exec: ToolRunContext, query: str
       cwd: callingWorkspace(exec), signal: exec.signal,
       maxSources: MAX_QUERY_SOURCES, maxTraversal: MAX_QUERY_TRAVERSAL,
       maxEmbeddedDepth: tool.caps.maxEmbeddedDepth,
+      sourceLists: compiled.sourceLists,
     });
   } catch (error) {
     throw toQueryHostError(error, query, 'read');

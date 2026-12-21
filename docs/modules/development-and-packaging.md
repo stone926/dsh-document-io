@@ -28,7 +28,7 @@
 
 - [query-syntax.test.js](../../test/query-syntax.test.js) 覆盖词法片段、引号与转义、优先级、分组、区间、`rg` 选项、`--`、字符范围与规范格式化往返。
 - [query-compile.test.js](../../test/query-compile.test.js) 覆盖右侧/左侧分组的逐叶与臂优先顺序、共享后缀、区域规范化、阶段顺序、工具能力与选项校验。
-- [query-sources.test.js](../../test/query-sources.test.js) 覆盖字面、Glob、`?`、`**`、花括号、`file://`、`docio://`、码点排序、点规则、链接环、展开预算与真实 LocalFileSystem 展开。
+- [query-sources.test.js](../../test/query-sources.test.js) 覆盖字面、Glob、`?`、`**`、字符类、花括号枚举/嵌套/序列、`!` 排除、`file://`、`docio://`、码点排序、点规则、链接环、展开预算与真实 LocalFileSystem 展开。
 - [query-read.test.js](../../test/query-read.test.js) 与 [search-flags.test.js](../../test/search-flags.test.js) 覆盖分组 `docio-view`、模式与 `-F`/`-i`/`--raw`、字段、上下文、大纲检索、窗口与游标重放，以及跨工作区、会话、过期和版本失效。
 - [read-image-query.test.js](../../test/read-image-query.test.js) 与 [export-query.test.js](../../test/export-query.test.js) 覆盖图像批次与总览、整批拒绝；导出的单件与批次、清单、多区域与 `range *`、大纲导出、内容层、重算、证据/资产选项与提交回滚。
 

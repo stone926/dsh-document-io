@@ -306,3 +306,108 @@ test('glob page selection keeps a successful source when another match starts pa
   assert.match(result.value.path, /two\.pdf/);
   assert.match(result.content[0].text, /\(Error: Page must be from 1 to 2\)/);
 });
+
+test('read filters excluded matches before creating groups and scopes exclusions to their source list', async () => {
+  const h = harness({
+    ...files,
+    [join(workspace, 'report-a.txt')]: 'report A\n',
+    [join(workspace, 'report-b.txt')]: 'report B\n',
+    [join(workspace, 'report-draft.txt')]: 'draft\n',
+    [join(workspace, 'note.txt')]: 'note\n',
+  });
+  const { value, text } = await h.call({ query: 'report-*.txt !report-draft.txt | lines 1' });
+  assert.equal(value.groups.length, 2);
+  assert.deepEqual(groups(value), [['report-a.txt', 'lines 1'], ['report-b.txt', 'lines 1']]);
+  assert.deepEqual(lines(value), ['report A', 'report B']);
+  assert.doesNotMatch(text, /draft/);
+
+  const scoped = await h.call({ query: '(report-*.txt !report-draft.txt; report-*.txt) | lines 1' });
+  assert.equal(scoped.value.groups.length, 5);
+  assert.deepEqual(groups(scoped.value), [
+    ['report-a.txt', 'lines 1'], ['report-b.txt', 'lines 1'],
+    ['report-a.txt', 'lines 1'], ['report-b.txt', 'lines 1'], ['report-draft.txt', 'lines 1'],
+  ]);
+
+  await assert.rejects(() => h.call({ query: 'report-*.txt !report-*.txt' }), /No files matched the query expression/);
+  await assert.rejects(() => h.call({ query: 'note.txt !note.txt' }), /No files matched the query/);
+  await assert.rejects(() => h.call({ query: '!report-*.txt' }), /exclusion needs at least one positive path expression/i);
+  await assert.rejects(() => h.call({ query: 'note.txt !' }), /Exclusion path must not be empty/i);
+});
+
+test('read supports valid-only brace literals, sequences and literal-leading-! names end to end', async () => {
+  const h = harness({
+    ...files,
+    [join(workspace, '{file}1.txt')]: 'braced\n',
+    [join(workspace, '!draft.txt')]: 'bang\n',
+    [join(workspace, '!draft-keep.txt')]: 'bang keep\n',
+    [join(workspace, 'draft-keep.txt')]: 'keep\n',
+    [join(workspace, 'chapter-01.txt')]: 'one\n',
+    [join(workspace, 'chapter-02.txt')]: 'two\n',
+    [join(workspace, 'chapter-03.txt')]: 'three\n',
+  });
+  const unquotedBrace = await h.call({ query: '{file}1.txt' });
+  assert.deepEqual(lines(unquotedBrace.value), ['braced']);
+  const quotedBrace = await h.call({ query: "'{file}1.txt'" });
+  assert.deepEqual(lines(quotedBrace.value), ['braced']);
+
+  const quotedBang = await h.call({ query: "'!draft.txt'" });
+  assert.deepEqual(lines(quotedBang.value), ['bang']);
+  const quotedBangPattern = await h.call({ query: "'!'draft*.txt" });
+  assert.deepEqual(lines(quotedBangPattern.value), ['bang keep', 'bang']);
+  const excludedBang = await h.call({ query: "'!'draft*.txt !!draft.txt" });
+  assert.deepEqual(lines(excludedBang.value), ['bang keep']);
+
+  const sequence = await h.call({ query: 'chapter-{01..03}.txt | lines 1' });
+  assert.deepEqual(groups(sequence.value), [
+    ['chapter-01.txt', 'lines 1'], ['chapter-02.txt', 'lines 1'], ['chapter-03.txt', 'lines 1'],
+  ]);
+  assert.deepEqual(lines(sequence.value), ['one', 'two', 'three']);
+});
+
+test('read explains fully quoted wildcard misuse without changing successful literal quotes', async () => {
+  const h = harness({
+    ...files,
+    [join(workspace, 'Annual Reports', 'annual.txt')]: 'annual report\n',
+    [join(workspace, 'file*.txt')]: 'star name\n',
+  });
+  await assert.rejects(
+    () => h.call({ query: "'Annual Reports/*.txt'" }),
+    error => {
+      assert.match(error.message, /Quoted wildcard characters are literal/u);
+      assert.match(error.message, /Leave glob characters unquoted|leave glob characters unquoted|quote only literal fragments/u);
+      return true;
+    },
+  );
+  await assert.rejects(
+    () => h.call({ query: "'missing-*.txt'" }),
+    /Quoted wildcard characters are literal/u,
+  );
+  const proper = await h.call({ query: "'Annual Reports'/*.txt" });
+  assert.deepEqual(lines(proper.value), ['annual report']);
+  // A present literal file containing `*` wins without any diagnostic.
+  const existingLiteral = await h.call({ query: "'file*.txt'" });
+  assert.deepEqual(lines(existingLiteral.value), ['star name']);
+});
+
+test('read applies exclusions before page selection and reports an all-excluded query as no match', async t => {
+  const h = await hostHarness(t, { prefix: 'query-read-exclude-pages-' });
+  await writeFile(join(h.directory, 'one.pdf'), pdfDocumentBytes([['One first'], ['One second']]));
+  await writeFile(join(h.directory, 'two.pdf'), pdfDocumentBytes([['Two first'], ['Two second']]));
+  await writeFile(join(h.directory, 'draft.pdf'), pdfDocumentBytes([['Draft first'], ['Draft second']]));
+
+  const selected = await h.call('read', { query: '*.pdf !draft.pdf | pages 2' });
+  assert.equal(selected.isError, false, JSON.stringify(selected.error));
+  assert.equal(selected.value.groups.length, 2);
+  const body = selected.value.lines.map(line => line.text).join('\n');
+  assert.match(body, /One second/);
+  assert.match(body, /Two second/);
+  assert.doesNotMatch(body, /Draft/);
+  assert.doesNotMatch(selected.value.path, /draft\.pdf/);
+  assert.doesNotMatch(selected.content[0].text, /draft\.pdf/);
+
+  const none = await h.call('read', { query: '*.pdf !*.pdf | pages 1' });
+  assert.equal(none.isError, true);
+  assert.equal(none.error.info.code, 'DOCUMENT_NO_MATCHING_FILES');
+  assert.match(none.error.message, /No files matched/);
+  assert.doesNotMatch(none.error.message, /draft\.pdf/);
+});

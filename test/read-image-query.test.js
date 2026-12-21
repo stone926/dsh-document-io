@@ -165,6 +165,58 @@ test('explicit branches and globs produce one ordered batch in query order', asy
   assertOnlyImageBranch(ordered.value);
 });
 
+test('read_image filters excluded matches before batching and renders brace literals and sequences', async t => {
+  const h = await hostHarness(t);
+  await writeFile(join(h.directory, 'a.pdf'), await makePdf(['A1', 'A2']));
+  await writeFile(join(h.directory, 'b.pdf'), await makePdf(['B1', 'B2']));
+  await writeFile(join(h.directory, 'draft.pdf'), await makePdf(['Draft']));
+  await writeFile(join(h.directory, '{file}1.pdf'), await makePdf(['Braced']));
+  await writeFile(join(h.directory, 'page-01.pdf'), await makePdf(['P1']));
+  await writeFile(join(h.directory, 'page-02.pdf'), await makePdf(['P2']));
+
+  const filtered = await h.call('read_image', { query: '*.pdf !draft*.pdf | pages 1' });
+  assert.equal(filtered.isError, false, JSON.stringify(filtered.error));
+  assert.deepEqual(filtered.value.sources.map(source => basenameOf(source.displayPath)), [
+    'a.pdf', 'b.pdf', 'page-01.pdf', 'page-02.pdf', '{file}1.pdf',
+  ]);
+  assert.equal(filtered.value.images.length, 5);
+  assert.equal(imageCount(filtered.content), 5);
+  assert.doesNotMatch(filtered.content[0].text, /draft\.pdf/u);
+  assertOnlyImageBranch(filtered.value);
+
+  const sequence = await h.call('read_image', { query: 'page-{01..02}.pdf | pages 1' });
+  assert.equal(sequence.isError, false, JSON.stringify(sequence.error));
+  assert.deepEqual(sequence.value.sources.map(source => basenameOf(source.displayPath)), ['page-01.pdf', 'page-02.pdf']);
+  assert.equal(sequence.value.images.length, 2);
+  assertOnlyImageBranch(sequence.value);
+
+  const literalBrace = await h.call('read_image', { query: '{file}1.pdf | pages 1' });
+  assert.equal(literalBrace.isError, false, JSON.stringify(literalBrace.error));
+  assert.equal(literalBrace.value.source.displayPath.endsWith('{file}1.pdf'), true);
+  assert.equal(literalBrace.value.images.length, 1);
+  assertOnlyImageBranch(literalBrace.value);
+
+  const literalWithExclusion = await h.call('read_image', { query: 'a.pdf !draft.pdf | pages 1' });
+  assert.equal(literalWithExclusion.isError, false, JSON.stringify(literalWithExclusion.error));
+  assert.equal(literalWithExclusion.value.source.displayPath.endsWith('a.pdf'), true);
+  assert.equal(imageCount(literalWithExclusion.content), 1);
+  assertOnlyImageBranch(literalWithExclusion.value);
+
+  const allExcluded = await h.call('read_image', { query: '*.pdf !*.pdf | pages 1' });
+  assert.equal(allExcluded.isError, true);
+  assert.equal(allExcluded.error.info.code, 'DOCUMENT_NO_MATCHING_FILES');
+  const literalExcluded = await h.call('read_image', { query: 'a.pdf !a.pdf | pages 1' });
+  assert.equal(literalExcluded.isError, true);
+  assert.equal(literalExcluded.error.info.code, 'DOCUMENT_NO_MATCHING_FILES');
+  const onlyExclusion = await h.call('read_image', { query: '!*.pdf' });
+  assert.equal(onlyExclusion.isError, true);
+  assert.equal(onlyExclusion.error.info.code, 'INVALID_ARGS');
+
+  const quoted = await h.call('read_image', { query: "'*.pdf' | pages 1" });
+  assert.equal(quoted.isError, true);
+  assert.match(quoted.error.message, /Quoted wildcard characters are literal/u);
+});
+
 test('program images use one ordered overview across sources and keep panel addresses', async t => {
   const h = await hostHarness(t);
   await writeFile(join(h.directory, 'a.pdf'), await makePdf(['A1', 'A2']));

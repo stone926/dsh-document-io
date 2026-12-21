@@ -883,6 +883,7 @@ export async function executeQueryExport(runtime: QueryExportRuntime, input: unk
         maxSources: MAX_QUERY_SOURCES,
         maxTraversal: MAX_QUERY_TRAVERSAL,
         maxEmbeddedDepth: caps.maxEmbeddedDepth,
+        sourceLists: compiled.sourceLists,
       });
     } catch (error) {
       throw toQueryHostError(error, args.query, 'export');

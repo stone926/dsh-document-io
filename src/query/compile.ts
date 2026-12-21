@@ -10,16 +10,19 @@ import { formatQuery } from './format.js';
 import { parseQuery } from './parser.js';
 import {
   QueryValidationError,
+  isExclusionWord,
   type BranchArm,
   type QueryAst,
   type QueryOrigin,
   type QueryRootPipe,
   type QuerySearchSpec,
+  type QuerySourceList,
   type QueryStep,
   type QueryTool,
   type QueryWord,
   type SourceRange,
 } from './syntax-types.js';
+import { exclusionListIssue } from './path-exclusions.js';
 
 /** One ordered, fully bound-by-syntax branch after grouping has been distributed. */
 export interface CompiledBranch {
@@ -49,6 +52,8 @@ export interface CompiledQuery {
   branches: CompiledBranch[];
   /** Distinct path words in first-occurrence order, for source expansion. */
   pathWords: QueryWord[];
+  /** Positive path words and their per-list exclusions, in origin order. */
+  sourceLists: readonly QuerySourceList[];
 }
 
 export interface CompileOptions {
@@ -163,6 +168,7 @@ function isStarArea(word: QueryWord): boolean {
 interface ExpansionBudget {
   count: number;
   sourceLists: number;
+  lists: QuerySourceList[];
 }
 
 function expandRoot(root: QueryRootPipe, budget: ExpansionBudget): RawBranch[] {
@@ -170,7 +176,11 @@ function expandRoot(root: QueryRootPipe, budget: ExpansionBudget): RawBranch[] {
   const origin: QueryOrigin = root.origin;
   if (origin.kind === 'paths') {
     const sourceList = budget.sourceLists++;
-    items = origin.paths.map(path => ({ path, sourceList, steps: [], range: path.range }));
+    const positive: QueryWord[] = [];
+    const exclusions: QueryWord[] = [];
+    for (const path of origin.paths) (isExclusionWord(path) ? exclusions : positive).push(path);
+    budget.lists.push({ positive, exclusions });
+    items = positive.map(path => ({ path, sourceList, steps: [], range: path.range }));
   } else {
     items = expandQuery(origin.query, budget);
   }
@@ -180,7 +190,7 @@ function expandRoot(root: QueryRootPipe, budget: ExpansionBudget): RawBranch[] {
   return items;
 }
 
-function expandQuery(query: QueryAst, budget: ExpansionBudget = { count: 0, sourceLists: 0 }): RawBranch[] {
+function expandQuery(query: QueryAst, budget: ExpansionBudget = { count: 0, sourceLists: 0, lists: [] }): RawBranch[] {
   const out: RawBranch[] = [];
   for (const root of query.roots) {
     out.push(...expandRoot(root, budget));
@@ -359,10 +369,10 @@ function validateBranch(branch: RawBranch, index: number, caps: AdapterCaps, opt
   return compiled;
 }
 
-/** Collect the distinct path words in first-occurrence order for source expansion. */
-function collectPathWords(branches: readonly CompiledBranch[]): QueryWord[] {
+/** Collect positive path words in first-occurrence order for source expansion. */
+function collectPathWords(lists: readonly QuerySourceList[]): QueryWord[] {
   const unique = new Map<number, QueryWord>();
-  for (const branch of branches) unique.set(branch.path.range.start, branch.path);
+  for (const list of lists) for (const word of list.positive) unique.set(word.range.start, word);
   return [...unique.values()];
 }
 
@@ -376,7 +386,12 @@ export function compileQuery(source: string, options: CompileOptions): CompiledQ
   }
   const ast = parseQuery(source);
   // Validate stage order and canonicalize ranges first, using the AST's own steps.
-  const raw = expandQuery(ast);
+  const budget: ExpansionBudget = { count: 0, sourceLists: 0, lists: [] };
+  const raw = expandQuery(ast, budget);
+  for (const list of budget.lists) {
+    const issue = exclusionListIssue(list);
+    if (issue) throw new QueryValidationError(issue.message, issue.range);
+  }
   const compiled = raw.map((branch, index) => validateBranch(branch, index, options.caps, options));
   // Validate canonical query text and round-trip spelling once.
   const canonical = formatQuery(ast);
@@ -385,7 +400,8 @@ export function compileQuery(source: string, options: CompileOptions): CompiledQ
     ast,
     query: canonical,
     branches: compiled,
-    pathWords: collectPathWords(compiled),
+    pathWords: collectPathWords(budget.lists),
+    sourceLists: budget.lists,
   };
 }
 

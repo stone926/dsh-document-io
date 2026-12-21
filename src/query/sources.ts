@@ -3,17 +3,22 @@
  *
  * Turns the path words of a query into ordered source bindings: literal file
  * paths, `file://` URIs, exact `docio://` resource URIs, and unquoted glob
- * syntax (`*`, `?`, `**` and `{a,b}` enumeration). Directory walking goes
- * through the host filesystem seam only (`resolve` / `stat` / `lstat` /
- * `listDir`); this module never touches the filesystem directly.
+ * syntax (`*`, `?`, `**`, bracket classes, brace enumeration/sequences).
+ * Directory walking goes through the host filesystem seam only (`resolve` /
+ * `stat` / `lstat` / `listDir`); this module never touches the filesystem
+ * directly.
  */
-import * as path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { FsDirEntry, FsInfo, FsPathInfo, FsTarget } from '@deepseek-ai/dsh-fs';
 import { parseResourceUri } from '../resource-uri.js';
-import { QuerySourceError, type QueryWord } from './syntax-types.js';
+import { QuerySourceError, isExclusionWord, type QuerySourceList, type QueryWord } from './syntax-types.js';
+import {
+  detailOf, expandBraces, fileUriToPathChars, flattenWord, flipNameCase, quotedGlobHint, sameName, segmentRegExp,
+  splitSegments, textOf, type MaskedChar, type PathSegment,
+} from './path-pattern.js';
+import { createExclusionMatcher, exclusionListIssue, type ExclusionMatcher } from './path-exclusions.js';
 
 export { QuerySourceError };
+export { MAX_BRACE_ALTERNATIVES } from './path-pattern.js';
 
 /** The subset of the host filesystem capability used by source expansion. */
 export interface QueryFs {
@@ -40,6 +45,12 @@ export interface ExpandOptions {
   maxTraversal?: number;
   /** Embedded-document depth allowed in `docio://` resource URIs. */
   maxEmbeddedDepth?: number;
+  /**
+   * Positive/exclusion grouping from the compiled query. When omitted, the
+   * `words` passed to `expandPathExpressions` are one source list (and are
+   * split into positives/exclusions by their leading `!`).
+   */
+  sourceLists?: readonly QuerySourceList[];
 }
 
 /** One fully expanded source binding. */
@@ -74,29 +85,10 @@ export interface ExpressionResult {
 
 export const DEFAULT_MAX_SOURCES = 1000;
 export const DEFAULT_MAX_TRAVERSAL = 20000;
-/** Safety cap on brace enumeration before any host lookup happens. */
-export const MAX_BRACE_ALTERNATIVES = 4096;
 
 const WINDOWS = process.platform === 'win32';
 const DOCIO_SCHEME = /^docio:/iu;
 const FILE_SCHEME = /^file:/iu;
-const GLOB_CHARS: ReadonlySet<string> = new Set(['*', '?', '{', '}']);
-
-/** One decoded character with whether it came from an unquoted fragment. */
-interface MaskedChar {
-  readonly ch: string;
-  readonly active: boolean;
-}
-
-interface Segment {
-  readonly chars: readonly MaskedChar[];
-  readonly text: string;
-  /** Code point offset of the segment inside the expanded alternative. */
-  readonly start: number;
-  /** Exclusive code point offset of the segment inside the alternative. */
-  readonly end: number;
-  readonly kind: 'literal' | 'pattern' | 'globstar';
-}
 
 interface Budget {
   sources: number;
@@ -119,6 +111,8 @@ interface ExpandState {
   readonly maxTraversal: number;
   readonly maxEmbeddedDepth?: number;
   readonly budget: Budget;
+  /** Compiled exclusions for this word's source list, when it has any. */
+  readonly exclusions?: ExclusionMatcher;
 }
 
 interface WalkContext {
@@ -126,26 +120,12 @@ interface WalkContext {
   readonly word: QueryWord;
   readonly cwd: string;
   readonly signal?: AbortSignal;
-  readonly segments: readonly Segment[];
+  readonly segments: readonly PathSegment[];
   readonly budget: Budget;
   readonly maxTraversal: number;
   readonly matches: Match[];
   /** Per-directory case behavior of the host filesystem. */
   readonly caseInsensitive: Map<string, boolean>;
-}
-
-function textOf(chars: readonly MaskedChar[]): string {
-  let text = '';
-  for (const char of chars) text += char.ch;
-  return text;
-}
-
-function stripTrailingPunctuation(message: string): string {
-  return message.replace(/[.\s]+$/u, '');
-}
-
-function detailOf(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? stripTrailingPunctuation(error.message) : fallback;
 }
 
 function isAborted(error: unknown, signal: AbortSignal | undefined): boolean {
@@ -169,201 +149,6 @@ function optionLimit(value: number | undefined, fallback: number, name: string):
     throw new RangeError(`${name} must be a non-negative safe integer`);
   }
   return value;
-}
-
-/** Flatten a word into code points, remembering which ones came from unquoted fragments. */
-function flattenWord(word: QueryWord): MaskedChar[] {
-  const chars: MaskedChar[] = [];
-  if (word.fragments.length === 0) {
-    // Tolerate hand-built words that only carry the decoded text.
-    for (const ch of word.text) chars.push({ ch, active: true });
-    return chars;
-  }
-  for (const fragment of word.fragments) {
-    for (const ch of fragment.text) chars.push({ ch, active: !fragment.quoted });
-  }
-  return chars;
-}
-
-const URI_SYNTAX_CHARS = ['*', '?', '{', '}', ','] as const;
-
-/**
- * Convert a `file://` word to a local path while keeping which glob characters
- * were unquoted. Active syntax characters are parked behind private-use
- * sentinels so URL parsing cannot consume `?` as a query delimiter, then
- * restored after `fileURLToPath` decodes the path.
- */
-function fileUriToPathChars(chars: readonly MaskedChar[], word: QueryWord): MaskedChar[] {
-  const used = new Set(chars.map(char => char.ch));
-  let nextSentinel = 0xE000;
-  const toSentinel = new Map<string, string>();
-  const fromSentinel = new Map<string, string>();
-  for (const syntax of URI_SYNTAX_CHARS) {
-    while (used.has(String.fromCodePoint(nextSentinel))) nextSentinel += 1;
-    if (nextSentinel > 0xF8FF) {
-      throw new QuerySourceError('Invalid file URI: cannot reserve glob syntax placeholders', word.range, 'QUERY_SOURCE_INVALID_URI');
-    }
-    const sentinel = String.fromCodePoint(nextSentinel);
-    used.add(sentinel);
-    toSentinel.set(syntax, sentinel);
-    fromSentinel.set(sentinel, syntax);
-    nextSentinel += 1;
-  }
-  let uri = '';
-  for (const char of chars) uri += char.active && toSentinel.has(char.ch) ? toSentinel.get(char.ch)! : char.ch;
-  let local: string;
-  try {
-    local = fileURLToPath(uri);
-  } catch (error) {
-    throw new QuerySourceError(
-      `Invalid file URI: ${detailOf(error, 'the URI cannot be converted to a local path')}`,
-      word.range,
-      'QUERY_SOURCE_INVALID_URI',
-    );
-  }
-  const restored: MaskedChar[] = [];
-  for (const ch of local) {
-    const original = fromSentinel.get(ch);
-    restored.push(original === undefined ? { ch, active: false } : { ch: original, active: true });
-  }
-  return restored;
-}
-
-/**
- * Expand non-nested, non-empty brace enumerations in left-to-right order.
- * Quoted braces and commas stay literal. The result is the Cartesian product
- * of all brace groups (`{a,b}{1,2}` -> a1, a2, b1, b2).
- */
-function expandBraces(chars: readonly MaskedChar[], word: QueryWord): MaskedChar[][] {
-  const alternatives: MaskedChar[][] = [];
-  const visit = (index: number, prefix: readonly MaskedChar[]): void => {
-    let cursor = index;
-    while (cursor < chars.length) {
-      const char = chars[cursor]!;
-      if (char.active && (char.ch === '{' || char.ch === '}')) break;
-      cursor += 1;
-    }
-    if (cursor === chars.length) {
-      alternatives.push([...prefix, ...chars.slice(index)]);
-      if (alternatives.length > MAX_BRACE_ALTERNATIVES) {
-        throw new QuerySourceError(
-          `Source expression expands to more than ${MAX_BRACE_ALTERNATIVES} brace alternatives; narrow the expression`,
-          word.range,
-          'QUERY_TOO_MANY_SOURCES',
-        );
-      }
-      return;
-    }
-    if (chars[cursor]!.ch === '}') {
-      throw new QuerySourceError('Unmatched "}" in a source path', word.range, 'QUERY_SOURCE_INVALID_PATTERN');
-    }
-    const before = [...prefix, ...chars.slice(index, cursor)];
-    const groups: MaskedChar[][] = [[]];
-    let next = cursor + 1;
-    let closed = false;
-    while (next < chars.length) {
-      const char = chars[next]!;
-      if (char.active && char.ch === '{') {
-        throw new QuerySourceError('Nested braces are not supported in a source path', word.range, 'QUERY_SOURCE_INVALID_PATTERN');
-      }
-      if (char.active && char.ch === '}') {
-        closed = true;
-        next += 1;
-        break;
-      }
-      if (char.active && char.ch === ',') {
-        groups.push([]);
-        next += 1;
-        continue;
-      }
-      groups[groups.length - 1]!.push(char);
-      next += 1;
-    }
-    if (!closed) throw new QuerySourceError('Unclosed "{" in a source path', word.range, 'QUERY_SOURCE_INVALID_PATTERN');
-    if (groups.some(group => group.length === 0)) {
-      throw new QuerySourceError('Brace alternatives in a source path must be non-empty', word.range, 'QUERY_SOURCE_INVALID_PATTERN');
-    }
-    for (const group of groups) visit(next, [...before, ...group]);
-  };
-  visit(0, []);
-  return alternatives;
-}
-
-function isPathSeparator(ch: string): boolean {
-  return ch === '/' || (WINDOWS && ch === '\\');
-}
-
-function classifySegment(chars: readonly MaskedChar[], start: number, end: number, word: QueryWord): Segment {
-  const text = textOf(chars);
-  if (chars.length === 2 && chars.every(char => char.active && char.ch === '*')) {
-    return { chars, text, start, end, kind: 'globstar' };
-  }
-  let stars = 0;
-  let wildcard = false;
-  for (const char of chars) {
-    if (char.active && char.ch === '*') {
-      stars += 1;
-      wildcard = true;
-      if (stars >= 2) {
-        throw new QuerySourceError('Invalid "**" in a source path: "**" must be a whole path segment', word.range, 'QUERY_SOURCE_INVALID_PATTERN');
-      }
-    } else {
-      stars = 0;
-      if (char.active && char.ch === '?') wildcard = true;
-    }
-  }
-  return { chars, text, start, end, kind: wildcard ? 'pattern' : 'literal' };
-}
-
-/** Split an expanded alternative into path segments relative to its root/prefix. */
-function splitSegments(chars: readonly MaskedChar[], word: QueryWord): Segment[] {
-  const text = textOf(chars);
-  const root = path.isAbsolute(text) ? path.parse(text).root : '';
-  const rootLength = root.length > 0 && text.startsWith(root) ? [...root].length : 0;
-  const segments: Segment[] = [];
-  let cursor = rootLength;
-  while (cursor < chars.length) {
-    while (cursor < chars.length && isPathSeparator(chars[cursor]!.ch)) cursor += 1;
-    if (cursor >= chars.length) break;
-    const start = cursor;
-    while (cursor < chars.length && !isPathSeparator(chars[cursor]!.ch)) cursor += 1;
-    segments.push(classifySegment(chars.slice(start, cursor), start, cursor, word));
-  }
-  return segments;
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[\\^$.*+?()[\]{}|]/gu, '\\$&');
-}
-
-/** Compile a pattern segment (`*` zero+ chars, `?` one code point) into a regex. */
-function segmentRegExp(segment: Segment, ignoreCase = false): RegExp {
-  let source = '';
-  for (const char of segment.chars) {
-    if (char.active && char.ch === '*') source += '.*';
-    else if (char.active && char.ch === '?') source += '.';
-    else source += escapeRegExp(char.ch);
-  }
-  return new RegExp(`^${source}$`, ignoreCase ? 'isu' : 'su');
-}
-
-/** Toggle simple single-code-point case pairs, leaving uncased characters alone. */
-function flipNameCase(name: string): string {
-  let flipped = '';
-  for (const char of name) {
-    const lower = char.toLowerCase();
-    const upper = char.toUpperCase();
-    if (lower !== upper && [...lower].length === 1 && [...upper].length === 1) {
-      flipped += char === lower ? upper : lower;
-    } else {
-      flipped += char;
-    }
-  }
-  return flipped;
-}
-
-function sameName(left: string, right: string, ignoreCase: boolean): boolean {
-  return ignoreCase ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
 /**
@@ -448,14 +233,14 @@ async function resolveLiteralSource(
     if (signal?.aborted) signal.throwIfAborted();
     if (isMissingFsError(error)) {
       if (lenient) return undefined;
-      throw new QuerySourceError(`Source not found: ${word.raw}`, word.range, 'QUERY_SOURCE_NOT_FOUND');
+      throw new QuerySourceError(`Source not found: ${word.raw}${quotedGlobHint(word)}`, word.range, 'QUERY_SOURCE_NOT_FOUND');
     }
     throw error;
   }
   signal?.throwIfAborted();
   if (!info) {
     if (lenient) return undefined;
-    throw new QuerySourceError(`Source not found: ${word.raw}`, word.range, 'QUERY_SOURCE_NOT_FOUND');
+    throw new QuerySourceError(`Source not found: ${word.raw}${quotedGlobHint(word)}`, word.range, 'QUERY_SOURCE_NOT_FOUND');
   }
   if (info.type !== 'file') {
     if (lenient) return undefined;
@@ -597,7 +382,7 @@ async function walk(
   }
 
   const pattern = segmentRegExp(segment, ignoreCase);
-  const allowDot = segment.text.startsWith('.');
+  const allowDot = segment.allowDot;
   for (const entry of entries) {
     ctx.signal?.throwIfAborted();
     if (entry.name.startsWith('.') && !allowDot) continue;
@@ -614,15 +399,17 @@ async function walk(
 async function expandAlternative(
   state: ExpandState,
   chars: readonly MaskedChar[],
+  segments: readonly PathSegment[],
   seen: Set<string>,
   sources: ExpandedSource[],
 ): Promise<void> {
-  const { word, fs, cwd, signal } = state;
-  const segments = splitSegments(chars, word);
+  const { word, fs, cwd, signal, exclusions } = state;
   const firstPattern = segments.findIndex(segment => segment.kind !== 'literal');
   if (firstPattern === -1) {
     const source = await resolveLiteralSource(state, textOf(chars), 'pattern', true);
-    if (source) recordSource(state, seen, sources, source);
+    if (source && !(exclusions && source.target !== undefined && await exclusions.matches(source.path, source.target))) {
+      recordSource(state, seen, sources, source);
+    }
     return;
   }
   const prefixText = textOf(chars.slice(0, segments[firstPattern]!.start));
@@ -653,7 +440,16 @@ async function expandAlternative(
     const byPath = compareCodePoints(normalizedSortPath(left.path), normalizedSortPath(right.path));
     return byPath !== 0 ? byPath : compareCodePoints(left.key, right.key);
   });
-  for (const match of context.matches) {
+  let matches = context.matches;
+  if (exclusions) {
+    const kept: Match[] = [];
+    for (const match of matches) {
+      signal?.throwIfAborted();
+      if (!(await exclusions.matches(match.path, match.target))) kept.push(match);
+    }
+    matches = kept;
+  }
+  for (const match of matches) {
     const source: ExpandedSource = {
       word,
       path: match.path,
@@ -699,22 +495,34 @@ async function expandWord(state: ExpandState): Promise<ExpressionResult> {
 
   if (FILE_SCHEME.test(decoded)) chars = fileUriToPathChars(chars, word);
 
-  const isPattern = chars.some(char => char.active && GLOB_CHARS.has(char.ch));
+  signal?.throwIfAborted();
+  const braceExpansion = expandBraces(chars, word);
+  const alternatives = braceExpansion.alternatives.map(alternative => ({
+    chars: alternative,
+    segments: splitSegments(alternative, word),
+  }));
+  const isPattern = braceExpansion.expanded
+    || alternatives.some(alternative => alternative.segments.some(segment => segment.kind !== 'literal'));
   if (!isPattern) {
-    const source = await resolveLiteralSource(state, textOf(chars), 'literal', false);
+    const only = alternatives[0]!;
+    const text = textOf(only.chars);
     const seen = new Set<string>();
     const sources: ExpandedSource[] = [];
-    if (source) recordSource(state, seen, sources, source);
+    if (text.length > 0) {
+      const source = await resolveLiteralSource(state, text, 'literal', false);
+      if (source && !(state.exclusions && source.target !== undefined && await state.exclusions.matches(source.path, source.target))) {
+        recordSource(state, seen, sources, source);
+      }
+    }
     return { word, kind: 'literal', sources, empty: false };
   }
 
-  signal?.throwIfAborted();
-  const alternatives = expandBraces(chars, word);
   const seen = new Set<string>();
   const sources: ExpandedSource[] = [];
   for (const alternative of alternatives) {
     signal?.throwIfAborted();
-    await expandAlternative(state, alternative, seen, sources);
+    if (textOf(alternative.chars).length === 0) continue;
+    await expandAlternative(state, alternative.chars, alternative.segments, seen, sources);
   }
   return { word, kind: 'pattern', sources, empty: sources.length === 0 };
 }
@@ -737,18 +545,33 @@ export async function expandPathExpressions(
   const maxTraversal = optionLimit(options.maxTraversal, DEFAULT_MAX_TRAVERSAL, 'maxTraversal');
   const budget: Budget = { sources: 0, traversal: 0 };
   const results: ExpressionResult[] = [];
-  for (const word of words) {
+  const lists: readonly QuerySourceList[] = options.sourceLists ?? [{
+    positive: words.filter(word => !isExclusionWord(word)),
+    exclusions: words.filter(word => isExclusionWord(word)),
+  }];
+  for (const list of lists) {
     options.signal?.throwIfAborted();
-    results.push(await expandWord({
-      fs,
-      word,
-      cwd: options.cwd,
-      ...(options.signal === undefined ? {} : { signal: options.signal }),
-      maxSources,
-      maxTraversal,
-      ...(options.maxEmbeddedDepth === undefined ? {} : { maxEmbeddedDepth: options.maxEmbeddedDepth }),
-      budget,
-    }));
+    const issue = exclusionListIssue(list);
+    if (issue) {
+      throw new QuerySourceError(issue.message, issue.range, 'QUERY_SOURCE_INVALID_PATTERN');
+    }
+    const exclusions = list.exclusions.length > 0
+      ? await createExclusionMatcher(fs, list.exclusions, options.cwd, options.signal)
+      : undefined;
+    for (const word of list.positive) {
+      options.signal?.throwIfAborted();
+      results.push(await expandWord({
+        fs,
+        word,
+        cwd: options.cwd,
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+        maxSources,
+        maxTraversal,
+        ...(options.maxEmbeddedDepth === undefined ? {} : { maxEmbeddedDepth: options.maxEmbeddedDepth }),
+        budget,
+        ...(exclusions === undefined ? {} : { exclusions }),
+      }));
+    }
   }
   return results;
 }

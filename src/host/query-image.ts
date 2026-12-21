@@ -411,6 +411,7 @@ export async function executeQueryImage(deps: QueryImageDeps, input: unknown, ex
         maxSources: MAX_QUERY_SOURCES,
         maxTraversal: MAX_QUERY_TRAVERSAL,
         maxEmbeddedDepth: caps.maxEmbeddedDepth,
+        sourceLists: compiled.sourceLists,
       });
     } catch (error) {
       throw toQueryHostError(error, args.query, 'read_image');

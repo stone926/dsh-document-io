@@ -30,6 +30,29 @@ export interface QueryWord {
   range: SourceRange;
 }
 
+/**
+ * All path words belonging to one `paths` origin. Positive words are sources;
+ * exclusion words filter every positive word in the same list.
+ */
+export interface QuerySourceList {
+  readonly positive: QueryWord[];
+  readonly exclusions: QueryWord[];
+}
+
+/**
+ * True when the word's first decoded character is an unquoted `!`. Empty
+ * fragments do not hide the first real character; quoted `!` is always literal.
+ */
+export function isExclusionWord(word: QueryWord): boolean {
+  if (word.fragments.length === 0) return word.text.startsWith('!');
+  for (const fragment of word.fragments) {
+    if (fragment.text.length === 0) continue;
+    const first = [...fragment.text][0];
+    return !fragment.quoted && first === '!';
+  }
+  return false;
+}
+
 export type QuerySearchField = 'value' | 'formula' | 'comment' | 'link';
 
 /** Validated options of one `rg` stage. */

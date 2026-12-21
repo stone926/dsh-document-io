@@ -196,6 +196,74 @@ test('export: brace, glob and multi-branch queries deliver ordered batch entries
   assert.equal(managed.value.batch.count, 2);
 });
 
+test('export: exclusions filter batch sources and all-excluded queries fail without publishing', async t => {
+  const h = await createHost(t);
+  for (const name of ['report-a.docx', 'report-b.docx', 'report-draft.docx', 'other.docx']) {
+    await writeFile(join(h.directory, name), simpleDocx(name));
+  }
+
+  const filtered = await h.call('export', {
+    query: 'report-*.docx !report-draft*.docx',
+    format: 'text',
+    output: 'filtered',
+  });
+  assert.equal(filtered.isError, false, JSON.stringify(filtered.error));
+  assertSchema(filtered.value);
+  assert.equal(filtered.value.delivery, 'batch');
+  assert.equal(filtered.value.batch.count, 2);
+  assert.deepEqual(filtered.value.batch.tasks.map(task => task.entry), ['0001-report-a', '0002-report-b']);
+  assert.deepEqual(
+    await readdir(join(h.directory, 'filtered')).then(names => names.sort()),
+    ['0001-report-a', '0002-report-b', 'manifest.json'],
+  );
+  assert.match(await readText(join(h.directory, 'filtered', '0001-report-a', 'report-a.txt')), /report-a\.docx/);
+  assert.match(await readText(join(h.directory, 'filtered', '0002-report-b', 'report-b.txt')), /report-b\.docx/);
+  const manifest = JSON.parse(await readText(join(h.directory, 'filtered', 'manifest.json')));
+  assert.equal(manifest.query, 'report-*.docx !report-draft*.docx');
+  assert.deepEqual(manifest.tasks.map(task => task.entry), ['0001-report-a', '0002-report-b']);
+  assert.ok(manifest.tasks.every(task => !task.source.displayPath.includes('draft')));
+  const single = await h.call('export', {
+    query: 'report-a.docx !report-draft.docx',
+    format: 'text',
+    output: 'single-report.txt',
+  });
+  assert.equal(single.isError, false, JSON.stringify(single.error));
+  assert.equal(single.value.delivery, 'file');
+  assert.equal(single.value.source.displayPath.endsWith('report-a.docx'), true);
+
+  const scoped = await h.call('export', {
+    query: '(report-*.docx !report-draft*.docx; report-draft.docx)',
+    format: 'text',
+    output: 'scoped',
+  });
+  assert.equal(scoped.isError, false, JSON.stringify(scoped.error));
+  assert.equal(scoped.value.batch.count, 3);
+  assert.deepEqual(scoped.value.batch.tasks.map(task => task.entry), ['0001-report-a', '0002-report-b', '0003-report-draft']);
+
+  const allPattern = await assertFailure(
+    h.call('export', { query: '*.docx !*.docx', format: 'text', output: 'none-pattern' }),
+    'DOCUMENT_NO_MATCHING_FILES',
+    /No files matched the source expression/,
+  );
+  assert.equal(await exists(join(h.directory, 'none-pattern')), false);
+  assert.ok(allPattern.error.message.includes('*.docx'));
+  await assertFailure(
+    h.call('export', { query: 'report-a.docx !report-a.docx', format: 'text', output: 'none-literal' }),
+    'DOCUMENT_NO_MATCHING_FILES',
+    /No files matched the query/,
+  );
+  await assertFailure(
+    h.call('export', { query: '!*.docx', format: 'text', output: 'none-only' }),
+    'INVALID_ARGS',
+    /exclusion needs at least one positive path expression/i,
+  );
+  await assertFailure(
+    h.call('export', { query: "'report-*.docx'", format: 'text', output: 'none-quoted' }),
+    'DOCUMENT_SOURCE_NOT_FOUND',
+    /Quoted wildcard characters are literal/u,
+  );
+});
+
 test('export: multi-area ranges and range * become separate CSV tasks', async t => {
   const h = await createHost(t);
   await writeFile(join(h.directory, 'book.xlsx'), makeXlsx());

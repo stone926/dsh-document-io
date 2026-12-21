@@ -7,7 +7,7 @@
 ```text
 DSH read → host/read-tool.ts → host/query-read.ts
   ├─ query/compile.ts 解析、规范化与阶段/工具校验
-  ├─ query/sources.ts → query/tasks.ts 路径、Glob、花括号与 docio:// 展开，冻结有序任务
+  ├─ query/sources.ts → query/tasks.ts 路径、Glob、字符类、花括号与排除展开，冻结有序任务
   ├─ query/plan.ts → 逐分支 ViewPlan → host/read-execute.ts（单分支管线）
   │    ├─ 普通文本 → host/text-resource.ts → DSH fs 的 UTF-8 行流
   │    └─ 文档文本 → WorkspaceServices → DocumentService → DocumentResources
@@ -49,7 +49,7 @@ DSH 网页端通过 [client/index.ts](../src/client/index.ts) 注册 `read` 的�
 
 | 模块 | 文档 | 核心职责 | 主要源码入口 |
 | --- | --- | --- | --- |
-| 统一查询编译与执行 | [host-contracts.md](modules/host-contracts.md)、[resources-and-reading.md](modules/resources-and-reading.md) | 词法与语法、规范格式、分组展开与阶段校验、路径/Glob/花括号/`docio://` 展开、任务冻结、逐分支 `ViewPlan`、不透明续读游标、按工具交付 | `src/query/`（`syntax-types`, `lexer`, `parser`, `format`, `compile`, `sources`, `tasks`, `plan`, `cursor`）, `src/host/query-args.ts`, `src/host/query-read.ts`, `src/host/read-execute.ts`, `src/host/query-image.ts`, `src/host/query-export.ts`, `src/export/outline.ts` |
+| 统一查询编译与执行 | [host-contracts.md](modules/host-contracts.md)、[resources-and-reading.md](modules/resources-and-reading.md) | 词法与语法、规范格式、分组展开与阶段校验、路径/Glob/字符类/花括号与排除/`docio://` 展开、任务冻结、逐分支 `ViewPlan`、不透明续读游标、按工具交付 | `src/query/`（`syntax-types`, `lexer`, `parser`, `format`, `compile`, `path-pattern`, `path-exclusions`, `sources`, `tasks`, `plan`, `cursor`）, `src/host/query-args.ts`, `src/host/query-read.ts`, `src/host/read-execute.ts`, `src/host/query-image.ts`, `src/host/query-export.ts`, `src/export/outline.ts` |
 | 宿主接入、配置与展示 | [host-contracts.md](modules/host-contracts.md) | 统一 `Config` 与默认值、agent scope 工具覆写、参数与权限校验、写保护、分组窗口规划、搜索/大纲渲染、输入输出合同 | `src/index.ts`, `src/config.ts`, `src/tool-registry.ts`, `src/host/`, `src/presentation/`, `src/resource-uri.ts`, `src/contracts.ts` |
 | 资源、阅读视图与交付窗口 | [resources-and-reading.md](modules/resources-and-reading.md) | 稳定别名与版本化挂载、阅读事实（告警/引用/单元）、统一目录/问题账本/单行源映射、PDF 原生整篇与单页提取、搜索与大纲、叶投影 | `src/document-resources.ts`, `src/resource-binding.ts`, `src/view/`, `src/resource-window.ts`, `src/resource-index.ts`, `src/resource-projection.ts`, `src/reading-facts.ts`, `src/pdf/` |
 | 存储、服务与生命周期 | [storage-and-lifecycle.md](modules/storage-and-lifecycle.md) | Workspace 服务实例、只读快照、SingleFlight、LRU 缓存、跨进程锁、内容寻址 payload 树与内存解码缓存 | `src/workspace-services.ts`, `src/document-service.ts`, `src/document-render-service.ts`, `src/pdf/pdf-document-service.ts`, `src/module-digest.ts`, `src/resource-registry.ts`, `src/resource-payloads.ts`, `src/decoded-states.ts`, `src/cache.ts`, `src/paths.ts`, `src/addressed-files.ts`, `src/stored-text.ts` |
@@ -67,7 +67,7 @@ DSH 网页端通过 [client/index.ts](../src/client/index.ts) 注册 `read` 的�
 ## 跨格式共享基础设施
 
 - **配置与预算**：[config.ts](../src/config.ts) 集中定义 `Config`、`DEFAULT_CONFIG`、`resolveConfig` 与 `resolveWorkerHeapMb`。
-- **统一查询**：[syntax-types.ts](../src/query/syntax-types.ts) 定义 AST、词法片段、搜索选项与带字符范围的错误；[lexer.ts](../src/query/lexer.ts) 保留每个路径片段的引号、原拼写与范围；[parser.ts](../src/query/parser.ts) 生成优先级与分组；[format.ts](../src/query/format.ts) 生成可往返的规范查询；[compile.ts](../src/query/compile.ts) 展开有序分支并校验阶段、工具与静态参数；[sources.ts](../src/query/sources.ts) 展开路径、Glob、花括号与 URI；[tasks.ts](../src/query/tasks.ts) 按来源列表去重并冻结任务；[plan.ts](../src/query/plan.ts) 生成 `ViewPlan`；[cursor.ts](../src/query/cursor.ts) 保存进程内续读检查点。
+- **统一查询**：[syntax-types.ts](../src/query/syntax-types.ts) 定义 AST、词法片段、来源列表/排除词、搜索选项与带字符范围的错误；[lexer.ts](../src/query/lexer.ts) 保留每个路径片段的引号、原拼写与范围；[parser.ts](../src/query/parser.ts) 生成优先级与分组；[format.ts](../src/query/format.ts) 生成可往返的规范查询；[compile.ts](../src/query/compile.ts) 展开有序分支并校验阶段、工具与静态参数；[path-pattern.ts](../src/query/path-pattern.ts) 解析字符类、花括号枚举/序列与段匹配模式；[path-exclusions.ts](../src/query/path-exclusions.ts) 校验并编译每来源列表的排除模式；[sources.ts](../src/query/sources.ts) 展开路径、Glob、字符类、花括号与 URI，并在冻结来源前应用排除过滤；[tasks.ts](../src/query/tasks.ts) 按来源列表去重并冻结任务；[plan.ts](../src/query/plan.ts) 生成 `ViewPlan`；[cursor.ts](../src/query/cursor.ts) 保存进程内续读检查点。
 - **后端指纹**：[module-digest.ts](../src/module-digest.ts) 按解析或渲染后端选择 Worker 入口与开发构建模块，计算实现摘要。各后端将摘要与对应的映射资源、依赖或处理参数组合为指纹。
 - **格式与路由**：[document-formats.ts](../src/document-formats.ts) 统一格式判定；[resource-uri.ts](../src/resource-uri.ts) 统一 `docio://` 路由解析、默认叶与阅读层、`meta/` 证据层的语法。[resource-report.ts](../src/resource-report.ts) 组合源摘要、覆盖、问题及格式专属记录。[resource-index.ts](../src/resource-index.ts) 与 [outline.ts](../src/view/outline.ts) 共用物理页和幻灯片的标题提取。
 - **字体与符号**：`font/font-sfnt.ts`（SFNT/TTC/WOFF/WOFF2 解析）、`font/font-charset.ts`（字符集与跨区域别名）、`font/font-catalog.ts`（跨平台系统/用户字体索引）、`font/font-theme.ts`（DrawingML 主题字体）、`font/symbol-maps.ts`（锁定符号编码表）、`font/font-pua.ts` 与 `font/font-pua-policy.ts`（嵌入字面、名义映射与候选消歧）。`recovery-policy.ts` 记录请求的恢复模式与决策性质。阅读配方将模式绑定到具体文档版本，搜索、续读与阅读导出使用该版本的投影。
