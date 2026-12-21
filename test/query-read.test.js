@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { isAbsolute, join, resolve, sep } from 'node:path';
+import { writeFile } from 'node:fs/promises';
 import { createReadDefinition } from '../dist/host/read-tool.js';
 import { AdapterRuntime } from '../dist/host/adapter-runtime.js';
 import { resolveAdapterCaps } from '../dist/config.js';
@@ -9,6 +10,8 @@ import { readBaseSchema } from '../dist/contracts.js';
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { renderView } from '../dist/presentation/view.js';
 import { queryCursors } from '../dist/query/cursor.js';
+import { hostHarness } from './host-document-fixture.js';
+import { pdfDocumentBytes } from './pdf-native-fixture.js';
 
 const workspace = resolve('/work');
 
@@ -259,4 +262,24 @@ test('ordinary text rejects selectors that only documents support as branch fail
   assert.equal(value.groups[0].error.code, 'INVALID_ARGS');
   assert.deepEqual(lines(value), ['one']);
   await assert.rejects(() => h.call({ query: 'a.txt | pages 1; b.txt | recalc | lines 1' }), /pages applies only to documents/);
+});
+
+test('glob page selection keeps a successful source when another match is out of range', async t => {
+  const h = await hostHarness(t, { prefix: 'query-glob-pages-' });
+  await writeFile(join(h.directory, 'one.pdf'), pdfDocumentBytes([['Only page']]));
+  await writeFile(join(h.directory, 'two.pdf'), pdfDocumentBytes([['First page'], ['Second page']]));
+  const result = await h.call('read', { query: '*.pdf | pages 1-2' });
+  assert.equal(result.isError, false, JSON.stringify(result.error));
+  assert.equal(result.value.groups.length, 3);
+  const failed = result.value.groups.find(group => group.error);
+  assert.equal(failed.error.code, 'DOCUMENT_PAGE_OUT_OF_RANGE');
+  const succeeded = result.value.groups.filter(group => !group.error);
+  assert.equal(succeeded.length, 2);
+  const succeededLines = result.value.lines
+    .filter(line => !result.value.groups[line.group].error)
+    .map(line => line.text);
+  assert.match(succeededLines.join('\n'), /First page[\s\S]*Second page/);
+  assert.equal(result.value.source, undefined);
+  assert.match(result.value.path, /one\.pdf.*two\.pdf/);
+  assert.match(result.content[0].text, /\(Error: Page must be from 1 to 1\)/);
 });

@@ -268,11 +268,16 @@ function finalizeValue(assembly: Assembly, query: string, window: ReadWindow): V
   const mode: Operation['kind'] = modes.size === 1 ? [...modes][0]! : (assembly.groups[0]?.mode ?? 'text');
   const firstFind = assembly.groups.find(group => group.find !== undefined)?.find;
   const uniformFind = firstFind !== undefined && assembly.groups.every(group => sameFind(group.find, firstFind));
+  const path = pathSummary(assembly);
+  // A source-only top-level summary is valid only when the path summary is
+  // exactly that source. A partially failed multi-source window keeps its
+  // multi-source path and therefore must not claim a single source.
+  const singleSource = sources.length === 1 && path === sources[0]!.displayPath;
   return {
     kind: 'docio-view',
-    path: pathSummary(assembly),
+    path,
     query,
-    ...(sources.length === 1 ? { source: sources[0]! } : {}),
+    ...(singleSource ? { source: sources[0]! } : {}),
     ...(assembly.sourceChanged ? { sourceChanged: true as const } : {}),
     ...(assembly.versionHistoryHelp ? { versionHistoryHelp: true as const } : {}),
     ...(assembly.documentDisclosure ? { documentDisclosure: 'compact' as const } : {}),
