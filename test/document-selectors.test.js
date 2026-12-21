@@ -775,12 +775,17 @@ test('PDF export copies native pages in canonical order and validates selectors 
   });
   assert.equal(single.isError, false, JSON.stringify(single.error));
   assert.equal(single.value.pageCount, 1);
-  for (const pages of ['0', '5', '1-5', undefined]) {
+  for (const pages of ['0', '5', undefined]) {
     const result = await h.call('export', {
       query: pages === undefined ? file_path : exportQuery(file_path, { pages }), format: 'pdf', output: 'invalid.pdf',
     });
     assert.equal(result.isError, true);
   }
+  const truncated = await h.call('export', {
+    query: exportQuery(file_path, { pages: '1-5' }), format: 'pdf', output: 'truncated.pdf',
+  });
+  assert.equal(truncated.isError, false, JSON.stringify(truncated.error));
+  assert.equal(truncated.value.pageCount, 4);
   assert.equal((await h.call('export', input)).isError, true);
   assert.deepEqual(await readFile(source), bytes);
 });

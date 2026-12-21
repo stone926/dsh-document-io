@@ -485,3 +485,26 @@ test('export: conflicts fail before publishing, prepare failures leave nothing, 
   assert.equal(retried.value.delivery, 'batch');
   assert.equal(await exists(join(h.directory, 'publish-ok', 'manifest.json')), true);
 });
+
+test('export clips finite page ranges to each source before preparing batch entries', async t => {
+  const h = await createHost(t);
+  await writeFile(join(h.directory, 'one.pdf'), await makePdf(['Only page']));
+  await writeFile(join(h.directory, 'two.pdf'), await makePdf(['First page', 'Second page']));
+  const batch = await h.call('export', { query: '*.pdf | pages 1-4', format: 'text', output: 'clipped-pages' });
+  assert.equal(batch.isError, false, JSON.stringify(batch.error));
+  assert.equal(batch.value.delivery, 'batch');
+  assert.equal(batch.value.batch.count, 2);
+  const entries = batch.value.batch.tasks.map(task => task.entry);
+  assert.deepEqual(entries, ['0001-one', '0002-two']);
+  const oneDirectory = join(batch.value.batch.directory, entries[0]);
+  const twoDirectory = join(batch.value.batch.directory, entries[1]);
+  const oneFiles = (await readdir(oneDirectory)).filter(name => name.endsWith('.txt'));
+  const twoFiles = (await readdir(twoDirectory)).filter(name => name.endsWith('.txt'));
+  assert.match(await readText(join(oneDirectory, oneFiles[0])), /Only page/);
+  assert.match(await readText(join(twoDirectory, twoFiles[0])), /First page[\s\S]*Second page/);
+
+  const outside = await h.call('export', { query: '*.pdf | pages 3', format: 'text', output: 'outside-pages' });
+  assert.equal(outside.isError, true);
+  assert.equal(outside.error.info.code, 'DOCUMENT_PAGE_OUT_OF_RANGE');
+  assert.equal(await exists(join(h.directory, 'outside-pages')), false);
+});

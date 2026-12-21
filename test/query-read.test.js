@@ -264,22 +264,45 @@ test('ordinary text rejects selectors that only documents support as branch fail
   await assert.rejects(() => h.call({ query: 'a.txt | pages 1; b.txt | recalc | lines 1' }), /pages applies only to documents/);
 });
 
-test('glob page selection keeps a successful source when another match is out of range', async t => {
+test('glob page selection clips each source to its available pages', async t => {
   const h = await hostHarness(t, { prefix: 'query-glob-pages-' });
   await writeFile(join(h.directory, 'one.pdf'), pdfDocumentBytes([['Only page']]));
   await writeFile(join(h.directory, 'two.pdf'), pdfDocumentBytes([['First page'], ['Second page']]));
-  const result = await h.call('read', { query: '*.pdf | pages 1-2' });
+  const result = await h.call('read', { query: '*.pdf | pages 1-4' });
   assert.equal(result.isError, false, JSON.stringify(result.error));
   assert.equal(result.value.groups.length, 3);
+  assert.equal(result.value.groups.some(group => group.error), false);
+  assert.match(result.value.lines.map(line => line.text).join('\n'), /Only page[\s\S]*First page[\s\S]*Second page/);
+  assert.equal(result.value.source, undefined);
+  assert.match(result.value.path, /one\.pdf.*two\.pdf/);
+  assert.doesNotMatch(result.content[0].text, /\(Error: /);
+});
+
+test('a page range starting past the document still fails', async t => {
+  const h = await hostHarness(t, { prefix: 'query-page-range-' });
+  await writeFile(join(h.directory, 'three.pdf'), pdfDocumentBytes([['Page one'], ['Page two'], ['Page three']]));
+  const clipped = await h.call('read', { query: 'three.pdf | pages 2-9' });
+  assert.equal(clipped.isError, false, JSON.stringify(clipped.error));
+  assert.match(clipped.value.lines.map(line => line.text).join('\n'), /Page two[\s\S]*Page three/);
+  const failed = await h.call('read', { query: 'three.pdf | pages 4-' });
+  assert.equal(failed.isError, true);
+  assert.match(failed.error.message, /Page must be from 1 to 3/);
+});
+
+test('glob page selection keeps a successful source when another match starts past its pages', async t => {
+  const h = await hostHarness(t, { prefix: 'query-glob-outside-' });
+  await writeFile(join(h.directory, 'two.pdf'), pdfDocumentBytes([['First page'], ['Second page']]));
+  await writeFile(join(h.directory, 'three.pdf'), pdfDocumentBytes([['Page one'], ['Page two'], ['Page three']]));
+  const result = await h.call('read', { query: '*.pdf | pages 3' });
+  assert.equal(result.isError, false, JSON.stringify(result.error));
+  assert.equal(result.value.groups.length, 2);
   const failed = result.value.groups.find(group => group.error);
   assert.equal(failed.error.code, 'DOCUMENT_PAGE_OUT_OF_RANGE');
   const succeeded = result.value.groups.filter(group => !group.error);
-  assert.equal(succeeded.length, 2);
-  const succeededLines = result.value.lines
-    .filter(line => !result.value.groups[line.group].error)
-    .map(line => line.text);
-  assert.match(succeededLines.join('\n'), /First page[\s\S]*Second page/);
+  assert.equal(succeeded.length, 1);
+  assert.match(result.value.lines.map(line => line.text).join('\n'), /Page three/);
   assert.equal(result.value.source, undefined);
-  assert.match(result.value.path, /one\.pdf.*two\.pdf/);
-  assert.match(result.content[0].text, /\(Error: Page must be from 1 to 1\)/);
+  assert.match(result.value.path, /three\.pdf/);
+  assert.match(result.value.path, /two\.pdf/);
+  assert.match(result.content[0].text, /\(Error: Page must be from 1 to 2\)/);
 });

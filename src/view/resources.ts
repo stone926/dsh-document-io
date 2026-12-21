@@ -8,7 +8,7 @@ import { documentField, fieldRoute } from '../document-fields.js';
 import { isWorkbook } from '../document-formats.js';
 import { resourceUri, readingContinuationUri, parseResourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import { parseWorksheetRoute } from '../xlsx/workbook-routes.js';
-import { pageNumbers } from './intervals.js';
+import { availablePageNumbers } from './intervals.js';
 import type { WorksheetReference } from './worksheet-reference.js';
 import type { Selection } from '../grid-types.js';
 import type { Position, ViewPlan } from './plan.js';
@@ -24,6 +24,21 @@ export interface DocumentAccess {
   read(target: Target, offset: number, limit: number): Promise<WindowCandidate>;
   freeze(target: Target): Promise<FrozenReading>;
   worksheets(references: WorksheetReference[]): Promise<Selection[]>;
+}
+
+/**
+ * Read just enough of a bound document to learn its page/slide/layout count.
+ * PDFs answer from their page index; other formats expose a known count or
+ * seed it from the first reading unit.
+ */
+export async function documentPageCount(access: DocumentAccess): Promise<number | undefined> {
+  const known = access.pageCount;
+  if (typeof known === 'number' && Number.isSafeInteger(known) && known > 0) return known;
+  const pdf = await access.pdfPageCount?.();
+  if (typeof pdf === 'number' && Number.isSafeInteger(pdf) && pdf > 0) return pdf;
+  const seed = await access.read({ page: 1 }, 1, 1);
+  const total = seed.units?.total ?? seed.facts.unitTotal;
+  return typeof total === 'number' && Number.isSafeInteger(total) && total > 0 ? total : undefined;
 }
 
 export interface DocumentLeaf {
@@ -105,7 +120,7 @@ export function documentResources(access: DocumentAccess, plan: ViewPlan, inputU
       const seed = access.pageCount ? undefined : await openLeaf({ page: selector.intervals[0]!.start }, 1,
         start.leaf === 1 ? start.line : 1);
       const count = access.pageCount ?? seed?.reading.units?.total ?? seed?.reading.facts.unitTotal;
-      const pages = pageNumbers(selector.intervals, caps.maxDocumentPages, 'inspect', count);
+      const pages = availablePageNumbers(selector.intervals, caps.maxDocumentPages, 'inspect', count);
       for (let index = start.leaf; index <= pages.length; index++) {
         const leaf = index === 1 && seed ? seed
           : await openLeaf({ page: pages[index - 1] }, index, index === start.leaf ? start.line : 1);

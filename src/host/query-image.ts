@@ -27,7 +27,7 @@ import {
   figureImageRoute, isImageResourceRoute, parseResourceUri, resourceUri, VERSION_HISTORY_ROUTE,
   type ParsedResourceUri,
 } from '../resource-uri.js';
-import { formatIntervals, pageNumbers } from '../view/intervals.js';
+import { availablePageNumbers, formatIntervals, pageNumbers } from '../view/intervals.js';
 import { parsePageSelection, type PageSelection } from '../view/pages.js';
 import { fixedSelection, type WorksheetReference } from '../view/worksheet-reference.js';
 import { parseWorksheetRoute, worksheetDirectory } from '../xlsx/workbook-routes.js';
@@ -39,6 +39,7 @@ import {
 import { flattenQueryTasks, type QueryTask } from '../query/tasks.js';
 import { HostDocumentError, toHostError } from './errors.js';
 import { imageOverview, type ImageOverviewBatch } from './image-overview.js';
+import { documentPageCountFor } from './page-range.js';
 import { toQueryHostError } from './query-args.js';
 import { planReadWithChangeNotice } from './read-change.js';
 import { validateDpi } from './request.js';
@@ -452,6 +453,31 @@ export async function executeQueryImage(deps: QueryImageDeps, input: unknown, ex
     const effectiveMaxSingleBytes = Math.min(
       caps.maxImageBytes, limits.maxImageBytes, limits.maxMessageImageBytes ?? limits.maxImageBytes,
     );
+    const workspace = callingWorkspace(exec);
+    const recoveryMode = service.config?.recoveryMode ?? caps.recoveryMode;
+    const pageCounts = new Map<string, number | undefined>();
+    for (const request of documentRequests) {
+      if (!Array.isArray(request.pagesSelection) || request.pagesSelection.length === 0
+        || request.pagesSelection.every(page => page === 1) || request.task.branch.pages === undefined) continue;
+      let count = pageCounts.get(request.imagePath);
+      if (!pageCounts.has(request.imagePath)) {
+        const { source, resource } = await resolveReadSource(ctx, operation.exec, request.imagePath, caps, service);
+        const format = resource?.format ?? request.format;
+        const resourceUri = resource?.uri ?? (isDocioPath(request.imagePath) ? request.imagePath : undefined);
+        count = await documentPageCountFor(service, {
+          source,
+          recoveryMode,
+          format: format ?? '',
+          workspace,
+          signal: operation.signal,
+          ...(resourceUri !== undefined ? { resourceUri } : {}),
+        }, operation.signal);
+        pageCounts.set(request.imagePath, count);
+      }
+      if (count !== undefined) {
+        request.pagesSelection = availablePageNumbers(request.task.branch.pages, caps.maxDocumentPages, 'inspect', count);
+      }
+    }
     let declaredPages = 0;
     for (const request of documentRequests) {
       if (Array.isArray(request.pagesSelection)) declaredPages += request.pagesSelection.length;
@@ -462,8 +488,6 @@ export async function executeQueryImage(deps: QueryImageDeps, input: unknown, ex
         `Selected ${declaredPages} pages, exceeding the ${effectiveMaxImages}-image limit per read; select fewer pages.`,
       );
     }
-    const workspace = callingWorkspace(exec);
-    const recoveryMode = service.config?.recoveryMode ?? caps.recoveryMode;
     const rendered: RenderedTask[] = [];
     for (const request of documentRequests) {
       sourcePath = request.imagePath;

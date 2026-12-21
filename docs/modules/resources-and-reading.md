@@ -36,8 +36,9 @@
 ### 路径与来源展开
 
 - [sources.ts](../../src/query/sources.ts) 通过宿主 `ctx.fs` 的 `resolve`、`stat`、`lstat`、`listDir` 处理路径词，不直接访问文件系统。精确路径、`file://` URI 和精确 `docio://` URI 是单来源；普通路径的未引用片段上的 `*`、`?`、`**` 与 `{a,b}` 触发模式展开。花括号只做非空、非嵌套枚举，按枚举顺序展开并支持多处枚举与笛卡尔积；引号内的通配符和花括号是字面字符。`**` 必须独占一段，可覆盖零级或多级目录。
-- 目录遍历从第一个模式段之前的固定前缀开始；通配符默认跳过以点开头的路径段，显式点前缀可选中，字面段在模式路径中精确匹配。递归不跟随目录符号链接或联接点，并以祖先目标的 `targetKey` 检测环。目录项只用于遍历，匹配只收集普通文件。匹配按统一分隔符的码点序排序（与区域设置无关）；同一路径表达式内按宿主目标键或规范 `docio://` 地址去重，保留首次出现。
+- 目录遍历从第一个模式段之前的固定前缀开始；通配符默认跳过以点开头的路径段，显式点前缀可选中。模式段和字面段的名称比较遵循宿主文件系统的大小写语义：在可判定为忽略大小写的主机上按大小写折叠匹配，否则精确匹配。递归不跟随目录符号链接或联接点，并以祖先目标的 `targetKey` 检测环。目录项只用于遍历，匹配只收集普通文件。匹配按统一分隔符的码点序排序（与区域设置无关）；同一路径表达式内按宿主目标键或规范 `docio://` 地址去重，保留首次出现。
 - 一次展开上限为 1024 个来源、20000 个目录项、4096 个花括号备选。超限、非法模式、非法 URI 与不可读目录分别返回带路径词范围的 `QUERY_TOO_MANY_SOURCES`、`QUERY_TRAVERSAL_LIMIT`、`QUERY_SOURCE_INVALID_PATTERN`、`QUERY_SOURCE_INVALID_URI`、`QUERY_SOURCE_UNREADABLE`。字面路径不存在或不是普通文件返回 `QUERY_SOURCE_NOT_FOUND` / `QUERY_SOURCE_NOT_FILE`；通配模式无匹配不报错，而是返回 `empty: true`。
+- `pages` 的有限区间在绑定每个来源后按该来源实际页数截断超出末页的部分；起点超过实际页数的区间仍报 `DOCUMENT_PAGE_OUT_OF_RANGE`。`read` 的序列视图、`read_image` 的页渲染和 `export` 的页导出共用这一按来源截断规则；开放页界 `N-` 按实际末页解析。
 - [tasks.ts](../../src/query/tasks.ts) 按分支顺序把展开来源冻结为 `{branch, source}` 任务。同一 `sourceList` 内，阶段序列相同且解析到同一目标键的后续路径词被去重；同一路径词上显式写出的多个分支（如 `a.txt | (lines 1; lines 1)`）和不同来源列表中的相同来源分别保留。`read` 将无匹配表达式记为 `(No files matched: …)` 顶层提示或 `DOCUMENT_NO_MATCHING_FILES`；`read_image` 与 `export` 只要任一模式无匹配就整批拒绝。
 - 冻结任务时对每个来源调用 `resolveReadSource`，得到授权后的显示路径、规范地址、目标键与版本；绑定错误按来源记录，在 `read` 中成为对应组的 `error`，在图像与导出中拒绝整批。`read` 另把每个任务译成单分支 `ReadRequest`：普通文本经 `withTextResource` 提供文件叶，文档经 `withDocumentView` 在 `WorkspaceServices.withReading` 的一次来源快照与版本绑定中访问 `DocumentAccess`。
 

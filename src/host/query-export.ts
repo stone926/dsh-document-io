@@ -18,13 +18,14 @@ import type {
 } from '../export/types.js';
 import { prepareOutlineExport, outlineSelectionText } from '../export/outline.js';
 import { parsePageSelection } from '../view/pages.js';
-import { formatIntervals } from '../view/intervals.js';
+import { availablePageIntervals, formatIntervals } from '../view/intervals.js';
 import { parseResourceUri, type ParsedResourceUri } from '../resource-uri.js';
 import { formatReference, fixedSelection, type WorksheetReference } from '../view/worksheet-reference.js';
 import { HostDocumentError, noteResidualExport, toHostError } from './errors.js';
 import { exportSandboxPolicy, publishExport } from './export-publisher.js';
 import { assertWithin, bindExportPaths, fsError, type ExportPaths } from './export-paths.js';
 import { imageHintLimit } from './image-tool.js';
+import { documentPageCountFor } from './page-range.js';
 import { toQueryHostError } from './query-args.js';
 import { isRecord } from './values.js';
 import { compileQuery, type CompiledBranch, type CompiledQuery } from '../query/compile.js';
@@ -178,6 +179,51 @@ async function resolveTaskSource(context: CallContext, task: QueryTask): Promise
 function rangeTextForBranch(branch: CompiledBranch): string | undefined {
   const range = legacyRange(branch);
   return Array.isArray(range) ? range[0] : range;
+}
+
+/**
+ * Clip finite page intervals to each source's available pages before export
+ * planning. Open-ended selections already resolve against the source count.
+ */
+async function truncateTaskPageRanges(context: CallContext, tasks: readonly QueryTask[]): Promise<QueryTask[]> {
+  const { workspace, recoveryMode, operation } = context;
+  const { service } = context.runtime;
+  const pageCounts = new Map<string, number | undefined>();
+  const result: QueryTask[] = [];
+  for (const task of tasks) {
+    const pages = task.branch.pages;
+    if (!pages || pages.length === 0 || pages.some(({ end }) => end === Infinity)
+      || pages.every(({ start, end }) => start === 1 && end === 1)) {
+      result.push(task);
+      continue;
+    }
+    const info = await resolveTaskSource(context, task);
+    // A pages selector on a unit/leaf URI is rejected later with the root-URI
+    // correction; let that binding error win over a count-based page error.
+    if (info.parsedUri && info.parsedUri.nodeLevel !== 'A') {
+      result.push(task);
+      continue;
+    }
+    let count = pageCounts.get(task.source.key);
+    if (!pageCounts.has(task.source.key)) {
+      const resourceUri = info.parsedUri?.canonicalUri;
+      count = await documentPageCountFor(service, {
+        source: info.resolved.source,
+        format: info.sourceFormat,
+        workspace,
+        recoveryMode,
+        signal: operation.signal,
+        ...(resourceUri !== undefined ? { resourceUri } : {}),
+      }, operation.signal);
+      pageCounts.set(task.source.key, count);
+    }
+    if (count === undefined) {
+      result.push(task);
+      continue;
+    }
+    result.push({ ...task, branch: { ...task.branch, pages: availablePageIntervals(pages, 'inspect', count) } });
+  }
+  return result;
 }
 
 function assetLinkPrefixes(outputPlan: ExportOutputPlan, cwd: string): { assetLinkPrefix: string; evidenceLinkPrefix: string } {
@@ -862,10 +908,13 @@ export async function executeQueryExport(runtime: QueryExportRuntime, input: unk
       args,
       compiled,
     };
-    if (isSingleTask(compiled, expanded, tasks)) {
-      return await executeSingleTask(context, tasks[0]!);
+    const effectiveTasks = tasks.some(task => task.branch.pages !== undefined)
+      ? await truncateTaskPageRanges(context, tasks)
+      : tasks;
+    if (isSingleTask(compiled, expanded, effectiveTasks)) {
+      return await executeSingleTask(context, effectiveTasks[0]!);
     }
-    return await executeBatch(context, tasks);
+    return await executeBatch(context, effectiveTasks);
   } catch (error) {
     throw toHostError(operation.error(error), { args: input, tool: 'export', allowImageGuidance: runtime.allowImageGuidance });
   } finally {

@@ -58,3 +58,40 @@ export function pageNumbers(ranges: readonly Interval[], maximum: number, stage 
   }
   return pages;
 }
+
+/**
+ * Resolve a page selector against one concrete source. Unlike `pageNumbers`,
+ * finite intervals that extend past the last available page are clipped to the
+ * document's page count; ranges that start beyond the document still fail.
+ */
+function clippedPageIntervals(ranges: readonly Interval[], stage: string, total: number): Interval[] {
+  const available: Interval[] = [];
+  for (const { start, end } of ranges) {
+    if (start > total) {
+      throw new DocumentError('DOCUMENT_PAGE_OUT_OF_RANGE', 'Page must be from 1 to ' + total + '.', { stage });
+    }
+    available.push({ start, end: end === Infinity ? total : Math.min(end, total) });
+  }
+  return available;
+}
+
+export function availablePageNumbers(ranges: readonly Interval[], maximum: number, stage = 'inspect', total?: number): number[] {
+  if (total === undefined) return pageNumbers(ranges, maximum, stage);
+  return pageNumbers(clippedPageIntervals(ranges, stage, total), maximum, stage, total);
+}
+
+/** Clip each interval's end to the source's page count while keeping the caller's interval list shape. */
+export function availablePageIntervals(ranges: readonly Interval[], stage = 'inspect', total: number): Interval[] {
+  return clippedPageIntervals(ranges, stage, total);
+}
+
+/** Encode concrete page numbers as ascending, merged intervals. */
+export function intervalsFromPageNumbers(numbers: readonly number[]): Interval[] {
+  const intervals: Interval[] = [];
+  for (const number of [...new Set(numbers)].sort((a, b) => a - b)) {
+    const last = intervals.at(-1);
+    if (last && last.end !== Infinity && last.end + 1 === number) last.end = number;
+    else intervals.push({ start: number, end: number });
+  }
+  return intervals;
+}

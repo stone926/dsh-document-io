@@ -130,6 +130,8 @@ interface WalkContext {
   readonly budget: Budget;
   readonly maxTraversal: number;
   readonly matches: Match[];
+  /** Per-directory case behavior of the host filesystem. */
+  readonly caseInsensitive: Map<string, boolean>;
 }
 
 function textOf(chars: readonly MaskedChar[]): string {
@@ -335,14 +337,65 @@ function escapeRegExp(text: string): string {
 }
 
 /** Compile a pattern segment (`*` zero+ chars, `?` one code point) into a regex. */
-function segmentRegExp(segment: Segment): RegExp {
+function segmentRegExp(segment: Segment, ignoreCase = false): RegExp {
   let source = '';
   for (const char of segment.chars) {
     if (char.active && char.ch === '*') source += '.*';
     else if (char.active && char.ch === '?') source += '.';
     else source += escapeRegExp(char.ch);
   }
-  return new RegExp(`^${source}$`, 'su');
+  return new RegExp(`^${source}$`, ignoreCase ? 'isu' : 'su');
+}
+
+/** Toggle simple single-code-point case pairs, leaving uncased characters alone. */
+function flipNameCase(name: string): string {
+  let flipped = '';
+  for (const char of name) {
+    const lower = char.toLowerCase();
+    const upper = char.toUpperCase();
+    if (lower !== upper && [...lower].length === 1 && [...upper].length === 1) {
+      flipped += char === lower ? upper : lower;
+    } else {
+      flipped += char;
+    }
+  }
+  return flipped;
+}
+
+function sameName(left: string, right: string, ignoreCase: boolean): boolean {
+  return ignoreCase ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+/**
+ * Ask the host filesystem, without assuming a platform, whether names are
+ * matched without regard to case. A real directory entry is looked up under a
+ * case-flipped spelling and must resolve to the same host target. Providers
+ * that do not canonicalize target keys are treated conservatively.
+ */
+async function directoryCaseInsensitive(
+  ctx: WalkContext, dir: FsTarget, entries: readonly FsDirEntry[],
+): Promise<boolean> {
+  const key = String(dir.targetKey);
+  const cached = ctx.caseInsensitive.get(key);
+  if (cached !== undefined) return cached;
+  ctx.caseInsensitive.set(key, false);
+  for (const entry of entries) {
+    const flipped = flipNameCase(entry.name);
+    if (flipped === entry.name) continue;
+    try {
+      const target = await ctx.fs.resolve(flipped, { cwd: dir.displayPath, ...(ctx.signal === undefined ? {} : { signal: ctx.signal }) });
+      if (String(target.targetKey) === String(entry.target.targetKey)) {
+        ctx.caseInsensitive.set(key, true);
+        return true;
+      }
+    } catch (error) {
+      if (ctx.signal?.aborted) ctx.signal.throwIfAborted();
+      if (isAborted(error, ctx.signal)) throw error;
+      // An unreadable probe cannot establish insensitivity; keep the conservative path.
+    }
+    break;
+  }
+  return false;
 }
 
 /** Locale-independent code point order (not UTF-16 code unit order). */
@@ -528,10 +581,11 @@ async function walk(
 
   const entries = prefetched ?? await listDirectory(ctx, dir);
   const last = index === ctx.segments.length - 1;
+  const ignoreCase = await directoryCaseInsensitive(ctx, dir, entries);
   if (segment.kind === 'literal') {
     for (const entry of entries) {
       ctx.signal?.throwIfAborted();
-      if (entry.name !== segment.text) continue;
+      if (!sameName(entry.name, segment.text, ignoreCase)) continue;
       if (last) {
         if (entry.type === 'file') addFileMatch(ctx, entry);
       } else if (entry.type === 'directory') {
@@ -542,7 +596,7 @@ async function walk(
     return;
   }
 
-  const pattern = segmentRegExp(segment);
+  const pattern = segmentRegExp(segment, ignoreCase);
   const allowDot = segment.text.startsWith('.');
   for (const entry of entries) {
     ctx.signal?.throwIfAborted();
@@ -592,7 +646,7 @@ async function expandAlternative(
   if (info !== undefined && info.type !== 'directory') return;
   const context: WalkContext = {
     fs, word, cwd, signal, segments,
-    budget: state.budget, maxTraversal: state.maxTraversal, matches: [],
+    budget: state.budget, maxTraversal: state.maxTraversal, matches: [], caseInsensitive: new Map(),
   };
   await walk(context, base, new Set([String(base.targetKey)]), firstPattern);
   context.matches.sort((left, right) => {

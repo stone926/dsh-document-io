@@ -154,6 +154,18 @@ function createFakeFs({ statDirectories = true, lstatDirectories = true } = {}) 
   return { fs, nodes, calls, addDir, addFile, addSpecial, addSymlink, addExtraEntry, setLstat };
 }
 
+/** Wrap the fake FS with case-insensitive name lookup while preserving each real entry's spelling. */
+function caseInsensitiveLookup(tree) {
+  const canonical = absolute => [...tree.nodes.keys()].find(key => key.toLowerCase() === absolute.toLowerCase());
+  return {
+    ...tree.fs,
+    async resolve(request, opts = {}) {
+      const absolute = path.resolve(opts.cwd ?? CWD, request);
+      return { displayPath: absolute, targetKey: canonical(absolute) ?? absolute };
+    },
+  };
+}
+
 /** Build a QueryWord from unquoted strings and `{ quoted: '...' }` fragments. */
 function makeWord(...parts) {
   const fragments = [];
@@ -908,4 +920,30 @@ test('expands against a real LocalFileSystem provider', async t => {
   );
   // Entry versions from listDir are the same host version tokens stat reports.
   assert.equal(first.version, String((await fs.stat(first.target)).version));
+});
+
+test('glob matching follows a case-insensitive host filesystem', async () => {
+  const tree = createFakeFs();
+  tree.addFile('reports/REPORT.PDF');
+  tree.addFile('reports/Other.pdf');
+  tree.addFile('reports/REPORT.txt');
+  const fs = caseInsensitiveLookup(tree);
+
+  const mixed = await expand(fs, [makeWord('reports/*.pdf')]);
+  assert.deepEqual(relativeNames(mixed[0].sources), ['reports/Other.pdf', 'reports/REPORT.PDF']);
+
+  // Literal path segments use the same host spelling rules as a glob segment.
+  const literal = await expand(fs, [makeWord('REPORTS/*.PDF')]);
+  assert.deepEqual(relativeNames(literal[0].sources), ['REPORTS/Other.pdf', 'REPORTS/REPORT.PDF']);
+});
+
+test('glob matching stays case-sensitive when the host filesystem is case-sensitive', async () => {
+  const tree = createFakeFs();
+  tree.addFile('reports/REPORT.PDF');
+  tree.addFile('reports/Other.pdf');
+
+  const mixed = await expand(tree.fs, [makeWord('reports/*.pdf')]);
+  assert.deepEqual(relativeNames(mixed[0].sources), ['reports/Other.pdf']);
+  const literal = await expand(tree.fs, [makeWord('Reports/*.pdf')]);
+  assert.equal(literal[0].empty, true);
 });

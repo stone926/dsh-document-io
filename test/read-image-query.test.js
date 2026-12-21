@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readdir, writeFile } from 'node:fs/promises';
+import { readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
@@ -387,4 +387,23 @@ test('ordinary image files use the host reader and cannot mix with rendered page
   assert.equal(several.isError, true);
   assert.equal(several.error.info.code, 'INVALID_ARGS');
   assert.match(several.error.message, /cannot deliver several ordinary image files/u);
+});
+
+test('glob page rendering clips each source to its available pages before budgeting', async t => {
+  const h = await hostHarness(t);
+  await writeFile(join(h.directory, 'one.pdf'), await makePdf(['Only page']));
+  await writeFile(join(h.directory, 'two.pdf'), await makePdf(['First page', 'Second page']));
+  const result = await h.call('read_image', { query: '*.pdf | pages 1-4' });
+  assert.equal(result.isError, false, JSON.stringify(result.error));
+  assert.equal(result.value.images.length, 3);
+  assert.equal(imageCount(result.content), 3);
+  assert.deepEqual(result.value.images.map(item => item.label.index), [1, 1, 2]);
+  assert.match(result.content[0].text, /one\.pdf; [^\n]*two\.pdf/u);
+
+  await rm(join(h.directory, 'one.pdf'));
+  await writeFile(join(h.directory, 'three.pdf'), await makePdf(['One', 'Two', 'Three']));
+  const outside = await h.call('read_image', { query: '*.pdf | pages 3' });
+  assert.equal(outside.isError, true);
+  assert.equal(outside.error.info.code, 'DOCUMENT_PAGE_OUT_OF_RANGE');
+  assert.match(outside.error.message, /Page must be from 1 to 2/u);
 });

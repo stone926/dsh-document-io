@@ -31,7 +31,7 @@ DSH export → host/export-tool.ts → host/query-export.ts
 
 [guidance.ts](../src/presentation/guidance.ts) 提供 DSH 的共享查询引导、工具说明和参数示例。读数、图片和导出回执共用 [note-policy.ts](../src/presentation/note-policy.ts) 的告警语义与 [note-lines.ts](../src/presentation/note-lines.ts) 的提示渲染。单元位置、原因和后续动作分开处理，同一窗口的读图建议合并为一组可直接使用的页码。阅读与导出按同一会话的来源、版本、页图和分辨率记录筛选所需页码。公开续读使用 [cursor.ts](../src/query/cursor.ts) 的不透明游标；检查点保存规范查询、冻结来源身份与版本、任务位置和上一窗口的 `limit`，在恢复时重新编译并核验来源。
 
-`src/view/intervals.ts` 解析 `lines` 与 `pages` 的编号区间。文本视图在获取资源总页数后展开页码。图片和导出通过 `src/view/pages.ts` 对已知页码和延伸至末页的区间做有界展开。
+`src/view/intervals.ts` 解析 `lines` 与 `pages` 的编号区间，并提供按来源页数截断闭合区间末端的页码工具。文本视图在获取资源总页数后展开页码；[host/page-range.ts](../src/host/page-range.ts) 在 `read_image` 与 `export` 的任务规划阶段为绑定来源取得页数并截断有限页区间，起点越界仍保留页越界错误。图片和导出通过 `src/view/pages.ts` 对已知页码和延伸至末页的区间做有界展开。
 
 [数学符号搜索](../src/view/search-math.ts) 与 Office 公式、演示稿上下限共用符号表。转置和负指数可用上下标字形、下划线与脱字符检索，命中沿用显示行号和位置。[课件代码块](../src/pptx/pptx-code-reading.ts) 按同一形状内的连续段落恢复缩进与代码边界。文档表格的[短列阅读](../src/table-records.ts)按行号描述数据和连续空位，来源位置保留行范围。
 
