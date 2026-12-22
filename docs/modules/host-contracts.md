@@ -14,7 +14,7 @@
 - [config.ts](../../src/config.ts) 的普通配置 schema 以 `DocumentSchema` 从包入口导出。[host/live-config.ts](../../src/host/live-config.ts) 逐叶添加 Schemastery 的 `volatile()` 并以 `Config` 导出。DSH Loader 在更新中保留引用，宿主按一批引用的当前值生成配置快照。
 - [client/index.ts](../../src/client/index.ts) 在插件管理器的 `plugins.row.config` 插槽注册 `dsh-document-io#document-io`。[action.tsx](../../src/client/settings/action.tsx) 在 `plugins.detail.actions` 中为启用的 DocIO 组合包显示配置按钮。它打开的对话框和独立组件页使用同一编辑器与 `document-io` 配置表单。
 - [catalog.ts](../../src/client/settings/catalog.ts) 定义分类、分节和中英文文案。[model.ts](../../src/client/settings/model.ts) 解析 DSH 表单提供的 schema、有效值、继承值、用户覆盖与修订号，按字段路径生成 `set` 和 `unset` 操作。容量与时长先换算成整数再按 schema 校验。
-- [page.tsx](../../src/client/settings/page.tsx) 在分类和搜索结果之间共享草稿，保存时调用 `form.mutate(ops, revision)`。只读、校验失败和修订冲突时保留已输入的内容。重置单项或全部设置对应移除用户覆盖。退出页面时释放草稿。
+- [page.tsx](../../src/client/settings/page.tsx) 在分类和搜索结果之间共享草稿，保存时调用 `form.mutate(ops, revision)`。只读、校验失败和修订冲突时保留已输入的内容。重置单项或全部设置对应移除用户覆盖。退出页面时释放草稿。对话框滚动区的工具栏与分类导航使用一致的顶部偏移；保存反馈与重置确认位于内容列，不改变分类导航的定位。
 - [index.ts](../../src/index.ts) 处理 `loader/volatile-update` 和 `internal/update`。单独更改恢复模式时沿用现有工作区服务。其他有效值改变时建立新的 `WorkspaceServices`，由 [adapter-runtime.ts](../../src/host/adapter-runtime.ts) 将新请求交给新服务，旧服务在最后一个使用它的调用结束后关闭。插件卸载时关闭全部服务。读取行数上限影响 `read` 的工具声明，发生变化时重新注册 `read` 工具。
 
 ## 工具挂载与作用域协调

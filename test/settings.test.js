@@ -70,6 +70,25 @@ test('the built Web client registers the configuration row declared in the bundl
   assert.equal(page({ view: 'page' }).props.role, 'status');
 });
 
+test('dialog sticky navigation starts at its resting offset and notices do not push it', async () => {
+  const styles = await readFile(new URL('../src/client/settings/styles.ts', import.meta.url), 'utf8');
+  const action = await readFile(new URL('../src/client/settings/action.tsx', import.meta.url), 'utf8');
+  const page = await readFile(new URL('../src/client/settings/page.tsx', import.meta.url), 'utf8');
+  const toolbar = styles.match(/\.docio-settings \.dio-toolbar \{([^}]*)\}/u)?.[1];
+  const padding = toolbar?.match(/padding: (\d+)px 0 (\d+)px/u);
+  const searchHeight = styles.match(/\.docio-settings \.dio-search \{[^}]*height: (\d+)px/u)?.[1];
+  const layoutGap = styles.match(/\.docio-settings \.dio-layout \{[^}]*margin-top: (\d+)px/u)?.[1];
+  const navTop = action.match(/\.docio-dialog \.docio-settings nav \{ top: (\d+)px \}/u)?.[1];
+  assert.ok(padding && searchHeight && layoutGap && navTop, 'the dialog sticky-nav offset is declared');
+  assert.equal(Number(navTop), Number(padding[1]) + Number(searchHeight) + Number(padding[2]) + Number(layoutGap),
+    'the sticky inset equals the toolbar height plus the layout gap');
+  assert.match(action, /\.docio-dialog \.dio-body \.dio-toolbar \{ margin-top: 0 \}/u);
+  const layoutAt = page.indexOf('<div className="dio-layout">');
+  const contentAt = page.indexOf('<div className="dio-content">');
+  const noticesAt = page.indexOf('dio-notice');
+  assert.ok(contentAt > layoutAt && noticesAt > contentAt, 'alerts render in the content column below the sticky nav');
+});
+
 test('every schema leaf is live, labeled and grouped exactly once, with a short general page', () => {
   const flatten = (obj, prefix = '') => Object.entries(obj).flatMap(([key, value]) =>
     typeof value === 'object' ? flatten(value, prefix + key + '.') : [prefix + key]);

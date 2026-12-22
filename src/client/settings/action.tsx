@@ -81,4 +81,8 @@ dialog.docio-dialog::backdrop { background: #0007 }
   overflow-y: auto; scrollbar-gutter: stable; overscroll-behavior: contain; margin-top: 12px; padding: 0 var(--dio-inset) 24px; flex: 1;
 }
 .docio-dialog .dio-body .dio-toolbar { margin-top: 0 }
+/* The 64px toolbar and the 20px gap above the layout sit above the nav in the
+   scroll flow. Sticking at that same 84px offset keeps the nav from sliding up
+   those last 4px before it reaches its normal sticky position. */
+.docio-dialog .docio-settings nav { top: 84px }
 `;

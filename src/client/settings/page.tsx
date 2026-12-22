@@ -113,18 +113,6 @@ export function createSettingsPage(React: typeof import('react'), ctx: SettingsC
           </button>
         </div>
       </div>
-      {(!form.state.writable || conflict || status === 'failed') && <div role="alert" className="dio-notice dio-error">
-        {!form.state.writable ? (zh ? '当前配置为只读' : 'These settings are read-only')
-          : conflict ? (zh ? '其他窗口已更改配置。草稿已保留，请放弃修改后查看最新值' : 'Settings changed elsewhere. Your draft is preserved. Discard it to load the latest values')
-          : (zh ? '保存失败，草稿已保留。请重试或检查配置是否可写' : 'Save failed. Your draft is intact. Retry or check write access')}
-      </div>}
-      {reset && <div className="dio-notice" role="alert">
-        <span>{zh ? '移除所有分类中的自定义值并放弃当前草稿？保存后生效' : 'Remove overrides in all categories and discard this draft? Save to apply'}</span>
-        <button type="button" className="dio-button" onClick={() => setReset(false)}>{zh ? '取消' : 'Cancel'}</button>
-        <button type="button" className="dio-button" disabled={locked || conflict} onClick={() => {
-          setDraft(resetAll(source)); setStatus('idle'); navigate('modified');
-        }}>{zh ? '全部恢复' : 'Reset all'}</button>
-      </div>}
       <div className="dio-layout">
         <nav aria-label={zh ? '配置分类' : 'Settings categories'}>
           {item('common', groups[0]!.title[lang], ...counts('common'))}
@@ -137,6 +125,19 @@ export function createSettingsPage(React: typeof import('react'), ctx: SettingsC
             onClick={() => { setReset(true); revealStart(); }}>{zh ? '全部恢复默认' : 'Reset all settings'}</button>
         </nav>
         <div className="dio-content">
+          {/* Keep notices in this column: anything above the grid would push the sticky nav out of alignment. */}
+          {(!form.state.writable || conflict || status === 'failed') && <div role="alert" className="dio-notice dio-error">
+            {!form.state.writable ? (zh ? '当前配置为只读' : 'These settings are read-only')
+              : conflict ? (zh ? '其他窗口已更改配置。草稿已保留，请放弃修改后查看最新值' : 'Settings changed elsewhere. Your draft is preserved. Discard it to load the latest values')
+              : (zh ? '保存失败，草稿已保留。请重试或检查配置是否可写' : 'Save failed. Your draft is intact. Retry or check write access')}
+          </div>}
+          {reset && <div className="dio-notice" role="alert">
+            <span>{zh ? '移除所有分类中的自定义值并放弃当前草稿？保存后生效' : 'Remove overrides in all categories and discard this draft? Save to apply'}</span>
+            <button type="button" className="dio-button" onClick={() => setReset(false)}>{zh ? '取消' : 'Cancel'}</button>
+            <button type="button" className="dio-button" disabled={locked || conflict} onClick={() => {
+              setDraft(resetAll(source)); setStatus('idle'); navigate('modified');
+            }}>{zh ? '全部恢复' : 'Reset all'}</button>
+          </div>}
           {filtered.length === 0 && <div className="dio-empty">
             {searching ? (zh ? '没有找到匹配的设置' : 'No matching settings') : (zh ? '当前使用默认设置' : 'All settings use their defaults')}
             <button className="dio-link" type="button" onClick={() => navigate('common')}>{zh ? '返回常用' : 'Back to general'}</button>
