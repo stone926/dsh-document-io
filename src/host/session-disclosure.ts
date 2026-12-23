@@ -253,19 +253,13 @@ function factKey(mount: string, version: number | undefined, route: string): str
 function recordReading(facts: SessionFacts, text: string, mount: string, version: number | undefined,
   options: { route?: string; body: boolean; bounds?: LineSpan; receipt?: PendingDelivery['receipt'] }) {
   let route = options.route;
-  let contextUntil = 0;
   facts.lastBody = undefined;
   for (const line of text.split('\n')) {
     if (!options.route && line.startsWith('(Source ')) {
       route = deliveredRoute(line);
-      contextUntil = 0;
       continue;
     }
     if (line.startsWith('(')) {
-      // Replayed context rows have the same printed coordinates as the
-      // original header. Only rows following the declared context are new.
-      const context = /^\(Context from lines? ([0-9, -]+):\)$/u.exec(line);
-      if (context) contextUntil = Number(context[1]!.split(/[, -]/u).at(-1));
       if (options.receipt && !options.receipt.hints.has(line)) continue;
       for (const key of deliveredNoticeKeys(route, line, MAX_CALL_RECORDS)) {
         setBounded(facts.notices, factKey(mount, version, route ?? '') + '\0' + key, true, MAX_CALL_RECORDS);
@@ -274,9 +268,10 @@ function recordReading(facts: SessionFacts, text: string, mount: string, version
     }
     if (!route || !options.body || /… \(line truncated: \d+ of \d+ chars\)$/u.test(line)) continue;
     if (options.receipt && !options.receipt.rows.get(route)?.has(line)) continue;
+    // `N- ` rows are context; only selected `N: ` rows count as body reading.
     const number = Number(/^([1-9]\d*): /u.exec(line)?.[1]);
     const bounds = options.bounds;
-    if (!Number.isSafeInteger(number) || number <= contextUntil || bounds && (number < bounds.start || number > bounds.end)) continue;
+    if (!Number.isSafeInteger(number) || bounds && (number < bounds.start || number > bounds.end)) continue;
     addLineSpan(facts, mount, version, route, { start: number, end: number });
     facts.lastBody = { mount, version, route, line: number };
   }

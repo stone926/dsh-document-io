@@ -34,6 +34,7 @@
 
 ## 模型可见的窗口文本
 
+- [text.ts](../../src/presentation/text.ts) 的行前缀区分选中行与上下文行：`N: ` 是本次请求选中的行（搜索命中、正文与大纲窗口行），`N- ` 是随窗口交付的上下文行（`context` 前后文、表头上下文和搜索窗口里的 `[page N]` 等标记行）；非相邻行组之间单独输出一行 `--`。跨行匹配的每一行都标 `N: `，单元格连续命中以 `(A1:A3 value)` 概括，单元分组保留 `(page 4)`、`(slide 3 "标题")`、`(sheet 2 "…")` 头和 `(Match spans 5-7)` 跨行范围。
 - [footer.ts](../../src/presentation/footer.ts) 将各类结果的 `window.next` 渲染为单行 `Next: {...}`。连续正文、单叶搜索及大纲调用 [resourceWindow](../../src/view/plan.ts)，由版本化叶地址绑定页、选区、内容层和计算基线，并携带下一行区间及相应的 `find` 或 `view="outline"`。分组查询使用同一 `window` 结构，凭 `resume` 定位。显式 `limit` 贯穿各类续窗；省略时沿用字节目标。JSON 字符串内的行分隔符和方向控制字符使用 Unicode 转义，解码后保留原查询。
 - [view-address.ts](../../src/presentation/view-address.ts) 以 `Base` 标明版本根。单叶使用同行短地址，分组的 `Source` 给出各叶的相对路径，版本清单使用挂载级地址。多页读数在标题标明总页数。工作表编号和范围保留在地址中，名称和可见性在首行标记或地址处出现一次。电子书根正文的行窗首遇开头时显示章节总数，标题与当前章节标签相同的窗口仅标章节编号。空结果按单元与原因汇总。
 - [view-window.ts](../../src/presentation/view-window.ts) 按实际交付行选择注记，区分越界行与无命中。各叶完成局部预算选择后，[view-hints.ts](../../src/presentation/view-hints.ts) 把相同路径结构和摘要的导航入口、各页数量相同的诊断入口合并为路径模板和确切编号集合。单个入口使用具体地址。`issues.txt` 按问题代码、影响、参数和具体原因汇总相符的位置。条目有示例地址时，清单在核对地址语法后列出相对路径。没有页、工作表、章节、行或示例地址的条目以 `scope unverified` 标识。

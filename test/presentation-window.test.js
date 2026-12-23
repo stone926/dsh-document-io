@@ -135,7 +135,7 @@ test('planner and rendering are pure and native metadata excludes context', () =
   assert.deepEqual(input, original);
   assert.deepEqual(planned, before);
   assert.equal(renderText(planned), printed);
-  assert.match(printed, /\(Context from lines 1, 4:\)\n1: \[Sheet 1\/2\]\n4: A4="column"\n\(Merged from above: A1:A5="value"\)/);
+  assert.match(printed, /1- \[Sheet 1\/2\]\n4- A4="column"\n\(Merged from above: A1:A5="value"\)/);
   assert.match(printed, /5: \\ufeffbody\tcolumn\n6: 7: body\n\n\(Lines/);
   assert.ok(printed.includes(`Next: {"file_path":"${input.resourceUri}","lines":"7-","limit":2})`));
   const meta = presentationMeta(planned);
@@ -190,9 +190,9 @@ test('source strings in every line slot are contained and cannot become envelope
   assert.ok(physical.some(line => line.includes('\\ufeff')));
   assert.ok(physical.some(line => line.startsWith('(Note: sheet 2: embedded elements were omitted')));
   assert.ok(physical.some(line => line.startsWith('(Related: "')));
-  assert.deepEqual(physical.filter(line => /^[0-9]+: /u.test(line)).map(line => line.slice(0, 2)), ['2:', '3:']);
+  assert.deepEqual(physical.filter(line => /^[0-9]+[:\-] /u.test(line)).map(line => line.slice(0, 2)), ['2-', '3:']);
   assert.deepEqual(physical.filter(line => line === ''), ['']);
-  assert.ok(physical.every(line => !line || /^\(.*\)$/u.test(line) || /^[1-9]\d*: /u.test(line)));
+  assert.ok(physical.every(line => !line || line === '--' || /^\(.*\)$/u.test(line) || /^[1-9]\d*[:\-] /u.test(line)));
   assert.ok(physical.every(line => !/[\r\u2028\uFEFF]/u.test(line)));
 });
 

@@ -1,7 +1,7 @@
 import { DocumentError } from '../errors.js';
 import { numberedLineBytes } from '../reading-facts.js';
 export { numberedLineBytes } from '../reading-facts.js';
-import type { DocioTextValue, ReadingContext, ReadingLine } from '../read-window-types.js';
+import type { DocioTextValue, ReadingLine } from '../read-window-types.js';
 import { codePointLength, escapeLine, quote } from './escape.js';
 import { footerLimit, renderFooter } from './footer.js';
 import { displayResourceRoot, hiddenNotice, isDocumentReading, isRootReading, renderHeader, sourceChangeNotes } from './header.js';
@@ -20,13 +20,14 @@ const MERGE_RECORD = new RegExp(
   'u',
 );
 const CONTENT_LINE = /^\(.*\)$/u;
+const GROUP_SEPARATOR = '--';
 
 export function escapeReadingLine(line: ReadingLine): ReadingLine {
   return { number: line.number, text: escapeLine(line.text, { keepTab: true, embedded: true }) };
 }
 
-export function numberedLine(line: ReadingLine): string {
-  return `${line.number}: ${escapeLine(line.text, { keepTab: true, embedded: true })}`;
+export function numberedLine(line: ReadingLine, selected = true): string {
+  return `${line.number}${selected ? ':' : '-'} ${escapeLine(line.text, { keepTab: true, embedded: true })}`;
 }
 
 export function linePrefixBytes(lines: readonly ReadingLine[]): number[] {
@@ -49,31 +50,6 @@ export function fitPrefix(prefix: readonly number[], bytes: number): number {
     }
   }
   return first;
-}
-
-export function contextIntro(context: ReadingContext | undefined): string | undefined {
-  const lines = context?.lines;
-  if (!lines?.length) {
-    return undefined;
-  }
-  if (lines.length === 1) {
-    return `(Context from line ${lines[0]!.number}:)`;
-  }
-  const ranges: string[] = [];
-  let start = lines[0]!.number;
-  let prev = start;
-  for (let i = 1; i < lines.length; i += 1) {
-    const next = lines[i]!.number;
-    if (next === prev + 1) {
-      prev = next;
-    } else {
-      ranges.push(start === prev ? String(start) : `${start}-${prev}`);
-      start = next;
-      prev = next;
-    }
-  }
-  ranges.push(start === prev ? String(start) : `${start}-${prev}`);
-  return `(Context from lines ${ranges.join(', ')}:)`;
 }
 
 function mergeRecord(merge: string): string {
@@ -151,7 +127,6 @@ export function textEnvelope(value: DocioTextValue): Envelope {
   const hidden = showDocument || value.part?.kind === 'page' && value.offset === 1 ? hiddenNotice(value) : undefined;
   const notes = renderNotes(value.notes, value.omitted, showDocument);
   const related = renderRelated(value.root, value.related, value.omitted.related);
-  const introduction = contextIntro(value.context);
   const merges = renderMerges(value.context?.merges);
   const header = shouldOmitHeader(value, showDocument) ? undefined : renderHeader(value, value.notes);
   return {
@@ -162,10 +137,9 @@ export function textEnvelope(value: DocioTextValue): Envelope {
       ...(hidden ? [hidden] : []),
       ...notes,
       ...(related ? [related] : []),
-      ...(introduction ? [introduction] : []),
     ],
     preambleLimit: limit,
-    context: [...(value.context?.lines.map(numberedLine) ?? []), ...(merges ? [merges] : [])],
+    context: [...(value.context?.lines.map(line => numberedLine(line, false)) ?? []), ...(merges ? [merges] : [])],
     footer: renderFooter(value),
     footerResourceUri: value.window.next?.file_path,
   };
@@ -177,9 +151,18 @@ function envelopeLines(envelope: Envelope, hasBody: boolean) {
   return { before, after };
 }
 
+// Context rows and the delivered window are separate row groups whenever the
+// skipped lines between them show as gaps, like grep's `--` between contexts.
+function contextSeparator(envelope: Envelope, offset: number): string[] {
+  const rows = envelope.context.filter(line => lineNumber(line) !== undefined);
+  const last = rows.length ? lineNumber(rows.at(-1)!) : undefined;
+  return last !== undefined && offset > last + 1 ? [GROUP_SEPARATOR] : [];
+}
+
 export function envelopeBytes(envelope: Envelope, hasBody: boolean): number {
   const { before, after } = envelopeLines(envelope, hasBody);
-  return Buffer.byteLength([...before, ...after].join('\n'));
+  const separator = hasBody && envelope.context.some(line => lineNumber(line) !== undefined) ? [GROUP_SEPARATOR] : [];
+  return Buffer.byteLength([...before, ...separator, ...after].join('\n'));
 }
 
 function invalid(): never {
@@ -191,7 +174,7 @@ function pluginLine(line: string): boolean {
 }
 
 function lineNumber(line: string): number | undefined {
-  const match = /^([1-9]\d*): /u.exec(line);
+  const match = /^([1-9]\d*)[:\-] /u.exec(line);
   if (match && escapeLine(line, { keepTab: true }) === line) {
     return Number(match[1]);
   }
@@ -199,9 +182,10 @@ function lineNumber(line: string): number | undefined {
 }
 
 // The delivered body has no wrapper lines: every row is a plugin line, a
-// numbered source row, or the blank separator before the footer.
+// numbered source row (`N: ` selected, `N- ` context), the `--` row-group
+// separator, or the blank separator before the footer.
 export function isEnvelopeLine(line: string): boolean {
-  return line === '' || CONTENT_LINE.test(line) || lineNumber(line) !== undefined;
+  return line === '' || line === GROUP_SEPARATOR || CONTENT_LINE.test(line) || lineNumber(line) !== undefined;
 }
 
 export function isEnvelopeContent(text: string): boolean {
@@ -238,9 +222,9 @@ export function renderEnvelope(
 ): string {
   assertEnvelope(envelope, offset);
   const { before, after } = envelopeLines(envelope, lines.length > 0);
-  const numbered = lines.map(numberedLine);
+  const numbered = lines.map(line => numberedLine(line));
   assertNumbered(numbered, offset, total);
-  return [...before, ...numbered, ...after].join('\n');
+  return [...before, ...contextSeparator(envelope, offset), ...numbered, ...after].join('\n');
 }
 
 export function renderGroupedEnvelope(
@@ -265,7 +249,7 @@ export function renderGroupedEnvelope(
     }
   }
   assertNumbered(numbered, offset, total);
-  return [...before, ...rendered, ...after].join('\n');
+  return [...before, ...contextSeparator(envelope, offset), ...rendered, ...after].join('\n');
 }
 
 export function renderText(value: DocioTextValue): string {

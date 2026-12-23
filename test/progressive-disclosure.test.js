@@ -274,7 +274,7 @@ test('adjacent continuation omits repeated wide sheet header when still visible 
   const next = await callTool(sequential, 'read', { file_path: 'wide.xlsx', lines: '4-', limit: 1 });
   assert.equal(next.res.isError, false, next.text);
   assert.doesNotMatch(next.text, /ColumnHeaderName_16/u);
-  assert.match(next.text, /1: \[Sheet 1\/1 "Metrics"/u);
+  assert.match(next.text, /1- \[Sheet 1\/1 "Metrics"/u);
   assert.match(next.text, /4: A3=100/u);
 
   const jumper = makeAgent('wide-jump');

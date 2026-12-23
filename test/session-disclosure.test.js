@@ -41,7 +41,7 @@ test('session-level disclosure deduplicates document header/Explore/notes across
 
   const search = await execute(agent, 'read', { file_path: 'docio://report.pdf', find: 'Target phrase' });
   assert.equal(search.res.isError, false, search.text);
-  assert.match(search.text, /\(Base docio:\/\/report\.pdf\/versions\/1 · pdf · search "Target phrase"\)/u);
+  assert.match(search.text, /\(Base docio:\/\/report\.pdf\/versions\/1 · pdf · literal "Target phrase"\)/u);
   assert.doesNotMatch(search.text, /3 pages|\(Explore:/u);
   assert.equal(search.res.value.documentDisclosure, 'compact');
 

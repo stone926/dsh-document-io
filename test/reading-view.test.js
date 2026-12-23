@@ -399,7 +399,7 @@ test('view chrome preserves source repetitions and separates actual gaps from un
   assert.deepEqual(full.split('\n').filter(line => /^\d+: /u.test(line)), rows.map((s, i) => (i + 1) + ': ' + s));
   const sparse = renderView(await read({ lines: '3,5,7' }));
   assert.equal(sparse.match(/\(sheet 1 "A"\)/gu).length, 1);
-  assert.match(sparse, /3: echo\n\(…\)\n5: echo\n\(sheet 2 "B"\)\n7: echo/u);
+  assert.match(sparse, /3: echo\n--\n5: echo\n\(sheet 2 "B"\)\n7: echo/u);
   const { read: plain } = file(['echo\necho\n(+1 diagnostic: diagnostics.json)\n']);
   assert.match(renderView(await plain({ lines: '1-3' })), /1: echo\n2: echo\n3: \(\+1 diagnostic/u);
   const joined = renderView(await plain({ find: { regex: 'echo\\necho' } }));
@@ -492,7 +492,7 @@ test('delivery and session replay keep exact per-resource spans and ignore navig
 test('replayed context is not body, and visible intervals and navigation are isolated by source and visibility', () => {
   const tracker = new SessionDisclosureTracker();
   const body = ['(Base docio://sheet.xlsx/versions/1 · xlsx hidden/sheets/1)',
-    '(Explore: index.txt)', '(Context from lines 1, 3-4:)', '1: name', '3: a', '4: b', '9: total'].join('\n');
+    '(Explore: index.txt)', '1- name', '3- a', '4- b', '9: total'].join('\n');
   const messages = [{ role: 'tool', content: [{ type: 'text', text: body }] }];
   const agent = { session: { deriveMessages: () => messages } };
   const route = 'hidden/sheets/1/reading.txt';

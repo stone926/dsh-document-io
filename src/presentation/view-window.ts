@@ -203,7 +203,7 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
           const context = takeContext(draft.context, first.number, adjacent);
           for (const row of context?.lines ?? []) {
             if (row.number === 1 && (group.part?.kind === 'slide' || group.part?.kind === 'page')) continue;
-            group.hints.push('(Context L' + numberedLine(row) + ')');
+            group.hints.push(numberedLine(row, false));
           }
           const merges = renderMerges(context?.merges);
           if (merges) group.hints.push(merges);

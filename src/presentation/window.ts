@@ -11,7 +11,7 @@ import { planRepetitions } from './repetitions.js';
 import type { ImageGuidance } from './image-guidance.js';
 import { compactSeenFigures, relatedInWindow, renderExplore, renderRelated, selectExplore, selectRelated, undisclosedExplore } from './related.js';
 import {
-  assertEnvelope, contextIntro, envelopeBytes, escapeReadingLine, fitPrefix, linePrefixBytes, numberedLineBytes,
+  assertEnvelope, envelopeBytes, escapeReadingLine, fitPrefix, linePrefixBytes, numberedLineBytes,
   readingPreamble, selectMerges, shouldOmitHeader, textEnvelope, type Envelope,
 } from './text.js';
 
@@ -150,7 +150,6 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
     };
 
     const selectedSlice = lines.slice(0, count);
-    const intro = contextIntro(tableContext);
     const relatedOverflow = renderRelated(root, [], eligibleRelated.length);
     const mayOmitHeader = shouldOmitHeader({
       ...bare,
@@ -161,7 +160,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       lines: selectedSlice,
     }, showNotes);
     const header = mayOmitHeader ? undefined : renderHeader({ ...bare, lines: selectedSlice });
-    const reservedCharacters = [header, intro, relatedOverflow]
+    const reservedCharacters = [header, relatedOverflow]
       .reduce((sum, line) => sum + (line ? 1 + codePointLength(line) : 0), changeLength);
     const pickedExplore = showExplore && !compact
       ? selectExplore(explore, Math.max(0, preambleLimit - reservedCharacters))

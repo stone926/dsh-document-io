@@ -33,10 +33,9 @@ function cellRun(hits: ViewGroup['lines'], field?: string): string | undefined {
   }
 }
 
-function body(group: ViewGroup, search: boolean, field?: string): string[] {
+function body(group: ViewGroup, search: boolean, field: string | undefined, spaced: boolean): string[] {
   const out: string[] = [];
   const { lines } = group;
-  const mixed = search && lines.some(row => row.role === 'context');
   for (let index = 0; index < lines.length;) {
     const first = lines[index]!;
     const unit = first.unit;
@@ -56,10 +55,6 @@ function body(group: ViewGroup, search: boolean, field?: string): string[] {
     if (search) {
       const hits = block.filter(row => row.role === 'hit');
       const span = hits[0]?.matchStart && hits[0].matchStart === hits[0].number && hits[0].matchEnd === hits.at(-1)?.number;
-      if (!hits.length) details.push(first.forHit ? 'Context for hit at line ' + first.forHit : 'Context');
-      else if (!span && (mixed || hits.length > 1)) {
-        details.push((hits.length === 1 ? 'Hit ' : 'Hits ') + formatIntervals(intervalsOf(hits.map(hit => hit.number))));
-      }
       const cells = cellRun(hits, field);
       if (cells) details.push(cells);
       for (const hit of hits) {
@@ -73,8 +68,8 @@ function body(group: ViewGroup, search: boolean, field?: string): string[] {
       }
     }
     if (details.length) out.push('(' + details.join(', ') + ')');
-    else if (!search && index && first.role !== 'outline' && first.number > lines[index - 1]!.number + 1) out.push('(…)');
-    out.push(...block.map(numberedLine));
+    else if (index && first.role !== 'outline' && first.number > lines[index - 1]!.number + 1 && (!search || spaced)) out.push('--');
+    out.push(...block.map(row => numberedLine(row, search ? row.role === 'hit' : row.role !== 'context')));
     index = last;
   }
   return out;
@@ -105,11 +100,17 @@ function emptyUnits(groups: readonly ViewGroup[], start: number, mode: ViewResul
   return { end, text: '(' + emptyMessage(first, mode) + ' on ' + where + ')' };
 }
 
+function rowNumber(line: string): number | undefined {
+  return Number(/^([1-9]\d*)[:\-] /u.exec(line)?.[1]) || undefined;
+}
+
 export function renderView(value: ViewResult): string {
   const { source, mode, find, window } = value;
   const groups = groupLines(value);
   const out: string[] = [];
   const search = mode === 'literal' || mode === 'regex';
+  const spaced = groups.some(group => group.lines.some(row => row.role === 'context')
+    || group.hints.some(hint => rowNumber(hint) !== undefined));
   const spec = find ? describeFind(find) : undefined;
   const title = spec ? mode + ' ' + quote(spec.pattern, 120) + (spec.normalize ? ' (normalized)' : '')
     + (spec.field ? ' in ' + spec.field : '') : mode;
@@ -146,7 +147,10 @@ export function renderView(value: ViewResult): string {
     } else {
       count += group.lines.length;
       hits += group.lines.filter(row => row.role === 'hit').length;
-      out.push(...body(group, search, spec?.field));
+      const leads = group.hints.map(rowNumber).filter((number): number is number => number !== undefined);
+      const lead = leads.at(-1);
+      if (spaced && lead !== undefined && group.lines[0]!.number > lead + 1) out.push('--');
+      out.push(...body(group, search, spec?.field, spaced));
     }
   }
   const amount = (n: number, label: string) => n + ' ' + label + (n === 1 ? ' line' : ' lines');

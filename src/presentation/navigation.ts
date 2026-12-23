@@ -81,7 +81,7 @@ function patternQuote(pattern: string, cap: number): string {
 
 function navigationPart(value: ReadingNavigation, header: string, available: number): string {
   const cap = Math.max(20, available - codePointLength(header) - 80);
-  return value.kind === 'docio-outline' ? 'outline' : `search ${patternQuote(value.find, Math.min(205, cap))}`;
+  return value.kind === 'docio-outline' ? 'outline' : `literal ${patternQuote(value.find, Math.min(205, cap))}`;
 }
 
 function footer(value: DocioNavigationValue): string {

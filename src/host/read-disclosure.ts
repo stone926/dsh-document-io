@@ -32,9 +32,9 @@ export function pendingReading(value: TextResult, flags: DocumentDisclosureFlags
   // search and repeated-context rows that happen to carry the same numbers.
   const rows = new Map<string, Set<string>>();
   const hints = new Set<string>();
-  const addRows = (route: string, lines: readonly ReadingLine[]) => {
+  const addRows = (route: string, lines: readonly (ReadingLine & { role?: string })[]) => {
     const expected = rows.get(route) ?? new Set<string>();
-    for (const line of lines) expected.add(numberedLine(line));
+    for (const line of lines) expected.add(numberedLine(line, line.role !== 'context'));
     rows.set(route, expected);
   };
   const pending = {

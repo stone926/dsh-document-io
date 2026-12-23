@@ -79,7 +79,7 @@ test('chart continuation distinguishes a replayed column heading from new data',
   const file_path = 'docio://jump.xlsx/versions/1/sheets/1/charts/1';
   const jump = await h.call('read', { file_path, lines:'5-6', limit:1 });
   assert.equal(jump.isError, false, JSON.stringify(jump.error));
-  assert.match(jump.content[0].text, /Context L3: .*Category.*Units/);
+  assert.match(jump.content[0].text, /3- .*Category.*Units/);
   assert.deepEqual(jump.value.lines.map(l => l.number), [5]);
   const next = await h.call('read', jump.value.window.next);
   assert.equal(next.isError, false, JSON.stringify(next.error));

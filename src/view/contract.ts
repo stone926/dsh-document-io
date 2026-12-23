@@ -42,7 +42,10 @@ export function assertView(value: ViewResult): ViewResult {
       && next?.mode === filter?.mode && next?.pattern === filter?.pattern
       && next?.field === filter?.field && next?.normalize === filter?.normalize);
   }
-  const safeNote = (note: string) => note.startsWith('(') && note.endsWith(')') && escapeLine(note) === note;
+  // Hints are plugin lines, or context rows printed as `N- ` beside the window.
+  const safeNote = (note: string) => note.startsWith('(') && note.endsWith(')')
+    ? escapeLine(note) === note
+    : /^[1-9]\d*[:\-] /u.test(note) && escapeLine(note, { keepTab: true }) === note;
   if (value.hints) requireValue(source && value.hints.every(safeNote));
   const seen = new Set<string>();
   for (const group of groups) {

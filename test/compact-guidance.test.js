@@ -188,12 +188,12 @@ test('cell hints compress only straight runs with consistent fields and a one-to
     lines: cells.map((cell, i) =>
       ({ group: 0, text: 'original.', role: 'hit', cell, field: fields[i] ?? 'formula', number: numbers[i] ?? i + 1 })),
   });
-  assert.match(render(['AB36', 'AB37', 'AB38', 'AB39']), /\(Hits 1-4, AB36:AB39\)/u);
-  assert.match(render(['Z4', 'AA4', 'AB4']), /\(Hits 1-3, Z4:AB4\)/u);
+  assert.match(render(['AB36', 'AB37', 'AB38', 'AB39']), /\(AB36:AB39\)/u);
+  assert.match(render(['Z4', 'AA4', 'AB4']), /\(Z4:AB4\)/u);
   for (const args of [[['Z4', 'AA5']], [['B4', 'B5', 'B7']], [['C4', 'C3']], [['A1', 'B1'], ['value', 'formula']],
     [['A1:B1', 'A2:B2']], [['B2', 'B3', 'B4'], [], [1, 2, 4]]]) {
     const text = render(...args);
-    assert.doesNotMatch(text, /Hits 1-3, B2:B4/u);
+    assert.doesNotMatch(text, /\(B2:B4\)/u);
     assert.equal(text.match(/: original\./gu).length, args[0].length);
     if (!args[2]) assert.match(text, /L1 .* L2 /u);
   }
