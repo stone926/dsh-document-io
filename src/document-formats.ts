@@ -1,3 +1,5 @@
+import { extname } from 'node:path';
+
 export type WordFormat = 'doc' | 'docx';
 export type WorkbookFormat = 'xls' | 'xlsx';
 export type PresentationFormat = 'ppt' | 'pptx';
@@ -20,6 +22,16 @@ const OFFICE_CONVERSION_TARGETS: Readonly<Record<OfficeFormat, readonly OfficeCo
   ppt: Object.freeze(['pdf', 'pptx', 'odp'] as const),
   pptx: Object.freeze(['pdf', 'pptx', 'odp'] as const),
 });
+
+export const DOCUMENT_EXTENSIONS: ReadonlySet<string> = new Set([
+  '.pdf', '.docx', '.pptx', '.xlsx', '.doc', '.xls', '.ppt', '.epub', '.azw3', '.mobi',
+]);
+
+/** The format a file suffix claims, or `undefined` when the suffix names no document. */
+export function documentFormat(path: string): string | undefined {
+  const extension = extname(path).toLowerCase();
+  return DOCUMENT_EXTENSIONS.has(extension) ? extension.slice(1) : undefined;
+}
 
 export function isWord(format: string): format is WordFormat {
   return format === 'doc' || format === 'docx';

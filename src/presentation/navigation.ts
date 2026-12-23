@@ -69,19 +69,8 @@ function usesSearchUnitHeadings(kind: DocioNavigationValue['kind'], part: DocioN
   return kind === 'docio-search' && !part;
 }
 
-function patternQuote(pattern: string, cap: number): string {
-  let rawLimit = Math.min(200, codePointLength(pattern));
-  let rendered = quote(pattern, rawLimit);
-  while (rawLimit > 0 && codePointLength(rendered) > cap) {
-    rawLimit -= 1;
-    rendered = quote(pattern, rawLimit);
-  }
-  return rendered;
-}
-
-function navigationPart(value: ReadingNavigation, header: string, available: number): string {
-  const cap = Math.max(20, available - codePointLength(header) - 80);
-  return value.kind === 'docio-outline' ? 'outline' : `literal ${patternQuote(value.find, Math.min(205, cap))}`;
+function navigationPart(value: ReadingNavigation): string {
+  return value.kind === 'docio-outline' ? 'outline' : 'literal';
 }
 
 function footer(value: DocioNavigationValue): string {
@@ -136,9 +125,9 @@ function footer(value: DocioNavigationValue): string {
 }
 
 export function navigationEnvelope(value: DocioNavigationValue): Envelope {
-  const { changes, changeLength, limit } = readingPreamble(value);
+  const { changes, limit } = readingPreamble(value);
   const showDocument = isDocumentReading(value) && value.documentDisclosure !== 'compact';
-  const part = navigationPart(value, renderHeader(value), limit - changeLength);
+  const part = navigationPart(value);
   const explore = renderExplore(value.explore);
   const hidden = showDocument && value.kind === 'docio-outline' ? hiddenNotice(value) : undefined;
   return {
@@ -196,7 +185,7 @@ function navigationNotes(
   });
   const { changeLength, limit } = readingPreamble(frozen);
   const available = limit - changeLength;
-  const header = renderHeader(frozen, [], navigationPart(selection, renderHeader(frozen), available));
+  const header = renderHeader(frozen, [], navigationPart(selection));
   const afterHeader = available - 1 - codePointLength(header);
   const explore = compact || selection.kind === 'docio-search' || !disclosure.explore ? []
     : selectExplore(undisclosedExplore(frozen, disclosure.seenNotice, undefined, disclosure.allowImageGuidance), Math.max(0, afterHeader));

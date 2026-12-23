@@ -174,13 +174,16 @@ test('tight-budget drop does not suppress Explore on subsequent short read', asy
 
   // Measure the same mount and UTF-8 path without adding the hint to the session history.
   const tight = makeAgent('tight-session');
-  const probe = await callTool(tight, 'read', { file_path: 'book.pdf', find: 'x' }, { logged: false });
+  const probe = await callTool(tight, 'read',
+    { file_path: 'book.pdf', find: { regex: 'heading' }, limit: 1 }, { logged: false });
   assert.equal(probe.res.isError, false, probe.text);
   const explore = '(Explore: index.txt)\n';
   assert.doesNotMatch(probe.text, /Explore:/u);
+  // The continuation replay carries the pattern, so it fills the response to the cap.
   const room = readMaxBytes - Buffer.byteLength(probe.text + explore) + 1;
-  const find = '界'.repeat(Math.floor(room / 3)) + 'x'.repeat(room % 3 + 1);
-  const tightSearch = await callTool(tight, 'read', { file_path: 'book.pdf', find });
+  const padding = '界'.repeat(Math.floor((room - 1) / 3)) + 'x'.repeat((room - 1) % 3);
+  const tightSearch = await callTool(tight, 'read',
+    { file_path: 'book.pdf', find: { regex: 'heading|' + padding }, limit: 1 });
   assert.equal(tightSearch.res.isError, false, tightSearch.text);
   assert.doesNotMatch(tightSearch.text, /\(Explore:/u);
   assert.equal(Buffer.byteLength(tightSearch.text + explore), readMaxBytes + 1);
@@ -366,7 +369,7 @@ test('page searches summarize sparse empty runs and suggest only a runnable batc
   assert.match(outside.text, /No selected lines on pages/u);
   assert.doesNotMatch(outside.text, /No matches|read_image\(|Known losses/u);
   const mixed = await read({ pages: '1-5', find: 'body' });
-  assert.match(mixed.text, /pdf selection .*19 pages/u);
+  assert.match(mixed.text, /selection .*19 pages/u);
   assert.match(mixed.text, /\(Source pages\/2\)/u);
   assert.match(mixed.text, /\(Source pages\/4\)/u);
   assert.match(mixed.text, /pages="5"/u);

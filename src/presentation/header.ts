@@ -1,10 +1,10 @@
-import type { DocioTextValue, ReadingLine, ReadingNote } from '../read-window-types.js';
+import type { DocioTextValue, ReadingFacts, ReadingLine, ReadingNote } from '../read-window-types.js';
 import { needsWordLayoutNote } from '../word/word-image-routes.js';
 import { conversionField } from './disclosed.js';
 import type { SourceChangeNotice, SourceDto } from '../resource-types.js';
 import { contentModeFromRoute, displayRoute, isResourceRoute, resourceUri, splitRouteBases, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import { codePointLength, escapeLine, quote, truncate } from './escape.js';
-import { isDocumentFormat, isEbook, isPresentation, isWorkbook } from '../document-formats.js';
+import { documentFormat, isDocumentFormat, isEbook, isPresentation, isWorkbook } from '../document-formats.js';
 
 export const WORD_LAYOUT_FIELD = 'derived Office layout, source-object mapping unknown';
 export const SOURCE_CHANGE_NOTE = '(Note: The document content has changed)';
@@ -87,10 +87,21 @@ function rootPart(value: HeaderValue): string | undefined {
   return unit ? `${count} ${unit}${count === 1 ? '' : 's'}` : undefined;
 }
 
-export function baseHeader(source: SourceDto, part?: string, fields: readonly string[] = []): string {
+export function baseHeader(source: SourceDto, part?: string, fields: readonly string[] = [], facts?: ReadingFacts): string {
   const base = resourceUri(source.mount, '', part === VERSION_HISTORY_ROUTE ? undefined : source.version);
   const format = isDocumentFormat(source.format) ? source.format : quote(source.format, 60);
-  return '(Base ' + escapeLine(base) + ' · ' + [format + (part ? ' ' + part : ''), ...fields].join(' · ') + ')';
+  const head = showsSourceFormat(source, part, facts) ? format + (part ? ' ' + part : '') : part;
+  const segments = [head, ...fields].filter((segment): segment is string => !!segment);
+  return '(Base ' + escapeLine(base) + (segments.length ? ' · ' + segments.join(' · ') : '') + ')';
+}
+
+// The format word repeats the filename suffix. It stays visible when the
+// suffix cannot be trusted (missing, unknown, or naming another format) or
+// when the reading itself is derived from the named file.
+export function showsSourceFormat(source: SourceDto, part?: string, facts?: ReadingFacts): boolean {
+  return documentFormat(source.displayPath) !== source.format
+    || Boolean(facts?.converted || facts?.recalculated)
+    || part === VERSION_HISTORY_ROUTE;
 }
 
 export function renderHeader(
@@ -129,5 +140,5 @@ export function renderHeader(
   if (facts.recalculated && !part?.startsWith('recalculated') && !notes.some(note => note.code.startsWith('WORKBOOK_FORMULA_'))) {
     fields.push('recalculated');
   }
-  return baseHeader(value.source, part, fields);
+  return baseHeader(value.source, part, fields, facts);
 }

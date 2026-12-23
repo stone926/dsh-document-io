@@ -112,8 +112,7 @@ export function renderView(value: ViewResult): string {
   const spaced = groups.some(group => group.lines.some(row => row.role === 'context')
     || group.hints.some(hint => rowNumber(hint) !== undefined));
   const spec = find ? describeFind(find) : undefined;
-  const title = spec ? mode + ' ' + quote(spec.pattern, 120) + (spec.normalize ? ' (normalized)' : '')
-    + (spec.field ? ' in ' + spec.field : '') : mode;
+  const title = mode + (spec?.normalize ? ' (normalized)' : '') + (spec?.field ? ' in ' + spec.field : '');
   const address = source && viewAddress(source, groups);
   if (source && address) {
     out.push(...sourceChangeNotes({ ...value, source }));
@@ -154,8 +153,7 @@ export function renderView(value: ViewResult): string {
     }
   }
   const amount = (n: number, label: string) => n + ' ' + label + (n === 1 ? ' line' : ' lines');
-  const detail = search ? [hits || !count ? amount(hits, 'matching') : '', count > hits ? amount(count - hits, 'context') : '']
-    .filter(Boolean).join(', ') : count + (count === 1 ? ' line' : ' lines');
+  const detail = search ? amount(hits, 'matching') : count + (count === 1 ? ' line' : ' lines');
   if (window.next) {
     const prefix = window.stop === 'cap' ? 'Output capped. ' : '';
     const progress = !source && !search ? detail + ' of ' + groups[0]!.totalLines : detail;

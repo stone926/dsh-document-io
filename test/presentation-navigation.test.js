@@ -196,7 +196,7 @@ test('the source-change note appears before the header for both navigation views
   const maxBytes = 420;
   for (const value of [await search(reading, 'heading', { maxBytes }), await planOutline(reading, { ...settings, maxBytes })]) {
     const output = renderNavigation(value);
-    assert.match(output, /^\(Note: The document content has changed\)\n\(Base docio:\/\/.* · docx/u);
+    assert.match(output, /^\(Note: The document content has changed\)\n\(Base docio:\/\//u);
     assert.equal(presentationMeta(value).docio.sourceChanged, true);
     assert.ok(Buffer.byteLength(output) <= maxBytes);
   }

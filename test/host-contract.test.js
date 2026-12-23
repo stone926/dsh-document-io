@@ -158,7 +158,7 @@ for (const [kind, options, useImage] of [
     pending = 'change';
     const [changed, secondNote, header] = await read();
     assert.equal(secondNote, note);
-    assert.match(header, kind === 'docio-image' ? /^\(pdf .*docio:\/\/a\.pdf\/versions\/2\//u : /^\(Base docio:\/\/.+ · pdf/u);
+    assert.match(header, kind === 'docio-image' ? /^\(pdf .*docio:\/\/a\.pdf\/versions\/2\//u : /^\(Base docio:\/\/a\.pdf\/versions\/2/u);
     assert.equal(changed.versionHistoryHelp, undefined);
   });
 }

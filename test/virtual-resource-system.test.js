@@ -211,11 +211,11 @@ test('PDF reading navigation separates the index and issues from the report and 
   const planned = planWindow(candidate, { targetBytes: 16384, maxBytes: 51200 });
   const rendered = renderText(planned);
   assert.match(rendered, /\(Explore: index\.txt\)/u);
-  assert.match(rendered, /\(Base docio:\/\/paper\.pdf\/versions\/1 · pdf/u);
+  assert.match(rendered, /\(Base docio:\/\/paper\.pdf\/versions\/1/u);
 
   const jumped = await service.readResource({ source, format: 'pdf', resourceUri: candidate.root, offset: 3, limit: 2, modelRead: true });
   const jumpedFull = renderText(planWindow(jumped, { targetBytes: 16384, maxBytes: 51200 }));
-  assert.match(jumpedFull, /\(Base docio:\/\/paper\.pdf\/versions\/1 · pdf · 2 pages\)/u);
+  assert.match(jumpedFull, /\(Base docio:\/\/paper\.pdf\/versions\/1 · 2 pages\)/u);
   assert.match(jumpedFull, /\(Explore: index\.txt\)/u);
   const jumpedCompact = renderText(planWindow(jumped, { targetBytes: 16384, maxBytes: 51200, discloseDocument: false }));
   assert.doesNotMatch(jumpedCompact, /\(pdf document|\(Explore:/u);

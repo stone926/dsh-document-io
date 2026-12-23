@@ -1,4 +1,3 @@
-import { extname } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import type { ToolExecution, ToolRunContext } from '@deepseek-ai/dsh-tools';
 import type { FsTarget } from '@deepseek-ai/dsh-fs';
@@ -15,9 +14,7 @@ import { escapeLine } from '../presentation/escape.js';
 import { HostDocumentError } from './errors.js';
 import { validatePath } from './request.js';
 
-export const DOCUMENT_EXTENSIONS: ReadonlySet<string> = new Set([
-  '.pdf', '.docx', '.pptx', '.xlsx', '.doc', '.xls', '.ppt', '.epub', '.azw3', '.mobi',
-]);
+export { DOCUMENT_EXTENSIONS, documentFormat } from '../document-formats.js';
 export const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 
 const DOCIO_URI = /^docio:\/\/([^/]+)\/(.+)$/;
@@ -42,11 +39,6 @@ export interface Deadline {
   stage(value: string): void;
   close(): void;
   error(error: unknown): unknown;
-}
-
-export function documentFormat(path: string): string | undefined {
-  const extension = extname(path).toLowerCase();
-  return DOCUMENT_EXTENSIONS.has(extension) ? extension.slice(1) : undefined;
 }
 
 export function isDocioPath(path: unknown): path is string {

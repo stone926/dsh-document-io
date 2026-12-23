@@ -334,7 +334,7 @@ test('document notes, located duplicates, diagnostics and related resources foll
   assert.equal(second.documentDisclosure, 'compact');
   assert.deepEqual(second.notes.map(note => note.code), ['KNOWN_LOSS', 'TABLE_GEOMETRY_UNVERIFIED']);
   assert.doesNotMatch(renderText(second), /3 slides|\+6 diagnostics|document note at lines="1-"|more notes/u);
-  assert.match(renderText(second), /^\(Base docio:\/\/fixture%20%281%29\.xlsx\/versions\/1 · pptx\)$/mu);
+  assert.match(renderText(second), /^\(Base docio:\/\/fixture%20%281%29\.xlsx\/versions\/1\)$/mu);
   assert.deepEqual(second.related.map(item => item.uri), [references[3].uri]);
 });
 
@@ -345,7 +345,7 @@ test('PDF missing text notes merge physical page ranges and word notes preserve 
     alerts: [1, 1, 2, 3, 7, 17].map(index => fact('PDF_NO_NATIVE_TEXT', { unit: { kind: 'page', index } })),
   });
   const rendered = renderText(planWindow(pdf, options));
-  assert.match(rendered, /· pdf · 20 pages/u);
+  assert.match(rendered, /· 20 pages/u);
   assert.doesNotMatch(rendered, /pages without text layer/u);
   assert.match(renderText(planWindow({ ...pdf, alerts: [] }, options)), /5 pages without text layer/u);
   assert.match(rendered, /No extractable text on pages 1-3,7,17 \(5 of 20\)/u);
@@ -386,7 +386,7 @@ test('PDF characters without a usable Unicode value are located losses; directio
   const first = planWindow(pdf, { ...options, explicitLimit: 2 });
   assert.deepEqual(first.notes, []);
   assert.equal(first.omitted.diagnostics, 1);
-  assert.match(renderText(first), / · pdf · 3 pages\)/mu);
+  assert.match(renderText(first), / · 3 pages\)/mu);
   const rest = planWindow({ ...pdf, offset: 3, lines: pdf.lines.slice(2) }, options);
   assert.deepEqual(rest.notes.map(note => [note.code, note.unit.index, note.count]),
     [['PDF_CONTROL_CHARACTERS', 2, 2], ['PDF_NONCHARACTERS', 2, 1], ['PDF_REPLACEMENT_CHARACTERS', 3, 1]]);
