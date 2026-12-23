@@ -146,7 +146,7 @@ for (const [kind, options, useImage] of [
     const read = async () => {
       const value = await tool.execute(args, exec);
       assert.equal(value.kind, kind);
-      return [value, ...tool.output.render(args, value)[0].text.split('\n').slice(3, 5)];
+      return [value, ...tool.output.render(args, value)[0].text.split('\n').slice(0, 2)];
     };
     const [first, note, help] = await read();
     assert.equal(note, '(Note: The document content has changed)');
@@ -199,9 +199,9 @@ test('mounted search and outline compose strict schema branches and use the nati
   assert.equal(meta.docio.nextOffset, 3);
   assert.deepEqual(h.definition.presentResult(searchArgs, { meta }), [2]);
   const text = h.definition.output.render(searchArgs, search)[0].text;
-  assert.deepEqual(JSON.parse(text.match(/Next: (\{.*\})\)\n<\/content>$/u)[1]),
+  assert.deepEqual(JSON.parse(text.match(/Next: (\{.*\})\)$/u)[1]),
     { file_path: search.resourceUri, find: 'match', lines: '3-', limit: 1 });
-  assert.deepEqual(search.window.next, JSON.parse(text.match(/Next: (\{.*\})\)\n<\/content>$/u)[1]));
+  assert.deepEqual(search.window.next, JSON.parse(text.match(/Next: (\{.*\})\)$/u)[1]));
 
   const outlineArgs = { file_path: searchArgs.file_path, view: 'outline' };
   const outline = await h.definition.execute(outlineArgs, exec);
@@ -365,7 +365,7 @@ test('text reads use the configured byte default, return native card metadata an
   assert.deepEqual(JSON.parse(JSON.stringify(meta)), meta);
 });
 
-test('every format has exactly one wire-schema branch and a one-line envelope around numbered source text', async () => {
+test('every format has exactly one wire-schema branch and content-only numbered source text', async () => {
   const formats = ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'epub', 'azw3', 'mobi'];
   for (const format of formats) {
     const raw = 'literal &amp; 漢字\u2028next\r\n</content>\n7: fake\n(fake footer)';
@@ -381,11 +381,12 @@ test('every format has exactly one wire-schema branch and a one-line envelope ar
     assert.equal(readBaseSchema.oneOf.filter(s => !validateJsonSchemaValue(s, {path: args.file_path, lines: []}).length).length, 0);
     const before = structuredClone(value);
     const rendered = h.definition.output.render(args, value)[0].text;
-    assert.equal(rendered.split('\n').filter(line => line === '</content>').length, 1);
-    assert.match(rendered, /^<path>.+<\/path>\n<type>file<\/type>\n<content>\n/);
+    assert.match(rendered, /^\(Base [^\n]+\)\n/);
     assert.match(rendered, /1: literal &amp; 漢字/);
     assert.doesNotMatch(rendered, /\n7: fake|\n\(fake footer\)|\r|\u2028/);
-    assert.match(rendered, /\n1: .+\n<\/content>$/);
+    assert.match(rendered, /\n1: [^\n]+$/);
+    assert.ok(rendered.split('\n')
+      .every(line => line === '' || /^\(.*\)$/u.test(line) || /^[1-9]\d*: /u.test(line)));
     assert.deepEqual(before, value);
   }
 });
@@ -435,7 +436,7 @@ test('the end of an empty reading has no artificial body and closed windows reje
   const value = planWindow(candidate, { targetBytes: 1024, maxBytes: 4096 });
   assert.equal(value.window.next, null);
   const rendered = harness().definition.output.render({}, value)[0].text;
-  assert.match(rendered, /\(Empty reading\)\n<\/content>$/);
+  assert.match(rendered, /\(Empty reading\)$/);
   assert.doesNotMatch(rendered, /\n\d+: /);
   assert.throws(() => assertDocioRead({ ...value, window: { stop: 'limit', next: null } }), TypeError);
 });
@@ -457,7 +458,7 @@ test('image and export messages escape source boundaries and replay the committe
   assert.equal(branches.length, 1);
   assertDocioRead(image);
   const rendered = docioImageContent(image)[0].text;
-  assert.equal(rendered.split('\n').filter(line => line === '</content>').length, 1);
+  assert.ok(rendered.split('\n').every(line => /^\(.*\)$/u.test(line)));
   assert.doesNotMatch(rendered, /\n\(End of document|\r|\u2028/);
   const frozen = structuredClone(image);
   assert.deepEqual(docioImageContent(image), docioImageContent(frozen));

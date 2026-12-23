@@ -6,6 +6,7 @@ import type { ToolCallParent, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { isImageResourceRoute, parseResourceUri, splitRouteBases } from '../resource-uri.js';
 import { deliveredView, deliveredRoute } from '../presentation/view-address.js';
 import { SOURCE_CHANGE_NOTE } from '../presentation/header.js';
+import { isEnvelopeContent } from '../presentation/text.js';
 import { deliveredNoticeKeys, noticeKey } from '../presentation/disclosed.js';
 import type { DocumentDisclosureFlags } from '../presentation/window.js';
 
@@ -198,7 +199,8 @@ function addSeenImage(facts: SessionFacts, mount: string, version: number | unde
 function absorbImageBlocksFromMessage(facts: SessionFacts, blocks?: readonly ContentBlock[],
   expected?: readonly SeenImageRecord[]): boolean {
   const first = blocks?.[0];
-  if (!blocks || first?.type !== 'text' || !first.text.includes('<type>image</type>') || first.text.includes('\n(Overview:')) return false;
+  if (!blocks || first?.type !== 'text' || !blocks.some(block => block.type === 'image')
+    || first.text.includes('\n(Overview:')) return false;
   const header = IMAGE_LOCATION.exec(first.text);
   if (!header) return false;
   const dpi = header[1] ? Number(header[1]) : undefined;
@@ -286,7 +288,7 @@ function absorbFromPending(
   pending: PendingDelivery,
   blocks?: readonly ContentBlock[],
 ): boolean {
-  if (!text.includes('<content>')) return false;
+  if (!isEnvelopeContent(text)) return false;
   if (pending.headerText && !text.split('\n').includes(pending.headerText)) return false;
   if (pending.hasSourceChanged && !text.includes(SOURCE_CHANGE_NOTE)) {
     return false;
@@ -333,7 +335,7 @@ function absorbLegends(facts: SessionFacts, text: string, receipt?: PendingDeliv
 }
 
 function absorbFromText(facts: SessionFacts, text: string, blocks?: readonly ContentBlock[]): void {
-  if (!text.includes('<content>') || !text.includes('docio://')) return;
+  if (!isEnvelopeContent(text) || !text.includes('docio://')) return;
   if (/^\(List versions .*\/versions/mu.test(text)) facts.versionHistoryHelpShown = true;
   const view = deliveredView(text);
   if (view) {
@@ -342,7 +344,7 @@ function absorbFromText(facts: SessionFacts, text: string, blocks?: readonly Con
     recordReading(facts, text, view.mount, view.version, { body: view.body, route: view.route });
     return;
   }
-  if (text.includes('<type>image</type>')) absorbImageBlocksFromMessage(facts, blocks);
+  absorbImageBlocksFromMessage(facts, blocks);
 }
 
 function setBounded<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {

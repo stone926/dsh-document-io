@@ -31,8 +31,8 @@ function candidate(items, override = {}) {
 
 test('tool notes omit final stops and preserve literal punctuation in reading data', () => {
   const body = ['A sentence.', '(Note: source text.)', '1.20', 'report.v2.pdf', '...'];
-  const viewed = renderText(planWindow(candidate(body), options));
-  for (const [index, line] of body.entries()) assert.ok(viewed.includes((index + 1) + ': ' + line + '\n'));
+  const viewed = renderText(planWindow(candidate(body), options)).split('\n');
+  for (const [index, line] of body.entries()) assert.ok(viewed.includes((index + 1) + ': ' + line));
   assert.equal(noteText({ code: 'DOC_FORMATTING_PARTIAL' }), 'Some text formatting is unverified');
   assert.equal(noteText({ code: 'DOC_NOTE_UNMAPPED' }), 'Note text unavailable');
   const font = fonts => noteText({ code: 'OFFICE_MISSING_FONTS', params: { fonts } });
@@ -159,11 +159,11 @@ test('a long pinned link remains intact beside the first source-change guidance 
   const maxBytes = 2200;
   const value = planWindow(input, { ...options, explicitLimit: 1, maxBytes });
   const physical = renderText(value).split('\n');
-  assert.equal(physical[3], '(Note: The document content has changed)');
-  assert.equal(physical[4], '(List versions by reading the displayed URI through /versions. Use /versions/N to read version N)');
-  assert.ok(physical[5].startsWith(`(Base ${versionRoot} · `));
-  assert.ok(codePointLength(physical.slice(3, 6).join('\n')) > 1024);
-  assert.ok(physical.at(-2).includes(`{"file_path":"${resourceUri}","lines":"2-","limit":1}`));
+  assert.equal(physical[0], '(Note: The document content has changed)');
+  assert.equal(physical[1], '(List versions by reading the displayed URI through /versions. Use /versions/N to read version N)');
+  assert.ok(physical[2].startsWith(`(Base ${versionRoot} · `));
+  assert.ok(codePointLength(physical.slice(0, 3).join('\n')) > 1024);
+  assert.ok(physical.at(-1).includes(`{"file_path":"${resourceUri}","lines":"2-","limit":1}`));
   assert.ok(Buffer.byteLength(physical.join('\n')) <= maxBytes);
   assert.equal(presentationMeta(value).docio.sourceChanged, true);
   assert.throws(() => planWindow(input, { ...options, explicitLimit: 1, maxBytes: 1000 }),
@@ -186,16 +186,13 @@ test('source strings in every line slot are contained and cannot become envelope
   });
   const planned = planWindow(input, { ...options, explicitLimit: 1 });
   const physical = renderText(planned).split('\n');
-  assert.ok(physical[0].startsWith('<path>\\ufeff\\u0009'));
-  assert.deepEqual(physical.slice(1, 3), ['<type>file</type>', '<content>']);
-  assert.match(physical[3], / · xlsx sheets\/2 "/u);
+  assert.match(physical[0], / · xlsx sheets\/2 "/u);
+  assert.ok(physical.some(line => line.includes('\\ufeff')));
   assert.ok(physical.some(line => line.startsWith('(Note: sheet 2: embedded elements were omitted')));
   assert.ok(physical.some(line => line.startsWith('(Related: "')));
   assert.deepEqual(physical.filter(line => /^[0-9]+: /u.test(line)).map(line => line.slice(0, 2)), ['2:', '3:']);
   assert.deepEqual(physical.filter(line => line === ''), ['']);
-  assert.ok(physical.slice(3, -1).every(line => !line || /^\(.*\)$/u.test(line) || /^[1-9]\d*: /u.test(line)));
-  assert.equal(physical.at(-1), '</content>');
-  assert.equal(physical.filter(line => line === '</content>').length, 1);
+  assert.ok(physical.every(line => !line || /^\(.*\)$/u.test(line) || /^[1-9]\d*: /u.test(line)));
   assert.ok(physical.every(line => !/[\r\u2028\uFEFF]/u.test(line)));
 });
 
@@ -276,12 +273,12 @@ test('the layout warning appears once on a complete intro and remains on direct 
 
 test('empty and unit resources have distinct end labels and an exact separator', () => {
   const empty = planWindow(candidate([]), options);
-  assert.match(renderText(empty), /\n\(Empty reading\)\n<\/content>$/u);
+  assert.match(renderText(empty), /\n\(Empty reading\)$/u);
   assert.doesNotMatch(renderText(empty), /\n\n/u);
 
   const part = { kind: 'sheet', index: 2, total: 3, label: '财务', range: 'A1:E28' };
   const unit = planWindow(candidate(['sample'], { part, route: 'sheets/2/ranges/A1:E28/reading.txt' }), options);
-  assert.match(renderText(unit), /1: sample\n<\/content>$/u);
+  assert.match(renderText(unit), /1: sample$/u);
   assert.equal(renderText(unit).split('sheets/2/ranges/A1:E28 "财务"').length, 2);
   assert.throws(() => renderText({ ...unit, lines: [{ number: 7, text: 'sample' }] }),
     error => error.code === 'DOCUMENT_INTERNAL');
@@ -410,7 +407,7 @@ test('note, related and combined preamble limits hold when many resources are re
       1, 1, { label: text })),
   }), options);
   const physical = renderText(first).split('\n');
-  const head = physical.slice(3, physical.indexOf('1: text'));
+  const head = physical.slice(0, physical.indexOf('1: text'));
   assert.ok(first.notes.length <= 6);
   assert.ok(first.related.length <= 6);
   assert.equal(first.omitted.notes + first.notes.length, 12);

@@ -234,6 +234,21 @@ export function createReadDefinition(
       },
     },
     presentCall: input => presentDocumentReadCall(input, original),
+    // The delivered body is content-only. The native read presenter still
+    // extracts that body from its own envelope shape for the read card, so wrap
+    // the body transiently here and never send the wrapper to the model.
+    presentResult: (args, result) => {
+      const direct = original.presentResult?.(args, result);
+      if (direct) return direct;
+      const block = result.content?.length === 1 ? result.content[0] : undefined;
+      const text = block?.type === 'text' ? block.text : undefined;
+      const path = isRecord(result.meta) && typeof result.meta.path === 'string' ? result.meta.path : undefined;
+      if (text === undefined || path === undefined) return undefined;
+      return original.presentResult?.(args, {
+        ...result,
+        content: [{ type: 'text', text: `<path>${path}</path>\n<type>file</type>\n<content>\n${text}\n</content>` }],
+      });
+    },
     execute: runtime.bind(({ service, caps }, input, exec) => executeRead({ ...tool, service, caps }, input, exec)),
     finalizeContent: (exec, result) => {
       tool.disclosure?.commitDelivered(exec.token, exec.callId, exec.parent, result.isError, result.content);

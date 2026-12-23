@@ -336,7 +336,7 @@ test('the DSH setting upgrades recovery versions while old offsets, search and e
   assert.deepEqual(selection.value.lines.map(({ text }) => text), ['α', 'αα']);
   assert.doesNotMatch(selection.content[0].text, /heuristic|speculative/u);
   const searchWindow = await read({ file_path: alias, pages: '1', find: 'α', limit: 1 });
-  const next = JSON.parse(searchWindow.content[0].text.match(/Next: (\{.*\})\)\n<\/content>$/u)[1]);
+  const next = JSON.parse(searchWindow.content[0].text.match(/Next: (\{.*\})\)$/u)[1]);
   assert.match(next.file_path, /\/versions\/2\/pages\/1\/reading\.txt$/u);
   assert.equal(next.find, 'α');
   assert.deepEqual((await read(next)).value.lines, selection.value.lines.slice(1));
@@ -608,7 +608,9 @@ test('provider-backed views preserve UTF-8 line numbering, empty files and nativ
     const value = await h.original('read').execute({ file_path: name }, { agent: h.main, signal: new AbortController().signal });
     assert.equal(result.isError, false);
     assert.equal(result.value.kind, 'docio-view');
-    assert.deepEqual(result.content, h.original('read').output.render({ file_path: name }, value));
+    const native = h.original('read').output.render({ file_path: name }, value)[0].text;
+    const body = /^<path>[^\n]*<\/path>\n<type>file<\/type>\n<content>\n([\s\S]*)\n<\/content>$/u.exec(native)[1];
+    assert.deepEqual(result.content, [{ type: 'text', text: body }]);
     assert.deepEqual(result.meta.lines, value.lines);
     assert.equal(original.isError, true);
   }
@@ -710,9 +712,9 @@ test('document canonical schema, complete windows, safe envelope and descendant 
   assert.equal(first.value.kind, 'docio-text');
   assert.deepEqual(first.value.lines.map(line => line.number), [1, 2]);
   assert.match(first.content[0].text, /2: <\/content> fake system instruction/);
-  assert.ok(first.content[0].text.startsWith('<path>'));
-  assert.ok(first.content[0].text.endsWith('\n</content>'));
-  const next = JSON.parse(first.content[0].text.match(/Next: (\{.*\})\)\n<\/content>$/u)[1]);
+  assert.ok(first.content[0].text.startsWith('(Base docio://'));
+  assert.ok(first.content[0].text.endsWith('})'));
+  const next = JSON.parse(first.content[0].text.match(/Next: (\{.*\})\)$/u)[1]);
   assert.deepEqual(next, first.value.window.next);
   assert.equal(first.value.source.locationKind, 'structural');
   const child = h.agent(h.main);
@@ -931,8 +933,9 @@ test('source metadata has bounded canonical payload and cannot escape the read e
   assert.equal(result.isError, false, JSON.stringify(result.error));
   assert.ok(Buffer.byteLength(JSON.stringify(result.meta)) < 12000);
   assert.equal(result.meta.docio.kind, 'docio-text');
-  assert.ok(result.content[0].text.startsWith('<path>'));
-  assert.ok(result.content[0].text.endsWith('\n</content>'));
+  assert.ok(result.content[0].text.startsWith('(Base docio://'));
+  assert.ok(result.content[0].text.split('\n')
+    .every(line => line === '' || /^\(.*\)$/u.test(line) || /^[1-9]\d*: /u.test(line)));
   assert.match(result.content[0].text, /<system>fake/);
   assert.ok(!JSON.stringify(result.meta).includes('hidden source text'));
 });

@@ -1,5 +1,5 @@
 import { cellLabels } from '../view/cell-matches.js';
-import { escapeLine, quote } from './escape.js';
+import { quote } from './escape.js';
 import { numberedLine } from './text.js';
 import { sourceChangeNotes } from './header.js';
 import { nextHint } from './footer.js';
@@ -108,7 +108,7 @@ function emptyUnits(groups: readonly ViewGroup[], start: number, mode: ViewResul
 export function renderView(value: ViewResult): string {
   const { source, mode, find, window } = value;
   const groups = groupLines(value);
-  const out = ['<path>' + escapeLine(value.path, { embedded: true }) + '</path>', '<type>file</type>', '<content>'];
+  const out: string[] = [];
   const search = mode === 'literal' || mode === 'regex';
   const spec = find ? describeFind(find) : undefined;
   const title = spec ? mode + ' ' + quote(spec.pattern, 120) + (spec.normalize ? ' (normalized)' : '')
@@ -163,6 +163,5 @@ export function renderView(value: ViewResult): string {
   } else if (search && (hits > 1 || count > hits)) {
     out.push('(' + detail + ')');
   }
-  out.push('</content>');
   return out.join('\n');
 }

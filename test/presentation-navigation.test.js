@@ -26,7 +26,7 @@ function leaf(lines, { format = 'docx', ...rest } = {}) {
 
 const search = (reading, pattern, overrides = {}) => planSearch(reading, { ...settings, pattern, ...overrides });
 const numbers = value => value.lines.map(({ number }) => number);
-const nextRead = value => JSON.parse(renderNavigation(value).match(/Next: (\{.*\})\)\n<\/content>$/u)[1]);
+const nextRead = value => JSON.parse(renderNavigation(value).match(/Next: (\{.*\})\)$/u)[1]);
 
 test('narrow record windows keep one cell label, its continuation context and search boundaries', async () => {
   const { projectTable } = await import('../dist/grid.js');
@@ -169,14 +169,14 @@ test('search notes are shown on later scans and hostile source slots remain on o
   assert.deepEqual(numbers(result), [2]);
   assert.equal(result.notes[0].code, 'WORD_EXTERNAL_STORIES');
   assert.deepEqual(rendered.filter(line => /^[1-9][0-9]*: /u.test(line)).map(line => line.slice(0, 2)), ['2:']);
-  assert.equal(rendered.filter(line => line === '</content>').length, 1);
+  assert.ok(rendered.every(line => line === '' || /^\(.*\)$/u.test(line) || /^[1-9]\d*: /u.test(line)));
   assert.equal(rendered.filter(line => line === '').length, 1);
   assert.ok(rendered.every(line => !/[\r\u2028]/u.test(line)));
   const noMatch = await search(reading, '\u2028'.repeat(200));
   const empty = renderNavigation(noMatch).split('\n');
-  assert.ok(codePointLength(empty.at(-2)) <= 300);
+  assert.ok(codePointLength(empty.at(-1)) <= 300);
   assert.ok(!empty.includes(''));
-  assert.match(empty.at(-2), /No match in lines 1-2\)/u);
+  assert.match(empty.at(-1), /No match in lines 1-2\)/u);
 });
 
 test('Next round-trips a long literal as JSON even when the search heading is shortened', async () => {
@@ -196,7 +196,7 @@ test('the source-change note appears before the header for both navigation views
   const maxBytes = 420;
   for (const value of [await search(reading, 'heading', { maxBytes }), await planOutline(reading, { ...settings, maxBytes })]) {
     const output = renderNavigation(value);
-    assert.match(output, /<content>\n\(Note: The document content has changed\)\n\(Base docio:\/\/.* · docx/u);
+    assert.match(output, /^\(Note: The document content has changed\)\n\(Base docio:\/\/.* · docx/u);
     assert.equal(presentationMeta(value).docio.sourceChanged, true);
     assert.ok(Buffer.byteLength(output) <= maxBytes);
   }
@@ -213,11 +213,11 @@ test('an outline preserves first source-change guidance and its long embedded ve
   const maxBytes = 2200;
   const value = await planOutline(reading, { ...settings, explicitLimit: 1, maxBytes });
   const physical = renderNavigation(value).split('\n');
-  assert.equal(physical[3], '(Note: The document content has changed)');
-  assert.match(physical[4], /reading the displayed URI through \/versions/u);
-  assert.ok(physical[5].startsWith(`(Base ${root} · `));
-  assert.ok(codePointLength(physical.slice(3, 6).join('\n')) > 1024);
-  assert.match(physical[6], /^1: /u);
+  assert.equal(physical[0], '(Note: The document content has changed)');
+  assert.match(physical[1], /reading the displayed URI through \/versions/u);
+  assert.ok(physical[2].startsWith(`(Base ${root} · `));
+  assert.ok(codePointLength(physical.slice(0, 3).join('\n')) > 1024);
+  assert.match(physical[3], /^1: /u);
   assert.deepEqual(nextRead(value), { file_path: reading.resourceUri, view: 'outline', lines: '2-', limit: 1 });
   assert.ok(Buffer.byteLength(physical.join('\n')) <= maxBytes);
   await assert.rejects(planOutline(reading, { ...settings, explicitLimit: 1, maxBytes: 1000 }),

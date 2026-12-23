@@ -405,7 +405,7 @@ test('image context deduplication suppresses redundant image suggestions only fo
   // 2. Policy stripping the image block must NOT count the image as visible.
   const strippedId = 'strip-image-call';
   intercept.set(strippedId, {
-    content: [{ type: 'text', text: '<path>scans.pdf</path>\n<type>image</type>\n<content>\n(pdf page 2 of 4, rendered page, 100x100 px at 144 DPI; docio://scans.pdf/pages/2/image.png)\n</content>' }],
+    content: [{ type: 'text', text: '(pdf page 2 of 4, rendered page, 100x100 px at 144 DPI; docio://scans.pdf/pages/2/image.png)' }],
     isError: false,
   });
   await callTool(agentA, 'read_image', { file_path: 'scans.pdf', dpi: 144, pages: '2' }, { callId: strippedId });

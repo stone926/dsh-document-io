@@ -59,8 +59,7 @@ function docioImageHeaderText(value: ImageReadResult, batch: ReturnType<typeof p
   const notes = formatNoteLines(value.notes, { image: true }).map(line => escapeLine(line));
   if (value.panels) notes.push(`(Overview: ${value.panels.length} panels in reading order. Request one page or smaller range for detail)`);
   const envelope = [
-    '<path>' + escapeLine(value.source.displayPath, { embedded: true }) + '</path>', '<type>image</type>',
-    '<content>', ...sourceChangeNotes(value), header, ...notes, '</content>',
+    ...sourceChangeNotes(value), header, ...notes,
   ];
   if (envelope.some(line => /[\r\n\u2028\u2029]/u.test(line))) {
     throw new TypeError('Image presentation contains an unescaped line boundary.');

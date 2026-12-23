@@ -48,7 +48,7 @@ test('version history paginates committed revisions and links to their frozen do
   assert.equal(await hasNotice(), true);
   const first = plan(await service.readResource({ ...args, source: metadataOnly, resourceUri, limit: 1 }));
   const reading = renderText(first);
-  assert.match(reading, /^<path>Report \(draft\)\.pdf<\/path>\n<type>file<\/type>\n<content>/u);
+  assert.match(reading, /^\(Base docio:\/\/Report%20%28draft%29\.pdf · pdf versions\)/u);
   assert.match(reading, /1: v1 \(historical; initial\) \| .* \| docio:\/\/Report%20%28draft%29\.pdf\/versions\/1/u);
   assert.ok(!reading.includes('Revised source text'));
   assert.ok(!reading.includes(revised.sourceHash));

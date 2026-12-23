@@ -48,7 +48,7 @@ test('all reads share a flat program interface and the exact Next shown to the m
         assert.ok(value.lines.length <= 1);
         assert.ok(value.lines.every(row => row.role && typeof row.text === 'string'));
         actual.push(...rows(value));
-        const printed = /Next: (\{.*\})\)\n<\/content>$/u.exec(content[0].text);
+        const printed = /Next: (\{.*\})\)$/u.exec(content[0].text);
         args = value.window.next;
         assert.deepEqual(printed ? JSON.parse(printed[1]) : null, args);
         if (args) assert.equal(args.limit, 1);

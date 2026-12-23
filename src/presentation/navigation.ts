@@ -142,7 +142,6 @@ export function navigationEnvelope(value: DocioNavigationValue): Envelope {
   const explore = renderExplore(value.explore);
   const hidden = showDocument && value.kind === 'docio-outline' ? hiddenNotice(value) : undefined;
   return {
-    path: value.source.displayPath,
     preamble: [
       ...changes,
       renderHeader(value, value.notes, part),

@@ -19,8 +19,7 @@ const MERGE_RECORD = new RegExp(
   + ')$',
   'u',
 );
-const TAGS = ['<type>file</type>', '<content>'] as const;
-const END = '</content>';
+const CONTENT_LINE = /^\(.*\)$/u;
 
 export function escapeReadingLine(line: ReadingLine): ReadingLine {
   return { number: line.number, text: escapeLine(line.text, { keepTab: true, embedded: true }) };
@@ -102,7 +101,6 @@ export function renderMerges(merges: readonly string[] | undefined): string | un
 }
 
 export interface Envelope {
-  path: string;
   preamble: string[];
   preambleLimit: number;
   context: string[];
@@ -157,7 +155,6 @@ export function textEnvelope(value: DocioTextValue): Envelope {
   const merges = renderMerges(value.context?.merges);
   const header = shouldOmitHeader(value, showDocument) ? undefined : renderHeader(value, value.notes);
   return {
-    path: value.source.displayPath,
     preamble: [
       ...changes,
       ...(header ? [header] : []),
@@ -175,10 +172,8 @@ export function textEnvelope(value: DocioTextValue): Envelope {
 }
 
 function envelopeLines(envelope: Envelope, hasBody: boolean) {
-  const before = [
-    `<path>${escapeLine(envelope.path, { embedded: true })}</path>`, ...TAGS, ...envelope.preamble, ...envelope.context,
-  ];
-  const after = envelope.footer ? [...(hasBody ? [''] : []), envelope.footer, END] : [END];
+  const before = [...envelope.preamble, ...envelope.context];
+  const after = envelope.footer ? [...(hasBody ? [''] : []), envelope.footer] : [];
   return { before, after };
 }
 
@@ -203,6 +198,16 @@ function lineNumber(line: string): number | undefined {
   return undefined;
 }
 
+// The delivered body has no wrapper lines: every row is a plugin line, a
+// numbered source row, or the blank separator before the footer.
+export function isEnvelopeLine(line: string): boolean {
+  return line === '' || CONTENT_LINE.test(line) || lineNumber(line) !== undefined;
+}
+
+export function isEnvelopeContent(text: string): boolean {
+  return text.length > 0 && text.split('\n').every(isEnvelopeLine);
+}
+
 function assertNumbered(lines: readonly string[], first: number, last: number): void {
   let prior = first - 1;
   for (const line of lines) {
@@ -215,11 +220,9 @@ function assertNumbered(lines: readonly string[], first: number, last: number): 
 }
 
 export function assertEnvelope(envelope: Envelope, offset: number): void {
-  const path = `<path>${escapeLine(envelope.path, { embedded: true })}</path>`;
   if ((envelope.preamble.length > 0 && (!envelope.preamble.every(pluginLine)
     || codePointLength(envelope.preamble.join('\n')) > envelope.preambleLimit))
-    || (envelope.footer !== '' && !pluginLine(envelope.footer)) || codePointLength(envelope.footer) > footerLimit(envelope.footerResourceUri, envelope.footerFind)
-    || escapeLine(path) !== path) {
+    || (envelope.footer !== '' && !pluginLine(envelope.footer)) || codePointLength(envelope.footer) > footerLimit(envelope.footerResourceUri, envelope.footerFind)) {
     invalid();
   }
   const context = envelope.context.at(-1)?.startsWith('(Merged from above:') ? envelope.context.slice(0, -1)

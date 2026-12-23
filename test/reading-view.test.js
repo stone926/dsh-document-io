@@ -87,7 +87,7 @@ async function complete(read, initial) {
       assert.ok(!visited.has(args.resume));
       visited.add(args.resume);
       assert.ok(visited.size < 1000);
-      assert.deepEqual(args, JSON.parse(renderView(result).match(/Next: (\{.*\})\)\n<\/content>$/u)[1]));
+      assert.deepEqual(args, JSON.parse(renderView(result).match(/Next: (\{.*\})\)$/u)[1]));
     }
   } while (args);
   return lines;
@@ -427,8 +427,8 @@ test('grouped disclosure learns only delivered notices, keeps line roles and exp
   const diagnostic = '(+2 diagnostics: issues.txt)';
   const story = '(Note: 1 story is outside the body reading (1 reading character); see index.txt)';
   const conversion = '(Via DOCX)';
-  const body = ['<path>/a.doc</path>', '<type>file</type>', '<content>', '(Base docio://a.doc/versions/1 · doc)',
-    conversion, diagnostic, story, '1: (+3 diagnostics: issues.txt)', '2: body', '4: tail', '</content>'].join('\n');
+  const body = ['(Base docio://a.doc/versions/1 · doc)',
+    conversion, diagnostic, story, '1: (+3 diagnostics: issues.txt)', '2: body', '4: tail'].join('\n');
   const blocks = [{ type: 'text', text: body }];
   const memory = { session: { header: { id: 'notices' } } };
   const pending = { agent: memory, mount: 'a.doc', version: 1, route: 'reading.txt', isDocumentReading: false, view: true };
@@ -468,9 +468,9 @@ test('delivery and session replay keep exact per-resource spans and ignore navig
   const tracker = new SessionDisclosureTracker();
   const a = 'pages/1/reading.txt', b = 'pages/2/reading.txt';
   const body = [
-    '<path>/a.pdf</path>', '<type>file</type>', '<content>', '(Base docio://a.pdf/versions/1 · pdf selection)',
+    '(Base docio://a.pdf/versions/1 · pdf selection)',
     '(Source pages/1)', '1: first', '3: third',
-    '(Source pages/2)', '2: second', '</content>',
+    '(Source pages/2)', '2: second',
   ].join('\n');
   const blocks = [{ type: 'text', text: body }];
   const memory = { session: { header: { id: 'mem' } } };
@@ -491,9 +491,8 @@ test('delivery and session replay keep exact per-resource spans and ignore navig
 
 test('replayed context is not body, and visible intervals and navigation are isolated by source and visibility', () => {
   const tracker = new SessionDisclosureTracker();
-  const body = ['<path>/sheet.xlsx</path>', '<type>file</type>', '<content>',
-    '(Base docio://sheet.xlsx/versions/1 · xlsx hidden/sheets/1)',
-    '(Explore: index.txt)', '(Context from lines 1, 3-4:)', '1: name', '3: a', '4: b', '9: total', '</content>'].join('\n');
+  const body = ['(Base docio://sheet.xlsx/versions/1 · xlsx hidden/sheets/1)',
+    '(Explore: index.txt)', '(Context from lines 1, 3-4:)', '1: name', '3: a', '4: b', '9: total'].join('\n');
   const messages = [{ role: 'tool', content: [{ type: 'text', text: body }] }];
   const agent = { session: { deriveMessages: () => messages } };
   const route = 'hidden/sheets/1/reading.txt';
