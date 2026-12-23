@@ -1,3 +1,4 @@
+import { blockLineMarkers, type LineMarker } from './line-marker.js';
 import { actionableLabel, issueCounts, WORD_ISSUE_SOURCE, wordIssueCounts } from './resource-issues.js';
 import type { ResourceState, TextResource, TextUnits } from './resource-types.js';
 import type {
@@ -137,12 +138,17 @@ function tableRecordRanges(resource: TextResource) {
   return ranges;
 }
 
-export function readingContext(resource: TextResource, offset: number): ReadingContext | undefined {
+function markedLine(number: number, text: string, markers: ReadonlyMap<number, LineMarker>): ReadingLine {
+  const marker = markers.get(number);
+  return marker ? { number, text, marker } : { number, text };
+}
+
+export function readingContext(resource: TextResource, offset: number, markers = blockLineMarkers(resource.blocks)): ReadingContext | undefined {
   const sheet = resource.workbookSheets?.find(item => item.startLine < offset && item.endLine >= offset);
   const chart = sheet?.chartContexts?.find(ctx => ctx.startLine < offset && ctx.endLine >= offset);
   if (!sheet || chart) {
     if (resource.lineWindow) {
-      const lines = resource.lineWindow.context ?? [];
+      const lines = (resource.lineWindow.context ?? []).map(item => markedLine(item.number, item.text, markers));
       const merges = resource.lineWindow.merges;
       return lines.length ? { lines, ...(merges?.length ? { merges } : {}) } : undefined;
     }
@@ -150,24 +156,24 @@ export function readingContext(resource: TextResource, offset: number): ReadingC
       ? { lineNumbers: tableContextLines(chart.startLine, offset, chart.tableWindow) }
       : tableContinuationPlan(resource, offset, resource.lines.length);
     if (!plan.lineNumbers.length) return undefined;
-    const lines: ReadingLine[] = [{ number: plan.lineNumbers[0]!, text: resource.lines[plan.lineNumbers[0]! - 1]! }];
+    const lines: ReadingLine[] = [markedLine(plan.lineNumbers[0]!, resource.lines[plan.lineNumbers[0]! - 1]!, markers)];
     let bytes = Buffer.byteLength(`${lines[0]!.number}: ${lines[0]!.text}\n`);
     for (const number of plan.lineNumbers.slice(1)) {
       const text = resource.lines[number - 1]!;
       const nextBytes = Buffer.byteLength(`${number}: ${text}\n`);
       if (bytes + nextBytes > 1024) break;
       bytes += nextBytes;
-      lines.push({ number, text });
+      lines.push(markedLine(number, text, markers));
     }
     lines.sort((a, b) => a.number - b.number);
     return { lines, ...(plan.merges?.length ? { merges: plan.merges } : {}) };
   }
-  const lines = [{ number: sheet.startLine, text: resource.lines[sheet.startLine - 1]! }];
+  const lines = [markedLine(sheet.startLine, resource.lines[sheet.startLine - 1]!, markers)];
   if (sheet.header && sheet.header.endLine < offset) {
     const headerLines: ReadingLine[] = [];
     for (let number = sheet.header.startLine; number <= sheet.header.endLine; number += 1) {
       if (number === sheet.startLine) continue;
-      headerLines.push({ number, text: resource.lines[number - 1]! });
+      headerLines.push(markedLine(number, resource.lines[number - 1]!, markers));
     }
     let bytes = 0;
     for (const item of headerLines) bytes += Buffer.byteLength(`${item.number}: ${item.text}\n`);
@@ -305,6 +311,7 @@ export function windowCandidate(
   const { units: fullUnits, ...summary } = readingSummary(owner, state, route, resource, version, modelAddress);
   const { totalLines } = summary;
   if (offset > totalLines + 1) fail('OFFSET_OUT_OF_RANGE', `Offset is beyond the ${totalLines}-line selected view.`);
+  const markers = blockLineMarkers(resource.blocks);
   const lines: ReadingLine[] = [];
   let bytes = 0;
   const available = resource.lineWindow ? Math.min(limit, resource.lines.length) : limit;
@@ -312,7 +319,7 @@ export function windowCandidate(
     const text = resource.lines[number - (resource.lineWindow?.start ?? 1)]!;
     bytes += numberedLineBytes({ number, text });
     if (lines.length && bytes > owner.config.readMaxBytes) break;
-    lines.push({ number, text });
+    lines.push(markedLine(number, text, markers));
   }
   const last = offset + lines.length - 1;
   const units = fullUnits && { ...clipUnits(fullUnits, offset, last), exact: fullUnits.exact };
@@ -330,7 +337,7 @@ export function windowCandidate(
       seen.add(uri);
     }
   }
-  const context = readingContext(resource, offset);
+  const context = readingContext(resource, offset, markers);
   const speakerNotes = units?.kind === 'slide' && route === 'reading.txt' && offset === 1
     ? mergeRanges((resource.blocks ?? []).filter(block => block.contentLayer === 'notes' && block.startLine <= last + 1)
       .map(block => lineRange(block.startLine, block.endLine))).filter(span => span.end <= last)

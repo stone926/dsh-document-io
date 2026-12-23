@@ -63,7 +63,7 @@ export function resourcePart(value: ReadingRoute & Pick<HeaderValue, 'lines'>): 
   const { part } = value;
   const first = value.lines?.[0];
   if (part?.kind === 'sheet' && !part.range && first && typeof first !== 'string'
-    && first.number === 1 && first.text.startsWith('[Sheet ' + part.index + '/')) return resourceRoute(value.route);
+    && first.number === 1 && first.marker === 'sheet') return resourceRoute(value.route);
   const title = part?.kind === 'sheet' && part.label ? ' ' + quote(part.label, 60) : '';
   const state = part?.kind === 'sheet' && part.visibility ? ' [' + part.visibility + ']' : '';
   return resourceRoute(value.route) + title + state;
@@ -104,6 +104,10 @@ export function showsSourceFormat(source: SourceDto, part?: string, facts?: Read
     || part === VERSION_HISTORY_ROUTE;
 }
 
+export function hasConvertedFormulaNote(notes: readonly ReadingNote[]): boolean {
+  return notes.some(n => n.code.startsWith('WORKBOOK_FORMULA_') && n.params?.converted === true && n.params?.recalculated !== true);
+}
+
 export function renderHeader(
   value: HeaderValue,
   notes: readonly ReadingNote[] = [],
@@ -118,7 +122,7 @@ export function renderHeader(
     const extent = rootPart(value);
     if (extent) fields.push(extent);
   }
-  if (facts.converted && !notes.some(n => n.code.startsWith('WORKBOOK_FORMULA_') && n.params?.converted)) {
+  if (facts.converted && !hasConvertedFormulaNote(notes)) {
     fields.push(conversionField(facts.converted));
   }
   if (needsWordLayoutNote(value.route, value.lines?.[0])) fields.push(WORD_LAYOUT_FIELD);

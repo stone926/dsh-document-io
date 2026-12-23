@@ -1,7 +1,7 @@
 import type { Hash } from 'node:crypto';
 import { createHash } from 'node:crypto';
-import { glob, readFile } from 'node:fs/promises';
-import { join, sep } from 'node:path';
+import { readdir, readFile } from 'node:fs/promises';
+import { join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { distRoot } from './package-root.js';
 
@@ -12,7 +12,7 @@ const imageContainers = [
   'image/media-containers',
 ];
 const images = [...imageContainers, 'image/sharp-{installation,runtime}', 'package-identity'];
-const readingRoutes = ['inline-markup', 'resource-uri', 'xlsx/workbook-routes'];
+const readingRoutes = ['inline-markup', 'line-marker', 'resource-uri', 'xlsx/workbook-routes'];
 const officeGrid = [
   ...readingRoutes, 'resource-projection-utils', 'office/office-highlights', 'office/inline-flow', 'grid', 'merge-sweep', 'cell-records', 'table-semantics', 'table-records',
   'xlsx/{workbook-hidden,worksheet-annotations,worksheet-drawings,worksheet-images,worksheet-reveal}',
@@ -50,21 +50,64 @@ const modules = {
     'font/font-{sfnt,cmap,pua,pua-policy,pua-diagnostics,glyph-names,post}', 'font/symbol-maps',
   ],
   pdfText: [
-    ...pdfium, 'recovery-policy', 'inline-markup', 'image/{png-image,image-exif}', 'office/{object-caption,office-reading-order}', 'pdf/pdf-structure', 'pdf/pdfium-figure', 'pdf/pdf-native-*',
+    ...pdfium, 'recovery-policy', 'inline-markup', 'line-marker', 'image/{png-image,image-exif}', 'office/{object-caption,office-reading-order}', 'pdf/pdf-structure', 'pdf/pdfium-figure', 'pdf/pdf-native-*',
     'font/font-{pua,pua-*,post,glyph-names}', 'font/unicode-text',
   ],
   pdfRaster: [...pdfium, 'inline-markup', 'pdf/pdf-native-{policy,cff,mark-contour,encoding-tables}', 'pdf/pdfium-{raster,raster-*}', 'image/sharp-runtime'],
 };
 
 const buildFingerprints = new Map<string, Promise<string>>();
+const backendMatchers = new Map<keyof typeof modules, readonly RegExp[]>();
+
+function patternToRegExp(pattern: string): RegExp {
+  let source = '^';
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i]!;
+    if (ch === '{') {
+      const end = pattern.indexOf('}', i + 1);
+      if (end > i) {
+        const alternatives = pattern.slice(i + 1, end).split(',').map(part =>
+          part.replace(/[.+^$|()[\]\\]/g, '\\$&').replaceAll('*', '[^/]*'));
+        source += `(?:${alternatives.join('|')})`;
+        i = end;
+        continue;
+      }
+    }
+    if (ch === '*') source += '[^/]*';
+    else source += ch.replace(/[.+^$|()[\]\\]/g, '\\$&');
+  }
+  return new RegExp(source + '$');
+}
+
+function matchersFor(backend: keyof typeof modules): readonly RegExp[] {
+  let compiled = backendMatchers.get(backend);
+  if (!compiled) {
+    compiled = [...modules[backend].map(pattern => patternToRegExp(pattern + '.js')), patternToRegExp('chunks/*.js')];
+    backendMatchers.set(backend, compiled);
+  }
+  return compiled;
+}
+
+async function listDistFiles(root: string): Promise<string[]> {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true });
+  const files: string[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const parent = relative(root, entry.parentPath);
+    const normalized = parent ? `${parent.split(sep).join('/')}/${entry.name}` : entry.name;
+    files.push(normalized);
+  }
+  return files;
+}
 
 async function computeBuildFingerprint(root: string): Promise<string> {
   const hash = createHash('sha256');
   const candidates = new Set<string>();
-  for await (const file of glob(['**/*.js', 'assets/*.json'], { cwd: root })) {
-    const normalized = file.split(sep).join('/');
+  for (const normalized of await listDistFiles(root)) {
     if (normalized === 'client.js') continue;
-    candidates.add(normalized);
+    if (normalized.endsWith('.js') || /^assets\/[^/]+\.json$/.test(normalized)) {
+      candidates.add(normalized);
+    }
   }
   const ordered = [...candidates].sort();
   for (let at = 0; at < ordered.length; at += 12) {
@@ -90,9 +133,11 @@ export function readingBuildFingerprint(root = distRoot): Promise<string> {
 export async function hashDistModules(hash: Hash, backend: keyof typeof modules, root = distRoot): Promise<void> {
   // Ebook health requires a readable worker even when there are no separate modules.
   const candidates = new Set<string>(backend === 'ebook' ? ['ebook-worker.js'] : []);
-  const patterns = [...modules[backend].map(pattern => pattern + '.js'), 'chunks/*.js'];
-  for await (const file of glob(patterns, { cwd: root })) {
-    candidates.add(file.split(sep).join('/'));
+  const matchers = matchersFor(backend);
+  for (const file of await listDistFiles(root)) {
+    if (matchers.some(matcher => matcher.test(file))) {
+      candidates.add(file);
+    }
   }
   const ordered = [...candidates].sort();
   for (let at = 0; at < ordered.length; at += 12) {

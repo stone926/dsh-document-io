@@ -570,6 +570,7 @@ function rebuildProjectedLines(params: {
         locations: [...replacementBlock.inlineText.locations ?? [], ...sourceBlock?.locations ?? []],
       }),
       ...(sourceBlock?.generated ? { generated: true } : {}),
+      ...(sourceBlock?.marker ? { marker: sourceBlock.marker } : {}),
       ...(sourceBlock?.contentLayer ? { contentLayer: sourceBlock.contentLayer } : {}),
       ...(sourceBlock?.sourceFurniture ? { sourceFurniture: sourceBlock.sourceFurniture } : {}),
       ...(sourceBlock?.knownLoss ? { knownLoss: true } : {}),

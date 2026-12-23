@@ -49,7 +49,7 @@ test('first offset 501 completes the whole PDF and leaves reading offsets stable
     kind: 'page', total: 2, exact: true, spans: [{ unit: 1, startLine: 501, endLine: 501 }],
   });
   const next = await service.readResource({ ...args, resourceUri: result.resourceUri, offset: 602, limit: 1 });
-  assert.deepEqual(next.lines, [{ number: 602, text: '[page 2]' }]);
+  assert.deepEqual(next.lines, [{ number: 602, text: '[page 2]', marker: 'page' }]);
   const body = await service.readResource({ ...args, resourceUri: result.resourceUri, offset: 603, limit: 1 });
   assert.deepEqual(body.units.spans, [{ unit: 2, startLine: 603, endLine: 603 }]);
   assert.equal(body.context, undefined);
@@ -277,7 +277,7 @@ test('a page beyond the document carries no recovery call at the host boundary',
   assert.equal(stored[9].code, 'DOCUMENT_PAGE_OUT_OF_RANGE');
   assert.equal(stored[9].recovery, null);
   const page = await service.readResource({ ...args, page: 2, limit: 1 });
-  assert.deepEqual(page.lines, [{ number: 1, text: '[page 2]' }]);
+  assert.deepEqual(page.lines, [{ number: 1, text: '[page 2]', marker: 'page' }]);
 });
 
 test('a PDF extraction exception without a code is stored as a fixed code and sentence', async t => {

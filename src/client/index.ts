@@ -1,3 +1,4 @@
+import { isLineMarker } from '../line-marker.js';
 import { readCardWindow } from '../presentation/read-card.js';
 import { isRecord } from '../host/values.js';
 import { ACTION_SLOT, ROW_KEY, ROW_SLOT, type SettingsContext } from './settings/model.js';
@@ -48,7 +49,8 @@ function validGroup(group: unknown): boolean {
   let previous = 0;
   for (const line of lines) {
     if (!isRecord(line) || typeof line.text !== 'string' || typeof line.number !== 'number'
-      || !Number.isSafeInteger(line.number) || line.number <= previous || line.number > totalLines) return false;
+      || !Number.isSafeInteger(line.number) || line.number <= previous || line.number > totalLines
+      || (line.marker !== undefined && !isLineMarker(line.marker))) return false;
     previous = line.number;
   }
   return true;

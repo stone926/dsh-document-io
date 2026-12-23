@@ -26,7 +26,10 @@ function speakerRepetitions(value: DocioTextValue, candidate: WindowCandidate): 
 
 function markerPair(value: DocioTextValue, start: number, page: number): boolean {
   const index = start - value.offset;
-  return value.lines[index]?.text === '[page ' + page + ']' && value.lines[index + 1]?.text === PDF_VISUAL_ONLY_MARKER;
+  const first = value.lines[index];
+  const second = value.lines[index + 1];
+  return first?.marker === 'page' && first.text === '[page ' + page + ']'
+    && second?.marker === 'visual-only-page' && second.text === PDF_VISUAL_ONLY_MARKER;
 }
 
 function scanRepetitions(value: DocioTextValue, candidate: WindowCandidate): ReadingRepetition[] {

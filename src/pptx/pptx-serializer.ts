@@ -1,4 +1,5 @@
 import type { SlideProse } from '../grid-types.js';
+import type { LineMarker } from '../line-marker.js';
 import { inlineFlow } from '../office/inline-flow.js';
 import { alignedColumnRow } from './pptx-aligned-columns.js';
 import { codeReading } from './pptx-code-reading.js';
@@ -33,6 +34,7 @@ export interface PptxViewBlock {
   label: PptxItem['label'] | 'slide_marker' | 'slide_notice';
   contentLayer: PptxItem['content_layer'];
   generated?: true;
+  marker?: LineMarker;
   visualDetail?: true;
   previewText?: true;
   spatialPrefix?: string;
@@ -116,6 +118,7 @@ function itemEntry(item: PptxItem): ViewEntry | undefined {
 
 function slideEntry(page: number, label: 'slide_marker' | 'slide_notice', suffix: string, text: string): ViewEntry {
   return { text, block: { blockId: `slide:${page}:${suffix}`, locations: [{ page }], label, contentLayer: 'body', generated: true,
+    ...(label === 'slide_marker' && { marker: 'slide' as const }),
     ...(label === 'slide_notice' && { visualDetail: true }) } };
 }
 

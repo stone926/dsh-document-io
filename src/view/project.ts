@@ -33,6 +33,7 @@ async function* matches(reading: FrozenReading, scan: ReturnType<typeof createSe
   const lo = Math.max(range.start, from);
   const context = new ContextExpansion(plan, lo);
   const line = (number: number) => reading.lines[number - 1]!;
+  const marker = (number: number) => reading.lineMarkers?.get(number);
   for (let start = scanStart(plan, lo, range.start); start <= range.end; start += SCAN_CHUNK_LINES) {
     const last = Math.min(range.end, start + SCAN_CHUNK_LINES - 1);
     for (const hit of scan(start, range.end, last)) {
@@ -41,11 +42,15 @@ async function* matches(reading: FrozenReading, scan: ReturnType<typeof createSe
         continue;
       }
       for (const row of context.hit(hit.number, hit.endNumber)) {
-        yield { ...row, text: line(row.number),
+        const tag = marker(row.number);
+        yield { ...row, text: line(row.number), ...(tag && { marker: tag }),
           ...(row.role === 'hit' && cellLocation(hit)) };
       }
     }
-    for (const row of context.advance(last)) yield { ...row, text: line(row.number) };
+    for (const row of context.advance(last)) {
+      const tag = marker(row.number);
+      yield { ...row, text: line(row.number), ...(tag && { marker: tag }) };
+    }
   }
 }
 
@@ -97,7 +102,7 @@ async function* documentRows(leaf: DocumentLeaf, plan: ViewPlan, from: number, l
         for (const line of batch.lines) {
           if (line.number > last) break;
           if (line.number !== n) throw new DocumentError('DOCUMENT_WORKER_PROTOCOL', 'Unexpected reading line number.');
-          yield { number: n++, text: line.text, role: 'body' };
+          yield { number: n++, text: line.text, ...(line.marker && { marker: line.marker }), role: 'body' };
         }
       }
     }
@@ -110,7 +115,7 @@ async function* documentRows(leaf: DocumentLeaf, plan: ViewPlan, from: number, l
       if (start > end) continue;
       for (const entry of entries(start, end, range.start)) {
         if (!entry) await setImmediate(undefined, { signal });
-        else yield { number: entry.number, text: entry.text, role: 'outline' };
+        else yield { ...entry, role: 'outline' };
       }
     }
     return;

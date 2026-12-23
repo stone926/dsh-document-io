@@ -1,4 +1,5 @@
 import { pdfFormReading } from './pdf-annotation-reading.js';
+import type { LineBlock } from '../grid-types.js';
 import type { PdfPageIndexEntry, PdfTextSelection, TextResource } from '../resource-types.js';
 import type { ContentMode } from '../resource-uri.js';
 import type { PdfStructure } from './pdf-structure.js';
@@ -26,6 +27,35 @@ export function pdfHiddenSummary(
   return { count, summary: parts.join(', ') };
 }
 
+function rebasePdfBlocks(sourceBlocks: readonly LineBlock[] | undefined, oldToNew: ReadonlyMap<number, number>): LineBlock[] {
+  if (!sourceBlocks?.length || !oldToNew.size) return [];
+  const blocks: LineBlock[] = [];
+  for (const block of sourceBlocks) {
+    if (block.startLine === block.endLine) {
+      const mapped = oldToNew.get(block.startLine);
+      if (mapped !== undefined) blocks.push({ ...block, startLine: mapped, endLine: mapped });
+      continue;
+    }
+    let startLine = 0;
+    let endLine = 0;
+    for (let n = block.startLine; n <= block.endLine; n++) {
+      const mapped = oldToNew.get(n);
+      if (mapped === undefined) continue;
+      if (!startLine) startLine = mapped;
+      endLine = mapped;
+    }
+    if (!startLine) continue;
+    const { marker, ...rest } = block;
+    blocks.push({
+      ...rest,
+      startLine,
+      endLine,
+      ...(marker && oldToNew.has(block.startLine) ? { marker } : {}),
+    });
+  }
+  return blocks;
+}
+
 export function buildPdfContentLines(
   allLines: readonly string[],
   pages: readonly PdfPageIndexEntry[],
@@ -33,7 +63,8 @@ export function buildPdfContentLines(
   structure: PdfStructure | undefined,
   mode: ContentMode,
   singlePage?: number,
-): { lines: string[]; pageSpans: { page: number; startLine: number; endLine: number }[] } {
+  sourceBlocks?: readonly LineBlock[],
+): { lines: string[]; pageSpans: { page: number; startLine: number; endLine: number }[]; blocks: LineBlock[] } {
   const targetPages = singlePage !== undefined
     ? pages.filter(p => p.page === singlePage)
     : pages;
@@ -41,35 +72,40 @@ export function buildPdfContentLines(
   const pageSpans: { page: number; startLine: number; endLine: number }[] = [];
 
   if (mode === 'visible') {
+    const oldToNew = new Map<number, number>();
     for (const entry of targetPages) {
       const startLine = lines.length + 1;
       for (let n = entry.startLine; n <= entry.endLine; n++) {
         if (hiddenLineSet.has(n)) continue;
         lines.push(allLines[n - 1]!);
+        oldToNew.set(n, lines.length);
       }
       if (lines.length >= startLine) {
         pageSpans.push({ page: entry.page, startLine, endLine: lines.length });
       }
     }
-    return { lines, pageSpans };
+    return { lines, pageSpans, blocks: rebasePdfBlocks(sourceBlocks, oldToNew) };
   }
 
   if (mode === 'all') {
+    const oldToNew = new Map<number, number>();
     for (const entry of targetPages) {
       const startLine = lines.length + 1;
       for (let n = entry.startLine; n <= entry.endLine; n++) {
         const text = allLines[n - 1]!;
         lines.push(hiddenLineSet.has(n) ? `[hidden text] ${text}` : text);
+        oldToNew.set(n, lines.length);
       }
       pageSpans.push({ page: entry.page, startLine, endLine: lines.length });
     }
     if (singlePage === undefined && structure?.hiddenLayers?.length) {
       lines.push(`[Hidden PDF layers (OCG): ${structure.hiddenLayers.join(', ')}]`);
     }
-    return { lines, pageSpans };
+    return { lines, pageSpans, blocks: rebasePdfBlocks(sourceBlocks, oldToNew) };
   }
 
   // mode === 'hidden'
+  const blocks: LineBlock[] = [];
   for (const entry of targetPages) {
     const pageHidden: string[] = [];
     for (let n = entry.startLine; n <= entry.endLine; n++) {
@@ -88,6 +124,7 @@ export function buildPdfContentLines(
     if (!pageHidden.length) continue;
     const startLine = lines.length + 1;
     lines.push(`[page ${entry.page}]`, ...pageHidden);
+    blocks.push({ startLine, endLine: startLine, generated: true, marker: 'page' });
     pageSpans.push({ page: entry.page, startLine, endLine: lines.length });
   }
   if (singlePage === undefined) {
@@ -104,7 +141,7 @@ export function buildPdfContentLines(
   if (!lines.length) {
     lines.push(singlePage !== undefined ? '(No hidden content on this page)' : '(No hidden content in this document)');
   }
-  return { lines, pageSpans };
+  return { lines, pageSpans, blocks };
 }
 
 export function pdfHiddenLinesInRange(selection: PdfTextSelection, startLine: number, endLine: number): number[] {
@@ -117,6 +154,7 @@ export function buildPdfTextView(
   lines: string[],
   pageSpans: { page: number; startLine: number; endLine: number }[],
   mode: ContentMode,
+  blocks?: LineBlock[],
 ): TextResource {
   const exactCoverage = pageSpans.length > 0
     && pageSpans[0]!.startLine === 1
@@ -126,6 +164,7 @@ export function buildPdfTextView(
   return {
     ...base,
     lines,
+    ...(blocks?.length ? { blocks } : {}),
     pdfSlice: undefined,
     pageSpans: exactCoverage ? pageSpans : undefined,
     units: !exactCoverage && pageSpans.length

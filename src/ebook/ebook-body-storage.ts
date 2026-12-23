@@ -8,8 +8,11 @@ function keepReadingBoundaries(resource: TextResource) {
   resource.blocks = (resource.blocks ?? []).flatMap(block => {
     const heading = isReadingHeading(block);
     const table = block.mapping?.startsWith('source-table-');
-    return heading || table ? [{ startLine: block.startLine, endLine: block.endLine,
-      ...(heading && { heading: true }), ...(table && { mapping: block.mapping, ...(block.tableWindow && { tableWindow: block.tableWindow }) }) }] : [];
+    const marked = Boolean(block.generated && block.marker);
+    return heading || table || marked ? [{ startLine: block.startLine, endLine: block.endLine,
+      ...(heading && { heading: true }),
+      ...(marked && { generated: true, marker: block.marker }),
+      ...(table && { mapping: block.mapping, ...(block.tableWindow && { tableWindow: block.tableWindow }) }) }] : [];
   });
 }
 

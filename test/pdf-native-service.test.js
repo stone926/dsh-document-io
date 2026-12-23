@@ -57,7 +57,7 @@ test('worker page alerts keep their character counts and state their reading imp
 test('direct PDF read completes every page before returning a first-line window; later offsets are fixed', async t => {
   const { service, native, structural } = await setup(t);
   const first = await service.readResource({ source: source(), format: 'pdf', limit: 1 });
-  assert.deepEqual(first.lines, [{ number: 1, text: '[page 1]' }]);
+  assert.deepEqual(first.lines, [{ number: 1, text: '[page 1]', marker: 'page' }]);
   assert.equal(first.totalLines, 7);
   assert.equal(first.facts.unitTotal, 3);
   assert.equal(first.facts.pagesWithoutText, 1);

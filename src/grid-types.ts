@@ -331,6 +331,7 @@ export interface LineBlock {
   headingText?: string;
   fieldStart?: number;
   generated?: boolean;
+  marker?: import('./line-marker.js').LineMarker;
   visualDetail?: true;
   previewText?: true;
   tablePictures?: TablePictureFact[];

@@ -453,7 +453,7 @@ function chartAlreadyInCells(chart: import('./grid-types.js').WorksheetDrawingCh
   }));
 }
 
-type AppendRecord = (line: string, id?: string, locations?: GridLocation[]) => number;
+type AppendRecord = (line: string, id?: string, locations?: GridLocation[], marker?: import('./line-marker.js').LineMarker) => number;
 
 function drawingScope(sheet: WorksheetIR | undefined, selection: import('./grid-types.js').Selection, mode: GridOptions['content']) {
   const hiddenMeta = sheetHiddenMeta(sheet);
@@ -501,13 +501,15 @@ function worksheetRecords(
     const extent = sheet?.sourceChartSheet ? 'chart sheet' : range ?? (sheet?.objects?.length ? 'no cell records' : 'empty');
     const marker = `[Sheet ${index}/${total} ${quoteCell(name)} ${extent}`
       + (attributes.length ? `; ${attributes.join('; ')}]` : ']');
+    let firstPart = true;
     for (const part of annotationPieces(marker, maxLine)) {
-      endLine = append(part, `sheet:${index}:summary`, [{ sheet: name, range, coordinateSpace: 'worksheet-cell' }]);
+      endLine = append(part, `sheet:${index}:summary`, [{ sheet: name, range, coordinateSpace: 'worksheet-cell' }], firstPart ? 'sheet' : undefined);
       startLine ||= endLine;
+      firstPart = false;
     }
   }
-  const trackAppend: AppendRecord = (line, id, locations) => {
-    const lineNo = append(line, id, locations);
+  const trackAppend: AppendRecord = (line, id, locations, marker) => {
+    const lineNo = append(line, id, locations, marker);
     if (startLine === 0) startLine = lineNo;
     return lineNo;
   };
@@ -853,14 +855,15 @@ export function projectWorkbook(raw: WorkbookIR, options: GridOptions = {}) {
   const prefix = raw.recalculation ? RECALCULATED_WORKBOOK : '';
   const width = config.maxLineChars ?? 2000;
   let bytes = 0, cutCount = 0, followerCount = 0, drawingCutCount = 0;
-  const append: AppendRecord = (line, id, locations) => {
+  const append: AppendRecord = (line, id, locations, marker) => {
     bytes += Buffer.byteLength(line) + 1;
     if (line.length > width || bytes > config.maxViewBytes) {
       failure('Workbook reading exceeds its line or view budget; choose a smaller selection.', true);
     }
     const number = lines.push(line);
     if (id) blocks.push({ blockId: id, startLine: number, endLine: number, locations,
-      ...((id.startsWith('workbook:') || /:(?:summary|drawing:\d+:image|merge|separator|chart-sheet)$/u.test(id)) && { generated: true }) });
+      ...((id.startsWith('workbook:') || /:(?:summary|drawing:\d+:image|merge|separator|chart-sheet)$/u.test(id)) && { generated: true }),
+      ...(marker && { marker }) });
     return number;
   };
   const explicitSheet = Boolean(selection.sheet);

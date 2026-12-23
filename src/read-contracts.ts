@@ -16,10 +16,11 @@ export function readContracts(base: typeof textContracts, args: typeof arguments
   const { offset, repetitions, units, context, related, ...common } = text.properties;
   const { totalLines, source, sourceChanged, versionHistoryHelp, part, facts, explore, omitted } = common;
   const unit = object({ kind: part!.properties.kind, index: integer, label: string }, ['kind', 'index']);
+  const marker = text.properties.lines!.items.properties.marker;
   const pair = { cell: string, field: string };
   const cells = { ...pair, matches: { ...list(object(pair)), description: 'All cell-field pairs for multiple hits. The first also appears in cell and field' } };
   const line = {
-    number: integer, text: string, role: { ...string, enum: ['body', 'hit', 'context', 'outline'] }, unit,
+    number: integer, text: string, role: { ...string, enum: ['body', 'hit', 'context', 'outline'] }, marker, unit,
     group: { ...integer, description: 'Zero-based index in groups; line numbers are local to that resource' },
     forHit: integer, matchStart: integer, matchEnd: integer,
     ...cells,
@@ -29,7 +30,7 @@ export function readContracts(base: typeof textContracts, args: typeof arguments
     const properties = { ...common, kind: { ...string, const: search ? 'docio-search' : 'docio-outline' },
       mode: { ...string, const: search ? 'literal' : 'outline' }, ...(search && { find: string }),
       scanned: object({ from: integer, to: integer }),
-      lines: list(object({ number: integer, text: string, role: { ...string, const: search ? 'hit' : 'outline' }, unit, ...(search && cells) },
+      lines: list(object({ number: integer, text: string, role: { ...string, const: search ? 'hit' : 'outline' }, marker, unit, ...(search && cells) },
         ['number', 'text', 'role'])),
       window: object({ stop: common.window!.properties.stop, next: { oneOf: [
         object({ file_path: string, lines: string, limit: integer, ...filter }, ['file_path', 'lines', ...Object.keys(filter)]),
@@ -39,7 +40,7 @@ export function readContracts(base: typeof textContracts, args: typeof arguments
     return object(properties, [...text.required.filter(k => k in common), 'scanned', ...(search ? ['find'] : [])]);
   };
   const search = navigation(true), outline = navigation(false);
-  const group = object({ file_path: string, totalLines, part, showExtent: { type: 'boolean', const: true }, outside: { type: 'boolean', const: true }, hints: list(string),
+  const group = object({ file_path: string, totalLines, part, context, showExtent: { type: 'boolean', const: true }, outside: { type: 'boolean', const: true }, hints: list(string),
     facts, explore, related, omitted }, ['file_path', 'totalLines', 'hints']);
   const note = common.notes.items;
   const noteFields = { ...note.properties, group: integer };

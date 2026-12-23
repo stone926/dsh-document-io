@@ -14,6 +14,7 @@ import type {
 import type { WindowCandidate } from './read-window-types.js';
 import { renderWorksheetView, resolveWorkbookSelections } from './xlsx/workbook-view.js';
 import type { DocumentAccess } from './view/resources.js';
+import { blockLineMarkers } from './line-marker.js';
 import { headingStarts, type FrozenReading, type ReadingProjection } from './reading-navigation.js';
 import { rm } from 'node:fs/promises';
 import { ResourceRegistry, parseResourceUri, hash, jsonBytes } from './resource-registry.js';
@@ -419,13 +420,15 @@ export class DocumentResources {
       const totalSheets = summary.units?.kind === 'sheet' ? summary.units.total : undefined;
       const hasSearchContext = Boolean(resource.blocks?.length || unreadSheets?.length || scannedSheets?.length
         || resource.rubyLines || resource.softHyphens);
+      const markers = blockLineMarkers(resource.blocks);
       return {
         ...summary,
         recoveryMode: state.recipe.recoveryMode,
         lines: resource.lines,
         ...(session && { references: [...resource.references] }),
         headingStarts: headingStarts(resource),
-        contextAt: (offset: number) => readingContext(resource, offset),
+        ...(markers.size ? { lineMarkers: markers } : {}),
+        contextAt: (offset: number) => readingContext(resource, offset, markers),
         ...(resource.outlineLandmarks ? { outlineLandmarks: resource.outlineLandmarks } : {}),
         ...(hasSearchContext ? {
           searchContext: {

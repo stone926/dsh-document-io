@@ -1,7 +1,9 @@
 import type { SourceDto } from '../resource-types.js';
+import type { ReadingNote } from '../read-window-types.js';
 import { displayRoute, parseResourceUri } from '../resource-uri.js';
 import type { ViewGroup } from '../view/result.js';
-import { baseHeader, resourcePart } from './header.js';
+import { conversionField } from './disclosed.js';
+import { baseHeader, hasConvertedFormulaNote, resourcePart } from './header.js';
 
 export function unitAddress(route: string, part: ViewGroup['part']): string | undefined {
   if (!part) return;
@@ -9,7 +11,7 @@ export function unitAddress(route: string, part: ViewGroup['part']): string | un
   return address !== route ? address : undefined;
 }
 
-export function viewAddress(source: SourceDto, groups: readonly ViewGroup[]) {
+export function viewAddress(source: SourceDto, groups: readonly ViewGroup[], notes: readonly ReadingNote[] = []) {
   const part = groups[0]?.part;
   const common = part && !part.range && groups.length > 1 && groups.some(group => group.lines.length)
     && groups.every(group => group.part?.kind === part.kind && group.part.total === part.total && !group.part.range);
@@ -26,8 +28,8 @@ export function viewAddress(source: SourceDto, groups: readonly ViewGroup[]) {
       const total = groups.length === 1 && groups[0]!.showExtent && groups[0]!.facts?.unitTotal;
       if (total) fields.push(total + (total === 1 ? ' section' : ' sections'));
       const converted = groups.find(group => group.facts?.converted)?.facts?.converted;
-      if (converted && !groups.some(group => group.hints.some(hint => hint.includes('Converted XLSX cache')))) {
-        fields.push('via ' + converted.toUpperCase());
+      if (converted && !hasConvertedFormulaNote(notes)) {
+        fields.push(conversionField(converted));
       }
       const derived = groups.find(group => group.facts?.converted || group.facts?.recalculated)?.facts;
       return baseHeader(source, groups.length === 1 ? label(groups[0]!) : 'selection', fields, derived);

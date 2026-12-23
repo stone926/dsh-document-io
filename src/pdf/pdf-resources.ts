@@ -31,6 +31,7 @@ import type { PdfReadingWindow } from './pdf-reading-artifact.js';
 import { IMAGE_RESOURCE_LEAF, resourceUri, splitRouteBases, storedImageRoute, type ContentMode } from '../resource-uri.js';
 import { buildPdfContentLines, buildPdfTextView, pdfHiddenLinesInRange, pdfHiddenSummary } from './pdf-content-views.js';
 import { buildPdfIndex, compactSourceMapLines, type CompactSourceMapEntry } from '../resource-index.js';
+import { blockLineMarkers } from '../line-marker.js';
 import { PDF_VECTOR_NOTE_REASON } from './pdf-native-visual-coverage.js';
 
 const representation = 'pdf-document-text';
@@ -98,7 +99,10 @@ function extractPdfLineMetadata(map: SourceMap): { blocks?: LineBlock[]; softHyp
   };
   for (const entry of map.lines) {
     if (entry.origin === 'generated') {
-      blocks.push({ startLine: entry.line, endLine: entry.line, generated: true });
+      const marker = entry.reason === 'page-marker' ? 'page' as const
+        : entry.reason === 'visual-only-page' ? 'visual-only-page' as const
+        : undefined;
+      blocks.push({ startLine: entry.line, endLine: entry.line, generated: true, ...(marker && { marker }) });
     }
     if (entry.reason === 'figure-text-start' && entry.figure !== undefined) {
       openFigure = { startLine: entry.line, figure: entry.figure, label: 'figure labels' };
@@ -386,7 +390,7 @@ export class PdfResources {
           }
           state.journal.sourceAccounting = docAccounting;
           for (const [route, file] of PDF_DOCUMENT_SIDECARS) sidecar(route, file, route);
-          this.registry.publish(state, 'index.txt', buildPdfIndex(index, allReadingLines, diagnostic, uri, structure, docHidden));
+          this.registry.publish(state, 'index.txt', buildPdfIndex(index, allReadingLines, diagnostic, uri, structure, docHidden, blockLineMarkers(lineMetadata.blocks)));
           const samples = new PuaIssueSamples();
           for (const line of parsedMap.lines) {
             for (const marker of line.unmappedPuaMarkers ?? []) {
@@ -429,8 +433,8 @@ export class PdfResources {
         ? JSON.parse((await this.registry.bytes(state, state.pdf.structure)).toString('utf8')) as PdfStructure
         : undefined;
       const hiddenSet = new Set(selected.hiddenLines ?? []);
-      const built = buildPdfContentLines(fullLines, selected.pages, hiddenSet, structure, contentBasis, leaf?.page);
-      const view = buildPdfTextView(baseResource as TextResource, built.lines, built.pageSpans, contentBasis);
+      const built = buildPdfContentLines(fullLines, selected.pages, hiddenSet, structure, contentBasis, leaf?.page, selected.blocks);
+      const view = buildPdfTextView(baseResource as TextResource, built.lines, built.pageSpans, contentBasis, built.blocks);
       if (window) {
         const sliced = view.lines.slice(window.offset - 1, window.offset - 1 + window.limit);
         return { ...view, lines: sliced, lineWindow: { start: window.offset, total: view.lines.length } };
@@ -454,8 +458,14 @@ export class PdfResources {
       if (sliceHidden.length > 0) {
         const fullLines = splitPdfReading(await this.registry.bytes(state, artifact));
         const hiddenSet = new Set(sliceHidden);
-        const built = buildPdfContentLines(fullLines, selected.pages, hiddenSet, undefined, 'visible', leaf?.page);
-        const visibleView = { ...value, lines: built.lines, pdfSlice: undefined, ...(built.pageSpans.length ? { pageSpans: built.pageSpans } : {}) };
+        const built = buildPdfContentLines(fullLines, selected.pages, hiddenSet, undefined, 'visible', leaf?.page, selected.blocks);
+        const visibleView = {
+          ...value,
+          lines: built.lines,
+          pdfSlice: undefined,
+          ...(built.blocks.length ? { blocks: built.blocks } : {}),
+          ...(built.pageSpans.length ? { pageSpans: built.pageSpans } : {}),
+        };
         if (window) {
           const sliced = visibleView.lines.slice(window.offset - 1, window.offset - 1 + window.limit);
           return { ...visibleView, lines: sliced, lineWindow: { start: window.offset, total: visibleView.lines.length } };

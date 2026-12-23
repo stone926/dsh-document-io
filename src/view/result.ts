@@ -1,5 +1,5 @@
 import type { SourceChangeNotice, SourceDto } from '../resource-types.js';
-import type { ExploreResource, ReadingFacts, ReadingNote, ReadingOmissions, ReadingPart, RelatedResource } from '../read-window-types.js';
+import type { ExploreResource, ReadingContext, ReadingFacts, ReadingNote, ReadingOmissions, ReadingPart, RelatedResource } from '../read-window-types.js';
 import type { ViewLine } from './project.js';
 import type { ReadWindow } from './plan.js';
 import type { Find, Operation } from './find.js';
@@ -8,6 +8,7 @@ interface GroupSource {
   file_path: string;
   totalLines: number;
   part?: ReadingPart;
+  context?: ReadingContext;
   outside?: true;
   showExtent?: true;
   hints: string[];

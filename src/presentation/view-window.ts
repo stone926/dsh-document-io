@@ -7,12 +7,13 @@ import { project, type ViewLine } from '../view/project.js';
 import type { ViewResources, TextLeaf } from '../view/resources.js';
 import { flattenGroups, type ViewGroup, type ViewResult } from '../view/result.js';
 import { FORMULA_LEGEND_NOTE_CODE, readingNotes, notesInWindow, selectNotes } from './notes.js';
+import { isUnitBannerMarker } from '../line-marker.js';
 import { renderViewHints, type ViewHints } from './view-hints.js';
 import { hiddenNotice, WORD_LAYOUT_FIELD } from './header.js';
 import { needsWordLayoutNote } from '../word/word-image-routes.js';
 import { compactSeenFigures, selectRelated, relatedInWindow, renderRelated, selectExplore, undisclosedExplore } from './related.js';
 import { fitReadingExcerpt } from './excerpt.js';
-import { escapeReadingLine, numberedLineBytes, numberedLine, renderMerges } from './text.js';
+import { escapeReadingLine, numberedLineBytes } from './text.js';
 import { unitAddress } from './view-address.js';
 import { renderView } from './view.js';
 import { takeContext, type DocumentDisclosureFlags } from './window.js';
@@ -129,7 +130,7 @@ function outputLine(row: ViewLine, caps: AdapterCaps, plain: boolean): ViewLine 
     if (/[\uD800-\uDBFF]/u.test(text[end - 1]!)) end--;
     text = text.slice(0, end) + '... (line truncated to ' + end + ' chars)';
   }
-  return { ...row, ...escapeReadingLine({ number: row.number, text }) };
+  return { ...row, ...escapeReadingLine({ number: row.number, text, ...(row.marker && { marker: row.marker }) }) };
 }
 
 export interface ViewWindowOptions extends WindowRequest {
@@ -201,12 +202,16 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
         if (withContext && first && draft.context && draft.evidence) {
           const adjacent = options.disclosure?.coveredContext?.(draft.evidence.route, first.number, draft.context.lines);
           const context = takeContext(draft.context, first.number, adjacent);
-          for (const row of context?.lines ?? []) {
-            if (row.number === 1 && (group.part?.kind === 'slide' || group.part?.kind === 'page')) continue;
-            group.hints.push(numberedLine(row, false));
+          if (context) {
+            const lines = context.lines.filter(row => !(
+              row.number === 1
+              && (group.part?.kind === 'slide' || group.part?.kind === 'page')
+              && isUnitBannerMarker(row.marker, group.part.kind)
+            ));
+            if (lines.length || context.merges?.length) {
+              group.context = { lines, ...(context.merges?.length ? { merges: context.merges } : {}) };
+            }
           }
-          const merges = renderMerges(context?.merges);
-          if (merges) group.hints.push(merges);
         }
         groups.push(group);
       }
@@ -256,6 +261,7 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
     const excerpt = fitReadingExcerpt(first, caps.readMaxBytes - width(minimum) + numberedLineBytes(first));
     if (excerpt) {
       first.text = excerpt.text;
+      delete first.marker;
       if (width(minimum) <= caps.readMaxBytes) return minimum;
     }
   }

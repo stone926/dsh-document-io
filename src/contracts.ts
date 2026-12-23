@@ -1,4 +1,5 @@
 import { validCellLocation } from './view/cell-matches.js';
+import { validLineMarker } from './line-marker.js';
 import { assertView } from './view/contract.js';
 import { exportContracts } from './export-contracts.js';
 import { readContracts } from './read-contracts.js';
@@ -78,7 +79,8 @@ function assertSparseNavigation(value: DocioNavigationValue): void {
   let previous = from - 1;
   for (const line of value.lines) {
     requireValue(positive(line.number) && line.number > previous && line.number <= to
-      && (!line.unit || positive(line.unit.index)) && validCellLocation(line), 'Invalid sparse navigation lines.');
+      && (!line.unit || positive(line.unit.index)) && validCellLocation(line)
+      && validLineMarker(line.marker, line.text, line.unit ?? value.part, line.role), 'Invalid sparse navigation lines.');
     previous = line.number;
   }
   if (to === value.totalLines) {
@@ -174,9 +176,6 @@ export function assertDocioInvariants<T extends PublicRead>(value: T): T {
   const next = value.offset + value.lines.length;
   requireValue(next <= value.totalLines + 1 && (value.lines.length > 0 || value.offset > value.totalLines),
     'Document text window does not make progress.');
-  for (const [i, line] of value.lines.entries()) {
-    requireValue(line.number === value.offset + i, 'Document text lines must be contiguous.');
-  }
   if (value.units) {
     const units = value.units;
     requireValue(Number.isSafeInteger(units.total) && units.total >= 0, 'Invalid reading unit count.');
@@ -188,6 +187,17 @@ export function assertDocioInvariants<T extends PublicRead>(value: T): T {
       end = span.endLine;
     }
     requireValue(!units.exact || end === next - 1, 'Exact reading units must cover the full window.');
+  }
+  let spanCursor = 0;
+  for (const [i, line] of value.lines.entries()) {
+    requireValue(line.number === value.offset + i, 'Document text lines must be contiguous.');
+    let lineUnit: { kind: string; index: number } | undefined = value.part;
+    if (!lineUnit && value.units) {
+      while (value.units.spans[spanCursor] && value.units.spans[spanCursor]!.endLine < line.number) spanCursor++;
+      const span = value.units.spans[spanCursor];
+      if (span && span.startLine <= line.number) lineUnit = { kind: value.units.kind, index: span.unit };
+    }
+    requireValue(validLineMarker(line.marker, line.text, lineUnit, 'body'), 'Invalid reading line marker.');
   }
   requireValue(validRepetitions(value), 'Invalid reading repetition.');
   const following = value.window.next;
@@ -202,6 +212,8 @@ export function assertDocioInvariants<T extends PublicRead>(value: T): T {
   for (const line of value.context?.lines ?? []) {
     requireValue(positive(line.number) && line.number > previous && line.number < value.offset,
       'Context lines must precede the current window.');
+    requireValue(validLineMarker(line.marker, line.text, value.part, 'context'),
+      'Invalid context line marker.');
     previous = line.number;
   }
   return value;

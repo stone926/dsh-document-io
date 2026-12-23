@@ -77,8 +77,7 @@ export function takeContext(
     }
   }
   if (adjacent) {
-    const sheet = lines[0] && /^\[Sheet \d+\/\d+ /u.test(lines[0].text);
-    lines.length = sheet ? 1 : 0;
+    lines.length = lines[0]?.marker === 'sheet' ? 1 : 0;
   }
   const merges = selectMerges(context.merges);
   return lines.length || merges.length ? { lines, ...(merges.length ? { merges } : {}) } : undefined;

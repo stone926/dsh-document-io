@@ -30,7 +30,10 @@ export function presentationMeta(value: DocioTextValue | DocioNavigationValue | 
   return {
     path,
     offset: value.kind === 'docio-text' ? value.offset : value.scanned.from,
-    lines: value.lines.map(line => ({ ...escapeReadingLine(line) })),
+    lines: value.lines.map(line => {
+      const { number, text } = escapeReadingLine(line);
+      return { number, text };
+    }),
     totalLines: value.totalLines,
     docio: {
       kind: value.kind,

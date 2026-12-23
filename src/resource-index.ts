@@ -2,6 +2,7 @@ import { displayRoute } from './resource-uri.js';
 import { formulaCaption } from './office/formula-reading.js';
 import { standaloneSlidePictureCounts } from './pptx/pptx-resource-identity.js';
 import { headingStarts } from './reading-navigation.js';
+import { blockLineMarkers, type LineMarker } from './line-marker.js';
 import { unitTitle } from './view/outline.js';
 import { workbookHiddenSummary } from './xlsx/workbook-hidden.js';
 import type { PdfStructure } from './pdf/pdf-structure.js';
@@ -320,11 +321,12 @@ export function buildPresentationIndex(
   }
   const figureCounts = standaloneSlidePictureCounts(raw, view.blocks);
   const headings = headingStarts(view);
+  const markers = blockLineMarkers(view.blocks);
   const emitSlideEntry = (slide: number) => {
     const span = spansBySlide.get(slide);
     const pageRecord = pages[String(slide)] as { hidden?: boolean; timing?: { effects: number } } | undefined;
     const blocks = blocksBySlide.get(slide) ?? [];
-    const rawTitle = span && unitTitle(view.lines, span.startLine, span.endLine, n => headings.has(n), 'slide').text;
+    const rawTitle = span && unitTitle(view.lines, span.startLine, span.endLine, n => headings.has(n), 'slide', markers).text;
     const title = rawTitle ? `: ${quote(rawTitle.includes('$') ? formulaCaption(rawTitle) : rawTitle, 80)}` : '';
     const hidden = pageRecord?.hidden ? ' [HIDDEN]' : '';
     const lineSpan = span ? `lines ${span.startLine}-${span.endLine}` : 'unread';
@@ -398,6 +400,7 @@ export function buildPdfIndex(
   uri: (route: string) => string,
   structure?: PdfStructure,
   hidden?: { count: number; summary?: string },
+  markers?: ReadonlyMap<number, LineMarker>,
 ): TextResource {
   const byPage = new Map(diagnostics.pages.map(p => [p.page, p]));
   const noTextPages = diagnostics.pages.filter(p => p.alerts.some(a => a.code === 'PDF_NO_NATIVE_TEXT')).length;
@@ -424,7 +427,7 @@ export function buildPdfIndex(
     const noText = pageAlerts.some(a => a.code === 'PDF_NO_NATIVE_TEXT');
     const visualGraphics = pageAlerts.find(a => a.code === 'PDF_VISUAL_GRAPHICS_PRESENT' || a.code === 'PDF_SPARSE_TEXT_OVER_IMAGE');
     const rebuiltTables = pageAlerts.filter(a => a.code === 'PDF_TABLE_REBUILT').length;
-    const title = unitTitle(readingLines, entry.startLine, entry.endLine, undefined, 'pdf').text;
+    const title = unitTitle(readingLines, entry.startLine, entry.endLine, undefined, 'pdf', markers).text;
     const snippet = title && quote(title, 80);
     const notes: string[] = [];
     if (snippet) notes.push(snippet);

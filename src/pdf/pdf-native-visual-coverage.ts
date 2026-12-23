@@ -14,8 +14,10 @@ export interface PdfVisualCoverage {
   vectorDiagramCount?: number;
 }
 
+import { PDF_VISUAL_ONLY_MARKER } from '../line-marker.js';
+export { PDF_VISUAL_ONLY_MARKER };
+
 export const PDF_VISUAL_GRAPHICS_CODE = 'PDF_VISUAL_GRAPHICS_PRESENT';
-export const PDF_VISUAL_ONLY_MARKER = '[visual-only page]';
 export const PDF_VECTOR_NOTE_REASON = 'vector-diagram-note';
 const PDF_VECTOR_BUDGET_CODE = 'PDF_VECTOR_GEOMETRY_INCOMPLETE';
 export const MAX_PDF_VECTOR_REGIONS = 64;

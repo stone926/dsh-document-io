@@ -1,6 +1,16 @@
 import { pageNumbers, parseIntervals } from '../view/intervals.js';
 import type { DocioTextValue, ReadingFacts } from '../read-window-types.js';
 
+/**
+ * Helpers for keying plugin-generated navigation and diagnostic hint lines.
+ *
+ * Contract: `diagnosticHint`, `noticeKey`, and `deliveredNoticeKeys` MUST ONLY
+ * be called on plugin-rendered preamble/hint lines (never on document body
+ * lines or raw `N- ` context text). Their patterns are paired with the
+ * renderers in `notes.ts` (`omittedLine`), `related.ts` (`renderExplore`),
+ * `view-hints.ts` (`sharedPointers`), and `note-policy.ts`
+ * (`WORD_EXTERNAL_STORIES`).
+ */
 export type SeenNotice = (route: string, text: string) => boolean;
 
 export function diagnosticHint(line: string): boolean {

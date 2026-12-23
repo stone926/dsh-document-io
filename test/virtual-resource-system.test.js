@@ -300,8 +300,10 @@ test('presentation index falls back to first non-marker body line when a slide h
       type: 'text',
       lines: ['[Slide 1]', 'Opening body line', '[Slide 2]', '[figure slides/2/figures/1/image.png]'],
       blocks: [
-        { startLine: 1, endLine: 2, label: 'text', locations: [{ page: 1 }] },
-        { startLine: 3, endLine: 4, label: 'picture', locations: [{ page: 2 }] },
+        { startLine: 1, endLine: 1, label: 'slide_marker', generated: true, marker: 'slide', locations: [{ page: 1 }] },
+        { startLine: 2, endLine: 2, label: 'text', locations: [{ page: 1 }] },
+        { startLine: 3, endLine: 3, label: 'slide_marker', generated: true, marker: 'slide', locations: [{ page: 2 }] },
+        { startLine: 4, endLine: 4, label: 'picture', locations: [{ page: 2 }] },
       ],
       units: { kind: 'slide', total: 2, spans: [{ unit: 1, startLine: 1, endLine: 2 }, { unit: 2, startLine: 3, endLine: 4 }] },
       references: [],

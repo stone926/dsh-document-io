@@ -1,7 +1,5 @@
-import test from 'node:test';
+import test, { suite } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PDFDocument, PDFName, PDFString } from '@cantoo/pdf-lib';
 import sharp from 'sharp';
@@ -9,18 +7,21 @@ import { DocumentService } from '../dist/document-service.js';
 import { planSearch } from '../dist/presentation/search.js';
 import { openPdfiumDocument } from '../dist/pdf/pdfium-engine.js';
 import { pdfHorizontalArrowShafts, pdfVectorDiagramClusters } from '../dist/pdf/pdf-native-vector-diagrams.js';
+import { sharedWorkers, suiteConcurrency } from './helpers/worker-pool.js';
 import { cidSymbolFontWithUnicodeGlyph, pdfCidPuaBytes, pdfDocumentBytes, pdfRenderCalibration } from './pdf-native-fixture.js';
+import { removeTemporaryWorkspace } from './workspace-temporary.js';
 
 async function setup(t, bytes, config = {}, workspaceSuffix = '') {
-  const root = await mkdtemp(join(tmpdir(), 'dsh-pdfium-reading-'));
+  const root = await sharedWorkers.workspace('pdf');
   const workspace = join(root, workspaceSuffix);
-  const service = new DocumentService(config, { workspace });
+  const pooled = await sharedWorkers.dependencies(config);
+  const service = new DocumentService(config, { ...pooled, workspace });
   const source = {
     identity: 'pdfium-public-reading', path: 'fixture.pdf', version: 'v1', scope: 'scope', world: 'world',
     stat: async () => ({ kind: 'file', version: 'v1', size: bytes.length }),
     open: async function* () { yield bytes; },
   };
-  t.after(async () => { await service.close(); await rm(root, { recursive: true, force: true }); });
+  t.after(async () => { await service.close(); await removeTemporaryWorkspace(root); });
   return { service, args: { source, format: 'pdf', workspace, includeEvidence: true } };
 }
 
@@ -46,6 +47,8 @@ async function readJson(service, args, resourceUri) {
   const result = await service.readResource({ ...args, resourceUri, limit: 500 });
   return JSON.parse(result.lines.map(line => line.text).join('\n'));
 }
+
+suite('PDFium public reading', { concurrency: suiteConcurrency(4) }, () => {
 
 test('PDFium locates vector diagrams through nested Form transforms and keeps clipped paths and outlined text out', async t => {
   const page = (...commands) => [{ commands: commands.join('\n') }];
@@ -355,18 +358,21 @@ test('PDFium publishes complete text and page maps in a deep workspace', async t
   const segment = 'nested-project-'.repeat(5);
   const { service, args } = await setup(t, bytes, {}, join(segment, segment, segment, segment));
   const first = await service.readResource({ ...args, limit: 1 });
-  assert.deepEqual(first.lines, [{ number: 1, text: '[page 1]' }]);
+  assert.deepEqual(first.lines, [{ number: 1, text: '[page 1]', marker: 'page' }]);
   assert.equal(first.totalLines, 7);
   assert.equal(first.facts.pagesWithoutText, 1);
   const rest = await service.readResource({ ...args, resourceUri: first.resourceUri, offset: 2 });
   assert.deepEqual(rest.lines.map(line => line.text), [
     'AB', '\\[page 99]', '[page 2]', '[visual-only page]', '[page 3]', 'last page',
   ]);
+  assert.deepEqual(rest.lines.map(line => line.marker), [
+    undefined, undefined, 'page', 'visual-only-page', 'page', undefined,
+  ]);
   assert.deepEqual(rest.units.spans, [
     { unit: 1, startLine: 2, endLine: 3 }, { unit: 2, startLine: 4, endLine: 5 }, { unit: 3, startLine: 6, endLine: 7 },
   ]);
   const leaf = await service.readResource({ ...args, resourceUri: first.root + '/pages/3/reading.txt' });
-  assert.deepEqual(leaf.lines, [{ number: 1, text: '[page 3]' }, { number: 2, text: 'last page' }]);
+  assert.deepEqual(leaf.lines, [{ number: 1, text: '[page 3]', marker: 'page' }, { number: 2, text: 'last page' }]);
 
   const json = await service.exportResource({ ...args, exportFormat: 'json', pages: [1, 3] });
   const raw = JSON.parse(artifact(json, 'data.json'));
@@ -500,7 +506,7 @@ test('an empty ActualText declaration explicitly omits painted text', async t =>
   const { service, args } = await setup(t, bytes);
   const reading = await service.readResource(args);
   assert.deepEqual(reading.lines, [
-    { number: 1, text: '[page 1]' },
+    { number: 1, text: '[page 1]', marker: 'page' },
     { number: 2, text: '[no reading text; page contains a blank text alternative]' },
   ]);
   assert.ok(!reading.alerts.some(alert => alert.code === 'PDF_NO_NATIVE_TEXT'));
@@ -926,4 +932,6 @@ test('TeX CMEX10 Type1 math glyph table maps standard extensible delimiter and o
   assert.equal(type1MathGlyphText('integraldisplay'), '∫');
   assert.equal(type1MathGlyphText('radicalBig'), '√');
   assert.equal(type1MathGlyphText('unknownGlyph'), undefined);
+});
+
 });

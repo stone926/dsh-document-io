@@ -18,7 +18,7 @@ test('only known program names can identify a saved preview', () => {
 test('repeated slide images are navigation hints, and authored bracketed text stays searchable', () => {
   const marker = '[repeated figures 1–2 · see slides/2]';
   const lines = ['[Slide 11]', marker, '[red] Tracing a graph'];
-  assert.deepEqual(unitTitle(lines, 1, lines.length, undefined, 'slide'), { line: 3, text: 'Tracing a graph' });
+  assert.deepEqual(unitTitle(lines, 1, lines.length, undefined, 'slide', new Map([[1, 'slide']])), { line: 3, text: 'Tracing a graph' });
   assert.equal(stripInlineMarkup(marker, undefined, false, 'slide').text, '');
   assert.equal(stripInlineMarkup('\\' + marker, undefined, false, 'slide').text, marker);
   assert.equal(stripInlineMarkup(marker, undefined, false, 'pdf').text, marker);

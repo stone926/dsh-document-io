@@ -8,6 +8,7 @@ import { unpackEbook, EBOOK_SOURCES } from './ebook/ebook-packing.js';
 import type { EbookDocument } from './ebook/ebook-parser.js';
 import { keepDecodedStructure } from './decoded-structure.js';
 import { EBOOK_READING_LINE_LIMIT } from './ebook/ebook-reading.js';
+import { isLineMarker, validLineMarker } from './line-marker.js';
 import { validatePdfText } from './pdf/validate-pdf-result.js';
 
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -128,6 +129,10 @@ export function validateResult(op: string, metadata: WorkerResult, artifacts: Re
       requireProtocol(isProtocolObject(entry) && typeof entry.blockId === 'string' && Array.isArray(entry.locations));
       requireProtocol(Number.isSafeInteger(entry.startLine) && Number.isSafeInteger(entry.endLine) && entry.startLine >= 1 && entry.startLine <= entry.endLine && entry.endLine <= lines.length);
       requireProtocol(format !== 'docx' || entry.locations.length === 0);
+      if (entry.marker !== undefined) {
+        requireProtocol(entry.generated === true && isLineMarker(entry.marker)
+          && validLineMarker(entry.marker, lines[entry.startLine - 1]!));
+      }
       for (const location of entry.locations) {
         if (isEbook(format)) {
           requireProtocol(isProtocolObject(location) && Number.isSafeInteger(location.section) && typeof location.section === 'number' && location.section > 0 &&

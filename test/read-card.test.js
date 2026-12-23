@@ -6,7 +6,7 @@ import { createClient } from '../dist/client/index.js';
 import { readCardWindow } from '../dist/presentation/read-card.js';
 
 const groups = [
-  { part: { kind: 'page', index: 1 }, totalLines: 5, lines: [{ number: 1, text: '[page 1]' }, { number: 4, text: 'a' }] },
+  { part: { kind: 'page', index: 1 }, totalLines: 5, lines: [{ number: 1, text: '[page 1]', marker: 'page' }, { number: 4, text: 'a' }] },
   { part: { kind: 'page', index: 3 }, totalLines: 3, lines: [] },
   { part: { kind: 'page', index: 4 }, totalLines: 7, lines: [{ number: 2, text: 'b' }] },
 ];

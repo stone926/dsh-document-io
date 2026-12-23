@@ -185,7 +185,7 @@ function navigationNotes(
   });
   const { changeLength, limit } = readingPreamble(frozen);
   const available = limit - changeLength;
-  const header = renderHeader(frozen, [], navigationPart(selection));
+  const header = renderHeader({ ...frozen, lines: shown }, [], navigationPart(selection));
   const afterHeader = available - 1 - codePointLength(header);
   const explore = compact || selection.kind === 'docio-search' || !disclosure.explore ? []
     : selectExplore(undisclosedExplore(frozen, disclosure.seenNotice, undefined, disclosure.allowImageGuidance), Math.max(0, afterHeader));
@@ -205,13 +205,14 @@ function navigationNotes(
 }
 
 function shortEntry(hit: NavigationHit, line: NavigationLine, bytes: number): NavigationLine | undefined {
+  const { marker: _dropped, ...plain } = line;
   if (!hit.shorter) {
     const clipped = fitReadingExcerpt(line, bytes);
-    return clipped && { ...line, text: clipped.text };
+    return clipped && { ...plain, text: clipped.text };
   }
   const escaped = (text: string) => escapeReadingLine({ number: hit.number, text });
   const text = hit.shorter(candidate => numberedLineBytes(escaped(candidate)) <= bytes);
-  return text === undefined ? undefined : { ...line, text: escaped(text).text };
+  return text === undefined ? undefined : { ...plain, text: escaped(text).text };
 }
 
 export async function planNavigation(

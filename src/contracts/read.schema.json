@@ -212,6 +212,16 @@
               "role": {
                 "type": "string",
                 "const": "body"
+              },
+              "marker": {
+                "type": "string",
+                "enum": [
+                  "page",
+                  "visual-only-page",
+                  "slide",
+                  "sheet",
+                  "layout-intro"
+                ]
               }
             },
             "required": [
@@ -631,6 +641,16 @@
                   },
                   "text": {
                     "type": "string"
+                  },
+                  "marker": {
+                    "type": "string",
+                    "enum": [
+                      "page",
+                      "visual-only-page",
+                      "slide",
+                      "sheet",
+                      "layout-intro"
+                    ]
                   }
                 },
                 "required": [

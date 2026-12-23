@@ -3,11 +3,13 @@ import type {
 } from './resource-types.js';
 import type { CellLocation } from './view/cell-matches.js';
 import type { LineExtent } from './reading-facts.js';
+import type { LineMarker } from './line-marker.js';
 import type { ReadWindow, ResourceNext } from './view/plan.js';
 
 export interface ReadingLine {
   number: number;
   text: string;
+  marker?: LineMarker;
 }
 
 export interface ReadingRepetition extends LineExtent {

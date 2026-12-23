@@ -1,4 +1,5 @@
 import { escapeLine } from '../line-escape.js';
+import { isUnitBannerMarker } from '../line-marker.js';
 import type { ReadingLine, ReadingPart } from '../read-window-types.js';
 
 interface CardGroup {
@@ -7,13 +8,12 @@ interface CardGroup {
   part?: ReadingPart;
 }
 
-function marker(part: ReadingPart, text: string): string {
+function marker(part: ReadingPart, line: ReadingLine): string {
+  if (isUnitBannerMarker(line.marker, part.kind)) return '';
   if (part.kind === 'sheet') {
-    if (text.startsWith('[Sheet ' + part.index + '/')) return '';
     return '[' + (part.label || 'Sheet ' + part.index) + (part.range ? '!' + part.range : '') + '] ';
   }
-  const label = '[' + (part.kind === 'slide' ? 'Slide' : part.kind) + ' ' + part.index + ']';
-  return text.startsWith(label) ? '' : label + ' ';
+  return '[' + (part.kind === 'slide' ? 'Slide' : part.kind) + ' ' + part.index + '] ';
 }
 
 // A DSH read card has one strictly increasing line space. Concatenate the
@@ -23,7 +23,7 @@ export function readCardWindow(groups: readonly CardGroup[]) {
   let totalLines = 0;
   for (const group of groups) {
     for (const line of group.lines) {
-      const prefix = groups.length > 1 && line === group.lines[0] && group.part ? marker(group.part, line.text) : '';
+      const prefix = groups.length > 1 && line === group.lines[0] && group.part ? marker(group.part, line) : '';
       lines.push({
         number: totalLines + line.number,
         text: escapeLine(prefix + line.text, { keepTab: true, embedded: true }),

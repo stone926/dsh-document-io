@@ -1,4 +1,5 @@
 import { validCellLocation } from './cell-matches.js';
+import { validLineMarker } from '../line-marker.js';
 import { parseResourceUri, resourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import { escapeLine } from '../line-escape.js';
 import { groupLines, type ViewResult } from './result.js';
@@ -26,8 +27,8 @@ export function assertView(value: ViewResult): ViewResult {
     requireValue(!source.versionRoot || source.versionRoot === resourceUri(source.mount, '', source.version));
   } else {
     const group = groups[0]!;
-    requireValue(groups.length === 1 && !value.sourceChanged && !value.notes.length && !group.part && !group.facts
-      && !group.omitted && !group.related && !group.explore && !group.hints.length);
+    requireValue(groups.length === 1 && !value.sourceChanged && !value.notes.length && !group.part && !group.context
+      && !group.facts && !group.omitted && !group.related && !group.explore && !group.hints.length);
   }
   const checkPath = (uri: string) => {
     if (!source) return requireValue(path === uri);
@@ -42,10 +43,7 @@ export function assertView(value: ViewResult): ViewResult {
       && next?.mode === filter?.mode && next?.pattern === filter?.pattern
       && next?.field === filter?.field && next?.normalize === filter?.normalize);
   }
-  // Hints are plugin lines, or context rows printed as `N- ` beside the window.
-  const safeNote = (note: string) => note.startsWith('(') && note.endsWith(')')
-    ? escapeLine(note) === note
-    : /^[1-9]\d*[:\-] /u.test(note) && escapeLine(note, { keepTab: true }) === note;
+  const safeNote = (note: string) => note.startsWith('(') && note.endsWith(')') && escapeLine(note) === note;
   if (value.hints) requireValue(source && value.hints.every(safeNote));
   const seen = new Set<string>();
   for (const group of groups) {
@@ -58,11 +56,24 @@ export function assertView(value: ViewResult): ViewResult {
         && group.lines[0].unit?.kind === 'section' && parseResourceUri(group.file_path).route === 'reading.txt');
     }
     requireValue(group.hints.every(safeNote));
+    if (group.context) {
+      requireValue(source && group.lines.length > 0 && (group.context.lines.length > 0 || (group.context.merges?.length ?? 0) > 0));
+      let previousContext = 0;
+      const firstBody = group.lines[0]!.number;
+      for (const row of group.context.lines) {
+        requireValue(Number.isSafeInteger(row.number) && row.number > previousContext && row.number < firstBody);
+        requireValue(escapeLine(row.text, { keepTab: true, embedded: true }) === row.text);
+        requireValue(validLineMarker(row.marker, row.text, group.part, 'context'));
+        previousContext = row.number;
+      }
+    }
     let last = 0;
     for (const line of group.lines) {
       requireValue(Number.isSafeInteger(line.number) && line.number > last && line.number <= group.totalLines);
       requireValue(escapeLine(line.text, { keepTab: true, embedded: true }) === line.text);
       requireValue(search ? line.role === 'hit' || line.role === 'context' : line.role === (mode === 'text' ? 'body' : 'outline'));
+      if (!source) requireValue(line.marker === undefined);
+      else requireValue(validLineMarker(line.marker, line.text, line.unit ?? group.part, line.role));
       if (line.unit) requireValue(Number.isSafeInteger(line.unit.index) && line.unit.index > 0);
       if (line.forHit !== undefined) requireValue(line.role === 'context' && Number.isSafeInteger(line.forHit)
         && line.forHit > 0 && line.forHit <= group.totalLines);

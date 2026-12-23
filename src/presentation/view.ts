@@ -1,6 +1,7 @@
 import { cellLabels } from '../view/cell-matches.js';
+import { isUnitBannerMarker } from '../line-marker.js';
 import { quote } from './escape.js';
-import { numberedLine } from './text.js';
+import { numberedLine, renderMerges } from './text.js';
 import { sourceChangeNotes } from './header.js';
 import { nextHint } from './footer.js';
 import { viewAddress } from './view-address.js';
@@ -46,9 +47,7 @@ function body(group: ViewGroup, search: boolean, field: string | undefined, spac
     const details: string[] = [];
     const previous = lines[index - 1]?.unit;
     if (unit && first.role !== 'outline' && (previous?.kind !== unit.kind || previous.index !== unit.index)) {
-      const marked = unit.kind === 'page' && first.text === '[page ' + unit.index + ']'
-        || unit.kind === 'slide' && first.text === '[Slide ' + unit.index + ']'
-        || unit.kind === 'sheet' && first.text.startsWith('[Sheet ' + unit.index + '/');
+      const marked = isUnitBannerMarker(first.marker, unit.kind);
       const heading = unit.kind === 'section' && first.text.replace(/^#{1,6}\s+/u, '').trim() === unit.label?.trim();
       if (!marked) details.push(unit.kind + ' ' + unit.index + (unit.label && !heading ? ' ' + quote(unit.label, 60) : ''));
     }
@@ -100,20 +99,16 @@ function emptyUnits(groups: readonly ViewGroup[], start: number, mode: ViewResul
   return { end, text: '(' + emptyMessage(first, mode) + ' on ' + where + ')' };
 }
 
-function rowNumber(line: string): number | undefined {
-  return Number(/^([1-9]\d*)[:\-] /u.exec(line)?.[1]) || undefined;
-}
-
 export function renderView(value: ViewResult): string {
   const { source, mode, find, window } = value;
   const groups = groupLines(value);
   const out: string[] = [];
   const search = mode === 'literal' || mode === 'regex';
   const spaced = groups.some(group => group.lines.some(row => row.role === 'context')
-    || group.hints.some(hint => rowNumber(hint) !== undefined));
+    || Boolean(group.context?.lines.length));
   const spec = find ? describeFind(find) : undefined;
   const title = mode + (spec?.normalize ? ' (normalized)' : '') + (spec?.field ? ' in ' + spec.field : '');
-  const address = source && viewAddress(source, groups);
+  const address = source && viewAddress(source, groups, value.notes);
   if (source && address) {
     out.push(...sourceChangeNotes({ ...value, source }));
     out.push(address.header(title), ...(value.hints ?? []));
@@ -146,8 +141,12 @@ export function renderView(value: ViewResult): string {
     } else {
       count += group.lines.length;
       hits += group.lines.filter(row => row.role === 'hit').length;
-      const leads = group.hints.map(rowNumber).filter((number): number is number => number !== undefined);
-      const lead = leads.at(-1);
+      if (group.context) {
+        out.push(...group.context.lines.map(row => numberedLine(row, false)));
+        const merges = renderMerges(group.context.merges);
+        if (merges) out.push(merges);
+      }
+      const lead = group.context?.lines.at(-1)?.number;
       if (spaced && lead !== undefined && group.lines[0]!.number > lead + 1) out.push('--');
       out.push(...body(group, search, spec?.field, spaced));
     }

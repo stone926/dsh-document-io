@@ -225,17 +225,19 @@ test('an outline preserves first source-change guidance and its long embedded ve
 });
 
 test('outlines respect projected unit starts, append an adjacent heading and page without repeats', async () => {
-  const reading = leaf(['[slide 1]', '# Leading title', 'body', 'Structured heading', '[slide 2]', '# Next title'], {
-    format: 'pptx', headingStarts: new Set([2, 4, 6]), units: { kind: 'slide', total: 2, exact: false, spans: [
+  const reading = leaf(['[Slide 1]', '# Leading title', 'body', 'Structured heading', '[Slide 2]', '# Next title'], {
+    format: 'pptx', headingStarts: new Set([2, 4, 6]),
+    lineMarkers: new Map([[1, 'slide'], [5, 'slide']]),
+    units: { kind: 'slide', total: 2, exact: false, spans: [
       { unit: 1, startLine: 1, endLine: 4 }, { unit: 2, startLine: 5, endLine: 6 },
     ] },
   });
   const one = await planOutline(reading, { ...settings, explicitLimit: 1 });
-  assert.deepEqual(one.lines, [{ number: 1, text: '[slide 1] Leading title', role: 'outline', unit: { kind: 'slide', index: 1 } }]);
+  assert.deepEqual(one.lines, [{ number: 1, text: '[Slide 1] Leading title', marker: 'slide', role: 'outline', unit: { kind: 'slide', index: 1 } }]);
   const remaining = await planOutline(reading, { ...settings, offset: Number.parseInt(one.window.next.lines, 10) });
   assert.deepEqual(remaining.lines, [
     { number: 4, text: 'Structured heading', role: 'outline', unit: { kind: 'slide', index: 1 } },
-    { number: 5, text: '[slide 2] Next title', role: 'outline', unit: { kind: 'slide', index: 2 } },
+    { number: 5, text: '[Slide 2] Next title', marker: 'slide', role: 'outline', unit: { kind: 'slide', index: 2 } },
   ]);
   assert.equal(remaining.window.next, null);
   assert.doesNotMatch(renderNavigation(remaining), /Read from|Next:/);
@@ -279,7 +281,9 @@ test('outline uses physical pages in PDF, projected sheets in workbooks and styl
 test('PDF outlines distinguish readable headings from graphics prompts and isolated glyphs', async () => {
   const reading = leaf(['[page 1]', '[1 vector region]', 'I', 'n',
     '[red] Pipeline stages', '[page 2]', '[visual-only page]'], {
-    format: 'pdf', units: { kind: 'page', total: 2, spans: [
+    format: 'pdf',
+    lineMarkers: new Map([[1, 'page'], [6, 'page'], [7, 'visual-only-page']]),
+    units: { kind: 'page', total: 2, spans: [
       { unit: 1, startLine: 1, endLine: 5 }, { unit: 2, startLine: 6, endLine: 7 },
     ] },
   });

@@ -38,7 +38,7 @@ export function wordLayoutTextPage(route: string) {
 export function needsWordLayoutNote(route: string, first?: ReadingLine | string): boolean {
   const target = wordLayoutTextPage(route);
   return !!target && !target.diagnostics && (typeof first === 'string' || first?.number !== 1
-    || first.text !== wordLayoutPageIntro(target.page, target.native));
+    || first.marker !== 'layout-intro');
 }
 
 const layoutImageRoute = new RegExp(String.raw`^layout/pages/([1-9]\d*)/${IMAGE_RESOURCE_LEAF_PATTERN}$`);

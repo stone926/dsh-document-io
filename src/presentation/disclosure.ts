@@ -1,16 +1,18 @@
 import { createHash } from 'node:crypto';
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
-import type { DocioNavigationValue, DocioTextValue } from '../read-window-types.js';
+import type { DocioNavigationValue, DocioTextValue, ReadingNote } from '../read-window-types.js';
 import type { ImageReadResult } from '../resource-types.js';
 import type { ViewResult } from '../view/result.js';
 import { parseResourceUri } from '../resource-uri.js';
-import { CACHED_LEGEND, RECALCULATED_LEGEND } from '../formula-legend.js';
-import { TABLE_COORDINATE_LEGEND } from '../table-semantics.js';
+import { FORMULA_LEGEND_NOTE_CODE } from '../formula-legend.js';
 import { deliveredNoticeKeys } from './disclosed.js';
 import { isDocumentReading } from './header.js';
 import { docioImageContent } from './image.js';
-import { navigationEnvelope, renderNavigation } from './navigation.js';
-import { renderText, textEnvelope } from './text.js';
+import { renderNavigation } from './navigation.js';
+import { noteLine } from './note-lines.js';
+import { omittedLine } from './notes.js';
+import { renderExplore } from './related.js';
+import { renderText, shouldOmitHeader } from './text.js';
 import { groupLines } from '../view/result.js';
 import { renderView } from './view.js';
 
@@ -82,19 +84,13 @@ function spansOf(numbers: readonly number[]): [number, number][] {
   return spans;
 }
 
-function legendOf(line: string): DisclosureLegend | undefined {
-  if (!line.startsWith('(Note: ')) return undefined;
-  if (line === '(Note: ' + TABLE_COORDINATE_LEGEND + ')') return 'table';
-  if (line.includes(CACHED_LEGEND)) return 'formula';
-  if (line.includes(RECALCULATED_LEGEND)) return 'recalcFormula';
-  return undefined;
-}
-
-function legendsOf(lines: Iterable<string>): DisclosureLegend[] {
+function legendsFromNotes(notes: readonly ReadingNote[]): DisclosureLegend[] {
   const legends = new Set<DisclosureLegend>();
-  for (const line of lines) {
-    const legend = legendOf(line);
-    if (legend) legends.add(legend);
+  for (const note of notes) {
+    if (note.code === 'TABLE_COORDINATE_LEGEND') legends.add('table');
+    else if (note.code === FORMULA_LEGEND_NOTE_CODE) {
+      legends.add(note.params?.recalculated === true ? 'recalcFormula' : 'formula');
+    }
   }
   return [...legends];
 }
@@ -102,31 +98,44 @@ function legendsOf(lines: Iterable<string>): DisclosureLegend[] {
 function noticeEntries(route: string | undefined, lines: Iterable<string>): { route?: string; keys: string[] }[] {
   const entries: { route?: string; keys: string[] }[] = [];
   for (const line of lines) {
-    if (!line.startsWith('(')) continue;
     const keys = deliveredNoticeKeys(route, line, NOTICE_KEYS_LIMIT);
     if (keys.length) entries.push({ ...(route !== undefined ? { route } : {}), keys });
   }
   return entries;
 }
 
+function textNotices(value: DocioTextValue | DocioNavigationValue, showDocument: boolean): { route?: string; keys: string[] }[] {
+  const lines: string[] = [];
+  const explore = renderExplore(value.explore);
+  if (explore) lines.push(explore);
+  const diagnostics = omittedLine(value.omitted, showDocument && value.kind !== 'docio-search');
+  if (diagnostics) lines.push(diagnostics);
+  for (const note of value.notes) {
+    if (note.code !== 'WORD_EXTERNAL_STORIES') continue;
+    const text = noteLine(note);
+    if (text) lines.push(text);
+  }
+  return noticeEntries(value.route, lines);
+}
+
 function textRecord(value: DocioTextValue | DocioNavigationValue): DisclosureRecord {
-  const envelope = value.kind === 'docio-text' ? textEnvelope(value) : navigationEnvelope(value);
   const document = isDocumentReading(value);
-  const headerText = envelope.preamble.find(line => line.startsWith('(Base '));
+  const showDocument = document && value.documentDisclosure !== 'compact';
+  const hasHeader = value.kind !== 'docio-text' || !shouldOmitHeader(value, showDocument);
   const record: DisclosureRecord = {
     mount: value.source.mount,
     ...(value.source.version !== undefined ? { version: value.source.version } : {}),
     digest: deliveryDigest([{ type: 'text', text: value.kind === 'docio-text' ? renderText(value) : renderNavigation(value) }]),
   };
   if (value.versionHistoryHelp) record.help = true;
-  if (document && headerText !== undefined) {
+  if (document && hasHeader) {
     record.headers = [value.route];
     if (!value.omitted.notes) record.notes = [value.route];
   }
-  if (document && envelope.preamble.some(line => line.startsWith('(Explore: '))) record.explores = [value.route];
-  const notices = noticeEntries(value.route, envelope.preamble);
+  if (document && value.explore?.length) record.explores = [value.route];
+  const notices = textNotices(value, showDocument);
   if (notices.length) record.notices = notices;
-  const legends = legendsOf(envelope.preamble);
+  const legends = legendsFromNotes(value.notes);
   if (legends.length) record.legends = legends;
   if (value.kind === 'docio-text' && value.lines.length) {
     record.rows = [{
@@ -148,16 +157,12 @@ function viewRecord(value: ViewResult & { source: NonNullable<ViewResult['source
   };
   if (value.versionHistoryHelp) record.help = true;
   const notices: { route?: string; keys: string[] }[] = [];
-  const legends = new Set<DisclosureLegend>();
   const single = groups.length === 1;
-  const addHints = (route: string | undefined, lines: Iterable<string>) => {
-    notices.push(...noticeEntries(route, lines));
-    for (const legend of legendsOf(lines)) legends.add(legend);
-  };
-  addHints(single ? routes[0] : undefined, value.hints ?? []);
-  for (const [index, group] of groups.entries()) addHints(routes[index], group.hints);
+  notices.push(...noticeEntries(single ? routes[0] : undefined, value.hints ?? []));
+  for (const [index, group] of groups.entries()) notices.push(...noticeEntries(routes[index], group.hints));
   if (notices.length) record.notices = notices;
-  if (legends.size) record.legends = [...legends];
+  const legends = legendsFromNotes(value.notes);
+  if (legends.length) record.legends = legends;
   if (value.mode === 'text') {
     const rows: NonNullable<DisclosureRecord['rows']> = [];
     for (const [index, group] of groups.entries()) {

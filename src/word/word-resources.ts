@@ -674,6 +674,10 @@ export class WordResources {
     const withPageContext = (resource: TextResource): TextResource => target.diagnostics ? resource : ({
       ...resource,
       lines: [intro, ...resource.lines.slice(1, -1), imageRecovery],
+      blocks: [
+        { startLine: 1, endLine: 1, generated: true, marker: bound.args.modelRead ? 'page' : 'layout-intro' },
+        ...(resource.blocks ?? []).filter(block => block.startLine > 1),
+      ],
       references: [printedReference(`Rendered page ${page}`, 'image', imageUri, resource.lines.length)],
     });
     const existing = state.word!.projections[route];

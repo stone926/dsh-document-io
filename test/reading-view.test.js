@@ -24,12 +24,17 @@ const reading = (lines, extra) => ({
 
 function document(lines, extra) {
   const frozen = reading(lines, extra);
+  const markers = extra?.lineMarkers;
   const access = {
     source,
     async freeze() { return { ...frozen }; },
     async read(_target, offset, limit) {
       return { ...frozen, offset, references: [], lines: lines.slice(offset - 1, offset - 1 + limit)
-        .map((text, index) => ({ text, number: index + offset })) };
+        .map((text, index) => {
+          const number = index + offset;
+          const marker = markers?.get(number);
+          return marker ? { text, number, marker } : { text, number };
+        }) };
     },
   };
   return async (args, config = caps) => {
@@ -392,9 +397,12 @@ test('synthetic selection agrees with an independent set-union oracle at arbitra
 
 test('view chrome preserves source repetitions and separates actual gaps from unit boundaries', async () => {
   const rows = ['legend', '[Sheet 1/2 "A"]', 'echo', 'echo', 'echo', '[Sheet 2/2 "B"]', 'echo'];
-  const read = document(rows, { units: { kind: 'sheet', total: 2, exact: false, spans: [
-    { startLine: 2, endLine: 5, unit: 1, label: 'A' }, { startLine: 6, endLine: 7, unit: 2, label: 'B' },
-  ] } });
+  const read = document(rows, {
+    lineMarkers: new Map([[2, 'sheet'], [6, 'sheet']]),
+    units: { kind: 'sheet', total: 2, exact: false, spans: [
+      { startLine: 2, endLine: 5, unit: 1, label: 'A' }, { startLine: 6, endLine: 7, unit: 2, label: 'B' },
+    ] },
+  });
   const full = renderView(await read({ lines: '1-7' }));
   assert.equal(full.match(/docio:\/\//gu).length, 1);
   assert.doesNotMatch(full, /\(Source |End of selection|\(…\)|\(sheet \d/u);

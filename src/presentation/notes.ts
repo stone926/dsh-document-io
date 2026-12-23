@@ -319,7 +319,7 @@ export function notesInWindow(pool: NotePool, window: NoteWindows): ReadingNote[
 
 type OmittedNotes = Pick<ReadingOmissions, 'notes' | 'diagnostics' | 'diagnosticsRoute'>;
 
-function omittedLine(omitted: OmittedNotes, includeDiagnostics: boolean): string | undefined {
+export function omittedLine(omitted: OmittedNotes, includeDiagnostics: boolean): string | undefined {
   const counts = [];
   if (omitted.notes) counts.push(`${omitted.notes} more note${omitted.notes === 1 ? '' : 's'}`);
   if (includeDiagnostics && omitted.diagnosticsRoute && omitted.diagnostics) {

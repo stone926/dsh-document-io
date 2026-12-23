@@ -14,7 +14,8 @@ import { resourceUri as documentUri } from '../dist/resource-uri.js';
 
 const root = 'docio://fixture%20%281%29.xlsx/versions/1';
 const options = { targetBytes: 16384, maxBytes: 51200 };
-const readingLines = (items, first = 1) => items.map((text, index) => ({ number: first + index, text }));
+const readingLines = (items, first = 1) => items.map((item, index) =>
+  typeof item === 'string' ? { number: first + index, text: item } : { number: first + index, ...item });
 const fact = (code, extra = {}) => ({ code, severity: 'warning', message: 'DIAGNOSTIC PROSE', ...extra });
 
 function candidate(items, override = {}) {
@@ -238,9 +239,9 @@ test('visual-only summaries need typed evidence and stop at every intervening re
   const lines = [], spans = [], alerts = [];
   for (let unit = 1; unit <= 10; unit++) {
     const startLine = lines.length + 1;
-    lines.push('[page ' + unit + ']');
+    lines.push({ text: '[page ' + unit + ']', marker: 'page' });
     if (unit === 5) lines.push('[1 vector region]');
-    lines.push('[visual-only page]');
+    lines.push({ text: '[visual-only page]', marker: 'visual-only-page' });
     if (unit !== 10) alerts.push(fact('PDF_NO_NATIVE_TEXT', { unit: { kind: 'page', index: unit } }));
     spans.push({ startLine, endLine: lines.length, unit });
   }
@@ -255,9 +256,15 @@ test('visual-only summaries need typed evidence and stop at every intervening re
   assert.match(text, /20: \[page 10\]\n21: \[visual-only page\]/u);
   assert.equal(planWindow({ ...input, alerts: [] }, budget).repetitions, undefined);
   assert.equal(planWindow(input, options).repetitions, undefined);
+  // Source lines without generated markers are never collapsed even when text matches.
+  const unmarked = candidate(lines.map(item => typeof item === 'string' ? item : item.text), {
+    source: { ...candidate([]).source, format: 'pdf' }, alerts,
+    units: { kind: 'page', total: 10, exact: true, spans },
+  });
+  assert.equal(planWindow(unmarked, budget).repetitions, undefined);
   const stale = structuredClone(result);
   stale.lines[4].text = 'Source text';
-  assert.throws(() => assertDocioRead(stale), /repetition/u);
+  assert.throws(() => assertDocioRead(stale), /marker|repetition/u);
 });
 
 
@@ -266,9 +273,15 @@ test('the layout warning appears once on a complete intro and remains on direct 
     part: { kind: 'page', index: 3, total: 4 }, route: 'layout/pages/3/reading.txt' };
   const intro = 'Derived Office layout page 3; text layer of the rendered page; source-object mapping unknown';
   const shown = (lines, offset = 1) => renderText(planWindow(candidate(lines, { ...attrs, offset }), options));
-  for (const text of [shown([intro, 'body']), shown(['body'], 2), shown(['Page text extraction failed'])]) {
+  for (const text of [
+    shown([{ text: intro, marker: 'layout-intro' }, 'body']),
+    shown(['body'], 2),
+    shown(['Page text extraction failed']),
+  ]) {
     assert.equal(text.match(/source-object mapping unknown/gu).length, 1);
   }
+  // A literal source line matching the intro wording without marker still keeps the header warning.
+  assert.equal(shown([intro, 'body']).match(/source-object mapping unknown/gu).length, 2);
 });
 
 test('empty and unit resources have distinct end labels and an exact separator', () => {

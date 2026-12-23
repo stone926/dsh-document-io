@@ -23,7 +23,11 @@ const CONTENT_LINE = /^\(.*\)$/u;
 const GROUP_SEPARATOR = '--';
 
 export function escapeReadingLine(line: ReadingLine): ReadingLine {
-  return { number: line.number, text: escapeLine(line.text, { keepTab: true, embedded: true }) };
+  return {
+    number: line.number,
+    text: escapeLine(line.text, { keepTab: true, embedded: true }),
+    ...(line.marker !== undefined && { marker: line.marker }),
+  };
 }
 
 export function numberedLine(line: ReadingLine, selected = true): string {
@@ -80,6 +84,7 @@ export interface Envelope {
   preamble: string[];
   preambleLimit: number;
   context: string[];
+  merges?: string;
   footer: string;
   footerResourceUri?: string;
   footerFind?: string;
@@ -139,14 +144,15 @@ export function textEnvelope(value: DocioTextValue): Envelope {
       ...(related ? [related] : []),
     ],
     preambleLimit: limit,
-    context: [...(value.context?.lines.map(line => numberedLine(line, false)) ?? []), ...(merges ? [merges] : [])],
+    context: value.context?.lines.map(line => numberedLine(line, false)) ?? [],
+    ...(merges && { merges }),
     footer: renderFooter(value),
     footerResourceUri: value.window.next?.file_path,
   };
 }
 
 function envelopeLines(envelope: Envelope, hasBody: boolean) {
-  const before = [...envelope.preamble, ...envelope.context];
+  const before = [...envelope.preamble, ...envelope.context, ...(envelope.merges ? [envelope.merges] : [])];
   const after = envelope.footer ? [...(hasBody ? [''] : []), envelope.footer] : [];
   return { before, after };
 }
@@ -154,14 +160,13 @@ function envelopeLines(envelope: Envelope, hasBody: boolean) {
 // Context rows and the delivered window are separate row groups whenever the
 // skipped lines between them show as gaps, like grep's `--` between contexts.
 function contextSeparator(envelope: Envelope, offset: number): string[] {
-  const rows = envelope.context.filter(line => lineNumber(line) !== undefined);
-  const last = rows.length ? lineNumber(rows.at(-1)!) : undefined;
+  const last = envelope.context.length ? lineNumber(envelope.context.at(-1)!) : undefined;
   return last !== undefined && offset > last + 1 ? [GROUP_SEPARATOR] : [];
 }
 
 export function envelopeBytes(envelope: Envelope, hasBody: boolean): number {
   const { before, after } = envelopeLines(envelope, hasBody);
-  const separator = hasBody && envelope.context.some(line => lineNumber(line) !== undefined) ? [GROUP_SEPARATOR] : [];
+  const separator = hasBody && envelope.context.length ? [GROUP_SEPARATOR] : [];
   return Buffer.byteLength([...before, ...separator, ...after].join('\n'));
 }
 
@@ -198,12 +203,10 @@ export function assertEnvelope(envelope: Envelope, offset: number): void {
     || (envelope.footer !== '' && !pluginLine(envelope.footer)) || codePointLength(envelope.footer) > footerLimit(envelope.footerResourceUri, envelope.footerFind)) {
     invalid();
   }
-  const context = envelope.context.at(-1)?.startsWith('(Merged from above:') ? envelope.context.slice(0, -1)
-    : envelope.context;
-  if (context !== envelope.context && !pluginLine(envelope.context.at(-1)!)) {
+  if (envelope.merges !== undefined && !pluginLine(envelope.merges)) {
     invalid();
   }
-  assertNumbered(context, 1, offset - 1);
+  assertNumbered(envelope.context, 1, offset - 1);
 }
 
 export function renderEnvelope(
