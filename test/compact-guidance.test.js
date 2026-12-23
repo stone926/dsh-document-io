@@ -8,6 +8,7 @@ import { parseImageRequest, parseReadRequest } from '../dist/host/request.js';
 import { compactSeenFigures } from '../dist/presentation/related.js';
 import { notesInWindow } from '../dist/presentation/notes.js';
 import { SessionDisclosureTracker } from '../dist/host/session-disclosure.js';
+import { disclosureRecord } from '../dist/presentation/disclosure.js';
 import { renderExportText } from '../dist/presentation/export.js';
 import {
   EXPORT_PARAMETER_DESCRIPTIONS,
@@ -129,19 +130,32 @@ test('real indexed routes share an exact list only inside the window. Delivery c
   assert.deepEqual(selectors(next.text), ['8']);
 
   const tracker = new SessionDisclosureTracker();
-  const plan = (content, version = 2) => {
-    const agent = { session: { deriveMessages: () => [{ role: 'tool', content: [{ type: 'text', text: content }] }] } };
-    return tracker.planDisclosure(agent, source.mount, version, 'pages/4/reading.txt',
-      { isDocumentReading: false });
-  };
-  assert.equal(plan(text).coveredLines('pages/4/reading.txt', 2, 2), true);
+  const record = disclosureRecord(value);
+  const content = [{ type: 'text', text }];
+  const agentFor = disclosure => ({
+    session: {
+      deriveMessages: () => [{ role: 'tool', toolCallId: 'call-1', content }],
+      snapshotEvents: () => [{ type: 'tool/result',
+        data: { message: { toolCallId: 'call-1' }, meta: { docio: { disclosure } } } }],
+    },
+  });
+  const plan = (disclosure, version = 2) => tracker.planDisclosure(agentFor(disclosure), source.mount, version,
+    'pages/4/reading.txt', { isDocumentReading: false });
+  assert.equal(plan(record).coveredLines('pages/4/reading.txt', 2, 2), true);
   const subset = { pages: '2,4-5' };
-  const delivered = await pages(alarms, subset, plan(text), entries);
+  const delivered = await pages(alarms, subset, plan(record), entries);
   assert.doesNotMatch(delivered.text, /issues\.txt|Explore:.*figures/u);
-  const filtered = text.replace(/^\(Explore: .+\)$/mu, line => '2: ' + line);
-  assert.match((await pages(alarms, subset, plan(filtered), entries)).text, /Explore: pages\/<N>\/figures/u);
-  assert.match((await pages(alarms, subset, plan(text, 3), entries)).text, /Explore:/u);
-  const unlisted = await pages([alert('PDF_DIRECTION_CONTROLS', 3)], { pages: '3' }, plan(text), entries);
+  // The record is the source of truth: without the delivered Explore notice the hint returns.
+  const withoutExplore = {
+    ...record,
+    notices: record.notices?.map(entry => ({
+      ...entry,
+      keys: entry.keys.filter(key => !key.startsWith('(Explore: ')),
+    })).filter(entry => entry.keys.length),
+  };
+  assert.match((await pages(alarms, subset, plan(withoutExplore), entries)).text, /Explore: pages\/<N>\/figures/u);
+  assert.match((await pages(alarms, subset, plan(record, 3), entries)).text, /Explore:/u);
+  const unlisted = await pages([alert('PDF_DIRECTION_CONTROLS', 3)], { pages: '3' }, plan(record), entries);
   assert.doesNotMatch(unlisted.text, /issues\.txt/u); // The ledger is shared across pages.
 });
 

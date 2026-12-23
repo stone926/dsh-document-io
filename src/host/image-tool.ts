@@ -13,12 +13,13 @@ import type { AdapterRuntime } from './adapter-runtime.js';
 import type { ImageReadItem, ImageReadResult, ResourceRenderBatchResult } from '../resource-types.js';
 import { assertDocioInvariants, assertDocioRead } from '../contracts.js';
 import { presentationMeta } from '../presentation/meta.js';
+import { disclosureRecord } from '../presentation/disclosure.js';
 import { imageExtension } from '../image/image-delivery.js';
 import { imageOverview } from './image-overview.js';
 import { resultNotes } from '../presentation/notes.js';
 import { docioImageContent } from '../presentation/image.js';
 import { IMAGE_PARAMETER_DESCRIPTIONS, imageToolDescription } from '../presentation/guidance.js';
-import { parseResourceUri, resourceUri } from '../resource-uri.js';
+import { resourceUri } from '../resource-uri.js';
 import { HostDocumentError, toHostError } from './errors.js';
 import type { ImageRequest, ToolArgs } from './request.js';
 import { parseImageRequest } from './request.js';
@@ -263,35 +264,15 @@ export async function renderDocumentImage(
       },
     );
     if (disclosure && disclosureAgent) {
-      const deliveredImages = result.panels ? [] : result.images.flatMap(item => {
-        try {
-          const parsed = parseResourceUri(item.resourceUri);
-          return [{
-            mount: parsed.mount,
-            version: parsed.version ?? result.source.version ?? 1,
-            route: parsed.route, attachmentId: item.image.attachmentRef,
-            ...(result.dpi !== undefined ? { dpi: result.dpi } : {}),
-          }];
-        } catch {
-          return [];
-        }
-      });
       const pending: PendingDelivery = {
         agent: disclosureAgent,
-        mount: result.source.mount,
-        version: result.source.version,
-        route: '',
-        isDocumentReading: false,
-        isImage: true,
-        deliveredImages,
-        hasSourceChanged: Boolean(result.sourceChanged),
-        hasVersionHistoryHelp: Boolean(result.versionHistoryHelp),
+        record: disclosureRecord(result),
         ...(onConsumeChange ? { onDelivered: onConsumeChange } : {}),
       };
       if (exec.token) {
         disclosure.registerPending(exec.token, pending);
       } else {
-        disclosure.commitDelivered(undefined, exec.callId, exec.parent, false, docioImageContent(result), pending);
+        disclosure.commitDelivered(undefined, exec.callId, exec.parent, { content: docioImageContent(result) }, pending);
       }
     }
     protectedTargets.add(target.targetKey);
@@ -398,7 +379,7 @@ export function createImageDefinition(
       return renderDocumentImage(ctx, exec, service, protectedTargets, caps, request, disclosure);
     }),
     finalizeContent: (exec, result) => {
-      disclosure?.commitDelivered(exec.token, exec.callId, exec.parent, result.isError, result.content);
+      disclosure?.commitDelivered(exec.token, exec.callId, exec.parent, result);
       return undefined;
     },
   };

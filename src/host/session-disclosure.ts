@@ -1,14 +1,11 @@
-import { TABLE_COORDINATE_LEGEND } from '../table-semantics.js';
-import { CACHED_LEGEND, RECALCULATED_LEGEND } from '../formula-legend.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
 import type { ToolCallParent, ToolExecutionToken } from '@deepseek-ai/dsh-tools';
-import { isImageResourceRoute, parseResourceUri, splitRouteBases } from '../resource-uri.js';
-import { deliveredView, deliveredRoute } from '../presentation/view-address.js';
-import { SOURCE_CHANGE_NOTE } from '../presentation/header.js';
-import { isEnvelopeContent } from '../presentation/text.js';
-import { deliveredNoticeKeys, noticeKey } from '../presentation/disclosed.js';
+import { splitRouteBases } from '../resource-uri.js';
+import { noticeKey } from '../presentation/disclosed.js';
 import type { DocumentDisclosureFlags } from '../presentation/window.js';
+import { deliveryDigest, type DisclosureRecord } from '../presentation/disclosure.js';
+import { isRecord } from './values.js';
 
 interface DerivedMessageLike {
   role?: string;
@@ -17,19 +14,21 @@ interface DerivedMessageLike {
   content?: readonly ContentBlock[];
 }
 
+interface SessionEventLike {
+  type?: string;
+  surfaceOp?: string | { op?: string };
+  data?: { message?: { toolCallId?: string }; meta?: unknown };
+}
+
 interface SessionLike {
   header?: { id?: string };
   surface?: { contentGeneration?: number };
   deriveMessages?: () => readonly DerivedMessageLike[];
+  snapshotEvents?: () => readonly SessionEventLike[];
 }
 
 interface AgentLike {
   session?: SessionLike;
-}
-
-interface SessionEventLike {
-  type?: string;
-  surfaceOp?: string | { op?: string };
 }
 
 interface DynamicEventContext {
@@ -39,14 +38,6 @@ interface DynamicEventContext {
 interface LineSpan {
   start: number;
   end: number;
-}
-
-export interface SeenImageRecord {
-  attachmentId?: string;
-  mount: string;
-  version: number;
-  route: string;
-  dpi?: number;
 }
 
 interface SessionFacts {
@@ -72,21 +63,7 @@ interface ProjectionCache {
 
 export interface PendingDelivery {
   agent: unknown;
-  mount: string;
-  version: number | undefined;
-  route: string;
-  isDocumentReading: boolean;
-  isImage?: boolean;
-  deliveredImages?: SeenImageRecord[];
-  disclosedHeader?: boolean;
-  headerText?: string;
-  exploreLine?: string;
-  documentNotes?: string[];
-  hasSourceChanged?: boolean;
-  hasVersionHistoryHelp?: boolean;
-  lineSpan?: LineSpan;
-  view?: boolean;
-  receipt?: { hints: Set<string>; rows: Map<string, Set<string>> };
+  record?: DisclosureRecord;
   onDelivered?: () => void;
 }
 
@@ -102,8 +79,6 @@ const COMPACTION_EVENT_TYPES = new Set([
 
 const RESET_AGENT_SOURCES = new Set(['compact', 'clear', 'resume']);
 
-const IMAGE_LOCATION = /^\([^\n]*?(?: at ([1-9]\d*) DPI)?; (root )?(docio:\/\/[^\s)]+)\)$/mu;
-const BATCH_IMAGE_ITEM_PATTERN = /; ([^\s)]+)\)$/u;
 const UNIT_IMAGE_ROUTE_PATTERN = /^(?:layout\/)?(pages|slides)\/([1-9]\d*)\/image\.png$/u;
 function emptyFacts(): SessionFacts {
   return {
@@ -194,152 +169,61 @@ function addSeenImage(facts: SessionFacts, mount: string, version: number | unde
   }
 }
 
-// A label without its adjacent attachment is not an image receipt. Validate
-// each pair, even when a host kept the number of attachments unchanged.
-function absorbImageBlocksFromMessage(facts: SessionFacts, blocks?: readonly ContentBlock[],
-  expected?: readonly SeenImageRecord[]): boolean {
-  const first = blocks?.[0];
-  if (!blocks || first?.type !== 'text' || !blocks.some(block => block.type === 'image')
-    || first.text.includes('\n(Overview:')) return false;
-  const header = IMAGE_LOCATION.exec(first.text);
-  if (!header) return false;
-  const dpi = header[1] ? Number(header[1]) : undefined;
-  const batch = !!header[2];
-  const base = header[3]!;
-  let received = false;
-  for (let i = 1; i < blocks.length; i++) {
-    const block = blocks[i]!, label = blocks[i - 1]!;
-    if (block.type !== 'image' || !('attachment' in block) || !block.attachment
-      || !block.attachment.attachmentId || !(block.attachment.bytes > 0) || label.type !== 'text') continue;
-    const path = batch ? BATCH_IMAGE_ITEM_PATTERN.exec(label.text.trim())?.[1] : i === 1 ? base : undefined;
-    if (!path) continue;
-    try {
-      const uri = path.startsWith('docio://') ? path : base + '/' + path;
-      const item = parseResourceUri(uri, { preferImage: true });
-      if (!isImageResourceRoute(item.route)) continue;
-      const version = item.version ?? 1;
-      const record = expected?.find(r => r.mount === item.mount && r.version === version && r.route === item.route
-        && (!r.attachmentId || r.attachmentId === block.attachment.attachmentId));
-      if (expected && !record) continue;
-      const original = block.attachment.originalDimensions;
-      const ratio = original && original.width && original.height ? Math.min(1, block.attachment.width / original.width,
-        block.attachment.height / original.height) : 1;
-      const requested = Math.min(dpi ?? Infinity, record?.dpi ?? Infinity);
-      const effective = Number.isFinite(requested) ? Math.floor(requested * ratio) : undefined;
-      addSeenVersion(facts, item.mount, version);
-      addSeenImage(facts, item.mount, version, item.route, effective);
-      received = true;
-    } catch { /* Ignore truncated locations and unrelated image tools. */ }
-  }
-  return received;
-}
-
-function contentText(blocks: readonly ContentBlock[] | undefined): string {
-  if (!blocks?.length) return '';
-  let text = '';
-  for (const block of blocks) {
-    if (block.type === 'text' && typeof block.text === 'string') {
-      text += text ? `\n${block.text}` : block.text;
-    }
-  }
-  return text;
-}
-
 function factKey(mount: string, version: number | undefined, route: string): string {
   const basis = routeDisclosureBasis(route);
   return `${mount}\0${version ?? 0}\0${basis}`;
 }
 
-function recordReading(facts: SessionFacts, text: string, mount: string, version: number | undefined,
-  options: { route?: string; body: boolean; bounds?: LineSpan; receipt?: PendingDelivery['receipt'] }) {
-  let route = options.route;
-  facts.lastBody = undefined;
-  for (const line of text.split('\n')) {
-    if (!options.route && line.startsWith('(Source ')) {
-      route = deliveredRoute(line);
-      continue;
-    }
-    if (line.startsWith('(')) {
-      if (options.receipt && !options.receipt.hints.has(line)) continue;
-      for (const key of deliveredNoticeKeys(route, line, MAX_CALL_RECORDS)) {
-        setBounded(facts.notices, factKey(mount, version, route ?? '') + '\0' + key, true, MAX_CALL_RECORDS);
-      }
-      continue;
-    }
-    if (!route || !options.body || /… \(line truncated: \d+ of \d+ chars\)$/u.test(line)) continue;
-    if (options.receipt && !options.receipt.rows.get(route)?.has(line)) continue;
-    // `N- ` rows are context; only selected `N: ` rows count as body reading.
-    const number = Number(/^([1-9]\d*): /u.exec(line)?.[1]);
-    const bounds = options.bounds;
-    if (!Number.isSafeInteger(number) || bounds && (number < bounds.start || number > bounds.end)) continue;
-    addLineSpan(facts, mount, version, route, { start: number, end: number });
-    facts.lastBody = { mount, version, route, line: number };
-  }
+/** The disclosure record persisted as `meta.docio.disclosure`, or undefined. */
+function recordFromMeta(meta: unknown): DisclosureRecord | undefined {
+  if (!isRecord(meta) || !isRecord(meta.docio)) return undefined;
+  const record = meta.docio.disclosure;
+  if (!isRecord(record) || typeof record.mount !== 'string' || typeof record.digest !== 'string') return undefined;
+  return record as unknown as DisclosureRecord;
 }
 
-function absorbFromPending(
-  facts: SessionFacts,
-  text: string,
-  pending: PendingDelivery,
-  blocks?: readonly ContentBlock[],
-): boolean {
-  if (!isEnvelopeContent(text)) return false;
-  if (pending.headerText && !text.split('\n').includes(pending.headerText)) return false;
-  if (pending.hasSourceChanged && !text.includes(SOURCE_CHANGE_NOTE)) {
-    return false;
+/** Records of the tool results in the session log, keyed by tool call id. */
+function disclosureRecords(session: SessionLike): Map<string, DisclosureRecord> {
+  const records = new Map<string, DisclosureRecord>();
+  if (typeof session.snapshotEvents !== 'function') return records;
+  for (const event of session.snapshotEvents()) {
+    if (!event || event.type !== 'tool/result') continue;
+    const data = event.data;
+    const callId = data?.message?.toolCallId;
+    if (typeof callId !== 'string') continue;
+    const record = recordFromMeta(data?.meta);
+    if (record) records.set(callId, record);
   }
-  if (pending.view) {
-    const view = deliveredView(text);
-    if (!view || view.mount !== pending.mount || view.version !== pending.version) return false;
-    absorbLegends(facts, text, pending.receipt);
-    recordReading(facts, text, view.mount, view.version, { body: view.body, route: view.route, receipt: pending.receipt });
-  }
-  if (pending.isImage && !absorbImageBlocksFromMessage(facts, blocks, pending.deliveredImages)) return false;
-  addSeenVersion(facts, pending.mount, pending.version);
-  if (pending.hasVersionHistoryHelp && text.includes('/versions')) facts.versionHistoryHelpShown = true;
-  if (pending.isImage) return true;
-  const key = factKey(pending.mount, pending.version, pending.route);
-  if (pending.isDocumentReading) {
-    const headerDelivered = Boolean(
-      pending.disclosedHeader && (!pending.headerText || text.includes(pending.headerText)),
-    );
-    if (headerDelivered) facts.headers.add(key);
-    if (pending.exploreLine && text.split('\n').includes(pending.exploreLine)) {
-      facts.explores.add(key);
-    }
-    if (pending.documentNotes) {
-      const delivered = new Set(text.split('\n'));
-      if (pending.documentNotes.every(line => delivered.has(line))) facts.notes.add(key);
-    }
-  }
-  if (!pending.view) {
-    absorbLegends(facts, text, pending.receipt);
-    recordReading(facts, text, pending.mount, pending.version,
-      { route: pending.route, body: !!pending.lineSpan, bounds: pending.lineSpan, receipt: pending.receipt });
-  }
-  return true;
+  return records;
 }
 
-function absorbLegends(facts: SessionFacts, text: string, receipt?: PendingDelivery['receipt']) {
-  for (const line of text.split('\n')) {
-    if (!line.startsWith('(Note: ') || (receipt && !receipt.hints.has(line))) continue;
-    if (line === '(Note: ' + TABLE_COORDINATE_LEGEND + ')') facts.tableLegend = true;
-    if (line.includes(CACHED_LEGEND)) facts.formulaLegend = true;
-    if (line.includes(RECALCULATED_LEGEND)) facts.recalcFormulaLegend = true;
+/** Merge one delivered disclosure record into the derived session facts. */
+function absorbDisclosure(facts: SessionFacts, record: DisclosureRecord): void {
+  // Only a reading response resets the adjacency anchor; an image response
+  // leaves the last body position alone.
+  if (record.images === undefined) facts.lastBody = undefined;
+  addSeenVersion(facts, record.mount, record.version);
+  if (record.help) facts.versionHistoryHelpShown = true;
+  for (const route of record.headers ?? []) facts.headers.add(factKey(record.mount, record.version, route));
+  for (const route of record.explores ?? []) facts.explores.add(factKey(record.mount, record.version, route));
+  for (const route of record.notes ?? []) facts.notes.add(factKey(record.mount, record.version, route));
+  for (const entry of record.notices ?? []) {
+    for (const key of entry.keys) {
+      setBounded(facts.notices, factKey(record.mount, record.version, entry.route ?? '') + '\0' + key, true, MAX_CALL_RECORDS);
+    }
   }
-}
-
-function absorbFromText(facts: SessionFacts, text: string, blocks?: readonly ContentBlock[]): void {
-  if (!isEnvelopeContent(text) || !text.includes('docio://')) return;
-  if (/^\(List versions .*\/versions/mu.test(text)) facts.versionHistoryHelpShown = true;
-  const view = deliveredView(text);
-  if (view) {
-    absorbLegends(facts, text);
-    addSeenVersion(facts, view.mount, view.version);
-    recordReading(facts, text, view.mount, view.version, { body: view.body, route: view.route });
-    return;
+  for (const legend of record.legends ?? []) {
+    if (legend === 'table') facts.tableLegend = true;
+    else if (legend === 'formula') facts.formulaLegend = true;
+    else if (legend === 'recalcFormula') facts.recalcFormulaLegend = true;
   }
-  absorbImageBlocksFromMessage(facts, blocks);
+  for (const row of record.rows ?? []) {
+    for (const [start, end] of row.spans) addLineSpan(facts, record.mount, record.version, row.route, { start, end });
+    if (row.last !== undefined) facts.lastBody = { mount: record.mount, version: record.version, route: row.route, line: row.last };
+  }
+  for (const image of record.images ?? []) {
+    addSeenImage(facts, record.mount, record.version, image.route, image.dpi);
+  }
 }
 
 function setBounded<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
@@ -357,7 +241,6 @@ export class SessionDisclosureTracker {
   private readonly byObject = new WeakMap<object, SessionFacts>();
   private readonly projections = new WeakMap<object, ProjectionCache>();
   private readonly pendingByToken = new Map<ToolExecutionToken, PendingDelivery>();
-  private readonly deliveredByCallId = new Map<string, PendingDelivery>();
 
   private memoryBucket(target: unknown, create: boolean): SessionFacts | undefined {
     const id = sessionIdOf(target);
@@ -398,17 +281,16 @@ export class SessionDisclosureTracker {
         this.projections.set(session, cache);
       }
       if (cache.scannedCount < messages.length) {
+        const records = disclosureRecords(session);
         for (let i = cache.scannedCount; i < messages.length; i += 1) {
-          const msg = messages[i];
-          if (!msg || msg.role !== 'tool' || msg.isError) continue;
-          const text = contentText(msg.content);
-          if (!text) continue;
-          const recorded = msg.toolCallId ? this.deliveredByCallId.get(msg.toolCallId) : undefined;
-          if (recorded) {
-            absorbFromPending(cache.facts, text, recorded, msg.content);
-          } else {
-            absorbFromText(cache.facts, text, msg.content);
-          }
+          const message = messages[i];
+          if (!message || message.role !== 'tool' || message.isError || !message.toolCallId) continue;
+          const record = records.get(message.toolCallId);
+          if (!record) continue;
+          // An intercepted or rewritten response keeps its meta but loses its
+          // content, so the digest decides whether the record still applies.
+          if (deliveryDigest(message.content ?? []) !== record.digest) continue;
+          absorbDisclosure(cache.facts, record);
         }
         cache.scannedCount = messages.length;
       }
@@ -538,37 +420,27 @@ export class SessionDisclosureTracker {
     token: ToolExecutionToken | undefined,
     callId: string | undefined,
     parent: ToolCallParent | undefined,
-    isError: boolean,
-    blocks: readonly ContentBlock[] | undefined,
+    result: { isError?: boolean; content?: readonly ContentBlock[]; meta?: unknown },
     immediatePending?: PendingDelivery,
   ): void {
     const pending = token ? this.pendingByToken.get(token) : immediatePending;
     if (token) this.pendingByToken.delete(token);
-    if (!pending || parent !== undefined || isError) return;
-    const text = contentText(blocks);
-    if (!text) return;
-
-    if (callId) {
-      setBounded(this.deliveredByCallId, callId, pending, MAX_CALL_RECORDS);
-    }
+    if (!pending || parent !== undefined || result.isError) return;
+    const record = recordFromMeta(result.meta) ?? pending.record;
+    if (!record) return;
+    // An intercepted or rewritten response keeps its meta but loses its content.
+    if (deliveryDigest(result.content ?? []) !== record.digest) return;
 
     const session = extractSession(pending.agent);
     const hasLoggedProjection = Boolean(
       session && typeof session.deriveMessages === 'function'
       && (session.deriveMessages().length > 0 || (session.surface?.contentGeneration ?? 0) > 0),
     );
-    if (hasLoggedProjection) {
-      const probe = emptyFacts();
-      if (absorbFromPending(probe, text, pending, blocks)) {
-        pending.onDelivered?.();
-      }
-      return;
+    if (!hasLoggedProjection) {
+      const facts = this.memoryBucket(pending.agent, true);
+      if (facts) absorbDisclosure(facts, record);
     }
-
-    const facts = this.memoryBucket(pending.agent, true);
-    if (facts && absorbFromPending(facts, text, pending, blocks)) {
-      pending.onDelivered?.();
-    }
+    pending.onDelivered?.();
   }
 
   markDisclosed(agent: unknown, mount: string, version: number | undefined, route: string): void {
@@ -599,7 +471,6 @@ export class SessionDisclosureTracker {
   clear(): void {
     this.byId.clear();
     this.pendingByToken.clear();
-    this.deliveredByCallId.clear();
   }
 
   attach(ctx: Context): void {

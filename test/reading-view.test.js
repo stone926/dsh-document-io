@@ -10,6 +10,8 @@ import { documentResources } from '../dist/view/resources.js';
 import { project } from '../dist/view/project.js';
 import { planViewWindow } from '../dist/presentation/view-window.js';
 import { renderView } from '../dist/presentation/view.js';
+import { deliveryDigest } from '../dist/presentation/disclosure.js';
+import { deliveredNoticeKeys } from '../dist/presentation/disclosed.js';
 
 const caps = resolveConfig();
 const signal = new AbortController().signal;
@@ -426,27 +428,36 @@ test('grouped disclosure learns only delivered notices, keeps line roles and exp
   const tracker = new SessionDisclosureTracker();
   const diagnostic = '(+2 diagnostics: issues.txt)';
   const story = '(Note: 1 story is outside the body reading (1 reading character); see index.txt)';
-  const conversion = '(Via DOCX)';
-  const body = ['(Base docio://a.doc/versions/1 · doc)',
-    conversion, diagnostic, story, '1: (+3 diagnostics: issues.txt)', '2: body', '4: tail'].join('\n');
-  const blocks = [{ type: 'text', text: body }];
+  const keys = [diagnostic, story].flatMap(line => deliveredNoticeKeys('reading.txt', line, 512));
   const memory = { session: { header: { id: 'notices' } } };
-  const pending = { agent: memory, mount: 'a.doc', version: 1, route: 'reading.txt', isDocumentReading: false, view: true };
-  const plan = (agent, n = 1, version = 1) => tracker.planDisclosure(agent, 'a.doc', version, 'reading.txt',
+  const content = [{ type: 'text', text: 'reading' }];
+  const record = {
+    mount: 'a.doc', version: 1, digest: deliveryDigest(content),
+    notices: [{ route: 'reading.txt', keys }],
+    rows: [{ route: 'reading.txt', spans: [[1, 1], [2, 2], [4, 4]], last: 4 }],
+  };
+  const pending = { agent: memory, record };
+  const plan = (agent, version = 1) => tracker.planDisclosure(agent, 'a.doc', version, 'reading.txt',
     { isDocumentReading: true });
-  const seen = (agent, line, version = 1, route = 'reading.txt') => !!plan(agent, 1, version).seenNotice?.(route, line);
-  tracker.commitDelivered(undefined, 'ignored', {}, false, blocks, pending);
-  tracker.commitDelivered(undefined, 'error', undefined, true, blocks, pending);
+  const seen = (agent, line, version = 1, route = 'reading.txt') => !!plan(agent, version).seenNotice?.(route, line);
+  tracker.commitDelivered(undefined, 'ignored', {}, { content }, pending);
+  tracker.commitDelivered(undefined, 'error', undefined, { isError: true, content }, pending);
   assert.equal(seen(memory, diagnostic), false);
-  tracker.commitDelivered(undefined, 'ok', undefined, false, blocks, pending);
-  const replay = text => ({ session: { deriveMessages: () => [{ role: 'tool', content: [{ type: 'text', text }] }] } });
-  for (const agent of [memory, replay(body)]) {
+  // A rewritten response keeps the meta but loses the content it described.
+  tracker.commitDelivered(undefined, 'rewritten', undefined, { content: [{ type: 'text', text: 'redacted' }] }, pending);
+  assert.equal(seen(memory, diagnostic), false);
+  tracker.commitDelivered(undefined, 'ok', undefined, { content, meta: { docio: { disclosure: record } } }, pending);
+  const replay = { session: {
+    deriveMessages: () => [{ role: 'tool', toolCallId: 'call-1', content }],
+    snapshotEvents: () => [{ type: 'tool/result',
+      data: { message: { toolCallId: 'call-1' }, meta: { docio: { disclosure: record } } } }],
+  } };
+  for (const agent of [memory, replay]) {
     assert.equal(plan(agent).header, true);
     assert.equal(plan(agent).explore, true);
     assert.equal(plan(agent).notes, true);
     assert.equal(plan(agent).coveredLines('reading.txt', 2, 2), true);
     assert.equal(plan(agent).coveredLines('reading.txt', 3, 3), false);
-    assert.equal(seen(agent, conversion), false);
     for (const notice of [diagnostic, story]) {
       assert.ok(seen(agent, notice));
       assert.ok(!seen(agent, notice, 2));
@@ -456,27 +467,39 @@ test('grouped disclosure learns only delivered notices, keeps line roles and exp
     assert.ok(!seen(agent, '(+2 diagnostics: pages/1/diagnostics.json)'));
     assert.ok(!seen(agent, '(+1 more note, 2 diagnostics: issues.txt)'));
   }
-  assert.ok(!seen(replay(body.replace(diagnostic, '')), diagnostic));
-  assert.equal(plan(replay(body.replace(' · doc)', ' · doc selection)'))).coveredLines('reading.txt', 1, 1), false);
-  assert.equal(plan(replay(body.replace(' · doc)', ' · doc · regex "echo")'))).coveredLines('reading.txt', 1, 1), false);
+  // A tampered delivery digest declines the record; a navigation record carries no body spans.
+  const tampered = { session: {
+    deriveMessages: () => [{ role: 'tool', toolCallId: 'call-1', content: [{ type: 'text', text: 'tampered' }] }],
+    snapshotEvents: () => [{ type: 'tool/result',
+      data: { message: { toolCallId: 'call-1' }, meta: { docio: { disclosure: record } } } }],
+  } };
+  assert.ok(!seen(tampered, diagnostic));
+  const navigation = { ...record, rows: undefined };
+  const nav = { session: {
+    deriveMessages: () => [{ role: 'tool', toolCallId: 'call-1', content }],
+    snapshotEvents: () => [{ type: 'tool/result',
+      data: { message: { toolCallId: 'call-1' }, meta: { docio: { disclosure: navigation } } } }],
+  } };
+  assert.equal(plan(nav).coveredLines('reading.txt', 1, 1), false);
   tracker.resetSession(memory);
   assert.ok(!seen(memory, diagnostic));
 });
 
-
-test('delivery and session replay keep exact per-resource spans and ignore navigation snippets', async () => {
+test('grouped replay keeps exact per-resource spans and ignores navigation snippets', () => {
   const tracker = new SessionDisclosureTracker();
   const a = 'pages/1/reading.txt', b = 'pages/2/reading.txt';
-  const body = [
-    '(Base docio://a.pdf/versions/1 · pdf selection)',
-    '(Source pages/1)', '1: first', '3: third',
-    '(Source pages/2)', '2: second',
-  ].join('\n');
-  const blocks = [{ type: 'text', text: body }];
+  const content = [{ type: 'text', text: 'grouped reading' }];
+  const record = {
+    mount: 'a.pdf', version: 1, digest: deliveryDigest(content),
+    rows: [{ route: a, spans: [[1, 1], [3, 3]], last: 3 }, { route: b, spans: [[2, 2]], last: 2 }],
+  };
   const memory = { session: { header: { id: 'mem' } } };
-  tracker.commitDelivered(undefined, 'first', undefined, false, blocks, { agent: memory, mount: 'a.pdf', version: 1, route: a,
-    isDocumentReading: false, view: true });
-  const replay = { session: { deriveMessages: () => [{ role: 'tool', content: blocks }] } };
+  tracker.commitDelivered(undefined, 'first', undefined, { content }, { agent: memory, record });
+  const replay = { session: {
+    deriveMessages: () => [{ role: 'tool', toolCallId: 'call-1', content }],
+    snapshotEvents: () => [{ type: 'tool/result',
+      data: { message: { toolCallId: 'call-1' }, meta: { docio: { disclosure: record } } } }],
+  } };
   const seen = (agent, route, n) => tracker.planDisclosure(agent, 'a.pdf', 1, route, {
     isDocumentReading: true,
   }).coveredLines(route, n, n);
@@ -484,18 +507,27 @@ test('delivery and session replay keep exact per-resource spans and ignore navig
     assert.ok(seen(agent, a, 1) && seen(agent, a, 3) && !seen(agent, a, 2));
     assert.ok(!seen(agent, b, 1) && seen(agent, b, 2) && !seen(agent, b, 3));
   }
-  const nav = { session: { deriveMessages: () => [{ role: 'tool',
-    content: [{ type: 'text', text: body.replace('selection)', 'selection · regex "term")') }] }] } };
+  const nav = { session: {
+    deriveMessages: () => [{ role: 'tool', toolCallId: 'call-1', content }],
+    snapshotEvents: () => [{ type: 'tool/result',
+      data: { message: { toolCallId: 'call-1' }, meta: { docio: { disclosure: { ...record, rows: undefined } } } } }],
+  } };
   assert.equal(seen(nav, a, 1), false);
 });
 
 test('replayed context is not body, and visible intervals and navigation are isolated by source and visibility', () => {
   const tracker = new SessionDisclosureTracker();
-  const body = ['(Base docio://sheet.xlsx/versions/1 · xlsx hidden/sheets/1)',
-    '(Explore: index.txt)', '1- name', '3- a', '4- b', '9: total'].join('\n');
-  const messages = [{ role: 'tool', content: [{ type: 'text', text: body }] }];
-  const agent = { session: { deriveMessages: () => messages } };
+  const content = [{ type: 'text', text: 'sheet' }];
   const route = 'hidden/sheets/1/reading.txt';
+  const record = {
+    mount: 'sheet.xlsx', version: 1, digest: deliveryDigest(content),
+    notices: [{ route, keys: deliveredNoticeKeys(route, '(Explore: index.txt)', 512) }],
+    rows: [{ route, spans: [[9, 9]], last: 9 }],
+  };
+  const messages = [{ role: 'tool', toolCallId: 'call-1', content }];
+  const events = [{ type: 'tool/result',
+    data: { message: { toolCallId: 'call-1' }, meta: { docio: { disclosure: record } } } }];
+  const agent = { session: { deriveMessages: () => messages, snapshotEvents: () => events } };
   const plan = () => tracker.planDisclosure(agent, 'sheet.xlsx', 1, route, { isDocumentReading: false });
   const now = plan();
   assert.ok(!now.coveredLines(route, 1, 1) && !now.coveredLines(route, 3, 4));
@@ -505,7 +537,9 @@ test('replayed context is not body, and visible intervals and navigation are iso
     assert.equal(now.seenNotice(leaf, '(Explore: index.txt)'), false);
     assert.equal(now.coveredLines(leaf, 9, 9), false);
   }
-  messages.push({ role: 'tool', content: [{ type: 'text', text: body.replace('9: total', '10: more') }] });
+  messages.push({ role: 'tool', toolCallId: 'call-2', content });
+  events.push({ type: 'tool/result', data: { message: { toolCallId: 'call-2' },
+    meta: { docio: { disclosure: { ...record, rows: [{ route, spans: [[9, 10]], last: 10 }] } } } } });
   assert.ok(plan().coveredLines(route, 9, 10));
   assert.equal(now.coveredLines(route, 9, 10), false);
 });

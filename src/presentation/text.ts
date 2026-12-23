@@ -181,17 +181,6 @@ function lineNumber(line: string): number | undefined {
   return undefined;
 }
 
-// The delivered body has no wrapper lines: every row is a plugin line, a
-// numbered source row (`N: ` selected, `N- ` context), the `--` row-group
-// separator, or the blank separator before the footer.
-export function isEnvelopeLine(line: string): boolean {
-  return line === '' || line === GROUP_SEPARATOR || CONTENT_LINE.test(line) || lineNumber(line) !== undefined;
-}
-
-export function isEnvelopeContent(text: string): boolean {
-  return text.length > 0 && text.split('\n').every(isEnvelopeLine);
-}
-
 function assertNumbered(lines: readonly string[], first: number, last: number): void {
   let prior = first - 1;
   for (const line of lines) {

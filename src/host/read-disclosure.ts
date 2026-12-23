@@ -4,12 +4,7 @@ import type { TextResult } from '../presentation/reading.js';
 import type { DocumentDisclosureFlags } from '../presentation/window.js';
 import type { PendingDelivery, SessionDisclosureTracker } from './session-disclosure.js';
 import { isDocumentReading } from '../presentation/header.js';
-import { numberedLine, textEnvelope } from '../presentation/text.js';
-import { navigationEnvelope } from '../presentation/navigation.js';
-import { groupLines } from '../view/result.js';
-import { renderNotes } from '../presentation/notes.js';
-import type { ReadingLine } from '../read-window-types.js';
-import { parseResourceUri } from '../resource-uri.js';
+import { disclosureRecord } from '../presentation/disclosure.js';
 
 export function disclosureFor(binding: BoundView, notice: SourceChangeNotice, tracker: SessionDisclosureTracker | undefined,
   agent: unknown, dpi: number): DocumentDisclosureFlags {
@@ -25,43 +20,11 @@ export function disclosureFor(binding: BoundView, notice: SourceChangeNotice, tr
   });
 }
 
-export function pendingReading(value: TextResult, flags: DocumentDisclosureFlags | undefined,
-  agent: unknown, onDelivered?: () => void): PendingDelivery {
+export function pendingReading(value: TextResult, agent: unknown, onDelivered?: () => void): PendingDelivery {
   if (!value.source) throw new TypeError('Missing document source.');
-  // Keep a bounded receipt for the actual body rows, independent of heading,
-  // search and repeated-context rows that happen to carry the same numbers.
-  const rows = new Map<string, Set<string>>();
-  const hints = new Set<string>();
-  const addRows = (route: string, lines: readonly (ReadingLine & { role?: string })[]) => {
-    const expected = rows.get(route) ?? new Set<string>();
-    for (const line of lines) expected.add(numberedLine(line, line.role !== 'context'));
-    rows.set(route, expected);
-  };
-  const pending = {
-    agent, mount: value.source.mount, version: value.source.version, receipt: { hints, rows },
-    hasSourceChanged: !!value.sourceChanged, hasVersionHistoryHelp: !!value.versionHistoryHelp, onDelivered,
-  };
-  if (value.kind === 'docio-view') {
-    for (const line of value.hints ?? []) hints.add(line);
-    for (const group of groupLines(value)) {
-      for (const line of group.hints) hints.add(line);
-      if (value.mode === 'text') addRows(parseResourceUri(group.file_path).route, group.lines);
-    }
-    return { ...pending, route: parseResourceUri(value.groups[0]!.file_path).route, isDocumentReading: false, view: true };
-  }
-  const envelope = value.kind === 'docio-text' ? textEnvelope(value) : navigationEnvelope(value);
-  for (const line of envelope.preamble) hints.add(line);
-  if (value.kind === 'docio-text') addRows(value.route, value.lines);
-  const document = isDocumentReading(value);
-  const headerText = envelope.preamble.find(line => line.startsWith('(Base '));
-  const disclosedHeader = !!headerText && document && !!flags?.header && value.documentDisclosure !== 'compact';
-  const documentNotes = document && flags?.notes && !value.omitted.notes
-    ? renderNotes(value.notes, value.omitted, value.kind !== 'docio-search' && value.documentDisclosure !== 'compact') : undefined;
   return {
-    ...pending, route: value.route, isDocumentReading: document, disclosedHeader, headerText,
-    exploreLine: envelope.preamble.find(line => line.startsWith('(Explore: ')),
-    documentNotes,
-    lineSpan: value.kind === 'docio-text' && value.lines.length
-      ? { start: value.lines[0]!.number, end: value.lines.at(-1)!.number } : undefined,
+    agent,
+    record: disclosureRecord(value),
+    ...(onDelivered ? { onDelivered } : {}),
   };
 }

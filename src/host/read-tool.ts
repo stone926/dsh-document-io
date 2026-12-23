@@ -12,6 +12,7 @@ import { READ_PARAMETER_DESCRIPTIONS, readLimitDescription, READ_TOOL_DESCRIPTIO
 import { groupLines } from '../view/result.js';
 import { readCardWindow } from '../presentation/read-card.js';
 import { presentationMeta } from '../presentation/meta.js';
+import { disclosureRecord } from '../presentation/disclosure.js';
 import { renderNavigation } from '../presentation/navigation.js';
 import { renderText } from '../presentation/text.js';
 import type { DocumentDisclosureFlags } from '../presentation/window.js';
@@ -134,10 +135,9 @@ async function readText(
       throw error;
     });
     if (tool.disclosure && disclosureAgent) {
-      const pending = pendingReading(value, usedDisclosure, disclosureAgent, onConsumeChange);
+      const pending = pendingReading(value, disclosureAgent, onConsumeChange);
       if (exec.token) tool.disclosure.registerPending(exec.token, pending);
-      else tool.disclosure.commitDelivered(undefined, exec.callId, exec.parent, false,
-        renderValue(value), pending);
+      else tool.disclosure.commitDelivered(undefined, exec.callId, exec.parent, { content: renderValue(value) }, pending);
     }
     tool.protectedTargets.add(target.targetKey);
     ctx.emit('fs/observed', target, { kind: 'present', version: source.version as FsVersion }, operation.exec);
@@ -227,9 +227,13 @@ export function createReadDefinition(
         const groups = groupLines(read);
         const flat = { path: read.path, ...readCardWindow(groups) };
         const meta = !read.source && original.output.presentationMeta?.(args, flat);
+        const disclosure = disclosureRecord(read);
         return {
           ...(isRecord(meta) ? meta : flat),
-          docio: { kind: read.kind, mode: read.mode, groups, window: read.window },
+          docio: {
+            kind: read.kind, mode: read.mode, groups, window: read.window,
+            ...(disclosure ? { disclosure } : {}),
+          },
         } as unknown as JsonValue;
       },
     },
@@ -251,7 +255,7 @@ export function createReadDefinition(
     },
     execute: runtime.bind(({ service, caps }, input, exec) => executeRead({ ...tool, service, caps }, input, exec)),
     finalizeContent: (exec, result) => {
-      tool.disclosure?.commitDelivered(exec.token, exec.callId, exec.parent, result.isError, result.content);
+      tool.disclosure?.commitDelivered(exec.token, exec.callId, exec.parent, result);
       return undefined;
     },
   };
