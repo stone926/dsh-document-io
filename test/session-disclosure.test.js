@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { suite } from 'node:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { renderNavigation } from '../dist/presentation/navigation.js';
 import { renderText } from '../dist/presentation/text.js';
 import { fixtureWorkbook } from '../scripts/fixture-workbook.mjs';
 import { sessionHostHarness } from './host-document-fixture.js';
+import { suiteConcurrency } from './helpers/worker-pool.js';
 import { pdfDocumentBytes } from './pdf-native-fixture.js';
 
 const createHost = t => sessionHostHarness(t, { prefix: 'docio-session-disclosure-' });
+
+suite('session disclosure', { concurrency: suiteConcurrency(3) }, () => {
 
 test('session-level disclosure deduplicates document header/Explore/notes across offsets, outline, and search regardless of first offset', async t => {
   const { workspace, makeAgent, execute } = await createHost(t);
@@ -209,4 +212,6 @@ test('document-level notes are disclosed on first read (even at offset > 1), omi
   assert.match(afterCompact.text, /· 3 pages/u);
   assert.match(afterCompact.text, /\(Explore: index\.txt\)/u);
   assert.match(afterCompact.text, /No extractable text on page 2 \(1 of 3\)/u);
+});
+
 });

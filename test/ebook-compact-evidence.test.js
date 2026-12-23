@@ -10,6 +10,7 @@ import { exportEbookEvidence } from '../dist/ebook/ebook-evidence.js';
 import { readEvidence } from '../dist/ebook/ebook-evidence-store.js';
 import { safeLines } from '../dist/resource-projection-utils.js';
 import { traceEvidenceReads } from './ebook-fixtures.js';
+import { sharedWorkers } from './helpers/worker-pool.js';
 
 async function corruptChunk(registry, state, chunk) {
   const path = join(await registry.directory(state.mount), chunk.file), bytes = await readFile(path);
@@ -29,7 +30,7 @@ async function setup(t, { repeats = 80, paragraphs = 0, extraHtml = '' } = {}) {
   }));
   const workspace = await mkdtemp(join(tmpdir(), 'ebook-compact-evidence-'));
   const worker = { request: async () => { throw Error('Unexpected Office worker request'); }, dispose: async () => {} };
-  const service = new DocumentService({ readMaxLineLength: 160, parseTimeoutMs: 30_000 }, { workspace, officeWorker: worker }), services = [service];
+  const service = new DocumentService({ readMaxLineLength: 160, parseTimeoutMs: 30_000 }, { workspace, officeWorker: worker, ebookThread: sharedWorkers.ebookThread() }), services = [service];
   t.after(async () => { for (const current of services) await current.close(); await rm(workspace, { recursive: true, force: true }); });
   const source = { path: 'compact.epub', identity: 'compact-evidence', scope: 'test', world: 'compact-test', version: 'v1',
     stat: async () => ({ kind: 'file', version: 'v1', size: bytes.length }), open: async function* () { yield bytes; } };

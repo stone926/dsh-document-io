@@ -18,7 +18,8 @@ import { DocumentSchema } from '../dist/index.js';
 import { mountAdapters } from '../dist/host/mount.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
 import { createSession } from './session-fixture.js';
-import { removeTemporaryWorkspace, workspaceTemporary } from './workspace-temporary.js';
+import { sharedWorkers } from './helpers/worker-pool.js';
+import { removeTemporaryWorkspace } from './workspace-temporary.js';
 
 export async function makePdf(pages, { width = 360, height = 200, x = 24, y = 120, size = 16 } = {}) {
   const doc = await PDFDocument.create();
@@ -122,9 +123,10 @@ export function makePptx(slides) {
 }
 
 export async function hostHarness(t, { config = {}, attachmentConfig = {}, provider, modalities = ['text', 'image'], subagents, sessionId = 'session-phase1', prefix = 'dsh-host-' } = {}) {
-  const directory = await workspaceTemporary(prefix);
+  const directory = await sharedWorkers.workspace(prefix);
   const ctx = new Context();
-  const service = new WorkspaceServices(config, { getOfficeProvider: () => provider });
+  const pooled = await sharedWorkers.dependencies(config);
+  const service = new WorkspaceServices(config, { ...pooled, getOfficeProvider: () => provider });
   t.after(async () => {
     await ctx.fiber.dispose();
     await service.close();
@@ -187,7 +189,7 @@ export async function hostHarness(t, { config = {}, attachmentConfig = {}, provi
 }
 
 export async function sessionHostHarness(t, { configOverrides = {}, attachmentConfig = {}, prefix = 'docio-session-', logged = false } = {}) {
-  const dir = await workspaceTemporary(prefix);
+  const dir = await sharedWorkers.workspace(prefix);
   const workspace = join(dir, 'workspace');
   const dshHome = join(dir, 'home');
   await mkdir(workspace, { recursive: true });
@@ -216,7 +218,8 @@ export async function sessionHostHarness(t, { configOverrides = {}, attachmentCo
 
   await ctx.fiber.await();
   const config = DocumentSchema(configOverrides);
-  const services = new WorkspaceServices(config);
+  const pooled = await sharedWorkers.dependencies(configOverrides);
+  const services = new WorkspaceServices(config, pooled);
   await ctx.plugin({ name: 'docio-session-fixture', apply: scope => mountAdapters(scope, services, config) }).await();
 
   const intercept = new Map();

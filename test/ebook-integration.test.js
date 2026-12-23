@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { suite } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -16,6 +16,9 @@ import { assertDocioRead } from '../dist/contracts.js';
 import { projectEbookResources } from '../dist/ebook/ebook-projection.js';
 import { buildEbookHtmlExport } from '../dist/ebook/ebook-export.js';
 import { traceEvidenceReads } from './ebook-fixtures.js';
+import { sharedWorkers, suiteConcurrency } from './helpers/worker-pool.js';
+
+suite('ebook integration', { concurrency: suiteConcurrency(4) }, () => {
 
 test('selected Kindle chapter HTML retains its verified aid destination instead of linking to chapter top', async () => {
   const href = 'kindle:pos:fid:0001:off:0000';
@@ -52,7 +55,7 @@ async function directory(t) {
 async function setup(t, chapters, assets, config = {}) {
   const workspace = await mkdtemp(join(tmpdir(), 'docio-ebook-integration-')), bytes = book(chapters, assets);
   const worker = { request: async () => { throw new Error('Unexpected Office worker request from ebook reading'); }, dispose: async () => {} };
-  const service = new DocumentService({ parseTimeoutMs: 30000, ...config }, { workspace, officeWorker: worker });
+  const service = new DocumentService({ parseTimeoutMs: 30000, ...config }, { workspace, officeWorker: worker, ebookThread: sharedWorkers.ebookThread() });
   const services = [service];
   t.after(async () => { for (const current of services) await current.close(); await rm(workspace, { recursive: true, force: true }); });
   const source = { path: 'integration.epub', identity: 'integration.epub', version: 'v1', world: 'ebook-integration', scope: 'test',
@@ -570,4 +573,6 @@ test('lazy metadata continuation keeps its published line width when the service
   const after = await reopened.readResource({ ...args, resourceUri: metadataUri, limit: 2000 });
   assert.equal(after.totalLines, before.totalLines);
   assert.deepEqual(after.lines, before.lines);
+});
+
 });

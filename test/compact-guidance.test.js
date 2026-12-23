@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { hostHarness } from './host-document-fixture.js';
 import { DEFAULT_HOST_MAX_READ_IMAGES, resolveConfig } from '../dist/config.js';
 import { assertDocioRead } from '../dist/contracts.js';
 import { diagnosticText, diagnosticWriter } from '../dist/diagnostic-text.js';
@@ -214,7 +215,6 @@ test('cell hints compress only straight runs with consistent fields and a one-to
 });
 
 test('export keeps warnings and limits image suggestions to unseen pages at the requested version and DPI', async t => {
-  const { hostHarness } = await import('./host-document-fixture.js');
   const { pdfDocumentBytes } = await import('./pdf-native-fixture.js');
   const { join } = await import('node:path');
   const { writeFile } = await import('node:fs/promises');

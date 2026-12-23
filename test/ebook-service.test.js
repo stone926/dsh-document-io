@@ -9,6 +9,7 @@ import { DocumentService } from '../dist/document-service.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
 import { documentFormat } from '../dist/host/source.js';
 import { NodeDocumentJobs } from '../dist/node-document-jobs.js';
+import { sharedWorkers } from './helpers/worker-pool.js';
 
 function book({ missing = false } = {}) {
   return Buffer.from(zipSync({
@@ -29,7 +30,7 @@ function source(bytes, path = 'book.epub') {
 async function setup(t, config = {}) {
   const workspace = await mkdtemp(join(tmpdir(), 'docio-ebook-test-'));
   const worker = { request: async () => { throw new Error('Unexpected Office worker request from ebook reading'); }, dispose: async () => {} };
-  const service = new DocumentService({ ...config, parseTimeoutMs: 30000 }, { workspace, officeWorker: worker });
+  const service = new DocumentService({ ...config, parseTimeoutMs: 30000 }, { workspace, officeWorker: worker, ebookThread: sharedWorkers.ebookThread() });
   t.after(async () => { await service.close(); await rm(workspace, { recursive: true, force: true }); });
   return { service, workspace, args: { source: source(book()), format: 'epub', workspace } };
 }

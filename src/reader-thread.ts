@@ -3,9 +3,15 @@ import { aborted } from './errors.js';
 import { IdleTimer } from './node-document-jobs.js';
 import type { DocumentConfig } from './service-types.js';
 
+export interface ReaderThreadClient {
+  acquire(url: URL, limits: ResourceLimits, signal?: AbortSignal, key?: string): Promise<Worker>;
+  release(worker: Worker, usedBytes?: number): Promise<void>;
+  dispose(): Promise<void>;
+}
+
 // Owned by one serial NodeDocumentJobs queue. The caller marks a thread
 // reusable only after accepting the final reply for the current request.
-export class ReaderThread {
+export class ReaderThread implements ReaderThreadClient {
   live?: Worker;
   private key?: string;
   private readonly idleTimer = new IdleTimer();

@@ -23,6 +23,8 @@
   ],
   "scripts": {
     "test": "npm run build:dev && node scripts/test-runner.mjs --test test/*.test.js",
+    "test:fast": "npm run build:dev && node scripts/test-runner.mjs --test --fast test/*.test.js",
+    "test:profile": "npm run build:dev && node scripts/test-runner.mjs --test --profile test/*.test.js",
     "test:corpus": "node scripts/test-runner.mjs test/audit-documents.mjs",
     "build": "node scripts/build.mjs --prod",
     "typecheck": "tsc --noEmit && tsc -p test/types/tsconfig.json",

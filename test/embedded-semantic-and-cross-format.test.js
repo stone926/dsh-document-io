@@ -1,16 +1,21 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { rm } from 'node:fs/promises';
-import test from 'node:test';
+import test, { suite } from 'node:test';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { DocumentService } from '../dist/document-service.js';
 import { chooseEmbeddedSemanticName, withNumericSuffix } from '../dist/office/embedded-document-payload.js';
 import { fixtureWorkbook } from '../scripts/fixture-workbook.mjs';
 import { memorySource } from './core-facts-fixtures.js';
+import { sharedWorkers, suiteConcurrency } from './helpers/worker-pool.js';
 import { pdfDocumentBytes } from './pdf-native-fixture.js';
 import { embeddedStream } from './embedded-equation-fixture.js';
 import { docx } from './word-docx-fixture.js';
-import { workspaceTemporary } from './workspace-temporary.js';
+import { removeTemporaryWorkspace } from './workspace-temporary.js';
+
+async function openService(workspace) {
+  return new DocumentService({}, { ...await sharedWorkers.dependencies(), workspace });
+}
 
 const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -78,6 +83,8 @@ function minimalPptxWithOle(oleEntries) {
   return Buffer.from(zipSync(files));
 }
 
+suite('embedded semantic and cross-format', { concurrency: suiteConcurrency(3) }, () => {
+
 test('L1-L4 semantic naming precedence, placeholder filtering, no L5 position prefix, and numeric suffix formatting', () => {
   const digest = 'abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890';
   // L1 wins over L2/L3/L4
@@ -107,8 +114,8 @@ test('L1-L4 semantic naming precedence, placeholder filtering, no L5 position pr
 });
 
 test('6-char short fingerprint stays permanently pinned across content edits and service restarts', async t => {
-  const workspace = await workspaceTemporary('docio-pinned-short-fp-');
-  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const workspace = await sharedWorkers.workspace('pinned-short-fp');
+  t.after(() => removeTemporaryWorkspace(workspace));
 
   const wbV1 = fixtureWorkbook([{ name: 'Sheet1', rows: [{ cells: ['Alpha', 1] }] }]);
   const wbV2 = fixtureWorkbook([{ name: 'Sheet1', rows: [{ cells: ['Alpha', 999] }] }]);
@@ -120,7 +127,7 @@ test('6-char short fingerprint stays permanently pinned across content edits and
     { id: 'ole1', partName: 'oleObject1.xlsx', progId: 'Excel.Sheet.12', hostName: 'Object 1', bytes: wbV1 },
   ]));
 
-  const service1 = new DocumentService({}, { workspace });
+  const service1 = await openService(workspace);
   try {
     const readV1 = await service1.readResource({ source, format: 'pptx', page: 1, limit: 100 });
     const textV1 = readV1.lines.map(l => l.text).join('\n');
@@ -139,7 +146,7 @@ test('6-char short fingerprint stays permanently pinned across content edits and
     { id: 'ole1', partName: 'oleObject1.xlsx', progId: 'Excel.Sheet.12', hostName: 'Object 1', bytes: wbV2 },
   ]));
 
-  const service2 = new DocumentService({}, { workspace });
+  const service2 = await openService(workspace);
   try {
     const readV2 = await service2.readResource({ source, format: 'pptx', page: 1, limit: 100 });
     const textV2 = readV2.lines.map(l => l.text).join('\n');
@@ -157,11 +164,11 @@ test('6-char short fingerprint stays permanently pinned across content edits and
 });
 
 test('PPTX supports embedded PDF (raw and CFB CONTENTS stream) and auto-increments duplicate semantic names', async t => {
-  const workspace = await workspaceTemporary('docio-pptx-pdf-ole-');
-  const service = new DocumentService({}, { workspace });
+  const workspace = await sharedWorkers.workspace('pptx-pdf-ole');
+  const service = await openService(workspace);
   t.after(async () => {
     await service.close();
-    await rm(workspace, { recursive: true, force: true });
+    await removeTemporaryWorkspace(workspace);
   });
 
   const pdfA = pdfDocumentBytes([['Invoice Alpha Total 500']]);
@@ -205,11 +212,11 @@ test('PPTX supports embedded PDF (raw and CFB CONTENTS stream) and auto-incremen
 });
 
 test('Word (DOCX) mounts readable embedded XLSX and PDF objects with source-grouped previews and index', async t => {
-  const workspace = await workspaceTemporary('docio-word-embedded-');
-  const service = new DocumentService({}, { workspace });
+  const workspace = await sharedWorkers.workspace('word-embedded');
+  const service = await openService(workspace);
   t.after(async () => {
     await service.close();
-    await rm(workspace, { recursive: true, force: true });
+    await removeTemporaryWorkspace(workspace);
   });
 
   const embeddedBook = fixtureWorkbook([{ name: 'Budget', rows: [{ cells: ['Rent', 3200] }] }]);
@@ -272,11 +279,11 @@ test('Word (DOCX) mounts readable embedded XLSX and PDF objects with source-grou
 });
 
 test('Excel (XLSX) mounts readable embedded PDF and DOCX oleObjects and clears uninterpreted oleObject diagnostics', async t => {
-  const workspace = await workspaceTemporary('docio-xlsx-embedded-');
-  const service = new DocumentService({}, { workspace });
+  const workspace = await sharedWorkers.workspace('xlsx-embedded');
+  const service = await openService(workspace);
   t.after(async () => {
     await service.close();
-    await rm(workspace, { recursive: true, force: true });
+    await removeTemporaryWorkspace(workspace);
   });
 
   const embeddedDoc = withCoreTitle(docx('<w:p><w:r><w:t>Audit Footnote Details</w:t></w:r></w:p>'), 'Audit Notes');
@@ -344,4 +351,6 @@ test('Excel (XLSX) mounts readable embedded PDF and DOCX oleObjects and clears u
   assert.equal(idx.lines.length, 2);
   assert.match(idx.lines[0].text, /Sheet 1 object 1 \(DOCX\)/);
   assert.match(idx.lines[1].text, /Sheet 1 object 2 \(PDF\)/);
+});
+
 });

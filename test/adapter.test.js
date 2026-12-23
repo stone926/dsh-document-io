@@ -29,6 +29,7 @@ import { WorkspaceServices } from '../dist/workspace-services.js';
 import { epubFixture, mobiFixture } from './ebook-fixtures.js';
 import { nativeOfficeTest } from './native-office-scratch.js';
 import { removeTemporaryWorkspace, workspaceTemporary } from './workspace-temporary.js';
+import { sharedWorkers } from './helpers/worker-pool.js';
 import { DocumentResources } from '../dist/document-resources.js';
 import { hash } from '../dist/resource-registry.js';
 import { officeError } from '../dist/office/office-errors.js';
@@ -244,7 +245,7 @@ async function harness(t, overrides = {}, config = {}, plugin) {
 }
 
 test('real ebook Node output satisfies Host read/export schemas', async t => {
-  const service = new WorkspaceServices({});
+  const service = new WorkspaceServices({}, { ebookThread: sharedWorkers.ebookThread() });
   t.after(() => service.close());
   const h = await harness(t, {
     forWorkspace: workspace => service.forWorkspace(workspace),

@@ -22,7 +22,7 @@ import type { OfficeConversionResult } from './office/office-export.js';
 import { normalizeSelection } from './selection.js';
 import { DocumentResources } from './document-resources.js';
 import { InputSnapshots } from './input-snapshots.js';
-import { ReaderThread } from './reader-thread.js';
+import { ReaderThread, type ReaderThreadClient } from './reader-thread.js';
 import { EBOOK_SOURCES } from './ebook/ebook-packing.js';
 import { ebookHealth, readEbook, detectEbookFormat, runImageWorker, type ImageRequest } from './ebook/ebook-reader.js';
 import { isDocumentFormat, isEbook, isPresentation, isWorkbook, type OfficeConversionExportFormat, type OfficeFormat } from './document-formats.js';
@@ -77,14 +77,14 @@ export class DocumentService {
   private verifiedSources = new Map<string, VerifiedSourceRecord>();
   private readonly authorizedSources = new WeakMap<Source, VerifiedSourceRecord>();
   private ebookJobs: NodeDocumentJobs;
-  private readonly ebookThread: ReaderThread;
+  private readonly ebookThread: ReaderThreadClient;
   private formatJobs: NodeDocumentJobs;
   get pdfTextWorker(): WorkerClient {
     return this.nativeWorker ??= new PdfWorker(this.config, this.root);
   }
   constructor(config: PartialDocumentConfig = {}, dependencies: ServiceDependencies = {} as ServiceDependencies) {
     this.config = resolveConfig(config);
-    this.ebookThread = new ReaderThread(this.config);
+    this.ebookThread = dependencies.ebookThread ?? new ReaderThread(this.config);
     this.ebookJobs = new NodeDocumentJobs(this.config.maxQueuedJobs);
     this.formatJobs = new NodeDocumentJobs(this.config.maxQueuedJobs);
     this.cacheRoot = workspacePaths(dependencies.workspace).cache;

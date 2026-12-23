@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { suite } from 'node:test';
 import { createHash } from 'node:crypto';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import sharp from 'sharp';
@@ -10,8 +10,9 @@ import { DocumentService } from '../dist/document-service.js';
 import { planOutline } from '../dist/presentation/outline.js';
 import { publishPresentationEvidence } from '../dist/pptx/presentation-evidence.js';
 import { hostHarness } from './host-document-fixture.js';
+import { sharedWorkers, suiteConcurrency } from './helpers/worker-pool.js';
 import { memorySource } from './core-facts-fixtures.js';
-import { workspaceTemporary } from './workspace-temporary.js';
+import { removeTemporaryWorkspace, workspaceTemporary } from './workspace-temporary.js';
 import { frame, namedOlePackage, object } from './pptx-ole-fixture.js';
 import { fieldDiagram } from './office-image-fixtures.js';
 import { mathTypeOle } from './embedded-equation-fixture.js';
@@ -71,15 +72,16 @@ function file(poison = false, images, thirdSlide = false, unavailablePictures = 
 }
 
 async function service(t, input, config = {}) {
-  const workspace = await mkdtemp(join(tmpdir(), 'docio-pptx-public-'));
-  const app = new DocumentService(config, { workspace });
+  const workspace = await sharedWorkers.workspace('pptx');
+  const pooled = await sharedWorkers.dependencies(config);
+  const app = new DocumentService(config, { ...pooled, workspace });
   const derived = app.derive.bind(app);
   const calls = [];
   app.derive = async (op, args, options) => {
     if (op === 'parse') calls.push(args.page);
     return derived(op, args, options);
   };
-  t.after(async () => { await app.close(); await rm(workspace, { recursive: true, force: true }); });
+  t.after(async () => { await app.close(); await removeTemporaryWorkspace(workspace); });
   const source = { path: 'deck.pptx', identity: 'presentation-fixture', world: 'test', scope: 'test',
     stat: async () => ({ kind: 'file', version: 'v1', size: input.byteLength }), open: async function* () { yield input; } };
   return { app, args: { source, format: 'pptx' }, calls, workspace };
@@ -125,6 +127,8 @@ async function inkDeck({ rotate, differentId, customType } = {}) {
   bytes['ppt/media/pen.png'] = await sharp({ create: { width: 40, height: 20, channels: 4, background: 'black' } }).png().toBuffer();
   return Buffer.from(zipSync(bytes));
 }
+
+suite('PPTX resources', { concurrency: suiteConcurrency(4) }, () => {
 
 test('a checked ink layer projects one image while retaining all source appearances and mask pen coverage', async t => {
   const { app, args } = await service(t, await inkDeck());
@@ -617,7 +621,7 @@ test('embedded Office routes expose native reading and are bound to the verified
   assert.equal(image.width, 1);
   const imageExport = await app.exportResource({ ...args, resourceUri: imageUri, exportFormat: 'png' });
   assert.deepEqual(imageExport.mainFiles[0].data, image.image);
-  const reopened = new DocumentService({}, { workspace });
+  const reopened = new DocumentService({}, { ...await sharedWorkers.dependencies(), workspace });
   try {
     assert.deepEqual((await reopened.readResource({ ...args, resourceUri: uri, limit: 200 })).lines, nested.lines);
   } finally {
@@ -871,7 +875,7 @@ test('published PPTX pictures resolve checked slices from one pack after a servi
   assert.deepEqual((await readdir(directory)).filter(name => /\.(?:jpg|pptimg)$/.test(name)), [locations[0].file]);
 
   await app.close();
-  const restarted = new DocumentService({}, { workspace });
+  const restarted = new DocumentService({}, { ...await sharedWorkers.dependencies(), workspace });
   t.after(() => restarted.close());
   const render = route => restarted.renderResource({ ...args, resourceUri: `${reading.root}/${route}`, imageOutput: 'attachment' });
   assert.deepEqual((await render(routes[1])).image, jpeg[1]);
@@ -980,7 +984,7 @@ test('published presentation evidence keeps formatting and cursors across a rest
     assert.ok(state.resources[route].raw);
   }
   await app.close();
-  const restarted = new DocumentService({}, { workspace });
+  const restarted = new DocumentService({}, { ...await sharedWorkers.dependencies(), workspace });
   t.after(() => restarted.close());
   for (const body of [root, slide]) {
     assert.deepEqual(await restarted.readResource({ ...args, resourceUri: body.resourceUri, limit: 3 }), body);
@@ -1266,4 +1270,6 @@ test('table notation follows visible records across the slide and its table rout
   assert.match(again.content[0].text, /overlapping tables/);
   assert.match(again.content[0].text, /3: r1c1:r1c2="Merged heading"/);
   assert.doesNotMatch(again.content[0].text, /rNcM/);
+});
+
 });

@@ -20,11 +20,20 @@ import { currentRecoveryMode } from '../recovery-policy.js';
 
 const workerUrl = distUrl('word-worker.js');
 
+let implementation: Promise<string> | undefined;
+
 async function implementationDigest(): Promise<string> {
   const hash = createHash('sha256');
   await hashDistModules(hash, 'word');
   for (const asset of [SYMBOL_MAPS_FILE, ADOBE_GLYPH_LIST_FILE, ZAPF_DINGBATS_GLYPH_LIST_FILE]) hash.update(await readFile(asset));
   return hash.digest('hex');
+}
+
+function cachedImplementationDigest(): Promise<string> {
+  return implementation ??= implementationDigest().catch(error => {
+    implementation = undefined;
+    throw error;
+  });
 }
 
 export function wordWorkerConfig(config: DocumentConfig): WordWorkerConfig {
@@ -66,7 +75,6 @@ function builtGraph(value: unknown): WordBuiltGraph {
 }
 
 export class WordReader implements WordReaderClient {
-  private implementation?: Promise<string>;
   private readonly thread: ReaderThread;
   private readonly controller = new AbortController();
   private readonly jobs: NodeDocumentJobs;
@@ -82,7 +90,7 @@ export class WordReader implements WordReaderClient {
     aborted(signal);
     const recoveryMode = currentRecoveryMode(this.config.recoveryMode);
     const [implementation, sharp] = await Promise.all([
-      this.implementation ??= implementationDigest().catch(error => { this.implementation = undefined; throw error; }),
+      cachedImplementationDigest(),
       sharpInstallationIdentity(),
     ]);
     aborted(signal);

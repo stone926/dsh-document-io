@@ -1,6 +1,6 @@
 import { wordEvidencePath } from '../dist/word/word-routes.js';
 import { resolvePages } from '../dist/view/pages.js';
-import test from 'node:test';
+import test, { suite } from 'node:test';
 import assert from 'node:assert/strict';
 import { zipSync, unzipSync, strToU8 } from 'fflate';
 
@@ -29,7 +29,8 @@ import {docx, R} from './word-docx-fixture.js';
 import {docCachedPictureFixture,docPicfPngFixture} from './doc-fields-fixture.js';
 import { projectWordResource, wordResourceProjector } from '../dist/word/word-projector.js';
 import { memorySource } from './core-facts-fixtures.js';
-import { workspaceTemporary } from './workspace-temporary.js';
+import { workspaceTemporary, removeTemporaryWorkspace } from './workspace-temporary.js';
+import { sharedWorkers, suiteConcurrency } from './helpers/worker-pool.js';
 import sharp from 'sharp';
 const putGraph=(registry,state,value)=>registry.putBytes(state,fixtureGraphBytes(value),'jsonl');
 const place=object=>JSON.stringify(object.locator);
@@ -45,10 +46,12 @@ function source(name='a #%.docx') {
  stat:async()=>({kind:'file',version:value,size:Buffer.byteLength(content)}),open:async function*(){yield Buffer.from(content)}};
 }
 
+suite('word resources', { concurrency: suiteConcurrency(4) }, () => {
+
 test('Word serves the original JPEG and materializes separate PNGs for cropped occurrences and PNG export', async t => {
- const workspace=await mkdtemp(join(tmpdir(),'word-preview-delivery-'));
- const service=new DocumentService({}, {workspace});
- t.after(async()=>{await service.close(); await rm(workspace,{recursive:true,force:true});});
+ const workspace=await sharedWorkers.workspace('word-preview-delivery');
+ const service=new DocumentService({}, {...await sharedWorkers.dependencies(), workspace});
+ t.after(async()=>{await service.close(); await removeTemporaryWorkspace(workspace);});
  const pixels=Buffer.from(Array.from({length:12*8}, (_, at)=>at%12<6?[230,10,20]:[5,20,240]).flat());
  const jpeg=await sharp(pixels,{raw:{width:12,height:8,channels:3}}).jpeg({chromaSubsampling:'4:4:4',quality:100}).withMetadata({orientation:6}).toBuffer();
  const png=await sharp(pixels,{raw:{width:12,height:8,channels:3}}).png().toBuffer();
@@ -94,9 +97,9 @@ test('Word serves the original JPEG and materializes separate PNGs for cropped o
 });
 
 test('DOC serves the original admitted PICF image and applies a source crop recorded in OfficeArt', async t => {
- const workspace=await mkdtemp(join(tmpdir(),'doc-picf-delivery-'));
- const service=new DocumentService({}, {workspace});
- t.after(async()=>{await service.close(); await rm(workspace,{recursive:true,force:true});});
+ const workspace=await sharedWorkers.workspace('doc-picf-delivery');
+ const service=new DocumentService({}, {...await sharedWorkers.dependencies(), workspace});
+ t.after(async()=>{await service.close(); await removeTemporaryWorkspace(workspace);});
  for(const cropped of [false,true]) {
   const raw=Buffer.from([0,255,0,0,0,0,255]);
   const picture=docPicfPngFixture({width:2,height:1,raw,blipProperties:cropped?[[0x102,32768],0x104]:[0x104]});
@@ -1477,4 +1480,6 @@ test('derived diagram addresses bind to the layout only for generated PDF marker
   const count = pdfVectorDiagramNote(6, 2);
   assert.equal(bindPdfImageNote(count, { ...source, reason: 'vector-diagram-note' }, 'layout/pages/6'), count);
   assert.equal(bindPdfImageNote(line, { ...source, origin: 'source' }, 'layout/pages/6'), line);
+});
+
 });

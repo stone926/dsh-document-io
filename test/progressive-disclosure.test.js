@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { suite } from 'node:test';
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -14,9 +14,12 @@ import { resolveAdapterCaps } from '../dist/config.js';
 import { fixtureWorkbook } from '../scripts/fixture-workbook.mjs';
 import { epubFixture } from './ebook-fixtures.js';
 import { sessionHostHarness } from './host-document-fixture.js';
+import { suiteConcurrency } from './helpers/worker-pool.js';
 import { pdfDocumentBytes } from './pdf-native-fixture.js';
 
 const createLoggedHost = (t, configOverrides = {}, attachmentConfig = {}) => sessionHostHarness(t, { configOverrides, attachmentConfig, prefix: 'docio-pdd-', logged: true });
+
+suite('progressive disclosure', { concurrency: suiteConcurrency(4) }, () => {
 
 test('unit text leaf resolves to sibling image, non-main leaves preserve unit, and conflict hints preserve valid options', () => {
   const caps = resolveAdapterCaps({});
@@ -476,4 +479,6 @@ test('a delivered EPUB root window discloses the section count once without repe
   assert.equal(first.text.match(/Chapter/g)?.length, 1);
   assert.doesNotMatch((await read(a)).text, / · 1 section\)/);
   assert.match((await read(makeAgent('epub-b'))).text, / · 1 section\)/);
+});
+
 });

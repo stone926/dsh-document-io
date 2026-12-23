@@ -1,5 +1,5 @@
 import { resolvePages } from '../dist/view/pages.js';
-import test from 'node:test';
+import test, { suite } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,6 +12,9 @@ import { extractionAccounting, extractionAlert } from '../dist/reading-semantics
 import { keepDecodedStructure, takeDecodedStructure } from '../dist/decoded-structure.js';
 import { noteText, resultNotes } from '../dist/presentation/notes.js';
 import { selectedSlideFixture } from './pptx-structured-fixture.js';
+import { suiteConcurrency } from './helpers/worker-pool.js';
+
+suite('resource lifecycle', { concurrency: suiteConcurrency(4) }, () => {
 
 test('symbol audit routes resolve and structured accounting controls header quality', async t=>{
   const {service}=await setup(t);
@@ -828,4 +831,6 @@ test('streamed registry commits a multi-chunk presentation reading with a verifi
   assert.equal(second.resourceUri, first.resourceUri);
   assert.equal(second.totalLines, first.totalLines);
   assert.deepEqual(second.lines, first.lines);
+});
+
 });

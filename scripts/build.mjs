@@ -76,10 +76,7 @@ try {
   await filesIn(clean);
   await rm(clean, { recursive: true, force: true });
   await mkdir(output, { recursive: true });
-  tsc(['--noEmit']);
   tsc(development ? [] : ['--emitDeclarationOnly', '--sourceMap', 'false', '--outDir', output]);
-  await contracts();
-  await cp(join(root, 'src/assets'), join(output, 'assets'), { recursive: true });
   const { build, version: esbuildVersion } = await import('esbuild');
   const manifest = await json(join(root, 'package.json'));
   const clientOptions = {
@@ -89,7 +86,11 @@ try {
     banner: { js: 'window.__ModuleLoader__.load({id:' + JSON.stringify(manifest.name) + ',factory:require=>{' },
     footer: { js: 'return docio.createClient(require("react"))}});' },
   };
-  const client = await build(clientOptions);
+  const [, , client] = await Promise.all([
+    contracts(),
+    cp(join(root, 'src/assets'), join(output, 'assets'), { recursive: true }),
+    build(clientOptions),
+  ]);
   if (!development) {
     const packageLock = await json(join(root, 'package-lock.json'));
     const typescriptVersion = require('typescript/package.json').version;

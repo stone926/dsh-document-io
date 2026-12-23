@@ -1,7 +1,7 @@
 import { escapePortableMarkdown } from '../dist/portable-text.js';
 import { renderConnectionsMermaid } from '../dist/mermaid-projection.js';
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { suite } from 'node:test';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -14,7 +14,10 @@ import { publishExport } from '../dist/host/export-publisher.js';
 import { classifyOutputPath, validateExportOptions } from '../dist/export/plan.js';
 import { portableResource } from '../dist/portable-export.js';
 import { hostHarness, makePdf as makeFixturePdf } from './host-document-fixture.js';
+import { suiteConcurrency } from './helpers/worker-pool.js';
 import { scriptText } from '../dist/office/office-scripts.js';
+
+suite('export contract', { concurrency: suiteConcurrency(3) }, () => {
 
 test('presentation HTML renders baseline pairs but leaves literal markup, code and attributes escaped', async () => {
   const lines = ['x' + scriptText('1 & 2', 'sub') + '+y' + scriptText('3', 'sup'),
@@ -619,4 +622,6 @@ test('paragraph columns are exported once from their typed cells with safe scrip
   const md = await portableResource({}, {}, view, 'markdown');
   assert.match(md, /\| Proof \| Reason \|\n\| --- \| --- \|\n\| Q<sub>2<\/sub> \| x&lt;y \|/u);
   assert.doesNotMatch(md, /<img|record|header/u);
+});
+
 });

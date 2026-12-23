@@ -1,26 +1,29 @@
 import assert from 'node:assert/strict';
 import { readFile, rm } from 'node:fs/promises';
-import test from 'node:test';
+import test, { suite } from 'node:test';
 import { DocumentService } from '../dist/document-service.js';
 import { docioImageContent } from '../dist/presentation/image.js';
 import { fixturePresentation } from '../scripts/fixture-presentation.mjs';
 import { memorySource } from './core-facts-fixtures.js';
+import { sharedWorkers, suiteConcurrency } from './helpers/worker-pool.js';
 import { pdfDocumentBytes } from './pdf-native-fixture.js';
 import { frame, namedOlePackage, object, olePresentation, oleRelation } from './pptx-ole-fixture.js';
 import { docx } from './word-docx-fixture.js';
-import { workspaceTemporary } from './workspace-temporary.js';
+import { removeTemporaryWorkspace } from './workspace-temporary.js';
 
 async function documentService(t) {
-  const workspace = await workspaceTemporary('docio-alias-revision-');
-  const service = new DocumentService({}, { workspace });
+  const workspace = await sharedWorkers.workspace('alias');
+  const service = new DocumentService({}, { ...await sharedWorkers.dependencies(), workspace });
   t.after(async () => {
     await service.close();
-    await rm(workspace, { recursive: true, force: true });
+    await removeTemporaryWorkspace(workspace);
   });
   return service;
 }
 
 const denied = { code: 'DOCUMENT_RESOURCE_ACCESS_DENIED' };
+
+suite('alias revisions', { concurrency: suiteConcurrency(3) }, () => {
 
 test('Word inventory links use the requested address style regardless of cache order', async t => {
   const service = await documentService(t);
@@ -243,4 +246,6 @@ test('a same-filename child follows parent A to B to restored A without changing
   assert.deepEqual(restored.lines, first.lines);
   assert.deepEqual((await readChild(first.resourceUri)).lines, first.lines);
   assert.deepEqual((await readChild(second.resourceUri)).lines, second.lines);
+});
+
 });

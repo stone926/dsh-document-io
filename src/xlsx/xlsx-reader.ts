@@ -18,6 +18,8 @@ const limitKeys = ['maxInputBytes', 'maxArchiveEntries', 'maxUncompressedBytes',
   'maxRangeCells', 'maxArtifactBytes', 'readMaxLineLength',
   'maxImageBytes', 'maxImagePixels', 'maxEmbeddedDepth'] as const;
 
+let implementation: Promise<string> | undefined;
+
 async function implementationDigest() {
   const hash = createHash('sha256');
   await hashDistModules(hash, 'xlsx');
@@ -26,11 +28,17 @@ async function implementationDigest() {
   return hash.digest('hex');
 }
 
+function cachedImplementationDigest(): Promise<string> {
+  return implementation ??= implementationDigest().catch(error => {
+    implementation = undefined;
+    throw error;
+  });
+}
+
 interface Reply { usedBytes?: number; result?: WorkerResult; error?: { code: string; message: string; details: Record<string, unknown> } }
 
 export class XlsxReader implements WorkerClient {
   readonly cleanupFailure = null;
-  private identity?: Promise<string>;
   private readonly thread: ReaderThread;
   private controller = new AbortController();
   private jobs: NodeDocumentJobs;
@@ -44,7 +52,7 @@ export class XlsxReader implements WorkerClient {
     aborted(signal);
     const recoveryMode = data.recoveryMode ?? currentRecoveryMode(data.config?.recoveryMode ?? this.config.recoveryMode);
     const limits = Object.fromEntries(limitKeys.map(key => [key, this.config[key]]));
-    const implementation = await (this.identity ??= implementationDigest().catch(error => { this.identity = undefined; throw error; }));
+    const implementation = await cachedImplementationDigest();
     const fingerprint = createHash('sha256').update(implementation)
       .update(JSON.stringify({ limits, recoveryMode })).digest('hex');
     if (op === 'health') return { workbookFingerprint: fingerprint, format: data.format ?? 'xlsx' };

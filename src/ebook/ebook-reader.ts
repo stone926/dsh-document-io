@@ -1,4 +1,4 @@
-import { ReaderThread } from '../reader-thread.js';
+import { ReaderThread, type ReaderThreadClient } from '../reader-thread.js';
 import type { EbookRequest } from '../ebook-worker.js';
 import type { EbookWorkerFailure } from './ebook-worker-failure.js';
 import { Worker } from 'node:worker_threads';
@@ -67,7 +67,7 @@ export async function ebookHealth(config: DocumentConfig): Promise<{ parseFinger
 
 export async function readEbook(
   source: string, outputDir: string, format: string, config: DocumentConfig, signal?: AbortSignal, expectedFingerprint?: string,
-  thread = new ReaderThread({ workerIdleMemoryMb: 0, workerIdleMs: 0 }), deferSourceImages = false,
+  thread: ReaderThreadClient = new ReaderThread({ workerIdleMemoryMb: 0, workerIdleMs: 0 }), deferSourceImages = false,
 ): Promise<WorkerResult> {
   aborted(signal);
   const { parseFingerprint } = await ebookHealth(config);

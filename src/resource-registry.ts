@@ -891,7 +891,7 @@ export class ResourceRegistry {
     const token = randomBytes(16).toString('hex'), lock = join(this.root, '.aliases.lock.json');
     const candidate = join(this.root, `.alias-lock-${token}.json`);
     await writeFile(candidate, JSON.stringify({pid:process.pid,token}), {flag:'wx',mode:0o600});
-    const start = Date.now(); let acquired = false;
+    const start = Date.now(); let acquired = false; let attempt = 0;
     try {
       while (!acquired) {
         aborted(signal);
@@ -904,7 +904,7 @@ export class ResourceRegistry {
             try {process.kill(owner.pid,0);} catch(dead) {if(errorCode(dead)==='ESRCH'){await this.recoverLock(lock,owner,candidate,signal);continue;}}
           } catch(race) {if(errorCode(race)==='ENOENT')continue;throw race;}
           if(Date.now()-start>this.waitMs) throw new DocumentError('DOCUMENT_BUSY','Document alias registration is busy.',{retryable:true});
-          await new Promise(done=>setTimeout(done,25));
+          await new Promise(done=>setTimeout(done,Math.min(25,2+attempt++*3)));
         }
       }
       return await work();
@@ -920,6 +920,7 @@ export class ResourceRegistry {
     const candidate = join(directory, `.lock-${token}.json`);
     await writeFile(candidate, JSON.stringify({ pid: process.pid, token }), { flag: 'wx', mode: 0o600 });
     const start = Date.now();
+    let attempt = 0;
     try { while (true) {
       aborted(signal);
       try { await link(candidate, lock); break; }
@@ -933,7 +934,7 @@ export class ResourceRegistry {
           }
         } catch (race) { if (errorCode(race) === 'ENOENT') continue; throw race; }
         if (Date.now() - start > this.waitMs) throw new DocumentError('DOCUMENT_BUSY', 'Another request owns this resource; retry after it finishes.', { retryable: true, retryClass: 'after-capacity' });
-        await new Promise(done => setTimeout(done, 25));
+        await new Promise(done => setTimeout(done, Math.min(25, 2 + attempt++ * 3)));
       }
     } } catch (error) { await rm(candidate, { force: true }); throw error; }
     try {

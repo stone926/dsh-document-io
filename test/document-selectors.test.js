@@ -2,7 +2,7 @@ import { createSearch } from '../dist/view/search.js';
 import { assertView } from '../dist/view/contract.js';
 import { renderView } from '../dist/presentation/view.js';
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { suite } from 'node:test';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -16,6 +16,7 @@ import sharp from 'sharp';
 import { assertDocioRead, exportSchema, readBaseSchema } from '../dist/contracts.js';
 import { validateOpenDocument } from '../dist/office/office-package-validation.js';
 import { hostHarness, makeXlsx, makePptx } from './host-document-fixture.js';
+import { suiteConcurrency } from './helpers/worker-pool.js';
 
 const encoder = new TextEncoder();
 
@@ -63,6 +64,8 @@ function makeOdf(format, mime) {
     'content.xml': strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0">${format}</office:document-content>`),
   }));
 }
+
+suite('document selectors', { concurrency: suiteConcurrency(4) }, () => {
 
 test('pages handles ordered text leaves, multi-page images, dpi validation and cross-tool guidance', async t => {
   const h = await hostHarness(t);
@@ -864,4 +867,6 @@ test('workbook literal, field and regex windows agree on multiple matches and de
       assert.throws(() => assertDocioRead(invalid));
     }
   }
+});
+
 });

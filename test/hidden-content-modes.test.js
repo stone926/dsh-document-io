@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { suite } from 'node:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PDFDocument, rgb, PDFName, PDFNumber, PDFString, StandardFonts, pushGraphicsState, popGraphicsState, PDFOperator, PDFOperatorNames } from '@cantoo/pdf-lib';
@@ -9,9 +9,12 @@ import { parseImageRequest, parseReadRequest } from '../dist/host/request.js';
 import { validateExportOptions } from '../dist/export/plan.js';
 import { parseResourceUri } from '../dist/resource-uri.js';
 import { hostHarness, makePptx } from './host-document-fixture.js';
+import { suiteConcurrency } from './helpers/worker-pool.js';
 import { docx, W } from './word-docx-fixture.js';
 
 const caps = resolveAdapterCaps({});
+
+suite('hidden content modes', { concurrency: suiteConcurrency(3) }, () => {
 
 test('content basis URI grammar supports hidden/ and all/, normalizes compound order, and rejects invalid combinations', () => {
   const hiddenRoot = parseResourceUri('docio://deck.pptx/hidden');
@@ -388,4 +391,6 @@ test('Ebook separates static hidden elements and nonlinear chapters while exempt
   const cleanAll = await h.call('read', { file_path: 'clean.epub', content: 'all' });
   assert.equal(cleanAll.isError, false, JSON.stringify(cleanAll.error));
   assert.match(cleanAll.content[0].text, /Clean body only/);
+});
+
 });

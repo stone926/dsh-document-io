@@ -80,6 +80,7 @@ export interface ServiceDependencies {
   decodedStates?: import('./decoded-states.js').DecodedStates;
   workspace: string; officeWorker?: WorkerClient; workbookWorker?: WorkerClient; rendererWorker?: WorkerClient; pdfTextWorker?: WorkerClient;
   wordReader?: WordReaderClient;
+  ebookThread?: import('./reader-thread.js').ReaderThreadClient;
   rangeRenderer?: OfficeRangeRenderer;
   officePdf?: OfficePdfAdapter; provider?: unknown; getOfficeProvider?: () => unknown;
 }
