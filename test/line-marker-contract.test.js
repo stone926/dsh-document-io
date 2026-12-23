@@ -67,6 +67,7 @@ test('assertDocioRead rejects spoofed markers on text, context, view, and plain-
   const baseView = {
     kind: 'docio-view',
     path: 'sample.pdf',
+    root,
     source: pdfSource,
     mode: 'text',
     notes: [],
@@ -249,6 +250,7 @@ test('forged marker-like source lines never spoof view road signs, sheet headers
   const validContextView = {
     kind: 'docio-view',
     path: 'book.xlsx',
+    root: xlsxRoot,
     source: xlsxSource,
     mode: 'text',
     notes: [],

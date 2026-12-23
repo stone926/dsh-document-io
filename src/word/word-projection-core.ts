@@ -193,6 +193,7 @@ export interface Flow {
   spans: WordSourceSpan[];
   blocks: LineBlock[];
   tableContexts: TableContinuationContext[];
+  tableRows?: import('../grid-types.js').WorksheetRowRun[];
   generated: WordSourceMap['generated'];
   bytes: number;
   mapOnly?: true;

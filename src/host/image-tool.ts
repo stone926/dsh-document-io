@@ -7,7 +7,7 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values';
 import type {} from '@deepseek-ai/dsh-agent';
 import type { ImageAttachmentRef, SaveImageAttachment } from '@deepseek-ai/dsh-attachment';
 import type {} from '@deepseek-ai/dsh-llm';
-import { DEFAULT_HOST_MAX_READ_IMAGES, type AdapterCaps } from '../config.js';
+import { DEFAULT_HOST_MAX_READ_IMAGES, MIN_RENDER_DPI, type AdapterCaps } from '../config.js';
 import type { WorkspaceServices } from '../workspace-services.js';
 import type { AdapterRuntime } from './adapter-runtime.js';
 import type { ImageReadItem, ImageReadResult, ResourceRenderBatchResult } from '../resource-types.js';
@@ -24,7 +24,7 @@ import { HostDocumentError, toHostError } from './errors.js';
 import type { ImageRequest, ToolArgs } from './request.js';
 import { parseImageRequest } from './request.js';
 import { planReadWithChangeNotice } from './read-change.js';
-import { imageReadSchema } from './schemas.js';
+import { imageSdkSchema, mergeImageSdkSchema } from './schemas.js';
 import type { PendingDelivery, SessionDisclosureTracker } from './session-disclosure.js';
 import {
   assertResourceVersion,
@@ -69,8 +69,15 @@ function requireAttachments(ctx: Context) {
   return attachments;
 }
 
+export const MAX_OVERVIEW_PANELS = 36;
+
 function imageCountLimit(perMessage?: number): number {
   return perMessage ?? DEFAULT_HOST_MAX_READ_IMAGES;
+}
+
+function overviewPanelDpi(requestedDpi: number | undefined, defaultDpi: number, panelCount: number | undefined): number | undefined {
+  if (requestedDpi !== undefined || !panelCount || panelCount <= 4) return requestedDpi;
+  return Math.max(MIN_RENDER_DPI, Math.min(defaultDpi, Math.round((defaultDpi * 2) / Math.sqrt(panelCount))));
 }
 
 export function imageHintLimit(ctx: Context, _caps: AdapterCaps) {
@@ -113,8 +120,12 @@ export async function renderDocumentImage(
     const attachments = requireAttachments(ctx);
     await assertImageRoute(ctx, operation.exec, path);
     const limits = attachments.imageLimits;
-    const effectiveMaxImages = imageCountLimit(limits.maxImagesPerMessage);
-    const effectiveMaxTotalBytes = limits.maxMessageImageBytes ?? caps.maxImageBytes * effectiveMaxImages;
+    const effectiveMaxImages = isPtcChild
+      ? Math.min(MAX_OVERVIEW_PANELS, caps.maxDocumentPages)
+      : imageCountLimit(limits.maxImagesPerMessage);
+    const effectiveMaxTotalBytes = isPtcChild
+      ? Math.max(limits.maxMessageImageBytes ?? 0, caps.maxArtifactBytes)
+      : (limits.maxMessageImageBytes ?? caps.maxImageBytes * effectiveMaxImages);
     const effectiveMaxSingleBytes = Math.min(caps.maxImageBytes, limits.maxImageBytes, limits.maxMessageImageBytes ?? limits.maxImageBytes);
     if (Array.isArray(pagesSelection) && pagesSelection.length > effectiveMaxImages) {
       throw new HostDocumentError(
@@ -127,6 +138,12 @@ export async function renderDocumentImage(
     sourceFormat = resource?.format ?? format;
     operation.stage('render');
     const workspace = callingWorkspace(exec);
+    const effectiveDpi = isPtcChild && Array.isArray(pagesSelection)
+      ? overviewPanelDpi(dpi, caps.renderDpi, pagesSelection.length)
+      : dpi;
+    const renderLimits = isPtcChild
+      ? { ...limits, maxImagesPerMessage: effectiveMaxImages, maxMessageImageBytes: effectiveMaxTotalBytes }
+      : limits;
     const renderInput = {
       source,
       recoveryMode,
@@ -136,12 +153,12 @@ export async function renderDocumentImage(
       signal: operation.signal,
       pages: pagesSelection,
       ...(Array.isArray(pagesSelection) && pagesSelection.length === 1 ? { page: pagesSelection[0] } : {}),
-      dpi,
+      dpi: effectiveDpi,
       maxImages: effectiveMaxImages,
       maxTotalImageBytes: effectiveMaxTotalBytes,
       selection,
       worksheetReferences,
-      imageLimits: limits,
+      imageLimits: renderLimits,
       imageOutput: 'attachment' as const,
       resourceUri: resource?.uri ?? (isDocioPath(path) ? path : undefined),
     };
@@ -181,13 +198,14 @@ export async function renderDocumentImage(
     assertResourceVersion(path, batch.source);
     await assertSourceVersion(source, operation.signal);
     let totalBytes = 0;
+    const willOverview = isPtcChild && batch.items.length > 1;
     for (const rendered of batch.items) {
       const mediaType = rendered.mimeType ?? 'image/png';
       if (!limits.mediaTypes.includes(mediaType)) {
         throw new HostDocumentError('DOCUMENT_BACKEND_UNAVAILABLE', 'The attachment service does not accept the rendered image format.');
       }
-      if (rendered.image.length > effectiveMaxSingleBytes ||
-          Math.max(rendered.width, rendered.height) > limits.maxImageDimension || rendered.width * rendered.height > limits.maxImagePixels) {
+      if (!willOverview && (rendered.image.length > effectiveMaxSingleBytes ||
+          Math.max(rendered.width, rendered.height) > limits.maxImageDimension || rendered.width * rendered.height > limits.maxImagePixels)) {
         throw new HostDocumentError('DOCUMENT_TOO_LARGE', 'The selected image exceeds the attachment service’s input limits; select a smaller range or lower dpi.');
       }
       totalBytes += rendered.image.length;
@@ -195,7 +213,7 @@ export async function renderDocumentImage(
         throw new HostDocumentError('DOCUMENT_TOO_LARGE', 'Rendered images exceed the per-message byte budget; select fewer pages, a smaller range, or lower dpi.');
       }
     }
-    const overview = isPtcChild && batch.items.length > 1
+    const overview = willOverview
       ? await imageOverview(service.forWorkspace(workspace), batch, limits, effectiveMaxSingleBytes, operation.signal)
       : undefined;
     const imagesToSave = overview ? [overview.item] : batch.items;
@@ -240,9 +258,8 @@ export async function renderDocumentImage(
       ...(overview ? { panels: overview.panels } : batch.dpi !== undefined && { dpi: batch.dpi }),
       ...(unitTotal !== undefined ? { unitTotal } : {}),
       images,
-      notes: resultNotes(batch.alerts, batch.source.format),
+      notes: resultNotes(batch.alerts, batch.source.format, {}, { image: true }),
     };
-    const disclosureAgent = isPtcChild ? undefined : exec.agent;
     const deferConsume = exec.token !== undefined && !isPtcChild;
     let onConsumeChange: (() => void) | undefined;
     const result = await planReadWithChangeNotice(
@@ -257,15 +274,16 @@ export async function renderDocumentImage(
       },
       {
         disclosure,
-        agent: disclosureAgent,
+        agent: exec.agent,
         isExplicitVersion,
+        readOnly: isPtcChild,
         deferConsume,
         onConsume: fn => { onConsumeChange = fn; },
       },
     );
-    if (disclosure && disclosureAgent) {
+    if (disclosure && !isPtcChild && exec.agent) {
       const pending: PendingDelivery = {
-        agent: disclosureAgent,
+        agent: exec.agent,
         record: disclosureRecord(result),
         ...(onConsumeChange ? { onDelivered: onConsumeChange } : {}),
       };
@@ -333,7 +351,7 @@ export function createImageDefinition(
     },
     output: {
       ...original.output,
-      schema: { oneOf: [original.output.schema, imageReadSchema] },
+      schema: mergeImageSdkSchema(original.output.schema, imageSdkSchema),
       render: (args, value) => {
         if (isRecord(value) && value.kind === 'docio-image') {
           const image = assertDocioRead(value);

@@ -25,6 +25,7 @@ export interface ViewGroup extends GroupSource {
 export interface ViewResult extends SourceChangeNotice {
   kind: 'docio-view';
   path: string;
+  root?: string;
   source?: SourceDto;
   mode: Operation['kind'];
   find?: Find;

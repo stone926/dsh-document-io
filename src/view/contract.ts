@@ -1,6 +1,6 @@
 import { validCellLocation } from './cell-matches.js';
 import { validLineMarker } from '../line-marker.js';
-import { parseResourceUri, resourceUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
+import { parseResourceUri, resourceUri, sourceRootUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import { escapeLine } from '../line-escape.js';
 import { groupLines, type ViewResult } from './result.js';
 import { describeFind } from './find.js';
@@ -25,9 +25,11 @@ export function assertView(value: ViewResult): ViewResult {
   if (source) {
     requireValue(source.version && Number.isSafeInteger(source.version) && source.version > 0);
     requireValue(!source.versionRoot || source.versionRoot === resourceUri(source.mount, '', source.version));
+    const isHistory = groups.length === 1 && parseResourceUri(groups[0]!.file_path).route === VERSION_HISTORY_ROUTE;
+    requireValue(value.root === sourceRootUri(source, isHistory));
   } else {
     const group = groups[0]!;
-    requireValue(groups.length === 1 && !value.sourceChanged && !value.notes.length && !group.part && !group.context
+    requireValue(value.root === undefined && groups.length === 1 && !value.sourceChanged && !value.notes.length && !group.part && !group.context
       && !group.facts && !group.omitted && !group.related && !group.explore && !group.hints.length);
   }
   const checkPath = (uri: string) => {
@@ -82,6 +84,11 @@ export function assertView(value: ViewResult): ViewResult {
           && line.matchStart <= line.number && line.matchEnd >= line.number && line.matchEnd <= group.totalLines);
       }
       requireValue(validCellLocation(line));
+      if (line.cells !== undefined) {
+        requireValue(Array.isArray(line.cells) && line.cells.length > 0
+          && line.cells.every(c => c.ref.length > 0 && Number.isSafeInteger(c.row) && c.row > 0
+            && Number.isSafeInteger(c.col) && c.col > 0));
+      }
       last = line.number;
     }
   }

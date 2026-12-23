@@ -15,6 +15,7 @@ import type { WindowCandidate } from './read-window-types.js';
 import { renderWorksheetView, resolveWorkbookSelections } from './xlsx/workbook-view.js';
 import type { DocumentAccess } from './view/resources.js';
 import { blockLineMarkers } from './line-marker.js';
+import { createCellResolver } from './structured-cells.js';
 import { headingStarts, type FrozenReading, type ReadingProjection } from './reading-navigation.js';
 import { rm } from 'node:fs/promises';
 import { ResourceRegistry, parseResourceUri, hash, jsonBytes } from './resource-registry.js';
@@ -409,8 +410,9 @@ export class DocumentResources {
       : read();
   }
   async read(args: ServiceArgs, session?: BoundResource): Promise<WindowCandidate> {
+    const maxBytes = args.maxBytes ?? this.config.readMaxBytes;
     return this.readProjection(args, (state, route, resource, version, offset, limit, modelAddress) =>
-      windowCandidate(this, state, route, resource, offset, limit, version, modelAddress), true, session);
+      windowCandidate(this, state, route, resource, offset, limit, version, modelAddress, maxBytes), true, session);
   }
   async readNavigation(args: ServiceArgs, session?: BoundResource): Promise<FrozenReading> {
     return this.readProjection(args, (state, route, resource, version, _offset, _limit, modelAddress) => {
@@ -461,15 +463,22 @@ export class DocumentResources {
       return project(state, address.route, resource, version, offset, limit);
     }
     const bound = session ? { ...session, args } : await this.bind({ ...args, intent: 'text' }, true);
+    const maxBytes = args.maxBytes ?? this.config.readMaxBytes;
     const makeResult: ReadingProjection<Value> = (state, route, resource) => {
       const total = resource.lineWindow?.total ?? resource.lines.length;
       if (session) session.state = state;
       if (!session && offset > total + 1) fail('OFFSET_OUT_OF_RANGE', `The first line is beyond the ${total}-line selected view.`);
-      return { ...project(state, route, resource, bound.version, Math.min(offset, total + 1), limit, bound.args.modelRead ? bound : undefined),
-        ...(!bound.source.isArchived && { sourceHash: state.source.sourceHash }) };
+      const resolveCells = bound.args.cells
+        ? createCellResolver(this.registry, state, route, resource, this.config)
+        : undefined;
+      return {
+        ...project(state, route, resource, bound.version, Math.min(offset, total + 1), limit, bound.args.modelRead ? bound : undefined),
+        ...(!bound.source.isArchived && { sourceHash: state.source.sourceHash }),
+        ...(resolveCells ? { resolveCells } : {}),
+      };
     };
     const result = await withRecoveryMode(bound.args.recoveryMode ?? 'strict', () =>
-      this.readBound(bound, makeResult, windowed ? { offset, limit, maxBytes: this.config.readMaxBytes } : undefined));
+      this.readBound(bound, makeResult, windowed ? { offset, limit, maxBytes } : undefined));
     if (bound.state.alias) {
       const unitCount = result.units?.total ?? bound.state.workbook?.sheetNames.length ?? (typeof bound.state.sourcePageCount === 'number' && bound.state.sourcePageCount > 0 ? bound.state.sourcePageCount : undefined);
       const unitKind = result.units?.kind ?? (bound.state.workbook ? 'sheet' : bound.state.format === 'pdf' ? 'page' : isPresentation(bound.state.format) ? 'slide' : isEbook(bound.state.format) ? 'section' : undefined);

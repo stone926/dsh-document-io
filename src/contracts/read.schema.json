@@ -222,6 +222,93 @@
                   "sheet",
                   "layout-intro"
                 ]
+              },
+              "unit": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "page",
+                      "slide",
+                      "sheet",
+                      "section"
+                    ]
+                  },
+                  "index": {
+                    "type": "integer"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "index"
+                ]
+              },
+              "cells": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "ref": {
+                      "type": "string"
+                    },
+                    "row": {
+                      "type": "integer"
+                    },
+                    "col": {
+                      "type": "integer"
+                    },
+                    "value": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "date",
+                        "error",
+                        "blank",
+                        "missing",
+                        "image"
+                      ]
+                    },
+                    "formula": {
+                      "type": "string"
+                    },
+                    "comment": {
+                      "type": "string"
+                    },
+                    "link": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ref",
+                    "row",
+                    "col",
+                    "value"
+                  ]
+                }
               }
             },
             "required": [
@@ -311,6 +398,10 @@
                     },
                     "limit": {
                       "type": "integer"
+                    },
+                    "cells": {
+                      "type": "boolean",
+                      "const": true
                     }
                   },
                   "required": [
@@ -347,6 +438,9 @@
                   "document",
                   "unit"
                 ]
+              },
+              "message": {
+                "type": "string"
               },
               "unit": {
                 "type": "object",
@@ -938,6 +1032,9 @@
                   "document",
                   "unit"
                 ]
+              },
+              "message": {
+                "type": "string"
               },
               "unit": {
                 "type": "object",

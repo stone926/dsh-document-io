@@ -86,13 +86,17 @@ test('default plan accounts for escaped UTF-8 and snaps back near a unit boundar
   ] };
   const input = candidate(lines, { units, facts: { quality: 'not-verified', unitTotal: 3 } });
   const planned = planWindow(input, { ...options, targetBytes: 80 });
-  assert.deepEqual(planned.lines, input.lines.slice(0, 6).map(row => ({ ...row, role: 'body' })));
+  assert.deepEqual(planned.lines, input.lines.slice(0, 6).map(row => ({
+    ...row, role: 'body', unit: { kind: 'sheet', index: 1 },
+  })));
   assert.deepEqual(planned.window, { stop: 'window', next: { file_path: input.resourceUri, lines: '7-' } });
   assert.deepEqual(planned.units.spans, units.spans.slice(0, 1));
   assert.match(renderText(planned), /Lines 1-6 of 12, sheet 1 of 3/);
 
   const explicit = planWindow(input, { ...options, explicitLimit: 8, targetBytes: 12 });
-  assert.deepEqual(explicit.lines, input.lines.slice(0, 8).map(row => ({ ...row, role: 'body' })));
+  assert.deepEqual(explicit.lines, input.lines.slice(0, 8).map(row => ({
+    ...row, role: 'body', unit: { kind: 'sheet', index: row.number <= 6 ? 1 : 2 },
+  })));
   assert.equal(explicit.window.stop, 'limit');
   assert.equal(explicit.units.spans.at(-1).endLine, 8);
 

@@ -7,11 +7,13 @@ import { isDocumentReading } from '../presentation/header.js';
 import { disclosureRecord } from '../presentation/disclosure.js';
 
 export function disclosureFor(binding: BoundView, notice: SourceChangeNotice, tracker: SessionDisclosureTracker | undefined,
-  agent: unknown, dpi: number): DocumentDisclosureFlags {
+  agent: unknown, dpi: number, options?: { fullMetadata?: boolean }): DocumentDisclosureFlags {
   const { source, view } = binding;
   const reading = view.kind === 'sequence' ? undefined : view.reading;
   const document = reading ? isDocumentReading(reading) : false;
-  if (!tracker || !agent) return { header: document, explore: document, notes: document, formulaLegend: true };
+  if (!tracker || !agent || options?.fullMetadata) {
+    return { header: document, explore: document, notes: document, formulaLegend: true, tableLegend: true };
+  }
   return tracker.planDisclosure(agent, source.mount, source.version, reading?.route ?? 'reading.txt', {
     isDocumentReading: document,
     recalculated: !!(reading?.facts.recalculated ?? view.plan.recalculate),

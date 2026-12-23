@@ -215,13 +215,15 @@ function storedReferences(ctx: Context, ranges: Map<string, LineRange[]>, uri?: 
 
 function textResource(lines: string[], ctx: Context, raw?: unknown, blocks?: LineBlock[], spans?: WordSourceSpan[],
   printed?: Map<string, LineRange[]>, alertRangeCap?: number,
-  tableContexts?: import('../grid-types.js').TableContinuationContext[]): TextResource {
+  tableContexts?: import('../grid-types.js').TableContinuationContext[],
+  tableRows?: import('../grid-types.js').WorksheetRowRun[]): TextResource {
   const known = spans ? spans.some(span => sourceKnownLoss(ctx, span.sourceId)) : textKnownLoss(ctx);
   const ranges = spans ? referenceRanges(ctx, spans) : printed ?? new Map<string, LineRange[]>();
   return {
     type: 'text', lines, references: storedReferences(ctx, ranges), alerts: storedAlerts(ctx, spans, alertRangeCap),
     semanticQuality: known ? 'known-loss' : 'not-verified', ...(blocks ? { blocks } : {}),
     ...(tableContexts?.length ? { tableContexts } : {}),
+    ...(tableRows?.length ? { tableRows } : {}),
     ...(raw !== undefined ? { raw } : {}),
     sealed: true, representation: 'word-projection',
   };
@@ -828,7 +830,7 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
     { lineWidth: ctx.width, maxViewBytes: ctx.maxBytes }) ?? null;
   if (route === '' || route === 'reading.txt') {
     const flow = body ?? flowFor(rootIds(ctx), ctx).flow;
-    return textResource(flow.lines, ctx, ctx.graph, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts);
+    return textResource(flow.lines, ctx, ctx.graph, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts, flow.tableRows);
   }
   if (route === 'index.txt') return indexResource(ctx, body);
   const field = route === 'forms.txt' ? 'form' : route === 'bookmarks.txt' ? 'bookmark' : documentField(route);
@@ -939,7 +941,7 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
   }
   if (route === 'all/reading.txt') {
     const reviewCtx = { ...ctx, options: { ...ctx.options, review: true } }, { flow } = flowFor(rootIds(ctx), reviewCtx);
-    return textResource(flow.lines, reviewCtx, { graph: ctx.graph, projection: 'all' }, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts);
+    return textResource(flow.lines, reviewCtx, { graph: ctx.graph, projection: 'all' }, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts, flow.tableRows);
   }
   if (route === 'layout/index.txt') return textResource(boundedText('Document layout has not been materialized. Request this resource through the Office layout provider; object-to-page correspondence remains unknown', ctx), ctx, { state: 'not-requested', materialize: 'document-layout', mapping: 'unknown' });
   const story = ctx.graph.stories.find(item => route === `${wordStoryPath(item.route)}reading.txt`);
@@ -954,7 +956,7 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
     }
     const before = headerLines.length ? new Map([[0, boundedText(headerLines.join('\n'), ctx)]]) : undefined;
     const { flow } = flowFor(story.rootIds, ctx, before);
-    return textResource(flow.lines, ctx, { story, sourceIds: story.rootIds }, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts);
+    return textResource(flow.lines, ctx, { story, sourceIds: story.rootIds }, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts, flow.tableRows);
   }
   const slash = route.lastIndexOf('/'), base = wordSourceOwner(route), leaf = route.slice(slash + 1), object = ctx.routes.get(base);
   if (!object) return null;
@@ -1006,7 +1008,10 @@ function publicResource(route: string, ctx: Context, body?: Flow): PublishedReso
     }
     if (object.kind === 'field') ctx.fieldScope = object.sourceId;
     const { flow } = flowFor([object.sourceId], ctx);
-    return textResource(flow.lines, ctx, dataFor(object, ctx), flow.blocks, flow.spans, undefined, undefined, flow.tableContexts);
+    const raw = dataFor(object, ctx);
+    const result = textResource(flow.lines, ctx, raw, flow.blocks, flow.spans, undefined, undefined, flow.tableContexts, flow.tableRows);
+    if (raw.table) result.table = raw.table;
+    return result;
   }
   if (leaf === 'table.html' && object.kind === 'table') {
     const { markup, printed } = htmlWithReferences(object, ctx);
@@ -1083,7 +1088,7 @@ function readingContext(graph: WordGraph, options: WordProjectionOptions, plain?
 export function projectWordReadingBatch(graph: WordGraph, options: WordProjectionOptions, plain: ReadonlyMap<number, readonly string[]>) {
   const { ctx, body, sourceAlertCount, readingAlertCount, bodyReferenceCount, readingReferenceCount, documentReferenceUris } =
     readingContext(graph, options, plain);
-  const projected = textResource(body.lines, ctx, undefined, body.blocks, body.spans, undefined, Infinity, body.tableContexts);
+  const projected = textResource(body.lines, ctx, undefined, body.blocks, body.spans, undefined, Infinity, body.tableContexts, body.tableRows);
   return {
     ...projected, coverage: coverage(ctx), assets: ctx.assets,
     sourceAlerts: projected.alerts.slice(0, sourceAlertCount),
@@ -1098,7 +1103,7 @@ export function projectWordReadingBatch(graph: WordGraph, options: WordProjectio
 export function projectWordReading(graph: WordGraph, options: WordProjectionOptions, onMetadataQuality?: (knownLoss: boolean) => void): TextResource & { coverage: WordCoverage } {
   const { ctx, body } = readingContext(graph, options);
   const result = {
-    ...textResource(body.lines, ctx, graph, body.blocks, body.spans, undefined, undefined, body.tableContexts),
+    ...textResource(body.lines, ctx, graph, body.blocks, body.spans, undefined, undefined, body.tableContexts, body.tableRows),
     coverage: coverage(ctx), processedUnits: graph.objects.length, totalUnits: graph.objects.length, sealed: true,
   };
   onMetadataQuality?.(textKnownLoss(ctx));
@@ -1109,7 +1114,7 @@ export function projectWord(graph: WordGraph, options: WordProjectionOptions): W
   const { ctx, body } = readingContext(graph, options);
   const map = sourceMap(ctx, body, options.review ? 'all/reading.txt' : 'reading.txt'), covered = coverage(ctx);
   const resources: [string, PublishedResource][] = [...ctx.assets.entries()];
-  const readingRes = textResource(body.lines, ctx, graph, body.blocks, body.spans, undefined, undefined, body.tableContexts);
+  const readingRes = textResource(body.lines, ctx, graph, body.blocks, body.spans, undefined, undefined, body.tableContexts, body.tableRows);
   const portableCtx: Context = {
     ...ctx, portable: true, drawingGroups: undefined, refs: new Map(ctx.refs), refRoutes: new Map(ctx.refRoutes),
     resourceMarkers: new Map(ctx.resourceMarkers), requests: new Set(ctx.requests),

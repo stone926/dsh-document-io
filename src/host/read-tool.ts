@@ -5,7 +5,7 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm';
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools';
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import type { JsonValue } from '@deepseek-ai/dsh-util-values';
-import type { AdapterCaps } from '../config.js';
+import { DEFAULT_CONFIG, type AdapterCaps } from '../config.js';
 import type { AdapterRuntime } from './adapter-runtime.js';
 import { assertDocioInvariants, assertDocioRead } from '../contracts.js';
 import { READ_PARAMETER_DESCRIPTIONS, readLimitDescription, READ_TOOL_DESCRIPTION, SYSTEM_PROMPT_GUIDANCE } from '../presentation/guidance.js';
@@ -53,6 +53,21 @@ function renderValue(value: unknown): ContentBlock[] {
   }
 }
 
+const PTC_READ_BYTES = 262_144;
+
+function effectiveReadCaps(caps: AdapterCaps, isPtcChild: boolean): AdapterCaps {
+  if (!isPtcChild
+    || caps.readMaxBytes < DEFAULT_CONFIG.readMaxBytes
+    || caps.documentReadBytes < DEFAULT_CONFIG.documentReadBytes) return caps;
+  const maxArtifact = caps.maxArtifactBytes ?? PTC_READ_BYTES;
+  const ptcBytes = Math.min(maxArtifact, PTC_READ_BYTES);
+  return {
+    ...caps,
+    documentReadBytes: Math.max(caps.documentReadBytes, ptcBytes),
+    readMaxBytes: Math.max(caps.readMaxBytes, ptcBytes),
+  };
+}
+
 async function readText(
   tool: ReadTool,
   request: ReadRequest,
@@ -60,7 +75,9 @@ async function readText(
   allowImageGuidance: boolean,
 ): Promise<TextResult> {
   const { args, plan: view } = request;
-  const { ctx, service, caps } = tool;
+  const { ctx, service } = tool;
+  const isPtcChild = exec.parent !== undefined;
+  const caps = effectiveReadCaps(tool.caps, isPtcChild);
   const recoveryMode = service.config?.recoveryMode ?? caps.recoveryMode;
   const operation = deadline(exec, caps.totalTimeoutMs);
   const window = { signal: operation.signal, caps, limit: args.limit, resume: args.resume,
@@ -81,8 +98,6 @@ async function readText(
   const { format } = request;
   const canRestart = view.operation.kind === 'text' && !args.resume && !request.isResource
     && view.lines[0]!.start === 1;
-  const isPtcChild = exec.parent !== undefined;
-  const disclosureAgent = isPtcChild ? undefined : exec.agent;
   const isExplicitVersion = request.parsedResource?.version !== undefined;
   const deferConsume = exec.token !== undefined && !isPtcChild;
   let sourcePath: string | undefined;
@@ -108,34 +123,36 @@ async function readText(
     let usedDisclosure: DocumentDisclosureFlags | undefined;
     const value = await withDocumentView(service, serviceArgs, caps, view, window, binding =>
       planReadWithChangeNotice(service, serviceArgs.workspace, binding, operation.signal, notice => {
-        usedDisclosure = disclosureFor(binding, notice, tool.disclosure, disclosureAgent, caps.renderDpi);
+        usedDisclosure = disclosureFor(binding, notice, tool.disclosure, exec.agent, caps.renderDpi, {
+          fullMetadata: isPtcChild,
+        });
         usedDisclosure.imageLimit = imageHintLimit(ctx, caps);
         const format = binding.source.format;
         usedDisclosure.allowOffice = !isOfficeFormat(format)
           || service.forWorkspace?.(serviceArgs.workspace)?.officeHost?.available('renderImages') === true;
         usedDisclosure.allowImageGuidance = allowImageGuidance && usedDisclosure.allowOffice;
         return deliverWindow(binding.view, { ...window, disclosure: usedDisclosure,
-          summarizeRepetitions: window.defaultReading }, notice);
+          summarizeRepetitions: window.defaultReading && !isPtcChild }, notice);
       }, async result => {
         assertDocioRead(result);
         if (!result.source) throw new TypeError('Missing document source');
         assertResourceVersion(args.file_path, result.source);
         await assertSourceVersion(source, operation.signal);
       }, {
-        disclosure: tool.disclosure, agent: disclosureAgent, isExplicitVersion, deferConsume,
+        disclosure: tool.disclosure, agent: exec.agent, isExplicitVersion, readOnly: isPtcChild, deferConsume,
         onConsume: fn => { onConsumeChange = fn; },
       }));
     return { source, target, value, usedDisclosure, onConsumeChange };
   };
   try {
-    const { source, target, value, usedDisclosure, onConsumeChange } = await prepare().catch(error => {
+    const { source, target, value, onConsumeChange } = await prepare().catch(error => {
       if (canRestart && !operation.signal.aborted && isRecord(error) && error.code === 'DOCUMENT_SOURCE_CHANGED') {
         return prepare();
       }
       throw error;
     });
-    if (tool.disclosure && disclosureAgent) {
-      const pending = pendingReading(value, disclosureAgent, onConsumeChange);
+    if (tool.disclosure && !isPtcChild && exec.agent) {
+      const pending = pendingReading(value, exec.agent, onConsumeChange);
       if (exec.token) tool.disclosure.registerPending(exec.token, pending);
       else tool.disclosure.commitDelivered(undefined, exec.callId, exec.parent, { content: renderValue(value) }, pending);
     }
@@ -172,7 +189,7 @@ function readParameters(maxLimit: number) {
 function presentDocumentReadCall(input: unknown, original: ToolDefinition) {
   const args = isRecord(input) ? input as Partial<TextQuery> : {};
   const file = typeof args.file_path === 'string' ? args.file_path : '';
-  if (!args.lines && !args.find && !args.range && !args.pages && !args.resume && !args.recalculate
+  if (!args.lines && !args.find && !args.range && !args.pages && !args.resume && !args.recalculate && !args.cells
     && (!args.view || args.view === 'text') && (!args.content || args.content === 'visible')) return original.presentCall?.(input);
   const details: string[] = [];
   if (args.content && args.content !== 'visible') details.push(args.content);
@@ -181,6 +198,7 @@ function presentDocumentReadCall(input: unknown, original: ToolDefinition) {
   if (Array.isArray(args.range)) details.push(args.range.join(', '));
   if (typeof args.lines === 'string') details.push('lines ' + args.lines);
   if (args.recalculate) details.push('recalculated');
+  if (args.cells) details.push('cells');
   const find = args.find;
   const spec = typeof find === 'string' || isRecord(find) ? describeFind(find) : undefined;
   const query = spec?.pattern;

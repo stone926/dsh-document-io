@@ -72,6 +72,8 @@ export interface TextResource {
   softHyphens?: Record<number, number[]>;
   tableFormat?: 'pipe' | 'text' | 'records';
   tableWindow?: import('./grid-types.js').TableWindow;
+  tableRows?: import('./grid-types.js').WorksheetRowRun[];
+  table?: TableIR;
   processedUnits?: number; totalUnits?: number | null; sealed?: boolean; raw?: unknown; digest?: string;
   coverage?: Record<string, unknown>;
   sourceAccounting?: SourceAccounting;

@@ -69,6 +69,7 @@ async function exportWordDelimited(
 ): Promise<PreparedExport> {
   let table: TableIR | undefined;
   const tableData = (value: TextResource | null) => {
+    if (value?.table?.data?.table_cells?.length) return value.table;
     const raw = value?.raw as (TableIR & { table?: TableIR }) | undefined;
     return raw?.data?.table_cells ? raw : raw?.table;
   };

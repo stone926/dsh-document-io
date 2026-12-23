@@ -83,6 +83,7 @@ export interface ExportEvidenceSummary {
 export interface ExportResultBase {
   kind: 'docio-export';
   status: 'complete' | 'partial-assets';
+  root: string;
   source: SourceDto;
   format: ExportFormat;
   category: ExportCategory;

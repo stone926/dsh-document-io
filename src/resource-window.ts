@@ -307,6 +307,7 @@ export function windowCandidate(
   limit: number,
   version: number,
   modelAddress?: ModelAddress,
+  maxBytes = owner.config.readMaxBytes,
 ): WindowCandidate {
   const { units: fullUnits, ...summary } = readingSummary(owner, state, route, resource, version, modelAddress);
   const { totalLines } = summary;
@@ -318,7 +319,7 @@ export function windowCandidate(
   for (let number = offset; number <= totalLines && lines.length < available; number++) {
     const text = resource.lines[number - (resource.lineWindow?.start ?? 1)]!;
     bytes += numberedLineBytes({ number, text });
-    if (lines.length && bytes > owner.config.readMaxBytes) break;
+    if (lines.length && bytes > maxBytes) break;
     lines.push(markedLine(number, text, markers));
   }
   const last = offset + lines.length - 1;

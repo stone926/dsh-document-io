@@ -1,5 +1,6 @@
 import { setImmediate } from 'node:timers/promises';
 import type { ReadingLine, NavigationUnit } from '../read-window-types.js';
+import type { StructuredCell } from '../structured-cells.js';
 import { SCAN_CHUNK_LINES, type FrozenReading } from '../reading-navigation.js';
 import { ContextExpansion } from './context.js';
 import { DocumentError } from '../errors.js';
@@ -14,6 +15,7 @@ import type { Interval } from './intervals.js';
 export interface ViewLine extends ReadingLine, CellLocation {
   role: 'body' | 'outline' | 'hit' | 'context';
   unit?: NavigationUnit;
+  cells?: StructuredCell[];
   forHit?: number;
   matchStart?: number;
   matchEnd?: number;
@@ -217,8 +219,11 @@ export async function* project(leaf: TextLeaf, plan: ViewPlan, from: number, lim
   }
   let cursor = 0;
   for await (const row of documentRows(leaf, plan, from, limit, signal, allowImageGuidance)) {
+    const part = leaf.reading.part;
     const units = leaf.reading.units;
-    if (units && !leaf.reading.part) {
+    if (part) {
+      row.unit ??= { kind: part.kind, index: part.index, ...(part.label !== undefined && { label: part.label }) };
+    } else if (units) {
       while (units.spans[cursor] && units.spans[cursor]!.endLine < row.number) cursor++;
       const span = units.spans[cursor];
       if (span && span.startLine <= row.number) {

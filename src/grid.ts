@@ -42,6 +42,9 @@ function failure(message: string, large = false): never {
   throw new DocumentError(large ? 'DOCUMENT_TOO_LARGE' : 'DOCUMENT_WORKER_PROTOCOL', message,
     { stage: 'project-grid', reason: large ? 'grid-budget-exceeded' : 'grid-invalid' });
 }
+export function gridPolicy(options: GridOptions): GridLimits & GridOptions {
+  return policy(options);
+}
 function policy(options: GridOptions): GridLimits & GridOptions {
   const result = { ...GRID_DEFAULTS, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)) };
   for (const key of Object.keys(GRID_DEFAULTS)) if (!positive(result[key as keyof GridLimits])) throw new TypeError(`${key} must be a positive integer`);
@@ -324,7 +327,21 @@ function tableStructureIssues(table: TableIR): string[] {
   return [`serials for multiple source rows may share one cell at row(s) ${shown}${remaining > 0 ? ` … (+${remaining} more)` : ''}`];
 }
 
-function tableSheet(table: TableIR, options: GridLimits & GridOptions, warnings: string[] = []): ProjectedSheet {
+export function ensureTableDimensions(table: TableIR): TableIR {
+  const data = table?.data ?? table;
+  if (!data || (positive(data.num_rows ?? data.rowCount) && positive(data.num_cols ?? data.colCount))) return table;
+  const cells = data.table_cells ?? data.cells ?? [];
+  let rows = 0, cols = 0;
+  for (const cell of cells) {
+    const { row, col, rowSpan, colSpan } = tableCellPosition(cell);
+    if (![row, col, rowSpan, colSpan].every(positive)) continue;
+    rows = Math.max(rows, row + rowSpan - 1);
+    cols = Math.max(cols, col + colSpan - 1);
+  }
+  return { ...table, data: { ...data, num_rows: rows, num_cols: cols } };
+}
+
+export function tableSheet(table: TableIR, options: GridLimits & GridOptions, warnings: string[] = []): ProjectedSheet {
   const data = table?.data ?? table;
   const rows = data?.num_rows ?? data?.rowCount, cols = data?.num_cols ?? data?.colCount;
   if (!positive(rows) || !positive(cols)) failure('Invalid Document table dimensions.');

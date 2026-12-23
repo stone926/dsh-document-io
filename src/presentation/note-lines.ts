@@ -2,7 +2,7 @@ import type { OutputTargetKind } from '../export/types.js';
 import type { ReadingNote } from '../read-window-types.js';
 import { imageBatch, pageRanges } from './image-guidance.js';
 import { POLICIES, numberParam, textParam, type NoteAction } from './note-policy.js';
-import { quote } from './escape.js';
+import { escapeLine, quote } from './escape.js';
 
 export interface NoteOutput {
   target?: OutputTargetKind;
@@ -91,15 +91,16 @@ function messages(notes: readonly ReadingNote[], output: NoteOutput) {
   return messages;
 }
 
-export function noteText(note: ReadingNote): string | undefined {
-  return messages([note], {})[0];
+export function noteText(note: ReadingNote, output: NoteOutput = {}): string | undefined {
+  const rendered = messages([note], output)[0];
+  return rendered ? escapeLine(rendered) : undefined;
 }
 
-export function noteLine(note: ReadingNote): string | undefined {
-  const text = noteText(note);
+export function noteLine(note: ReadingNote, output: NoteOutput = {}): string | undefined {
+  const text = noteText(note, output);
   return text && '(Note: ' + text + ')';
 }
 
 export function formatNoteLines(notes: readonly ReadingNote[], output: NoteOutput = {}): string[] {
-  return messages(notes, output).map(text => '(Note: ' + text + ')');
+  return messages(notes, output).map(text => '(Note: ' + escapeLine(text) + ')');
 }

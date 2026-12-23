@@ -22,6 +22,7 @@ import type {
 import { safeExportStem } from '../export/capabilities.js';
 import { assetDelivery, assertSingleFileDeliverable, buildEvidenceManifest, fileDigest, prepareEvidenceFiles, toBundleFile } from '../export/package.js';
 import { RESOURCE_NAMESPACE } from '../resource-registry.js';
+import { sourceRootUri } from '../resource-uri.js';
 import { resultNotes } from '../presentation/notes.js';
 import type { ImageGuidance } from '../presentation/image-guidance.js';
 import { escapeLine } from '../presentation/escape.js';
@@ -371,6 +372,7 @@ function buildExportReceipt(
   const base = {
     kind: 'docio-export' as const,
     ...deliverySummary,
+    root: sourceRootUri(prepared.source),
     source: prepared.source,
     format: prepared.format,
     category: prepared.category,
@@ -381,7 +383,10 @@ function buildExportReceipt(
     ...(prepared.dpi !== undefined ? { dpi: prepared.dpi } : {}),
     ...(assetsSummary ? { assets: assetsSummary } : {}),
     ...(evidenceSummary ? { evidence: evidenceSummary } : {}),
-    notes: resultNotes(prepared.alerts, prepared.source.format, imageGuidance),
+    notes: resultNotes(prepared.alerts, prepared.source.format, imageGuidance, {
+      target: delivery,
+      evidence: Boolean(evidenceSummary),
+    }),
   };
 
   if (delivery === 'file') {

@@ -327,7 +327,7 @@ test('host document errors and host-native errors pass through unchanged', () =>
   assert.equal(toHostError(foreign), foreign);
 });
 
-test('cancellation and offset errors keep their host filesystem codes', () => {
+test('cancellation keeps FS_ABORTED while offset errors keep DOCUMENT_OFFSET_OUT_OF_RANGE', () => {
   const abort = Object.assign(new Error('This operation was aborted'), { name: 'AbortError' });
   const cancelled = toHostError(abort);
   assert.ok(cancelled instanceof FsError);
@@ -343,17 +343,20 @@ test('cancellation and offset errors keep their host filesystem codes', () => {
   const beyond = new DocumentError('DOCUMENT_OFFSET_OUT_OF_RANGE', 'Offset is beyond the 12-line selected view.');
   const offset = toHostError(beyond);
   assert.equal(offset.cause, beyond);
-  assert.ok(offset instanceof FsError);
-  assert.equal(offset.code, 'FS_NOT_FOUND');
+  assert.ok(offset instanceof HostDocumentError);
+  assert.equal(offset.code, 'DOCUMENT_OFFSET_OUT_OF_RANGE');
+  assert.equal(offset.diagnosticDTO.category, 'input');
   assert.equal(offset.message, 'Offset is beyond the 12-line selected view');
   for (let length = 590; length <= 600; length += 1) {
     const hostile = `${'a'.repeat(length)}\n\n${String.fromCodePoint(0xe0001)}\nz`;
-    for (const code of ['DOCUMENT_OFFSET_OUT_OF_RANGE', 'FS_ABORTED']) {
-      const bounded = toHostError(new DocumentError(code, hostile));
-      assert.ok(bounded instanceof FsError);
-      assert.ok(codePoints(bounded.message) <= ERROR_MESSAGE_CAP);
-      assert.match(bounded.message, /^a+(?:\\u000a|\\u\{e0001\})*…$/u, `no partial escape at ${length} for ${code}`);
-    }
+    const boundedAbort = toHostError(new DocumentError('FS_ABORTED', hostile));
+    assert.ok(boundedAbort instanceof FsError);
+    assert.ok(codePoints(boundedAbort.message) <= ERROR_MESSAGE_CAP);
+    assert.match(boundedAbort.message, /^a+(?:\\u000a|\\u\{e0001\})*…$/u, `no partial escape at ${length}`);
+    const boundedOffset = toHostError(new DocumentError('DOCUMENT_OFFSET_OUT_OF_RANGE', hostile));
+    assert.ok(boundedOffset instanceof HostDocumentError);
+    assert.ok(codePoints(boundedOffset.message) <= ERROR_MESSAGE_CAP);
+    assert.match(boundedOffset.message, /^a+(?:\\u000a|\\u\{e0001\})*…$/u, `no partial escape at ${length}`);
   }
 });
 

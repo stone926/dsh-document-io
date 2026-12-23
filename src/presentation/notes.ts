@@ -9,10 +9,10 @@ import { resourceRoute } from './header.js';
 import { isWord } from '../document-formats.js';
 import { FORMULA_ORIGIN_NOTE_CODE } from '../formula-legend.js';
 import { asNote, partialFormulaAlert, FORMULA_LEGEND_NOTE_CODE, isQueryScopedNote, PDF_DECODING_NOTES, POLICIES, wordMaterial, type NoteContext } from './note-policy.js';
-import { formatNoteLines, noteLine } from './note-lines.js';
+import { formatNoteLines, noteLine, noteText, type NoteOutput } from './note-lines.js';
 
 export { FORMULA_LEGEND_NOTE_CODE, isQueryScopedNote, hasNotePolicy, type NoteContext } from './note-policy.js';
-export { noteText } from './note-lines.js';
+export { noteText, type NoteOutput } from './note-lines.js';
 
 const NOTES_LIMIT = 6;
 const NOTES_CHARACTERS = 900;
@@ -338,6 +338,11 @@ export function renderNotes(notes: readonly ReadingNote[], omitted: OmittedNotes
   return rest ? [...result, rest] : result;
 }
 
+function withNoteMessage(note: ReadingNote, output?: NoteOutput): ReadingNote {
+  const message = noteText(note, output);
+  return message ? { ...note, message } : note;
+}
+
 export function selectNotes(
   eligible: readonly ReadingNote[],
   diagnosticsCount: number,
@@ -345,6 +350,7 @@ export function selectNotes(
   characters: number = NOTES_CHARACTERS,
   includeDiagnostics = true,
   explore?: readonly { route: string }[],
+  noteOutput?: NoteOutput,
 ): { notes: ReadingNote[]; omitted: Omit<ReadingOmissions, 'related'> } {
   const cap = Math.min(characters, NOTES_CHARACTERS);
   const notes: ReadingNote[] = [];
@@ -356,11 +362,12 @@ export function selectNotes(
     if (notes.length === NOTES_LIMIT) {
       break;
     }
-    const candidate = [...notes, note];
+    const enriched = withNoteMessage(note, noteOutput);
+    const candidate = [...notes, enriched];
     const rendered = renderNotes(candidate, { ...omitted, notes: omitted.notes - 1 }, includeDiagnostics);
     const total = codePointLength(rendered.join('\n'));
     if (total <= cap) {
-      notes.push(note);
+      notes.push(enriched);
       omitted.notes -= 1;
     }
   }
@@ -372,8 +379,17 @@ export function resultNotes(
   alerts: readonly ResourceAlert[],
   format: string,
   options: ImageGuidance = {},
+  noteOutput?: NoteOutput,
 ): ReadingNote[] {
   const pool = prepareNotes(alerts, { format });
   const notes = aggregateCrossUnitNotes(pool.groups.map(({ alert, scope }) => asNote(alert, scope)));
-  return selectNotes(notes.map(note => withImageHint(note, options, pool.noTextPages)), 0, undefined).notes;
+  return selectNotes(
+    notes.map(note => withImageHint(note, options, pool.noTextPages)),
+    0,
+    undefined,
+    NOTES_CHARACTERS,
+    true,
+    undefined,
+    noteOutput,
+  ).notes;
 }

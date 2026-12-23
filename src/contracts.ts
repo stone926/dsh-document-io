@@ -2,7 +2,7 @@ import { validCellLocation } from './view/cell-matches.js';
 import { validLineMarker } from './line-marker.js';
 import { assertView } from './view/contract.js';
 import { exportContracts } from './export-contracts.js';
-import { readContracts } from './read-contracts.js';
+import { mergeImageSdkSchema, readContracts } from './read-contracts.js';
 import { validRepetitions } from './presentation/repetitions.js';
 import type { ViewResult } from './view/result.js';
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools';
@@ -24,13 +24,15 @@ export const exportArgumentsSchema: typeof import('./contracts/export-arguments.
   require('./contracts/export-arguments.schema.json');
 export const errorSchema: typeof import('./contracts/error.schema.json') =
   require('./contracts/error.schema.json');
-const { variants, sdk, image } = readContracts(readTemplates, readArgumentsSchema);
+const { variants, sdk, image, imageSdk } = readContracts(readTemplates, readArgumentsSchema);
 const { variants: exportVariants, sdk: exportSdk } = exportContracts(exportTemplate, readTemplates);
 export const exportSchema = { oneOf: exportVariants };
 export const exportSdkSchema = exportSdk;
 export const readBaseSchema = { oneOf: [...variants, image] };
 export const readTextSchema = sdk;
 export const imageReadSchema = image;
+export const imageSdkSchema = imageSdk;
+export { mergeImageSdkSchema };
 
 type PublicRead = DocioTextValue | DocioNavigationValue | ImageReadResult | ViewResult;
 
@@ -79,7 +81,7 @@ function assertSparseNavigation(value: DocioNavigationValue): void {
   let previous = from - 1;
   for (const line of value.lines) {
     requireValue(positive(line.number) && line.number > previous && line.number <= to
-      && (!line.unit || positive(line.unit.index)) && validCellLocation(line)
+      && (!line.unit || positive(line.unit.index)) && validCellLocation(line) && validStructuredCells(line.cells)
       && validLineMarker(line.marker, line.text, line.unit ?? value.part, line.role), 'Invalid sparse navigation lines.');
     previous = line.number;
   }
@@ -105,11 +107,27 @@ function assertReadShape(input: unknown): PublicRead {
   return input as PublicRead;
 }
 
+const VALIDATED_FROZEN_READS = new WeakSet<object>();
+
+function validStructuredCells(cells: unknown): boolean {
+  if (cells === undefined) return true;
+  if (!Array.isArray(cells) || cells.length === 0) return false;
+  return cells.every(cell => cell !== null && typeof cell === 'object'
+    && typeof (cell as { ref?: unknown }).ref === 'string' && (cell as { ref: string }).ref.length > 0
+    && positive((cell as { row: number }).row) && positive((cell as { col: number }).col));
+}
+
 export function assertDocioRead(input: unknown): PublicRead {
-  return assertDocioInvariants(assertReadShape(input));
+  if (input !== null && typeof input === 'object' && VALIDATED_FROZEN_READS.has(input)) {
+    return input as PublicRead;
+  }
+  const checked = assertDocioInvariants(assertReadShape(input));
+  if (Object.isFrozen(checked)) VALIDATED_FROZEN_READS.add(checked);
+  return checked;
 }
 
 export function assertDocioInvariants<T extends PublicRead>(value: T): T {
+  if (VALIDATED_FROZEN_READS.has(value)) return value;
   if (value.kind !== 'docio-image') {
     const { stop, next } = value.window;
     requireValue((stop === 'end') === (next === null) && (next?.limit === undefined || positive(next.limit) && value.lines.length <= next.limit),
@@ -197,7 +215,8 @@ export function assertDocioInvariants<T extends PublicRead>(value: T): T {
       const span = value.units.spans[spanCursor];
       if (span && span.startLine <= line.number) lineUnit = { kind: value.units.kind, index: span.unit };
     }
-    requireValue(validLineMarker(line.marker, line.text, lineUnit, 'body'), 'Invalid reading line marker.');
+    requireValue((!line.unit || positive(line.unit.index)) && validStructuredCells(line.cells)
+      && validLineMarker(line.marker, line.text, lineUnit, 'body'), 'Invalid reading line marker.');
   }
   requireValue(validRepetitions(value), 'Invalid reading repetition.');
   const following = value.window.next;

@@ -20,7 +20,7 @@ for (const read of reads) {
   }
 }
 
-const continuationFields: Record<keyof NonNullable<DocioTextValue['window']['next']>, true> = { file_path: true, lines: true, limit: true, view: true, find: true };
+const continuationFields: Record<keyof NonNullable<DocioTextValue['window']['next']>, true> = { file_path: true, lines: true, limit: true, view: true, find: true, cells: true };
 void continuationFields;
 
 const recipe: PublishedResource = { type: 'image', page: 1, selection: 'physical PDF page 1' };

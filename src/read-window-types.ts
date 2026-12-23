@@ -4,6 +4,7 @@ import type {
 import type { CellLocation } from './view/cell-matches.js';
 import type { LineExtent } from './reading-facts.js';
 import type { LineMarker } from './line-marker.js';
+import type { CellResolver, StructuredCell } from './structured-cells.js';
 import type { ReadWindow, ResourceNext } from './view/plan.js';
 
 export interface ReadingLine {
@@ -46,6 +47,7 @@ export interface ReadingNote {
   code: string;
   severity: string;
   scope: 'document' | 'unit';
+  message?: string;
   unit?: AlertUnit;
   units?: { kind: UnitKind; indices: number[] };
   impact?: AlertImpact;
@@ -87,6 +89,7 @@ interface ReadingAddress extends SourceChangeNotice {
   totalLines: number;
   explore?: ExploreResource[];
   documentDisclosure?: 'compact';
+  resolveCells?: CellResolver;
 }
 
 export interface WindowCandidate extends ReadingAddress {
@@ -101,13 +104,13 @@ export interface WindowCandidate extends ReadingAddress {
   diagnosticsRoute?: string;
 }
 
-export interface DocioTextValue extends ReadingAddress {
+export interface DocioTextValue extends Omit<ReadingAddress, 'resolveCells'> {
   kind: 'docio-text';
   path: string;
   mode: 'text';
   repetitions?: ReadingRepetition[];
   offset: number;
-  lines: (ReadingLine & { role: 'body' })[];
+  lines: (ReadingLine & { role: 'body'; unit?: NavigationUnit; cells?: StructuredCell[] })[];
   units?: ReadingUnits;
   context?: ReadingContext;
   window: ReadWindow<ResourceNext>;
@@ -123,10 +126,10 @@ export interface NavigationUnit extends AlertUnit {
   label?: string;
 }
 
-interface NavigationResult extends ReadingAddress {
+interface NavigationResult extends Omit<ReadingAddress, 'resolveCells'> {
   path: string;
   scanned: { from: number; to: number };
-  lines: (ReadingLine & CellLocation & { role: 'hit' | 'outline'; unit?: NavigationUnit })[];
+  lines: (ReadingLine & CellLocation & { role: 'hit' | 'outline'; unit?: NavigationUnit; cells?: StructuredCell[] })[];
   notes: ReadingNote[];
   omitted: ReadingOmissions;
   window: ReadWindow<ResourceNext>;

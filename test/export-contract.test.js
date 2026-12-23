@@ -557,6 +557,7 @@ test('export SDK shares fields and the publisher contract requires exactly the s
   const base = {
     kind: 'docio-export',
     status: 'complete',
+    root: 'docio://a.docx',
     source: { displayPath: '/a.docx', format: 'docx', mount: 'a.docx', locationKind: 'structural' },
     format: 'markdown',
     category: 'extract',

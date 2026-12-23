@@ -30,8 +30,7 @@ PDF 行映射校验从物理行重放字符恢复、拼接、行内样式与折�
 - **Worker 错误过滤**：`worker-supervisor.ts` 仅采纳符合单行、无控制字符且 `<= 300` 字符的 Worker 消息；Office 后端仅映射已知分类与子码，原始 stderr 留在不可枚举 `cause` 中不外泄。
 - **宿主出口（`host/errors.ts`）**：
   - `AbortError` / `FS_ABORTED` → `FsError('FS_ABORTED')`
-  - `DOCUMENT_OFFSET_OUT_OF_RANGE` → `FsError('FS_NOT_FOUND')`
-  - `DOCUMENT_*` / `INVALID_ARGS` / `MODEL_DOES_NOT_SUPPORT_IMAGES` → `HostDocumentError`（保留 `diagnosticDTO`、`retryClass`、`recovery`、`residualPath` 等结构化字段）
+  - `DOCUMENT_*`（含 `DOCUMENT_OFFSET_OUT_OF_RANGE`）/ `INVALID_ARGS` / `MODEL_DOES_NOT_SUPPORT_IMAGES` → `HostDocumentError`（保留 `diagnosticDTO`、`retryClass`、`recovery`、`residualPath` 等结构化字段）
   - 宿主原生 `HarnessError` / `FS_*` → 原样透传
   - 其余异常 → `HostDocumentError('DOCUMENT_INTERNAL')`
 - [presentation/error.ts](../../src/presentation/error.ts) 将宿主错误投影为最多 600 个码点的单行消息。`escapeLine` 与 `truncateEscaped` 保持转义单元完整。主体后按恢复调用、重试建议、用户操作的优先顺序选取一条提示。[diagnostic-text.ts](../../src/diagnostic-text.ts) 为参数错误选择一份完整的 `Try read` 或 `Try export` JSON，过长时给出操作说明。图像请求指向插图文字资源时优先定位对应图片。导出残留提示的路径保存在 `residualPath`。

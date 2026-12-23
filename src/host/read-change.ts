@@ -6,6 +6,7 @@ export interface ReadChangeContext {
   disclosure?: SessionDisclosureTracker;
   agent?: unknown;
   isExplicitVersion?: boolean;
+  readOnly?: boolean;
   deferConsume?: boolean;
   onConsume?: (consume: () => void) => void;
 }
@@ -50,6 +51,10 @@ export async function planReadWithChangeNotice<T>(
       ? { sourceChanged: true, versionHistoryHelp: true }
       : { sourceChanged: true };
     const value = await plan(noticeValue);
+    if (sessionContext?.readOnly) {
+      await verify(value);
+      return value;
+    }
     if (sessionContext?.deferConsume) {
       await verify(value);
       if (registry && sourceHash && registryNotice && sessionContext.onConsume) {

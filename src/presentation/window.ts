@@ -1,6 +1,6 @@
 import { DocumentError } from '../errors.js';
 import { clipUnits } from '../reading-facts.js';
-import type { DocioTextValue, ReadingContext, ReadingLine, WindowCandidate } from '../read-window-types.js';
+import type { DocioTextValue, NavigationUnit, ReadingContext, ReadingLine, WindowCandidate } from '../read-window-types.js';
 import { resourceWindow } from '../view/plan.js';
 import { codePointLength } from './escape.js';
 import { fitReadingExcerpt } from './excerpt.js';
@@ -33,6 +33,7 @@ export interface WindowOptions {
   explicitLimit?: number;
   targetBytes: number;
   maxBytes: number;
+  cells?: boolean;
   discloseDocument?: boolean;
   disclosure?: DocumentDisclosureFlags;
 }
@@ -90,8 +91,24 @@ function cannotFit(): never {
 export function planWindow(candidate: WindowCandidate, options: WindowOptions): DocioTextValue {
   const { root, route, resourceUri, source, part, offset, totalLines, diagnosticsRoute } = candidate;
   const { explicitLimit, targetBytes, maxBytes } = options;
+  const spans = candidate.units?.spans ?? [];
+  let spanCursor = 0;
+  const partUnit: NavigationUnit | undefined = part
+    ? { kind: part.kind, index: part.index, ...(part.label !== undefined && { label: part.label }) }
+    : undefined;
   const lines = compactSeenFigures(candidate.lines, candidate.references, options.disclosure?.visibleImageRoutes, source)
-    .map(line => ({ ...escapeReadingLine(line), role: 'body' as const }));
+    .map(raw => {
+      const escaped = escapeReadingLine(raw);
+      let unit = partUnit;
+      if (!unit && candidate.units) {
+        while (spans[spanCursor] && spans[spanCursor]!.endLine < escaped.number) spanCursor++;
+        const span = spans[spanCursor];
+        if (span && span.startLine <= escaped.number) {
+          unit = { kind: candidate.units.kind, index: span.unit, ...(span.label !== undefined && { label: span.label }) };
+        }
+      }
+      return { ...escaped, role: 'body' as const, ...(unit ? { unit } : {}) };
+    });
   const prefix = linePrefixBytes(lines);
   const { changeLength, limit: preambleLimit } = readingPreamble(candidate);
   const documentReading = isDocumentReading(candidate);
@@ -184,7 +201,7 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       ...bare,
       ...(pickedExplore.length ? { explore: pickedExplore } : {}),
       lines: [],
-      window: resourceWindow(candidate, stop, last, explicitLimit),
+      window: resourceWindow(candidate, stop, last, explicitLimit, options.cells ? { cells: true } : undefined),
       notes: pickedNotes.notes,
       related: related.related,
       omitted: { ...pickedNotes.omitted, related: related.omitted },
@@ -214,7 +231,8 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
       const cappedEnvelope = textEnvelope({ ...capped, lines: [lines[0]!] });
       const line = fitReadingExcerpt(lines[0]!, maxBytes - envelopeBytes(cappedEnvelope, true));
       if (line) {
-        const finalValue = { ...capped, lines: [{ ...line, role: 'body' as const }] };
+        const firstUnit = lines[0]!.unit;
+        const finalValue = { ...capped, lines: [{ ...line, role: 'body' as const, ...(firstUnit ? { unit: firstUnit } : {}) }] };
         const finalEnvelope = textEnvelope(finalValue);
         if (numberedLineBytes(line) + envelopeBytes(finalEnvelope, true) <= maxBytes) {
           return { value: finish(finalValue, finalEnvelope, finalValue.lines), room };

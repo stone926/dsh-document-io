@@ -106,7 +106,7 @@ const errorToken = (raw: string) => errorCode.test(raw) ? raw : `error(${quoteCe
 const dateToken = (raw: string) => isoDate.test(raw) ? raw : `date(${quoteCell(raw)})`;
 const fallbackDateToken = (raw: string) => `date(${numberLexeme.test(raw) ? raw : quoteCell(raw)})`;
 
-function formatHasTime(format: unknown): boolean {
+export function formatHasTime(format: unknown): boolean {
   if (typeof format !== 'string') return true;
   const tokens = format.replace(/"[^"]*"|\\.|_.|\*.|\[(?![hms]+\])[^\]]*\]/gi, '');
   return /[hs]|am\/pm|a\/p/i.test(tokens);

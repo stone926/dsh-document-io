@@ -55,7 +55,7 @@
   - [export-publisher.ts](../../src/host/export-publisher.ts) 校验 `sandboxPolicy`、来源标识、私有资源目录和目标占用状态。单文件模式还检查主文件、外部 `assets` 与外部 `evidence` 的路径重叠。新建转换或 `original` 二进制主文件时，`binaryExportIntents` 为当前调用和目标登记写入意图。
   - [export-paths.ts](../../src/host/export-paths.ts) 为本地发布绑定 DSH 工作区的物理路径。`workspace-write` 模式使用策略指定的根目录。根目录内的目标按相对路径拼接到物理根目录，逐段通过 `lstat` 检查符号链接，再核对宿主解析的目标路径。重叠检查使用绑定后的路径，回执使用宿主提供的显示路径。
   - 全 UTF-8 文本导出直接经 `ctx.fs.writeText` 发布（支持非 `LocalFileSystem` 远程工作区）；含二进制文件时要求 `LocalFileSystem` 并经 `host/binary-publication.ts` 同目录暂存与排他硬链接发布。未提交前失败回滚本次创建的文件与目录，无法清完时在错误 DTO 的 `residualPath` 记录残留路径。
-  - 导出回执遵循 `export.schema.json`。目录回执写一次输出目录绝对路径，主文件和同目录附属文件使用相对路径并标明实际大小。独立目录保留完整路径，证据入口是发布的清单。
+  - 导出回执遵循 `export.schema.json`（含顶层版本根 `root`、`source` 与带可读 `message` 的 `notes`）。目录回执写一次输出目录绝对路径，主文件和同目录附属文件使用相对路径并标明实际大小。独立目录保留完整路径，证据入口是发布的清单。
 
 演示稿的整篇文本导出沿用阅读中的重复图提示，墨迹合图按正文显示的图号导出一次。请求图片资产时，导出器根据重复图行的源块编号恢复各次出现的资源路由，HTML 和 Markdown 在各自幻灯片位置引用图片资产。[演示稿导出](../../src/pptx/pptx-export.ts)
 

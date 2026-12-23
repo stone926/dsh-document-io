@@ -225,6 +225,23 @@ function emitRecordTable(table: WordProjectedTable, ctx: Context, flow: Flow, ur
       mapping: `source-table-${rendered.format === 'pipe' ? 'markdown' : rendered.format}`,
       locations: [{ table: object.route, coordinateSpace: 'word-source-grid' }],
     });
+    const rowLines = new Map<number, { startLine: number; endLine: number }>();
+    for (const { row, line } of rendered.attribution) {
+      if (!row) continue;
+      const number = startLine + line;
+      const span = rowLines.get(row);
+      if (span) span.endLine = number;
+      else rowLines.set(row, { startLine: number, endLine: number });
+    }
+    const tableRows: import('../grid-types.js').WorksheetRowRun[] = [];
+    for (const [row, span] of rowLines) {
+      const linesPerRow = span.endLine - span.startLine + 1;
+      const prior = tableRows.at(-1);
+      if (prior && prior.linesPerRow === linesPerRow && prior.firstRow + prior.rowCount === row
+        && prior.startLine + prior.rowCount * linesPerRow === span.startLine) prior.rowCount++;
+      else tableRows.push({ startLine: span.startLine, firstRow: row, rowCount: 1, linesPerRow });
+    }
+    if (tableRows.length) (flow.tableRows ??= []).push(...tableRows);
     if (rendered.format !== 'text' || rendered.attribution.some(line => line.cellEnd)) {
       const context = wordTableContinuation(object, anchors, rows, rendered.format === 'pipe' ? 'pipe' : 'records', rendered.attribution, startLine, flow.lineCount);
       if (context) flow.tableContexts.push(context);
@@ -264,6 +281,16 @@ export function renderWordTableFlow(table: WordProjectedTable, ctx: Context, flo
     ids: [object.sourceId], generated: true,
   }], ctx, uri);
   let previousRow: unknown;
+  let openRow: { row: number; startLine: number } | undefined;
+  const rowRuns: import('../grid-types.js').WorksheetRowRun[] = [];
+  const flushRow = () => {
+    if (!openRow) return;
+    const endLine = flow.lineCount;
+    if (endLine >= openRow.startLine) {
+      rowRuns.push({ startLine: openRow.startLine, firstRow: openRow.row, rowCount: 1, linesPerRow: endLine - openRow.startLine + 1 });
+    }
+    openRow = undefined;
+  };
   for (const entry of table.entries) {
     if (entry.kind === 'unsupported') {
       appendSegments(flow, entry.warning, ctx, uri);
@@ -279,8 +306,11 @@ export function renderWordTableFlow(table: WordProjectedTable, ctx: Context, flo
       continue;
     }
     if (projected.row !== previousRow) {
+      flushRow();
+      const markerLine = flow.lineCount + 1;
       appendSegments(flow, [{ text: `[Row ${projected.row}]`, ids: [object.sourceId], generated: true }], ctx, uri);
       previousRow = projected.row;
+      openRow = { row: projected.row, startLine: markerLine };
     }
     const parts = projected.parts;
     const anchor = projected.continuation ? cells.find(candidate =>
@@ -341,9 +371,13 @@ export function renderWordTableFlow(table: WordProjectedTable, ctx: Context, flo
       flow.spans.push({ sourceId, route: source.route, locator: source.locator, startLine: cellStart, endLine: flow.lineCount, precision: 'block' });
     }
   }
+  flushRow();
   flow.spans.push({ sourceId: object.sourceId, route: object.route, locator: object.locator, startLine, endLine: flow.lineCount, precision: 'block' });
   flow.generated.push({ startLine, endLine: flow.lineCount, reason: 'table source row and cell coordinates; source spans retain inline and block precision' });
-  if (!flow.mapOnly) flow.blocks.push({ blockId: object.sourceId, startLine, endLine: flow.lineCount, label: object.route, mapping: 'source-table-row-records', locations: [{ table: object.route, coordinateSpace: 'word-source-grid' }] });
+  if (!flow.mapOnly) {
+    if (rowRuns.length) (flow.tableRows ??= []).push(...rowRuns);
+    flow.blocks.push({ blockId: object.sourceId, startLine, endLine: flow.lineCount, label: object.route, mapping: 'source-table-row-records', locations: [{ table: object.route, coordinateSpace: 'word-source-grid' }] });
+  }
 }
 
 const words = new Intl.Segmenter('zh', { granularity: 'word' });

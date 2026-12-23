@@ -297,9 +297,6 @@ export function toHostError(caught: unknown, failedCall?: FailedCall): Error {
   if (error?.code === 'FS_ABORTED' && !(caught instanceof FsError)) {
     return new FsError(boundedLine(error.message, CANCELLED), 'FS_ABORTED', { cause: caught });
   }
-  if (error?.code === 'DOCUMENT_OFFSET_OUT_OF_RANGE') {
-    return new FsError(boundedLine(error.message, 'line is out of range'), 'FS_NOT_FOUND', { cause: caught });
-  }
   if (error && isDocumentCode(error.code)) {
     return documentError(error, error.code, failedCall);
   }

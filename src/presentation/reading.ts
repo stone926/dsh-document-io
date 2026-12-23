@@ -12,12 +12,27 @@ export type TextResult = DocioTextValue | DocioNavigationValue | ViewResult;
 export async function deliverWindow(view: ReadingView, options: ViewWindowOptions, notice: SourceChangeNotice = {}): Promise<TextResult> {
   if (view.kind === 'sequence') return planViewWindow(view.resources, view.plan, { ...options, notice });
   const { caps, disclosure, signal } = options;
+  const cells = view.plan.cells;
   const budget = {
     offset: view.plan.lines[0]!.start, explicitLimit: options.limit,
-    maxLines: caps.readLimit, maxBytes: caps.readMaxBytes, targetBytes: caps.documentReadBytes, signal, disclosure,
+    maxLines: caps.readLimit, maxBytes: caps.readMaxBytes, targetBytes: caps.documentReadBytes,
+    ...(cells ? { cells: true } : {}),
+    signal, disclosure,
   };
-  if (view.kind === 'body') return planWindow({ ...view.reading, ...notice },
-    { ...budget, summarizeRepetitions: options.summarizeRepetitions });
+  if (view.kind === 'body') {
+    const planned = planWindow({ ...view.reading, ...notice },
+      { ...budget, summarizeRepetitions: options.summarizeRepetitions });
+    if (!cells || !view.reading.resolveCells || !planned.lines.length) return planned;
+    const byLine = await view.reading.resolveCells(planned.lines, signal);
+    if (!byLine.size) return planned;
+    return {
+      ...planned,
+      lines: planned.lines.map(row => {
+        const rowCells = byLine.get(row.number);
+        return rowCells ? { ...row, cells: rowCells } : row;
+      }),
+    };
+  }
   const { operation } = view.plan;
   const reading = { ...view.reading, ...notice };
   return operation.kind === 'literal' ? planSearch(reading, { ...budget, pattern: operation.pattern })

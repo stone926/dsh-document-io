@@ -207,7 +207,7 @@ test('ebook outline locates internal anchors that are neither headings nor secti
     const entry = outline.lines.find(line => line.text.includes('"Appendix evidence"'));
     assert.ok(entry);
     assert.match(entry.text, /Exact internal target/u);
-    assert.deepEqual(entry.unit, { kind: 'section', index: 2 });
+    assert.deepEqual(entry.unit, { kind: 'section', index: 2, label: 'Appendix' });
     const jumped = await read(frozen.resourceUri, { offset: entry.number, limit: 1 });
     assert.equal(jumped.lines[0].text, 'Exact internal target');
   }

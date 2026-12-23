@@ -24,6 +24,7 @@ export interface NavigationOptions {
   explicitLimit?: number;
   targetBytes: number;
   maxBytes: number;
+  cells?: boolean;
   signal?: AbortSignal;
   discloseDocument?: boolean;
   disclosure?: DocumentDisclosureFlags;
@@ -242,13 +243,15 @@ export async function planNavigation(
       spanIndex += 1;
     }
     const span = spans[spanIndex];
-    const unit: NavigationUnit | undefined = span && span.startLine <= hit.number
-      ? {
-          kind: frozen.units!.kind,
-          index: span.unit,
-          ...(frozen.units!.kind === 'sheet' && span.label ? { label: span.label } : {}),
-        }
-      : undefined;
+    const unit: NavigationUnit | undefined = part
+      ? { kind: part.kind, index: part.index, ...(part.label !== undefined && { label: part.label }) }
+      : span && span.startLine <= hit.number
+        ? {
+            kind: frozen.units!.kind,
+            index: span.unit,
+            ...(span.label !== undefined ? { label: span.label } : {}),
+          }
+        : undefined;
     const line: NavigationLine = { ...escapeReadingLine(hit), ...cellLocation(hit), role: selection.kind === 'docio-search' ? 'hit' : 'outline' };
     const headingBytes = groupUnits && unit && !sameUnitRef(lastUnit, unit)
       ? Buffer.byteLength(unitHeading(unit)) + 1
@@ -300,7 +303,9 @@ export async function planNavigation(
       ...(part ? { part } : {}),
       scanned: { from: offset, to }, lines: shown, notes: details.notes.notes, omitted: { ...details.notes.omitted, related: 0 },
       window: resourceWindow(frozen, stop, to, explicitLimit,
-        selection.kind === 'docio-search' ? { find: selection.find } : { view: 'outline' }),
+        selection.kind === 'docio-search'
+          ? { find: selection.find, ...(options.cells ? { cells: true as const } : {}) }
+          : { view: 'outline' }),
     };
   }
 
@@ -319,6 +324,19 @@ export async function planNavigation(
     return { value, room };
   }
 
+  const attachCells = async (nav: DocioNavigationValue): Promise<DocioNavigationValue> => {
+    if (!options.cells || !frozen.resolveCells || !nav.lines.length) return nav;
+    const byLine = await frozen.resolveCells(nav.lines, options.signal);
+    if (!byLine.size) return nav;
+    return {
+      ...nav,
+      lines: nav.lines.map(row => {
+        const cells = byLine.get(row.number);
+        return cells ? { ...row, cells } : row;
+      }),
+    };
+  };
+
   const zeroMatches = selection.kind === 'docio-search' && lines.length === 0;
   let count = lines.length;
   for (;;) {
@@ -326,7 +344,7 @@ export async function planNavigation(
     const notes = navigationNotes(headerValue, selection, pool, false, disclosure, shown, zeroMatches);
     const fitted = attempt(shown, notes, prefixBytes[count]!);
     if (fitted.value) {
-      return fitted.value;
+      return attachCells(fitted.value);
     }
     if (count <= 1) {
       break;
@@ -337,7 +355,7 @@ export async function planNavigation(
   const deferred = navigationNotes(headerValue, selection, pool, true, disclosure, lines.slice(0, count), zeroMatches);
   const compact = attempt(lines.slice(0, count), deferred, prefixBytes[count]!);
   if (compact.value) {
-    return compact.value;
+    return attachCells(compact.value);
   }
   const firstHeadingBytes = count && groupUnits && lines[0]!.unit
     ? Buffer.byteLength(unitHeading(lines[0]!.unit)) + 1
@@ -347,5 +365,5 @@ export async function planNavigation(
   if (!shortened) {
     throw new DocumentError('DOCUMENT_TOO_LARGE', 'The output byte limit cannot hold the document navigation envelope.');
   }
-  return shortened;
+  return attachCells(shortened);
 }

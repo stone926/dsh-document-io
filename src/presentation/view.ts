@@ -46,7 +46,7 @@ function body(group: ViewGroup, search: boolean, field: string | undefined, spac
     const block = lines.slice(index, last);
     const details: string[] = [];
     const previous = lines[index - 1]?.unit;
-    if (unit && first.role !== 'outline' && (previous?.kind !== unit.kind || previous.index !== unit.index)) {
+    if (unit && !group.part && first.role !== 'outline' && (previous?.kind !== unit.kind || previous.index !== unit.index)) {
       const marked = isUnitBannerMarker(first.marker, unit.kind);
       const heading = unit.kind === 'section' && first.text.replace(/^#{1,6}\s+/u, '').trim() === unit.label?.trim();
       if (!marked) details.push(unit.kind + ' ' + unit.index + (unit.label && !heading ? ' ' + quote(unit.label, 60) : ''));

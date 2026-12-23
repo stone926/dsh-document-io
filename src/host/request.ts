@@ -37,7 +37,7 @@ export interface ToolArgs {
 }
 
 const EXPORT_ONLY_ARGS = new Set(['format', 'output', 'assets', 'evidence']);
-const READ_ONLY_ARGS = new Set(['view', 'limit', 'find', 'context', 'lines', 'resume']);
+const READ_ONLY_ARGS = new Set(['view', 'limit', 'find', 'context', 'lines', 'cells', 'resume']);
 const CONTENT_MODES = new Set<ContentMode>(['visible', 'hidden', 'all']);
 
 export function validateContentMode(value: unknown): ContentMode | undefined {

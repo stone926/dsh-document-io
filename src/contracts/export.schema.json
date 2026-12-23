@@ -13,6 +13,9 @@
         "partial-assets"
       ]
     },
+    "root": {
+      "type": "string"
+    },
     "delivery": {
       "type": "string",
       "enum": [
@@ -181,6 +184,7 @@
   "required": [
     "kind",
     "status",
+    "root",
     "delivery",
     "format",
     "category",

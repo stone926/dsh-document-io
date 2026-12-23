@@ -85,6 +85,6 @@ export function renderExportText(value: ExportResult, target: OutputTargetKind =
   }
   const notes = value.notes.filter(note => !(coverage?.unavailable && assetIndex
     && (note.code === 'WORD_PREVIEW_EXPORT_FAILED' || note.code === 'OPTIONAL_ASSET_UNAVAILABLE')));
-  lines.push(...formatNoteLines(notes, { target, evidence: !!value.evidence }).map(line => escapeLine(line)));
+  lines.push(...formatNoteLines(notes, { target, evidence: !!value.evidence }));
   return lines.join('\n');
 }

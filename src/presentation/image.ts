@@ -56,7 +56,7 @@ function docioImageHeaderText(value: ImageReadResult, batch: ReturnType<typeof p
   const header = value.images.length === 1
     ? itemDescription(value.images[0]!, true, value.dpi, location(value, value.images[0]!))
     : `(${escapeLine(value.source.format)} rendered ${value.images.length}${batch ? '' : ' images'}${unitTotalLabel(value)}${batch?.dimensions ?? ''}${value.dpi !== undefined ? ` at ${value.dpi} DPI` : ''}; root ${displayResourceRoot(value)})`;
-  const notes = formatNoteLines(value.notes, { image: true }).map(line => escapeLine(line));
+  const notes = formatNoteLines(value.notes, { image: true });
   if (value.panels) notes.push(`(Overview: ${value.panels.length} panels in reading order. Request one page or smaller range for detail)`);
   const envelope = [
     ...sourceChangeNotes(value), header, ...notes,

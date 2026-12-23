@@ -17,6 +17,7 @@ export interface TextQuery {
   context?: Context;
   limit?: number;
   recalculate?: boolean;
+  cells?: boolean;
   resume?: string;
 }
 
@@ -29,6 +30,7 @@ export interface ViewPlan extends Filter {
   selector: Selector;
   lines: Interval[];
   recalculate?: boolean;
+  cells?: boolean;
   content?: ContentMode;
 }
 
@@ -47,12 +49,13 @@ export interface ResourceNext extends Pick<TextQuery, 'file_path' | 'limit'> {
   lines: string;
   view?: 'outline';
   find?: string;
+  cells?: true;
 }
 
 // A fixed leaf already binds the selection, content layer and calculation mode.
 export function resourceWindow(
   resource: Parameters<typeof readingContinuationUri>[0], stop: ReadWindow['stop'], last: number,
-  limit?: number, filter?: Pick<ResourceNext, 'view' | 'find'>,
+  limit?: number, filter?: Pick<ResourceNext, 'view' | 'find' | 'cells'>,
 ): ReadWindow<ResourceNext> {
   return { stop, next: stop === 'end' ? null : {
     file_path: readingContinuationUri(resource), ...filter, lines: (last + 1) + '-',
@@ -88,11 +91,18 @@ export function planView(args: TextQuery, caps: AdapterCaps): ViewPlan {
     if (!Number.isSafeInteger(args.limit) || args.limit < 1) invalid('limit must be a positive integer');
     if (args.limit > caps.readLimit) invalid('limit must be less than or equal to ' + caps.readLimit);
   }
+  if (args.cells !== undefined && typeof args.cells !== 'boolean') {
+    invalid('cells must be a boolean');
+  }
+  if (args.cells && args.view === 'outline') {
+    invalid('cells and view="outline" are mutually exclusive');
+  }
   if (args.resume !== undefined && (typeof args.resume !== 'string' || !/^[1-9]\d*\.[1-9]\d*\.[\w-]{16}$/u.test(args.resume))) {
     invalid('Use the complete resume value from the preceding result');
   }
   return {
     ...parseFilter(args, caps.readLimit), selector, recalculate: args.recalculate,
+    ...(args.cells ? { cells: true } : {}),
     ...(args.content && args.content !== 'visible' ? { content: args.content } : {}),
     lines: args.lines === undefined ? [{ start: 1, end: Infinity }] : parseIntervals(args.lines, 'lines'),
   };
@@ -110,6 +120,7 @@ export function continuation(view: ViewPlan, request: WindowRequest, path: strin
     query.range = refs.length === 1 ? refs[0]! : refs;
   }
   if (view.recalculate) query.recalculate = true;
+  if (view.cells) query.cells = true;
   if (view.content && view.content !== 'visible') query.content = view.content;
   if (lines.length !== 1 || lines[0]!.start !== 1 || lines[0]!.end !== Infinity) query.lines = formatIntervals(lines);
   if (operation.kind === 'outline') query.view = 'outline';

@@ -296,8 +296,14 @@ test('program images deliver the complete selection as one bounded overview, wit
   const single = await h.programCall('read_image', { ...args, pages: '2' });
   assert.equal(single.value.panels, undefined);
   assert.equal(single.value.images[0].image.attachmentRef, native.value.images[0].image.attachmentRef);
-  const big = await h.programCall('read_image', { file_path, pages: '1-4' });
-  assert.equal(big.error.info.code, 'DOCUMENT_TOO_LARGE');
+  const fourOverview = await h.programCall('read_image', { file_path, pages: '1-4' });
+  assert.equal(fourOverview.isError, false, JSON.stringify(fourOverview.error));
+  assert.equal(fourOverview.content.filter(block => block.type === 'image').length, 1);
+  assert.equal(fourOverview.value.panels.length, 4);
+  const nativeTooMany = await h.call('read_image', { file_path, pages: '1-4' });
+  assert.equal(nativeTooMany.error.info.code, 'DOCUMENT_TOO_LARGE');
+  const overPanelCap = await h.programCall('read_image', { file_path, pages: '1-37' });
+  assert.equal(overPanelCap.error.info.code, 'DOCUMENT_TOO_LARGE');
 });
 
 test('multi-slide PPTX, multi-page DOCX, and worksheet areas batch-render with missing font notes', async t => {
@@ -822,6 +828,7 @@ test('workbook multi-cell line hits populate matches, pass assertView, and rende
   const view = {
     kind: 'docio-view',
     path: '/book.xlsx',
+    root: 'docio://book.xlsx/versions/1',
     source: { ...frozen.source, versionRoot: 'docio://book.xlsx/versions/1' },
     mode: 'literal',
     find: 'alpha',

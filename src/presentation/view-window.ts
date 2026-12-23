@@ -1,7 +1,9 @@
 import type { AdapterCaps } from '../config.js';
 import { DocumentError } from '../errors.js';
+import { parseResourceUri, sourceRootUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import type { SourceChangeNotice } from '../resource-types.js';
 import type { ReadingNote, WindowCandidate } from '../read-window-types.js';
+import type { CellResolver } from '../structured-cells.js';
 import { continuation, type Position, type ViewPlan, type WindowRequest } from '../view/plan.js';
 import { project, type ViewLine } from '../view/project.js';
 import type { ViewResources, TextLeaf } from '../view/resources.js';
@@ -28,16 +30,18 @@ interface Draft {
   lines: ViewLine[];
   evidence?: Evidence;
   context?: WindowCandidate['context'];
+  resolveCells?: CellResolver;
 }
 
 function groupOf(leaf: TextLeaf, lines: ViewLine[]): Draft {
   const result: Draft = { path: leaf.path, index: leaf.index, total: leaf.totalLines, lines };
   if (leaf.kind === 'document') {
-    const { source, route, root, alerts, facts, part, units, diagnosticsRoute, references, explore } = leaf.reading;
+    const { source, route, root, alerts, facts, part, units, diagnosticsRoute, references, explore, resolveCells } = leaf.reading;
     const first = lines[0];
     if (first?.role === 'body' && first.number > 1) result.context = 'lines' in leaf.reading && 'offset' in leaf.reading
       ? leaf.reading.context : leaf.reading.contextAt?.(first.number);
     result.evidence = { source, route, root, alerts, facts, part, units, diagnosticsRoute, references, explore };
+    if (resolveCells) result.resolveCells = resolveCells;
   }
   return result;
 }
@@ -235,16 +239,43 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
     if (hiddenHint && isSearch && !evidence.some(n => n.code.startsWith('SEARCH_') || n.code.includes('HIDDEN')) && !groups.some(group => group.lines.some(line => line.role === 'hit'))) {
       notes.push(`(Note: Hidden content exists (${hiddenHint}) · content="hidden")`);
     }
+    const isHistory = Boolean(source && groups.length === 1 && parseResourceUri(groups[0]!.file_path).route === VERSION_HISTORY_ROUTE);
     return {
-      kind: 'docio-view', path, ...(source && { source }), ...options.notice,
+      kind: 'docio-view', path,
+      ...(source && { root: sourceRootUri(source, isHistory), source }),
+      ...options.notice,
       mode: operation.kind, ...(resume.find && { find: resume.find }),
       notes: evidence, ...(notes.length && { hints: notes }),
       ...flattenGroups(groups), window: { stop: next === pending ? stop : 'cap', next: next ? resume.next(next) : null },
     };
   }
+  const attachViewCells = async (value: ViewResult): Promise<ViewResult> => {
+    if (!plan.cells || !value.lines.length) return value;
+    const byGroup = new Map<number, ViewResult['lines']>();
+    for (const row of value.lines) {
+      const list = byGroup.get(row.group) ?? [];
+      list.push(row);
+      byGroup.set(row.group, list);
+    }
+    const resolvedByGroup = new Map<number, ReadonlyMap<number, NonNullable<ViewLine['cells']>>>();
+    for (const [groupIndex, rows] of byGroup) {
+      const resolver = drafts[groupIndex]?.resolveCells;
+      if (!resolver) continue;
+      const cellsMap = await resolver(rows, signal);
+      if (cellsMap.size) resolvedByGroup.set(groupIndex, cellsMap);
+    }
+    if (!resolvedByGroup.size) return value;
+    return {
+      ...value,
+      lines: value.lines.map(row => {
+        const cells = resolvedByGroup.get(row.group)?.get(row.number);
+        return cells ? { ...row, cells } : row;
+      }),
+    };
+  };
   const width = (value: ViewResult) => Buffer.byteLength(renderView(value));
   const all = assemble(slots);
-  if (width(all) <= caps.readMaxBytes) return all;
+  if (width(all) <= caps.readMaxBytes) return attachViewCells(all);
   let low = 0, high = slots;
   let best: ViewResult | undefined;
   while (high - low > 1) {
@@ -253,16 +284,16 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
     if (width(value) > caps.readMaxBytes) high = n;
     else { low = n; best = value; }
   }
-  if (best) return best;
+  if (best) return attachViewCells(best);
   const minimum = assemble(1, false);
-  if (width(minimum) <= caps.readMaxBytes) return minimum;
+  if (width(minimum) <= caps.readMaxBytes) return attachViewCells(minimum);
   const first = minimum.lines[0];
   if (first) {
     const excerpt = fitReadingExcerpt(first, caps.readMaxBytes - width(minimum) + numberedLineBytes(first));
     if (excerpt) {
       first.text = excerpt.text;
       delete first.marker;
-      if (width(minimum) <= caps.readMaxBytes) return minimum;
+      if (width(minimum) <= caps.readMaxBytes) return attachViewCells(minimum);
     }
   }
   throw new DocumentError('DOCUMENT_TOO_LARGE', 'The output byte limit cannot hold this reading and its continuation.');

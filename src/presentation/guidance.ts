@@ -7,13 +7,13 @@ const RANGE_SINGLE = "One Excel sheet or area, e.g. 'Q 1'!A1:F20";
 const SIDECAR = 'Directory path for files, boolean for directories';
 
 export const SYSTEM_PROMPT_GUIDANCE =
-  'Use read for document text and search, read_image for visuals, and export for files';
+  'Use read for document text and search, read_image for visuals, and export for files. read and read_image are concurrency-safe';
 
 export const READ_TOOL_DESCRIPTION =
-  'Read or search text in PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, EPUB/MOBI/AZW3 and UTF-8 files. Line numbers are local to each resource';
+  'Read or search text in PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, EPUB/MOBI/AZW3 and UTF-8 files. Line numbers are local to each resource (groups[line.group] on multi-part views)';
 
 export const READ_PARAMETER_DESCRIPTIONS = Object.freeze({
-  file_path: 'Path, file URI or docio:// address. Append /relative/path to the displayed Base',
+  file_path: 'Path, file URI or docio:// URI (join relative paths to root / Base)',
   view: 'text (default) or outline',
   content: 'visible (default), hidden (hidden/deleted only), or all',
   pages: PAGES + '. Word uses Office layout. Excludes range',
@@ -22,6 +22,7 @@ export const READ_PARAMETER_DESCRIPTIONS = Object.freeze({
   find: 'Case-insensitive text or case-sensitive RE2 (use (?i) to ignore case). normalize joins layout breaks and applies NFKC. value/formula are Excel-only',
   context: 'Lines around each find hit',
   recalculate: 'Recompute Excel formulas for text reads',
+  cells: 'Attach typed cells[] on workbook and table lines for programmatic use. Excludes outline',
   resume: 'Pass the complete Next object unchanged (window.next in programs, null at end)',
 });
 
@@ -30,7 +31,7 @@ export function readLimitDescription(documentMaxLimit: number): string {
 }
 
 export function imageToolDescription(original: string): string {
-  return original + ' Also renders pages, figures and Excel areas. Programs receive one labeled overview for multiple images';
+  return original + ' Also renders pages, figures and Excel areas. Programs receive one labeled overview for up to 36 panels';
 }
 
 export const IMAGE_PARAMETER_DESCRIPTIONS = Object.freeze({

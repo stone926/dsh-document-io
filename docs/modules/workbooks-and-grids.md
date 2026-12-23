@@ -5,7 +5,7 @@
 | 职责 | 源码入口 | 代表测试 |
 | --- | --- | --- |
 | XLSX Worker、ZIP/XML 与样式/批注/绘图/结构元数据解析 | [xlsx-reader.ts](../../src/xlsx/xlsx-reader.ts)、[xlsx-worker.ts](../../src/xlsx-worker.ts)、[xlsx-package.ts](../../src/xlsx/xlsx-package.ts)、[xlsx-sheet.ts](../../src/xlsx/xlsx-sheet.ts)、[xlsx-styles.ts](../../src/xlsx/xlsx-styles.ts)、[xlsx-comments.ts](../../src/xlsx/xlsx-comments.ts)、[xlsx-drawings.ts](../../src/xlsx/xlsx-drawings.ts)、[xlsx-structured-metadata.ts](../../src/xlsx/xlsx-structured-metadata.ts)、[xlsx-budget.ts](../../src/xlsx/xlsx-budget.ts)、[xlsx-zip.ts](../../src/xlsx/xlsx-zip.ts) | [xlsx-inspection.test.js](../../test/xlsx-inspection.test.js)、[xlsx-sheet.test.js](../../test/xlsx-sheet.test.js)、[office-structures.test.js](../../test/office-structures.test.js) |
-| 选区校验、网格投影、单元格记录与合并扫描 | [view/worksheet-reference.ts](../../src/view/worksheet-reference.ts)、[workbook-view.ts](../../src/xlsx/workbook-view.ts)、[xlsx-areas.ts](../../src/xlsx/xlsx-areas.ts)、[selection.ts](../../src/selection.ts)、[grid.ts](../../src/grid.ts)、[cell-records.ts](../../src/cell-records.ts)、[table-records.ts](../../src/table-records.ts)、[table-semantics.ts](../../src/table-semantics.ts)、[merge-sweep.ts](../../src/merge-sweep.ts) | [grid.test.js](../../test/grid.test.js) |
+| 选区校验、网格投影、单元格记录与合并扫描 | [view/worksheet-reference.ts](../../src/view/worksheet-reference.ts)、[workbook-view.ts](../../src/xlsx/workbook-view.ts)、[xlsx-areas.ts](../../src/xlsx/xlsx-areas.ts)、[selection.ts](../../src/selection.ts)、[grid.ts](../../src/grid.ts)、[cell-records.ts](../../src/cell-records.ts)、[structured-cells.ts](../../src/structured-cells.ts)、[table-records.ts](../../src/table-records.ts)、[table-semantics.ts](../../src/table-semantics.ts)、[merge-sweep.ts](../../src/merge-sweep.ts) | [grid.test.js](../../test/grid.test.js)、[ptc-ergonomics.test.js](../../test/ptc-ergonomics.test.js) |
 | 工作簿资源路由、冻结证据与显式重算 | [workbook-resources.ts](../../src/xlsx/workbook-resources.ts)、[workbook-routes.ts](../../src/xlsx/workbook-routes.ts)、[workbook-evidence.ts](../../src/xlsx/workbook-evidence.ts)、[workbook-resource-detail.ts](../../src/xlsx/workbook-resource-detail.ts)、[workbook-recalculator.ts](../../src/xlsx/workbook-recalculator.ts) | [workbook-recalculator.test.js](../../test/workbook-recalculator.test.js) |
 
 ## 工作簿解析与预算
@@ -43,8 +43,8 @@
 
 - 工作簿投影直接生成结构化告警。内容范围以外只存格式的空白单元格计为 `GRID_STYLE_BLANKS` 信息。合并范围的非首格若有存值，`GRID_MERGED_FOLLOWERS` 汇总数量并在 `issues.txt` 标示首个可查的单格证据地址。该单格保留原值和合并锚点。
 - **工作簿单元格记录**：整本工作簿与整表读取以 `[Sheet i/N "Name" A1:F20]` 开头，逐行输出稀疏记录（如 `A1:C4="Header"`、`B3=11{=A1*2}`、`D3="文本"[comment "批注"]`）；显式矩形选区从第 1 行直接输出选区数据（空范围输出 `[Empty range ...]`），公式表示说明通过 `WORKBOOK_FORMULA_LEGEND` 告警按会话首次披露，选区附加属性通过 `WORKSHEET_SELECTION_DETAILS` 告警呈现；超长单元格按 `readMaxLineLength` 优先保留公式/缓存/链接证据并附 `[+N chars meta/sheets/1/cells/K17.json]` 追读路径；工作表跨版本序号变更时，经未版本化别名访问会在首部提示原表名与当前表名。
-- **文档表格（Word / PPTX / Ebook）**：无合并且宽度在预算内的简单多列表输出 Markdown 管道表；含合并跨度、结构疑点（`TABLE_STRUCTURE_UNVERIFIED`）、跨度修复（`TABLE_SPAN_OVERLAP_REPAIRED`）或超宽行时改用 `rNcM` 坐标记录，并在首次出现时附自解释微图例；父文表格预览被截断时在表格标记中附表格资源的剩余行起点 `lines`。
-- **冻结证据与惰性路由**：`xlsx/workbook-evidence.ts` 按内容摘要分别保存工作簿元数据与各工作表记录，单表、范围、单格 JSON 与导出按需读取，无需重复解析。
+- **文档表格（Word / PPTX / Ebook）**：无合并且宽度在预算内的简单多列表输出 Markdown 管道表；含合并跨度、结构疑点（`TABLE_STRUCTURE_UNVERIFIED`）、跨度修复（`TABLE_SPAN_OVERLAP_REPAIRED`）或超宽行时改用 `rNcM` 坐标记录，并在首次出现时附自解释微图例；父文表格预览被截断时在表格标记中附表格资源的剩余行起点 `lines`。表格资源的 `TextResource` 保留源 `TableIR`（Word 为 `table`，PPTX/Ebook 为 `raw`）与行起始映射 `tableRows`，`cells=true` 时由 `structured-cells.ts` 仅对交付行提取 `rNcM` 坐标的类型化单元格记录。
+- **冻结证据与惰性路由**：`xlsx/workbook-evidence.ts` 按内容摘要分别保存工作簿元数据与各工作表记录，单表、范围、单格 JSON、`read(..., { cells: true })` 的类型化行级单元格提取与导出均按需读取，无需重复解析。
 
 | 路由 | 内容 |
 | --- | --- |

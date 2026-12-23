@@ -464,7 +464,7 @@ test('image and export messages escape source boundaries and replay the committe
   assert.deepEqual(docioImageContent(image), docioImageContent(frozen));
   const files = Array.from({ length: 10 }, (_, i) => ({ relativePath: i ? 'item'+i : malicious, bytes: i, sha256: 'f'.repeat(64) }));
   const directory = { path: malicious, mainFilePath: 'reading.txt', files, fileCount: 10, payloadBytes: 45, totalBytes: 100 };
-  const value = { kind: 'docio-export', status: 'complete', delivery: 'directory', source: image.source, format: 'text',
+  const value = { kind: 'docio-export', status: 'complete', root: image.root, delivery: 'directory', source: image.source, format: 'text',
     category: 'extract', selection: 'whole', representation: 'test', coverage: {selectedProcessingComplete:true, projectionComplete:true,
       assets:'not-requested',semanticQuality:'not-verified'}, directory, notes: [] };
   assert.deepEqual(validateJsonSchemaValue(exportSchema, value), []);
@@ -473,7 +473,7 @@ test('image and export messages escape source boundaries and replay the committe
   assert.equal(lines[1], 'Main reading.txt');
   assert.match(lines[2], /^Files: 10 .*item7, \+2 more\) · 45 bytes$/);
   assert.equal(renderExportText(structuredClone(value)), lines.join('\n'));
-  const fileValue = { kind: 'docio-export', status: 'complete', delivery: 'file', source: image.source, format: 'pdf',
+  const fileValue = { kind: 'docio-export', status: 'complete', root: image.root, delivery: 'file', source: image.source, format: 'pdf',
     category: 'convert', selection: 'docx to pdf', representation: 'office-converted-export', pageCount: 4,
     file: { path: 'proposal.pdf', bytes: 142800, sha256: 'a'.repeat(64) },
     coverage: { selectedProcessingComplete: true, projectionComplete: true, assets: 'not-applicable', semanticQuality: 'not-verified' }, notes: [] };

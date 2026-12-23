@@ -475,3 +475,12 @@ export function readingContinuationUri({ resourceUri: uri, route, source }: {
 }) {
   return source.version === undefined || route === VERSION_HISTORY_ROUTE ? uri : resourceUri(source.mount, route, source.version);
 }
+
+export function sourceRootUri(
+  source: { mount: string; version?: number; versionRoot?: string },
+  versionHistory = false,
+): string {
+  return versionHistory
+    ? resourceUri(source.mount, '')
+    : (source.versionRoot ?? resourceUri(source.mount, '', source.version));
+}
