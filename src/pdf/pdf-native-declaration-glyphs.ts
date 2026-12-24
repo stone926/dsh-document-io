@@ -97,6 +97,22 @@ function needsGlyphRecovery(character: { text: string; unicodeMapError?: boolean
 
 const isInvalidUnicodeTarget = (text: string) => /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd\p{Cs}]/u.test(text);
 
+function isVerifiedType3AglGlyph(
+  font: PdfDeclarationFont,
+  code: PdfToUnicodeCode,
+  character: PdfiumCharacter,
+  byte: number,
+): boolean {
+  if (font.subtype !== 'Type3' || code.byteLength !== 1 || code.status !== 'unmapped' || font.unverifiedEncoding) {
+    return false;
+  }
+  const encodingName = font.glyphDifferences?.get(byte);
+  const encodingText = encodingName ? glyphNameMapping(encodingName)?.text : undefined;
+  return Boolean(
+    encodingText && encodingText === character.text && !hasPua(encodingText) && !isInvalidUnicodeTarget(encodingText),
+  );
+}
+
 function glyphFinding(font: PdfDeclarationFont, code: PdfToUnicodeCode, character: PdfiumCharacter, byte: number,
   glyph: PdfCffGlyphEvidence | undefined): PdfGlyphFindingDetail | undefined {
   const glyphName = glyph?.glyphName ?? font.glyphDifferences?.get(byte) ?? font.cff?.codeToName.get(byte);
@@ -116,13 +132,26 @@ function glyphFinding(font: PdfDeclarationFont, code: PdfToUnicodeCode, characte
     return;
   }
   if (hasPua(character.text) || /[\r\n]/u.test(character.text)) return;
-  if (font.subtype === 'Type3' && code.status === 'invalid' && code.byteLength === 1 && !needsGlyphRecovery(character)) {
-    const misplaced = misplacedByteTargets(font.toUnicode)?.(byte);
-    const encodingName = font.glyphDifferences?.get(byte);
-    const encodingText = encodingName ? glyphNameMapping(encodingName)?.text : undefined;
-    if (misplaced && encodingText && misplaced === encodingText && misplaced === character.text
-      && !hasPua(misplaced) && !isInvalidUnicodeTarget(misplaced)) {
-      return;
+  if (isVerifiedType3AglGlyph(font, code, character, byte)) return;
+  if (code.byteLength === 1 && !font.unverifiedEncoding && code.status === 'invalid' && !needsGlyphRecovery(character)) {
+    const targetFn = misplacedByteTargets(font.toUnicode);
+    if (targetFn) {
+      const misplaced = targetFn(byte);
+      if (font.subtype === 'Type3') {
+        const encodingName = font.glyphDifferences?.get(byte);
+        const encodingText = encodingName ? glyphNameMapping(encodingName)?.text : undefined;
+        if (misplaced && misplaced === character.text && !hasPua(misplaced) && !isInvalidUnicodeTarget(misplaced)
+          && encodingName && encodingName !== '.notdef' && (!encodingText || encodingText === misplaced)) {
+          return;
+        }
+      } else if (font.subtype === 'Type1' || font.subtype === 'MMType1') {
+        const encodingName = glyphName ?? font.forwardEncoding?.differences.get(byte) ?? font.forwardEncoding?.baseNames?.[byte];
+        const encodingText = encodingName ? glyphNameMapping(encodingName)?.text : undefined;
+        if (encodingText && encodingText === character.text && !hasPua(encodingText) && !isInvalidUnicodeTarget(encodingText)
+          && (misplaced === undefined || misplaced === encodingText)) {
+          return;
+        }
+      }
     }
   }
   const unknownEncoding = font.unverifiedEncoding === 'cid-identity-unmapped'
@@ -229,6 +258,9 @@ export function bindFontGlyphs(objects: PdfiumDeclarationObjects, show: PdfDecla
       if (proofCandidates && group.length === 1 && (code.status === 'mapped' || code.status === 'unmapped') && hasPua(privateUseText)) {
         source = glyphSource(objects.source.pageId, show, object.path, font.id, stringIndex, code);
         pua.bind(object, font, character, privateUseText, source);
+      }
+      if (group.length === 1 && character.unicodeMapError && isVerifiedType3AglGlyph(font, code, character, byte)) {
+        character.unicodeMapError = false;
       }
       const detail = group.length === 1 && glyphFinding(font, code, character, byte, cffGlyph);
       const brace = font.cidFont && group.length === 1 && bindMathBrace(objects, show, code, character, start, stringIndex);

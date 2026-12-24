@@ -757,7 +757,7 @@ test('chineseInlineOrder restores visual X order for cross-font math prose and p
   assert.equal(mathSpans.map(([s, e]) => mathLine.slice(s, e)).join(''), '记为 a//b');
 });
 
-test('Type 3 one-byte font with 2-byte ToUnicode codespace and matching AGL Differences is verified without unknown symbols', async () => {
+test('Type 3 and Type 1 one-byte fonts verify AGL Differences and 1-byte misplaced ToUnicode targets', async () => {
   const { bindPdfDeclarations } = await import('../dist/pdf/pdf-native-declaration-bind.js');
   const toUnicode = {
     stream: Buffer.from(`begincmap
@@ -765,30 +765,63 @@ test('Type 3 one-byte font with 2-byte ToUnicode codespace and matching AGL Diff
 1 beginbfrange <30> <31> [<0030> <0031>] endbfrange
 endcmap`, 'latin1'),
   };
-  const font = {
-    id: '2 0 R', baseFont: 'EIXXFM+DejaVuSans', subtype: 'Type3',
-    toUnicode, toUnicodeId: '3 0 R',
-    glyphDifferences: new Map([[0x30, 'zero'], [0x31, 'one']]),
-  };
-  const chars = [
-    { text: '0', bbox: [1, 2, 8, 9], fontName: 'EIXXFM+DejaVuSans', textObjectIndex: 1, fontSize: 10, generated: false, unicodeMapError: false },
-    { text: '1', bbox: [9, 2, 16, 9], fontName: 'EIXXFM+DejaVuSans', textObjectIndex: 1, fontSize: 10, generated: false, unicodeMapError: false },
-  ];
-  const show = {
-    index: 0, font, fontName: 'F1', streamId: '4 0 R', invocation: 'page', offset: 10, operator: 'Tj',
-    strings: [{ bytes: Uint8Array.of(0x30, 0x31), range: { start: 6, end: 10 } }],
-  };
-  const objects = {
-    source: { pageId: '1 0 R', shows: [show], actualText: [] },
+  const makeObjects = (font, bytes, chars) => ({
+    source: {
+      pageId: '1 0 R',
+      shows: [{ index: 0, font, fontName: 'F1', streamId: '4 0 R', invocation: 'page', offset: 10, operator: 'Tj',
+        strings: [{ bytes, range: { start: 6, end: 10 } }] }],
+      actualText: [],
+    },
     usesEmbeddedFont: () => false,
     embeddedFontSha256: () => undefined,
     advanceAxis: () => [1, 0],
     origin: i => [i * 8, 2],
-    shows: [{ path: [1], glyphs: [{ character: chars[0], index: 0 }, { character: chars[1], index: 1 }] }],
+    shows: [{ path: [1], glyphs: chars.map((character, index) => ({ character, index })) }],
+  });
+
+  // Case 1: Type 3 with 2-byte ToUnicode codespace + 1-byte rules + GID glyph names (e.g. Matplotlib CJK)
+  const type3Gid = {
+    id: '2 0 R', baseFont: 'FZRJEE+NotoSerifSC', subtype: 'Type3',
+    toUnicode, toUnicodeId: '3 0 R',
+    glyphDifferences: new Map([[0x30, 'uni00000011'], [0x31, 'uni00000012']]),
   };
-  const bound = bindPdfDeclarations(objects, chars, '01', 500);
-  assert.equal(chars.every(c => !c.glyphFinding), true);
-  assert.equal(bound.logical?.characters?.every(c => !c.glyphFinding) ?? true, true);
+  const chars1 = [
+    { text: '0', bbox: [1, 2, 8, 9], fontName: 'FZRJEE+NotoSerifSC', textObjectIndex: 1, fontSize: 10, generated: false, unicodeMapError: false },
+    { text: '1', bbox: [9, 2, 16, 9], fontName: 'FZRJEE+NotoSerifSC', textObjectIndex: 1, fontSize: 10, generated: false, unicodeMapError: false },
+  ];
+  bindPdfDeclarations(makeObjects(type3Gid, Uint8Array.of(0x30, 0x31), chars1), chars1, '01', 500);
+  assert.equal(chars1.every(c => !c.glyphFinding), true);
+
+  // Case 2: Type 3 without ToUnicode but with standard AGL Differences clears PDFium's spurious unicodeMapError
+  const type3Agl = {
+    id: '5 0 R', baseFont: 'BMQQDV+DejaVuSans', subtype: 'Type3',
+    glyphDifferences: new Map([[0x30, 'zero'], [0x32, 'two']]),
+  };
+  const chars2 = [
+    { text: '0', bbox: [1, 2, 8, 9], fontName: 'BMQQDV+DejaVuSans', textObjectIndex: 1, fontSize: 10, generated: false, unicodeMapError: true },
+    { text: '2', bbox: [9, 2, 16, 9], fontName: 'BMQQDV+DejaVuSans', textObjectIndex: 1, fontSize: 10, generated: false, unicodeMapError: true },
+  ];
+  bindPdfDeclarations(makeObjects(type3Agl, Uint8Array.of(0x30, 0x32), chars2), chars2, '02', 500);
+  assert.equal(chars2.every(c => !c.glyphFinding && !c.unicodeMapError), true);
+
+  // Case 3: Type 1 with 2-byte misplaced ToUnicode + AGL Differences including unmapped tabular numerals
+  const type1ToUni = {
+    stream: Buffer.from(`begincmap
+1 begincodespacerange <0000> <ffff> endcodespacerange
+1 beginbfrange <5A> <5A> <005A> endbfrange
+endcmap`, 'latin1'),
+  };
+  const type1Font = {
+    id: '6 0 R', baseFont: 'YYRFFY+MuseoSans-500', subtype: 'Type1',
+    toUnicode: type1ToUni, toUnicodeId: '7 0 R',
+    glyphDifferences: new Map([[0x5A, 'Z'], [0x30, 'zero.tnum']]),
+  };
+  const chars3 = [
+    { text: 'Z', bbox: [1, 2, 8, 9], fontName: 'YYRFFY+MuseoSans-500', textObjectIndex: 1, fontSize: 10, generated: false, unicodeMapError: false },
+    { text: '0', bbox: [9, 2, 16, 9], fontName: 'YYRFFY+MuseoSans-500', textObjectIndex: 1, fontSize: 10, generated: false, unicodeMapError: false },
+  ];
+  bindPdfDeclarations(makeObjects(type1Font, Uint8Array.of(0x5A, 0x30), chars3), chars3, 'Z0', 500);
+  assert.equal(chars3.every(c => !c.glyphFinding), true);
 });
 
 test('PDF inline graphics support leading, interior, and trailing markers while filtering repeated bullets', () => {
