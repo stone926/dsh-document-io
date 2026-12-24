@@ -17,7 +17,7 @@ export interface OleMathResult {
   equation: boolean;
   text?: string;
   formulaFragment?: BoundPptxXmlFragment;
-  status: 'decoded' | 'partial' | 'xml-fragment' | 'unavailable' | 'unrecognized';
+  status: 'decoded' | 'partial' | 'empty' | 'xml-fragment' | 'unavailable' | 'unrecognized';
   evidence: EquationFacts;
 }
 
@@ -123,8 +123,13 @@ export class PptxOleMath {
       }
       const text = typeof result.text === 'string' && hasFormulaContent(result.text)
         ? result.text : undefined;
+      const provenance = result.provenance as { mathematicalContent?: unknown; sourceFullyParsed?: unknown } | undefined;
+      const diagnostics = Array.isArray(result.diagnostics) ? result.diagnostics as { code?: unknown }[] : [];
+      const emptySource = !text && (equation || decoded.isEquation)
+        && provenance?.mathematicalContent === 'empty-source' && provenance.sourceFullyParsed === true
+        && diagnostics.every(d => d.code === 'MTEF_EMPTY_OUTPUT');
       return { equation: equation || decoded.isEquation, text, status: text ? decoded.incomplete ? 'partial' : 'decoded'
-        : equation || decoded.isEquation ? 'unavailable' : 'unrecognized',
+        : emptySource ? 'empty' : equation || decoded.isEquation ? 'unavailable' : 'unrecognized',
         evidence: { ...source, decoder: result } };
     } catch (error) {
       const exhausted = memoryFailure(error);

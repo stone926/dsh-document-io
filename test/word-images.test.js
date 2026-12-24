@@ -273,6 +273,86 @@ test('trailing EMR_DELETEOBJECT cleanup records past declared nRecords are repai
   }
 });
 
+test('Placeable WMF containing WMFC embedded EMF and EMF containing EMR_COMMENT_MULTIFORMATS validate and render cleanly', async () => {
+  const emf = blueEmf();
+
+  // 1. Placeable WMF with MS-WMF 2.3.6.25 WMFC embedded EMF chunks
+  let xor = 0xffff;
+  for (let at = 0; at < emf.length; at += 2) xor ^= emf.readUInt16LE(at);
+  const split = (emf.length >> 1) & ~1;
+  const parts = [emf.subarray(0, split), emf.subarray(split)];
+  const commentRecords = parts.map((chunk, i) => {
+    const hdr = Buffer.alloc(34);
+    hdr.write('WMFC', 0, 'latin1');
+    hdr.writeUInt32LE(1, 4);
+    hdr.writeUInt32LE(0x10000, 8);
+    hdr.writeUInt16LE(i === 0 ? xor : 0, 12);
+    hdr.writeUInt32LE(0, 14);
+    hdr.writeUInt32LE(parts.length, 18);
+    hdr.writeUInt32LE(chunk.length, 22);
+    hdr.writeUInt32LE(i === 0 ? parts[1].length : 0, 26);
+    hdr.writeUInt32LE(emf.length, 30);
+    const payload = Buffer.concat([hdr, chunk]);
+    const rec = Buffer.alloc(10 + payload.length);
+    rec.writeUInt32LE(rec.length / 2, 0);
+    rec.writeUInt16LE(0x0626, 4);
+    rec.writeUInt16LE(0x000f, 6);
+    rec.writeUInt16LE(payload.length, 8);
+    payload.copy(rec, 10);
+    return rec;
+  });
+  const eofRec = Buffer.from([3, 0, 0, 0, 0, 0]);
+  const wmfHeader = Buffer.alloc(18);
+  wmfHeader.writeUInt16LE(1, 0);
+  wmfHeader.writeUInt16LE(9, 2);
+  wmfHeader.writeUInt16LE(0x300, 4);
+  const wmfBody = Buffer.concat([wmfHeader, ...commentRecords, eofRec]);
+  wmfBody.writeUInt32LE(wmfBody.length / 2, 6);
+  wmfBody.writeUInt32LE(Math.max(...commentRecords.map(r => r.length / 2)), 12);
+  const wrapped = placeableWmf(wmfBody, [0, 0, 200, 120]);
+  for (const backend of new Set(['metafile-svg', expectedMetafileBackend])) {
+    const ready = await plan(wrapped, { maxImageDimension: 120 }, backend);
+    assert.equal(ready.status, 'ready');
+    assert.equal(ready.provenance.sourceContainer, 'placeable-wmf-embedded-emf');
+    assert.equal(ready.provenance.embeddedEmf.records, 2);
+    const png = await rasterWordPreview(wrapped, { ...ready, maxImageDimension: 120, maxImagePixels: 14400, maxImageBytes: 1024 ** 2 });
+    const pixel = await sharp(png).extract({ left: 60, top: 36, width: 1, height: 1 }).ensureAlpha().raw().toBuffer();
+    assert.deepEqual([...pixel], [0, 0, 255, 255]);
+  }
+  // Corrupting the WMFC checksum rejects the embedded EMF
+  const badWmf = Buffer.from(wrapped);
+  badWmf[22 + 18 + 22] ^= 1;
+  assert.equal((await plan(badWmf)).status, 'unavailable');
+
+  // 2. EMF containing MS-EMF 2.3.3.4.2 EMR_COMMENT_MULTIFORMATS (0x40000004)
+  const pdfStub = Buffer.from('%PDF-1.4\n%%EOF\n', 'latin1');
+  const dataLen = 44 + pdfStub.length;
+  const paddedDataLen = (dataLen + 3) & ~3;
+  const mfRec = Buffer.alloc(12 + paddedDataLen);
+  mfRec.writeUInt32LE(70, 0);              // EMR_COMMENT
+  mfRec.writeUInt32LE(mfRec.length, 4);
+  mfRec.writeUInt32LE(dataLen, 8);         // DataSize
+  mfRec.writeUInt32LE(0x43494447, 12);     // "GDIC"
+  mfRec.writeUInt32LE(0x40000004, 16);     // EMR_COMMENT_MULTIFORMATS
+  mfRec.writeUInt32LE(1, 36);              // CountFormats = 1
+  mfRec.write(' PDF', 40, 'latin1');       // Signature
+  mfRec.writeUInt32LE(1, 44);              // Version
+  mfRec.writeUInt32LE(pdfStub.length, 48); // SizeData
+  mfRec.writeUInt32LE(44, 52);             // offData
+  pdfStub.copy(mfRec, 56);
+  const headerSize = emf.readUInt32LE(4);
+  const emfWithMf = Buffer.concat([emf.subarray(0, headerSize), mfRec, emf.subarray(headerSize)]);
+  emfWithMf.writeUInt32LE(emfWithMf.length, 48);
+  emfWithMf.writeUInt32LE(emf.readUInt32LE(52) + 1, 52);
+  assert.equal(validateEmf(emfWithMf, message => { throw new Error(message); }), emfWithMf.length);
+  const mfReady = await plan(emfWithMf, { maxImageDimension: 120 });
+  assert.equal(mfReady.status, 'ready');
+  // Out-of-bounds EmrFormat offData/sizeData is rejected
+  const badMf = Buffer.from(emfWithMf);
+  badMf.writeUInt32LE(9999, headerSize + 48);
+  assert.equal((await plan(badMf)).status, 'unavailable');
+});
+
 test('Windows WMF 和 EMF 原生播放产生有内容的像素及透明背景', { skip: process.platform !== 'win32' }, async () => {
   for (const [bytes, color] of [[redWmf(), [255, 0, 0, 255]], [blueEmf(), [0, 0, 255, 255]]]) {
     const result = await plan(bytes, { maxImageDimension: 96 }), maxImagePixels = 96 ** 2;

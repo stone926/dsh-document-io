@@ -3,6 +3,7 @@ import { DocumentError, aborted, memoryFailure } from '../errors.js';
 import { inspectBitmap } from './office-bitmap.js';
 import { windowsMetafileBackend } from './office-gdiplus.js';
 import { emfPreviewRepair, isStandardWmf, validateEmf, validatePlaceableWmf } from './office-metafile.js';
+import { extractPlaceableWmfEmf } from './office-metafile-blip.js';
 import { standardWmfFrame } from './office-metafile-wmf-frame.js';
 import { pngAnimation } from '../image/png-animation.js';
 import { requireSharp, SHARP_UNAVAILABLE } from '../image/sharp-runtime.js';
@@ -241,13 +242,17 @@ export async function planStaticImage(data: Buffer, limits: StaticImageLimits, o
       const chosenBackend = selectedMetafileBackend(options.metafileRenderer);
       const plannedBackend = chosenBackend ?? 'windows-gdiplus';
       const standard = isStandardWmf(data);
-      const repaired = format === 'EMF' ? emfPreviewRepair(data) : { data };
+      const embeddedEmf = format === 'WMF' && !standard ? extractPlaceableWmfEmf(data) : undefined;
+      const metafileInput = embeddedEmf ? embeddedEmf.data : data;
+      const effectiveFormat = embeddedEmf ? 'EMF' : format;
+      const repaired = effectiveFormat === 'EMF' ? emfPreviewRepair(metafileInput) : { data: metafileInput };
       const preview = repaired.data;
-      const previewLimits = preview === data ? limits : { ...limits, maxImageDimension: Math.min(limits.maxImageDimension ?? Infinity, 2048) };
+      const previewLimits = preview === metafileInput ? limits : { ...limits, maxImageDimension: Math.min(limits.maxImageDimension ?? Infinity, 2048) };
       const plan = standard ? standardWmf(data, limits, plannedBackend) : metafile(preview, previewLimits, plannedBackend);
       const provenance: Record<string, unknown> = 'extent' in plan
         ? { ...evidence('WMF', 'image/wmf', true, plan.extent[0], plan.extent[1], 'wmf-window-logical-units'), sourceContainer: 'standard-wmf' }
         : { ...evidence(format, format === 'EMF' ? 'image/emf' : 'image/wmf', true, plan.size[0], plan.size[1], 'metafile-native-raster'),
+          ...(embeddedEmf && { sourceContainer: 'placeable-wmf-embedded-emf', embeddedEmf: { records: embeddedEmf.records, bytes: embeddedEmf.data.length, integrity: embeddedEmf.integrity } }),
           ...(typeof plan.dpi === 'number' ? plan.dpi > 0 && Number.isFinite(plan.dpi) : plan.dpi.every(value => value > 0 && Number.isFinite(value))) && { sourceDpi: plan.dpi } };
       provenance.rasterization = plan.rasterization;
       if (repaired.repair) provenance.previewRepair = repaired.repair;

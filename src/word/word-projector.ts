@@ -454,7 +454,8 @@ function recoveryRoutes(object: WordObject, ctx: Context) {
     routes.push({ route: wordObjectImageRoute(object), kind: 'saved-preview',
       containsPayload: originalField ? 'verified' : 'unverified', mapping: originalField ? 'original-doc-field' : 'saved-source-preview' });
   } else if (object.kind === 'drawing' && Boolean(object.attributes.drawingLocator) && (hasSourceXml(object) || object.attributes.binaryDiagram)
-    && (object.attributes.drawingKind === 'chart' || object.attributes.drawingKind === 'diagram' || object.attributes.drawingKind === 'primitive'
+    && (object.attributes.drawingKind === 'chart' || object.attributes.drawingKind === 'diagram'
+      || object.attributes.drawingKind === 'primitive' || object.attributes.drawingKind === 'wordart'
       || drawingContent(object, ctx))) {
     routes.push({ route: wordObjectImageRoute(object), kind: 'isolated-drawing-render',
       containsPayload: 'verified', mapping: 'source-object' });

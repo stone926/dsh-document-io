@@ -121,6 +121,32 @@ export function simpleShape(node: XmlNode, carriesContent: (n: XmlNode) => boole
   return { label: result.label };
 }
 
+// VML WordArt and Word text watermarks store visible text in <v:textpath string="..."/>
+// on a shape instance, optionally preceded by <v:shapetype> template declarations.
+export function vmlWordArt(node: XmlNode): { text: string; watermark: boolean; alt?: string } | undefined {
+  if (!isWord(node, 'pict')) return;
+  const shapes = node.children.filter(child => !(child.ns === VML_NAMESPACE && child.local === 'shapetype'));
+  if (shapes.length !== 1) return;
+  const shape = shapes[0]!;
+  if (shape.ns !== VML_NAMESPACE || shape.local !== 'shape') return;
+  if (someNode(shape, child => ['blip', 'imagedata', 'textbox', 'txbxContent', 'object', 'OLEObject', 'hlinkClick', 'hlinkHover'].includes(child.local)
+    || Boolean(attr(child, 'href')?.trim()))) return;
+  const style = vmlStyle(shape);
+  if (style.get('visibility') === 'hidden' || style.get('display') === 'none') return;
+  const textpaths = shape.children.filter(child => child.ns === VML_NAMESPACE && child.local === 'textpath');
+  if (textpaths.length !== 1) return;
+  const raw = attr(textpaths[0]!, 'string');
+  if (!raw) return;
+  const text = raw.replace(/\r\n?|\n/gu, ' ').replace(/\s+/gu, ' ').trim();
+  if (!text) return;
+  const id = attr(shape, 'id') ?? '';
+  const alt = attr(shape, 'alt')?.replace(/\s+/gu, ' ').trim();
+  const zIndex = Number(style.get('z-index'));
+  const watermark = /watermark/iu.test(id) || (Number.isSafeInteger(zIndex) && zIndex < 0 && shape.children.some(child =>
+    child.ns === VML_NAMESPACE && child.local === 'fill' && attr(child, 'opacity') !== undefined));
+  return { text, watermark, ...(alt && alt !== text && { alt }) };
+}
+
 // A floating arrow has no inline character position. Use an actual
 // horizontal blank between terms, never the nearest pair of labels.
 export function placeParagraphArrow(parts: Segment[], paragraphId: string) {

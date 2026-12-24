@@ -10,7 +10,7 @@ const OBJECT_MARKER_URI = 'urn:dsh-document-io:generated-object-marker';
 const GROUP_PROPERTIES = new Set(['nvGrpSpPr', 'grpSpPr', 'extLst']);
 
 export type PreviewAvailability = (relationshipId: string) => Promise<boolean>;
-export type OleDisposition = 'preview-picture' | 'fallback-picture' | 'decoded-text' | 'xml-fragment' | 'text-marker' | 'not-shown-marker';
+export type OleDisposition = 'preview-picture' | 'fallback-picture' | 'decoded-text' | 'empty-equation' | 'xml-fragment' | 'text-marker' | 'not-shown-marker';
 export interface OleEntry {
   ordinal: number; frame: XmlNode; data: XmlNode; program: string; wrapped: boolean;
   object?: XmlNode; replacement?: XmlNode; disposition?: OleDisposition; previewRelationshipId?: string;
@@ -269,6 +269,8 @@ export function markOleObjects(objects: OleEntry[], root: XmlNode): number {
     if (entry.replacement || !attached(entry.frame, root)) continue;
     if (entry.math?.text) {
       entry.disposition = 'decoded-text';
+    } else if (entry.math?.status === 'empty') {
+      entry.disposition = 'empty-equation';
     } else if (entry.math?.formulaFragment) {
       entry.disposition = 'xml-fragment';
     } else if (!oleDisplayMode(entry.object) && (entry.math?.equation || isEquationProgram(entry.program))) {

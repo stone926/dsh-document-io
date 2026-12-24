@@ -32,7 +32,7 @@
 
 - **PDF 物理页图**：原 PDF、Word 布局 PDF、演示稿布局 PDF 与工作簿打印 PDF 共用 PDFium 渲染管线（支持单页 `render_page` 与单文档句柄多页批量 `render_pages`，按屏幕语义绘制有效 CropBox、旋转、可见注释与静态表单）；单图超像素或字节预算时逐步缩小重试，多页渲染实时校验累计字节预算。通过 `font/font-catalog.ts` + `font/font-sfnt.ts` 跨平台发现经 cmap 校验的 CJK 与数学/符号回退字体，并在渲染前后核对缺失字体告警。
 - [pdfium-figure.ts](../../src/pdf/pdfium-figure.ts) 复用页面几何遍历顺序，按页和序号读取 PDFium 位图，以源像素尺寸转码 PNG。独立图像受像素和编码字节限制。图片资源表示独立解码结果，整页渲染包含页面裁剪、遮罩与叠加对象。
-- **WMF / EMF 静态预览**：`office/office-metafile.ts` 与 `office/office-static-image.ts` 校验标准/可放置 WMF（含前导 `META_SETMAPMODE(MM_ISOTROPIC/MM_ANISOTROPIC)` 及有界 `META_ESCAPE` 注释/PostScript 直通记录 `0x000F`/`0x0025`/`0x0026`）与 EMF（含递归校验嵌入 WMF 流的 `EMR_COMMENT_WINDOWS_METAFILE` 公有注释）；Windows x64/ARM64 上由 Office 子进程经可选 Koffi 绑定调用 GDI+（配合 `office/office-gdi-fonts.ts` 进程私有字体注册与缺失符号字体重写）；其他平台或显式选择 `metafile-svg` 时转为有界 SVG 经 Sharp 栅格化。BMP 由纯 TypeScript（`office/office-bitmap.ts`）解码。
+- **WMF / EMF 静态预览**：`office/office-metafile.ts` 与 `office/office-static-image.ts` 校验标准/可放置 WMF（含前导 `META_SETMAPMODE(MM_ISOTROPIC/MM_ANISOTROPIC)`、有界 `META_ESCAPE` 注释/PostScript 直通记录 `0x000F`/`0x0025`/`0x0026`，以及可放置 WMF 中按 MS-WMF 2.3.6.25 经校验和核验重组的内嵌 `WMFC` EMF）与 EMF（含递归校验嵌入 WMF 流的 `EMR_COMMENT_WINDOWS_METAFILE` 及校验格式表边界的 `EMR_COMMENT_MULTIFORMATS` 公有注释）；Windows x64/ARM64 上由 Office 子进程经可选 Koffi 绑定调用 GDI+（配合 `office/office-gdi-fonts.ts` 进程私有字体注册与缺失符号字体重写）；其他平台或显式选择 `metafile-svg` 时转为有界 SVG 经 Sharp 栅格化。BMP 由纯 TypeScript（`office/office-bitmap.ts`）解码。
 
 DOC 和 PPT 的 [OfficeArt 图元文件](../../src/office/office-metafile-blip.ts) 保存源摘要与画框。画框为正、边界可表示且宽高比与显示尺寸一致时，解析器按 WMF 声明长度隔离记录，核对结束位置，登记尾部字节和最大记录长度差异。对连续的 EMF 注释分块 核对块数、长度、剩余量和校验字，记录 EMF 异或取反或整个 WMF 的字和为零。重组内容通过独立 EMF 校验后进入播放流程。普通记录可使用 OfficeArt 边界构造可放置 WMF。
 

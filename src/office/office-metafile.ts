@@ -66,9 +66,13 @@ export function placeableWmf(data: Buffer, bounds: readonly number[], units = 10
   return wrapped;
 }
 
+export function hasPlaceableWmfHeader(data: Buffer): boolean {
+  return data.length >= 44 && data.readUInt32LE(0) === 0x9ac6cdd7 && data.readUInt16LE(4) === 0
+    && data.readUInt32LE(16) === 0 && wmfChecksum(data) === data.readUInt16LE(20);
+}
+
 export function validatePlaceableWmf(data: Buffer, fail: (message: string) => never, visit?: Parameters<typeof visitWmf>[3]): number {
-  if (data.length < 44 || data.readUInt32LE(0) !== 0x9ac6cdd7 || data.readUInt16LE(4) || data.readUInt32LE(16)
-      || wmfChecksum(data) !== data.readUInt16LE(20)) {
+  if (!hasPlaceableWmfHeader(data)) {
     return fail('Placeable WMF header or checksum is invalid.');
   }
   return visitWmf(data, 22, fail, visit).end;
@@ -179,6 +183,17 @@ function validateEmfComment(data: Buffer, at: number, size: number, fail: (messa
         return fail('EMF embedded WMF comment bounds are invalid.');
       }
       visitWmf(data.subarray(at + 36, at + 36 + wmfSize), 0, fail);
+    } else if (publicId === 0x40000004) {
+      // MS-EMF 2.3.3.4.2 EMR_COMMENT_MULTIFORMATS: OutputRect (16B) + CountFormats (4B) + EmrFormat[CountFormats] (16B each).
+      if (bytes < 28) return fail('EMF multiformats comment is truncated.');
+      const countFormats = data.readUInt32LE(at + 36);
+      const tableEnd = 28 + countFormats * 16;
+      if (countFormats < 1 || countFormats > 64 || tableEnd > bytes) return fail('EMF multiformats comment bounds are invalid.');
+      for (let i = 0; i < countFormats; i++) {
+        const entry = at + 40 + i * 16;
+        const sizeData = data.readUInt32LE(entry + 8), offData = data.readUInt32LE(entry + 12);
+        if (offData < tableEnd || offData + sizeData > bytes) return fail('EMF multiformats entry bounds are invalid.');
+      }
     } else if (publicId !== 2 && publicId !== 3) {
       return fail('EMF public comment contains unsupported embedded data.');
     }

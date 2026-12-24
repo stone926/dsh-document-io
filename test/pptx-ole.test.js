@@ -278,6 +278,23 @@ test('PPTX preserves partial formula diagnostics and leaves linked, mislabeled a
   assert.equal(alert.impact, 'degraded');
 });
 
+test('PPTX empty-source MathType OLE equations do not emit MATH_OBJECT_NOT_DECODED', async t => {
+  const emptyMtef = Buffer.from([3, 1, 1, 3, 1, 10, 0]);
+  const hdr = Buffer.alloc(28);
+  hdr.writeUInt16LE(28, 0);
+  hdr.writeUInt32LE(emptyMtef.length, 8);
+  const emptyOle = embeddedStream('Equation Native', Buffer.concat([hdr, emptyMtef]));
+  const { metadata, view, audit } = await parse(t,
+    frame(2, object('emptyEq', 'Equation.3')),
+    [oleRelation('emptyEq')],
+    { emptyEq: emptyOle });
+  assert.doesNotMatch(metadata.warnings.join('\n'), /MATH_OBJECT_NOT_DECODED/);
+  assert.doesNotMatch(view, /\[equation object not decoded\]/);
+  const entry = audit.oleObjects.find(item => item.shapeId === '2');
+  assert.equal(entry.disposition, 'empty-equation');
+  assert.equal(entry.math.status, 'empty');
+});
+
 test('PPT MS-ODRAW group ChildAnchor affine mapping, 16-byte ClientAnchor, and LibreOffice rounding match deterministically', async () => {
   const atom = (flags, kind, payload) => {
     const header = Buffer.alloc(8);

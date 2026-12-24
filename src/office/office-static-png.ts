@@ -3,6 +3,7 @@ import { DocumentError, aborted, memoryFailure } from '../errors.js';
 import { decodeBitmap } from './office-bitmap.js';
 import type { MetafileFontReport } from './office-gdi-fonts.js';
 import { emfPreviewData, placeableWmf, WindowsMetafileRenderer } from './office-metafile.js';
+import { extractPlaceableWmfEmf } from './office-metafile-blip.js';
 import { rasterizeMetafileSvg } from './office-metafile-svg.js';
 import { displayWmf } from './office-wmf-charset.js';
 import type { StaticImageReady } from './office-static-image.js';
@@ -25,8 +26,9 @@ export async function staticImageInput(data: Buffer, plan: StaticImageReady, max
   const options: SharpOptions = { limitInputPixels: maxPixels, failOn: 'warning', pages: 1, animated: false };
   const load = () => requireSharp({ stage: 'render' }, signal);
   const metafile = () => {
-    const source = (plan.provenance.previewRepair ? emfPreviewData(data) : data).subarray(0, plan.metafileEnd);
-    return plan.provenance.sourceFormat === 'WMF' ? displayWmf(source) : source;
+    const extracted = plan.provenance.sourceContainer === 'placeable-wmf-embedded-emf' ? extractPlaceableWmfEmf(data)?.data ?? data : data;
+    const source = (plan.provenance.previewRepair ? emfPreviewData(extracted) : extracted).subarray(0, plan.metafileEnd);
+    return plan.provenance.sourceFormat === 'WMF' && plan.provenance.sourceContainer !== 'placeable-wmf-embedded-emf' ? displayWmf(source) : source;
   };
   try {
     if (plan.backend === 'bmp') {

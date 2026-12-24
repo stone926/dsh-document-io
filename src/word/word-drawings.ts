@@ -1,6 +1,6 @@
 import { objectCaption } from '../office/object-caption.js';
 import { emptyVectorImage, VML_SHAPES, VML_WORD_NAMESPACE, vmlStyle } from './word-vml.js';
-import { simpleShape } from './word-simple-shapes.js';
+import { simpleShape, vmlWordArt } from './word-simple-shapes.js';
 import { vmlLayout } from './word-vml-layout.js';
 import { inkTransform } from '../office/ink.js';
 import { WPS, wordCanvas, wordShapeId } from './word-canvas.js';
@@ -302,6 +302,18 @@ export class WordDrawings implements DrawingReader {
       builder.representation(object, simple.label);
       return true;
     }
+    const wordArt = standalone && !ctx.excluded && vmlWordArt(element);
+    if (wordArt) {
+      const object = builder.object(element, 'drawing', story, builder.fieldParent(story, parent), {
+        tag: clarkName(element), disposition: 'represented', drawingKind: 'wordart', drawingLocator: builder.locator(element),
+        ...(wordArt.watermark && { drawingDecoration: 'watermark' }),
+        ...(wordArt.alt && { alt: wordArt.alt }),
+        floating: elements.some(node => node.ns === VML_NAMESPACE && ABSOLUTE_POSITION.test(plainAttr(node, 'style') ?? '')),
+      }, true);
+      this.opaquePlacement(builder, object, element, parent);
+      builder.representation(object, wordArt.text);
+      return true;
+    }
     const { canvas, layout: sketch } = wordCanvas(elements);
     const object = builder.drawing(element, story, builder.fieldParent(story, parent), ctx, null);
     this.opaquePlacement(builder, object, element, parent);
@@ -469,6 +481,11 @@ export class WordDrawings implements DrawingReader {
     const residual = this.remainder(builder, element, elements, [...boxes, ...linkedTxbxNodes, ...images, ...resolvedStructured],
       story, parent, drawCtx, placements);
     if (!images.length && !boxes.length && !linkedTxbxNodes.length && !resolvedStructured.length && !residual) {
+      // Empty <w:pict/> or VML <v:shapetype> template definitions (like SVG <defs>) render nothing.
+      const nonRenderingPict = isWord(element, 'pict')
+        && element.children.every(node => node.ns === VML_NAMESPACE && node.local === 'shapetype')
+        && !someNode(element, node => Boolean(node.text.trim() || node.tail.trim()));
+      if (nonRenderingPict) return;
       const object = builder.drawing(element, story, parent, ctx, 'DRAWING_UNSUPPORTED', 'Drawing has no supported static image or textbox representation.');
       this.opaquePlacement(builder, object, element, parent);
     }

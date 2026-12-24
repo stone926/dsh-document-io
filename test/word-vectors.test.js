@@ -132,3 +132,19 @@ test('quarter-turn paths read in drawing coordinates and broken image addresses 
   assert.doesNotMatch(detail, /figures\//u);
   assert.match(projectWord(graph, options).lines.join('\n'), /image unavailable/);
 });
+
+test('VML WordArt textpath extracts text without DRAWING_CONTENT_UNSUPPORTED and bare shapetype/empty pict emit no DRAWING_UNSUPPORTED', async () => {
+  const xml = '<w:p><w:r><w:pict/></w:r></w:p>'
+    + '<w:p><w:r><w:pict><v:shapetype id="_x0000_t75" o:spt="75" path="m,l1,1xe"/></w:pict></w:r></w:p>'
+    + '<w:p><w:r><w:pict><v:shapetype id="_x0000_t136" o:spt="136"/>'
+    + '<v:shape id="PowerPlusWaterMarkObject1" type="#_x0000_t136" style="position:absolute;z-index:-251658752">'
+    + '<v:fill opacity=".5"/><v:textpath string="CONFIDENTIAL"/></v:shape></w:pict></w:r></w:p>';
+  const graph = await build(xml);
+  assert.equal(graph.issues.some(i => i.code === 'DRAWING_UNSUPPORTED' || i.code === 'DRAWING_CONTENT_UNSUPPORTED'), false);
+  const drawings = graph.objects.filter(o => o.kind === 'drawing');
+  assert.equal(drawings.length, 1);
+  assert.equal(drawings[0].attributes.drawingKind, 'wordart');
+  assert.equal(drawings[0].attributes.drawingDecoration, 'watermark');
+  assert.equal(drawings[0].attributes.disposition, 'represented');
+  assert.deepEqual(projectWord(graph, options).lines, ['CONFIDENTIAL']);
+});
