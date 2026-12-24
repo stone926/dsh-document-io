@@ -106,7 +106,36 @@ function decodeRule(rule: CMapRule, code: number): string | undefined {
   }
 }
 
-interface UnicodeMap { width: CodeWidth; segments: RuleSegment[][] }
+interface LinearCodespace {
+  byteLength: number;
+  low: number;
+  high: number;
+}
+
+function linearCodespaces(codespaces: readonly CMapCodespace[]): LinearCodespace[] {
+  return codespaces.map(({ low, high }) => ({
+    byteLength: low.length,
+    low: cmapCodeValue(low),
+    high: cmapCodeValue(high),
+  }));
+}
+
+// Some PDF generators (notably Windows PScript5) emit ToUnicode codespace
+// ranges as linear big-endian code bounds (e.g. <0003> <50AC>) rather than
+// per-byte Cartesian rectangles. Once the font's Encoding has already framed
+// the code to `byteLength`, accept an unambiguous same-width linear range.
+function linearWidthMatch(ranges: readonly LinearCodespace[], byteLength: number, value: number): number {
+  let matched = 0;
+  for (const range of ranges) {
+    if (range.byteLength === byteLength && range.low <= value && value <= range.high) {
+      matched++;
+      if (matched > 1) return -1;
+    }
+  }
+  return matched === 1 ? byteLength : 0;
+}
+
+interface UnicodeMap { width: CodeWidth; linear: LinearCodespace[]; segments: RuleSegment[][] }
 const parsedUnicodeMaps = new WeakMap<PdfCMapDeclaration, NonNullable<ReturnType<typeof parsePdfCMap>> | null>();
 const unicodeMaps = new WeakMap<PdfCMapDeclaration, UnicodeMap | null>();
 
@@ -124,8 +153,12 @@ function compiledUnicodeMap(declaration: PdfCMapDeclaration | undefined): Unicod
   const cached = unicodeMaps.get(declaration);
   if (cached !== undefined) return cached ?? undefined;
   const map = parsedUnicodeMap(declaration);
-  const compiled = map && { width: codeWidth(map.codespaces), segments: Array.from({ length: 4 },
-    (_, index) => ruleSegments(map.rules.filter(rule => rule.byteLength === index + 1))) };
+  const compiled = map && {
+    width: codeWidth(map.codespaces),
+    linear: linearCodespaces(map.codespaces),
+    segments: Array.from({ length: 4 },
+      (_, index) => ruleSegments(map.rules.filter(rule => rule.byteLength === index + 1))),
+  };
   unicodeMaps.set(declaration, compiled ?? null);
   return compiled;
 }
@@ -222,7 +255,8 @@ export function pdfToUnicodeDecoder(font: FontDeclaration): PdfToUnicodeDecoder 
       const source = { byteOffset, byteLength, sourceCode: value.toString(16).toUpperCase().padStart(byteLength * 2, '0') };
       if (!map) result.push({ ...source, status: unavailable });
       else {
-        const width = map.width(bytes, byteOffset);
+        let width = map.width(bytes, byteOffset);
+        if (width === 0) width = linearWidthMatch(map.linear, byteLength, value);
         const segment = width === byteLength ? ruleFor(map.segments[byteLength - 1]!, value) : undefined;
         if (width !== byteLength) result.push({ ...source, status: width === -1 ? 'ambiguous' : 'invalid' });
         else if (!segment) result.push({ ...source, status: 'unmapped' });

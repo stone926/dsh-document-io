@@ -84,7 +84,10 @@ function readCMap(bytes: Uint8Array, unicode: boolean): CMap | undefined {
       for (let index = 0; index < count; index++) {
         if (op === 'begincodespacerange') {
           const low = sourceCode(next()), high = sourceCode(next());
-          if (low.length !== high.length || low.some((byte, position) => byte > high[position]!)) throw invalidCMap();
+          const invalidRange = unicode
+            ? cmapCodeValue(low) > cmapCodeValue(high)
+            : low.some((byte, position) => byte > high[position]!);
+          if (low.length !== high.length || invalidRange) throw invalidCMap();
           codespaces.push({ low, high });
         } else rules.push(readRule(next, op === 'beginbfrange'));
       }

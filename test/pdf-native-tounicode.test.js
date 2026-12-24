@@ -58,6 +58,41 @@ test('Type 0 framing uses per-byte Encoding codespace bounds and complete operan
   assert.deepEqual(decode({ ...identity, toUnicode: cmap(oneByte, mapCode) }, '0041'), [failed(0, '0041', 'invalid')]);
 });
 
+test('Type 0 ToUnicode accepts linear big-endian codespace ranges (e.g. PScript5) while preserving ambiguity and width checks', () => {
+  const pscriptMap = cmap(['<0003><50AC>'], `
+4 beginbfchar
+<07B4> <51E0>
+<1D00> <672C>
+<1D64> <6790>
+<3FB7> <89E3>
+endbfchar`);
+  const font = { subtype: 'Type0', encoding: { name: 'Identity-H' }, toUnicode: pscriptMap };
+  assert.deepEqual(decode(font, '3FB71D6407B41D000004FFFF'), [
+    mapped(0, '3FB7', '解'),
+    mapped(2, '1D64', '析'),
+    mapped(4, '07B4', '几'),
+    mapped(6, '1D00', '本'),
+    failed(8, '0004', 'unmapped'),
+    failed(10, 'FFFF', 'invalid'),
+  ]);
+
+  // Low byte of start > low byte of end (<001F> <500A>) is valid for linear ToUnicode bounds
+  // while still rejected for Encoding CMaps.
+  const reversedLowByte = cmap(['<001F><500A>'], '1 beginbfchar <3FB7> <89E3> endbfchar');
+  assert.deepEqual(decode({ subtype: 'Type0', encoding: { name: 'Identity-H' }, toUnicode: reversedLowByte }, '3FB7001E500B'), [
+    mapped(0, '3FB7', '解'),
+    failed(2, '001E', 'invalid'),
+    failed(4, '500B', 'invalid'),
+  ]);
+  assert.equal(pdfToUnicodeDecoder({ subtype: 'Type0', encoding: reversedLowByte, toUnicode: reversedLowByte }), undefined);
+
+  // Overlapping linear ToUnicode codespaces remain ambiguous.
+  const overlappingLinear = cmap(['<0003><50AC>', '<2000><6000>'], '1 beginbfchar <3FB7> <89E3> endbfchar');
+  assert.deepEqual(decode({ subtype: 'Type0', encoding: { name: 'Identity-H' }, toUnicode: overlappingLinear }, '3FB7'), [
+    failed(0, '3FB7', 'ambiguous'),
+  ]);
+});
+
 test('overlapping codespaces and duplicate Unicode rules cannot establish a mapping', () => {
   const font = { subtype: 'TrueType', toUnicode: cmap(['<00><80>', '<70><FF>', '<4140><4140>'], `
 2 beginbfrange <30><34><0061> <32><33>[<0063><00DF>] endbfrange
