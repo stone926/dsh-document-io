@@ -197,13 +197,18 @@ export class XlsxZip {
       const localOffset = bytes.readUInt32LE(at + 42);
       if (next > end || bytes.readUInt16LE(at + 34) || localOffset + 30 > start) failures.corrupt('Office ZIP central entry has invalid bounds.');
       const rawName = bytes.subarray(at + 46, nameEnd), name = entryName(rawName, flags, failures);
-      checkName(name, failures);
       const entry = { name, size: expanded, crc, flags, method, compressedSize, localOffset, centralOffset: at, centralEnd: next, rawName };
-      for (const key of equivalentNames(name, rawName, flags)) {
-        if (entries.has(key)) failures.corrupt('Office ZIP contains duplicate or ambiguous member names.');
-        entries.set(key, entry);
+      // Some Office ZIP generators emit a 0-byte root directory entry '/'.
+      // Validate its local header and byte span, then ignore it as a non-member directory marker.
+      const rootDirMarker = name === '/' && expanded === 0;
+      if (!rootDirMarker) {
+        checkName(name, failures);
+        for (const key of equivalentNames(name, rawName, flags)) {
+          if (entries.has(key)) failures.corrupt('Office ZIP contains duplicate or ambiguous member names.');
+          entries.set(key, entry);
+        }
+        physicalNames.push(name);
       }
-      physicalNames.push(name);
       if (!detectionOnly) {
         checkCompression(entry, failures);
         total += expanded;

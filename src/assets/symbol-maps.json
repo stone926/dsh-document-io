@@ -2,12 +2,13 @@
  "fonts": {
   "marlett": {
    "name": "Marlett",
-   "mapVersion": "marlett-check-cross-v1",
-   "mapSha256": "0cfa736e32f16b3dd21d09ac93c02597f1c86f690c46ef2289b186588db04ce2",
+   "mapVersion": "marlett-check-cross-v2",
+   "mapSha256": "2b8b049c7836ff5e14f5c7548e09de3bd3f4007474eb6cf9be7779f1a613ec97",
    "source": "Marlett 5.01 symbol cmap and glyph outlines",
-   "verificationScope": "Check and cross at symbol slots 62 and 72 (hex)",
+   "verificationScope": "Check, filled bullet circle, and cross at symbol slots 62, 6E, and 72 (hex)",
    "bytes": {
     "98": "✓",
+    "110": "●",
     "114": "✕"
    }
   },
@@ -926,13 +927,14 @@
   },
   "monotype sorts": {
    "name": "Monotype Sorts",
-   "mapVersion": "sas-graph-9.2-monotype-sorts-v1",
-   "mapSha256": "d42b8f585bf503bc721ddfaaf2e1180c3563390955118baed4511272e383db60",
+   "mapVersion": "sas-graph-9.2-monotype-sorts-v2",
+   "mapSha256": "305e1a0d66d464bc3e82d5cc2ac139bfb6f11f30604895315e29208e258ac1a6",
    "source": "SAS/GRAPH 9.2 Reference, Second Edition, figure 11.2: https://support.sas.com/documentation/cdl/en/graphref/63022/PDF/default/graphref.pdf#page=193",
-   "verificationScope": "Monotype Sorts byte 0x34 heavy check mark U+2714 and byte 0x38 heavy ballot X U+2718",
+   "verificationScope": "Monotype Sorts byte 0x34 heavy check mark U+2714, byte 0x38 heavy ballot X U+2718, and byte 0x6C black circle U+25CF",
    "bytes": {
     "52": "✔",
-    "56": "✘"
+    "56": "✘",
+    "108": "●"
    }
   },
   "mt extra": {

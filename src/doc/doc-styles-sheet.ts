@@ -90,6 +90,15 @@ export class DocStylesheet {
       characterProperties: this.prls(payload, charOffset, 'style-char') };
   }
 
+  styleKind(index: number): number | undefined {
+    let value = this.styles.get(index);
+    if (!value) {
+      value = this.read(index);
+      this.styles.set(index, value);
+    }
+    return value.kind;
+  }
+
   chain(index: number, kind: 1 | 2): DocStyle[] {
     const key = index * 2 + kind - 1, cached = this.chains.get(key);
     if (cached) return cached;

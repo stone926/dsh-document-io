@@ -74,45 +74,83 @@ export function validatePlaceableWmf(data: Buffer, fail: (message: string) => ne
   return visitWmf(data, 22, fail, visit).end;
 }
 
-// Some path writers leave the redundant SizeLast word zero. The only
-// candidate we can reconstruct is the exact 20-byte, palette-free EOF at
-// the declared file end. The resulting preview copy still needs the full
-// record walk, including the count, escape checks and exact EOF boundary.
-export function emfPreviewData(data: Buffer): Buffer {
-  const end = data.length;
-  if (end < 108 || end > 16 * 1024 * 1024 || data.readUInt32LE(0) !== 1 || data.readUInt32LE(40) !== 0x464d4520
-    || data.readUInt32LE(48) !== end || data.readUInt32LE(end - 20) !== 14 || data.readUInt32LE(end - 16) !== 20
-    || data.readUInt32LE(end - 12) !== 0 || ![0, 16].includes(data.readUInt32LE(end - 8)) || data.readUInt32LE(end - 4)) return data;
-  const copy = Buffer.from(data);
-  copy.writeUInt32LE(20, end - 4);
-  return copy;
+export interface EmfPreviewRepair {
+  field: string;
+  offset: number;
+  original: number;
+  value: number;
 }
 
-export function validateEmf(data: Buffer, fail: (message: string) => never): number {
+function walkEmfRecords(data: Buffer, fail: (message: string) => never, enforceDeclaredCount: boolean): { end: number; actualCount: number; declaredCount: number; extraOnlyDeleteObject: boolean } {
   if (data.length < 108) return fail('EMF header is truncated.');
   const header = data.readUInt32LE(4), end = data.readUInt32LE(48), count = data.readUInt32LE(52);
   if (header < 88 || header % 4 || header > end - 20 || end > data.length || count < 2 || count > MAX_RECORDS ||
     data.readUInt32LE(44) !== 0x10000 || data.readUInt16LE(58)) return fail('EMF header is inconsistent.');
   if (data.length - end > MAX_PADDING) return fail('EMF trailing data exceeds its budget.');
   for (let at = end; at < data.length; at++) if (data[at]) return fail('EMF contains unverified trailing data.');
-  let position = header;
-  for (let index = 1; index < count; index++) {
+  let position = header, extraOnlyDeleteObject = true;
+  const limit = enforceDeclaredCount ? count : MAX_RECORDS;
+  for (let index = 1; index < limit; index++) {
     if (position + 8 > end) return fail('EMF record header is truncated.');
     const type = data.readUInt32LE(position), size = data.readUInt32LE(position + 4);
     if (type < 2 || type > 122 || size < 8 || size % 4 || position + size > end) return fail('EMF record bounds are invalid.');
     if (type === 105 || type === 106 || type === 110) return fail('EMF contains a device escape or driver comment.');
     if (type === 70) validateEmfComment(data, position, size, fail);
     if (type === 14) {
-      if (index + 1 !== count || position + size !== end || size < 20 || data.readUInt32LE(end - 4) !== size) {
+      const actualCount = index + 1;
+      if ((enforceDeclaredCount && actualCount !== count) || position + size !== end || size < 20 || data.readUInt32LE(end - 4) !== size) {
         return fail('EMF end record is inconsistent.');
       }
       const palette = data.readUInt32LE(position + 8), offset = data.readUInt32LE(position + 12);
       if (palette && (offset < 16 || offset + palette * 4 + 4 > size)) return fail('EMF end record palette is invalid.');
-      return end;
+      return { end, actualCount, declaredCount: count, extraOnlyDeleteObject };
     }
+    // Any record emitted at or after the declared EOF slot must be a GDI handle cleanup (EMR_DELETEOBJECT).
+    if (!enforceDeclaredCount && index + 1 >= count && !(type === 40 && size === 12)) extraOnlyDeleteObject = false;
     position += size;
   }
   return fail('EMF end record is missing.');
+}
+
+// Some writers leave the redundant EMR_EOF.SizeLast word zero or append
+// trailing EMR_DELETEOBJECT cleanup records before EMR_EOF without
+// incrementing EMR_HEADER.nRecords. Reconstruct only those verified
+// header/trailer fields and still run the full record walk on the copy.
+export function emfPreviewRepair(data: Buffer): { data: Buffer; repair?: EmfPreviewRepair } {
+  const end = data.length;
+  if (end < 108 || end > 16 * 1024 * 1024 || data.readUInt32LE(0) !== 1 || data.readUInt32LE(40) !== 0x464d4520) {
+    return { data };
+  }
+  if (data.readUInt32LE(48) === end && data.readUInt32LE(end - 20) === 14 && data.readUInt32LE(end - 16) === 20
+    && data.readUInt32LE(end - 12) === 0 && [0, 16].includes(data.readUInt32LE(end - 8)) && data.readUInt32LE(end - 4) === 0) {
+    const copy = Buffer.from(data);
+    copy.writeUInt32LE(20, end - 4);
+    return { data: copy, repair: { field: 'EMR_EOF.SizeLast', offset: end - 4, original: 0, value: 20 } };
+  }
+  const declaredEnd = data.readUInt32LE(48);
+  if (declaredEnd <= end && declaredEnd >= 108) {
+    const rejected = Symbol();
+    const fail = (): never => { throw rejected; };
+    try {
+      const { actualCount, declaredCount, extraOnlyDeleteObject } = walkEmfRecords(data, fail, false);
+      if (actualCount > declaredCount && extraOnlyDeleteObject && actualCount <= MAX_RECORDS) {
+        const copy = Buffer.from(data);
+        copy.writeUInt32LE(actualCount, 52);
+        return { data: copy, repair: { field: 'EMR_HEADER.nRecords', offset: 52, original: declaredCount, value: actualCount } };
+      }
+    } catch (error) {
+      if (error !== rejected) throw error;
+    }
+  }
+  return { data };
+}
+
+export function emfPreviewData(data: Buffer): Buffer {
+  return emfPreviewRepair(data).data;
+}
+
+export function validateEmf(data: Buffer, fail: (message: string) => never): number {
+  return walkEmfRecords(data, fail, true).end;
 }
 
 function validateEmfComment(data: Buffer, at: number, size: number, fail: (message: string) => never) {

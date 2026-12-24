@@ -249,6 +249,30 @@ test('a zero redundant EMF EOF length is repaired for rendering after unambiguou
   }
 });
 
+test('trailing EMR_DELETEOBJECT cleanup records past declared nRecords are repaired for preview rendering', async () => {
+  const base = blueEmf();
+  const declaredCount = base.readUInt32LE(52);
+  const eof = base.subarray(base.length - 20);
+  const delObj = Buffer.alloc(12);
+  delObj.writeUInt32LE(40, 0); // EMR_DELETEOBJECT
+  delObj.writeUInt32LE(12, 4);
+  delObj.writeUInt32LE(1, 8);
+  const bytes = Buffer.concat([base.subarray(0, base.length - 20), delObj, eof]);
+  bytes.writeUInt32LE(bytes.length, 48); // nBytes updated, nRecords left at declaredCount (missing 1 cleanup record)
+  const sha = digest(bytes);
+  const fail = message => { throw new Error(message); };
+  assert.throws(() => validateEmf(bytes, fail), /end record/);
+  for (const backend of new Set(['metafile-svg', expectedMetafileBackend])) {
+    const ready = await plan(bytes, { maxImageDimension: 120 }, backend);
+    assert.equal(ready.status, 'ready');
+    assert.deepEqual(ready.provenance.previewRepair, { field: 'EMR_HEADER.nRecords', offset: 52, original: declaredCount, value: declaredCount + 1 });
+    assert.equal(ready.provenance.sourceSha256, sha);
+    const png = await rasterWordPreview(bytes, { ...ready, maxImageDimension: 120, maxImagePixels: 14400, maxImageBytes: 1024 ** 2 });
+    const pixel = await sharp(png).extract({ left: 60, top: 36, width: 1, height: 1 }).ensureAlpha().raw().toBuffer();
+    assert.deepEqual([...pixel], [0, 0, 255, 255]);
+  }
+});
+
 test('Windows WMF 和 EMF 原生播放产生有内容的像素及透明背景', { skip: process.platform !== 'win32' }, async () => {
   for (const [bytes, color] of [[redWmf(), [255, 0, 0, 255]], [blueEmf(), [0, 0, 255, 255]]]) {
     const result = await plan(bytes, { maxImageDimension: 96 }), maxImagePixels = 96 ** 2;

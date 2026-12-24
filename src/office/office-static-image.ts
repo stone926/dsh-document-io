@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { DocumentError, aborted, memoryFailure } from '../errors.js';
 import { inspectBitmap } from './office-bitmap.js';
 import { windowsMetafileBackend } from './office-gdiplus.js';
-import { emfPreviewData, isStandardWmf, validateEmf, validatePlaceableWmf } from './office-metafile.js';
+import { emfPreviewRepair, isStandardWmf, validateEmf, validatePlaceableWmf } from './office-metafile.js';
 import { standardWmfFrame } from './office-metafile-wmf-frame.js';
 import { pngAnimation } from '../image/png-animation.js';
 import { requireSharp, SHARP_UNAVAILABLE } from '../image/sharp-runtime.js';
@@ -241,7 +241,8 @@ export async function planStaticImage(data: Buffer, limits: StaticImageLimits, o
       const chosenBackend = selectedMetafileBackend(options.metafileRenderer);
       const plannedBackend = chosenBackend ?? 'windows-gdiplus';
       const standard = isStandardWmf(data);
-      const preview = format === 'EMF' ? emfPreviewData(data) : data;
+      const repaired = format === 'EMF' ? emfPreviewRepair(data) : { data };
+      const preview = repaired.data;
       const previewLimits = preview === data ? limits : { ...limits, maxImageDimension: Math.min(limits.maxImageDimension ?? Infinity, 2048) };
       const plan = standard ? standardWmf(data, limits, plannedBackend) : metafile(preview, previewLimits, plannedBackend);
       const provenance: Record<string, unknown> = 'extent' in plan
@@ -249,7 +250,7 @@ export async function planStaticImage(data: Buffer, limits: StaticImageLimits, o
         : { ...evidence(format, format === 'EMF' ? 'image/emf' : 'image/wmf', true, plan.size[0], plan.size[1], 'metafile-native-raster'),
           ...(typeof plan.dpi === 'number' ? plan.dpi > 0 && Number.isFinite(plan.dpi) : plan.dpi.every(value => value > 0 && Number.isFinite(value))) && { sourceDpi: plan.dpi } };
       provenance.rasterization = plan.rasterization;
-      if (preview !== data) provenance.previewRepair = { field: 'EMR_EOF.SizeLast', offset: data.length - 4, original: 0, value: 20 };
+      if (repaired.repair) provenance.previewRepair = repaired.repair;
       if (!chosenBackend) return { status: 'unavailable', details: { ...provenance, backend: 'office-static-image',
         failureStage: 'decode', failureReason: 'metafile-renderer-unavailable', message: 'The metafile renderer is unavailable.' } };
       if (chosenBackend === 'metafile-svg') requireSharp({ stage: 'decode' }, options.signal);

@@ -174,6 +174,8 @@ export class BinaryFormatting {
   text(run: DocFormatRun, base: Style): Style {
     let style = base;
     for (const prop of run.properties) if (Number(prop.opcode) === CHARACTER_STYLE) {
+      // Some legacy DOC writers place a paragraph style index in sprmCIstd; Word ignores non-character styles there.
+      if (this.stylesheet && this.attempt(() => this.stylesheet!.styleKind(prop.value)) === 1) continue;
       for (const item of this.styles(prop.value, 2).slice().reverse()) style = textStyle(style, item.characterProperties);
     }
     return textStyle(style, run.properties);

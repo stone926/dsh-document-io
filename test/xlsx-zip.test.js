@@ -99,3 +99,18 @@ test('non-UTF-8 GB18030 ZIP member names resolve through reversible encoding ali
   assert.deepEqual(Buffer.concat(chunks), content);
 });
 
+test('a 0-byte root directory entry "/" is ignored while non-empty or absolute member paths are rejected', async () => {
+  const payload = Buffer.from('<document/>');
+  for (const level of [0, 6]) {
+    const raw = Buffer.from(zipSync({ '/': [Buffer.alloc(0), { level }], 'word/document.xml': [payload, { level: 0 }] }));
+    const archive = await XlsxZip.open(raw, {});
+    assert.equal(archive.has('/'), false);
+    assert.deepEqual(archive.physicalNames, ['word/document.xml']);
+    assert.deepEqual(archive.readSync('word/document.xml', 100), payload);
+  }
+  const nonEmptyRoot = Buffer.from(zipSync({ '/': [Buffer.from('x'), { level: 0 }], 'word/document.xml': [payload, { level: 0 }] }));
+  await assert.rejects(XlsxZip.open(nonEmptyRoot, {}), { code: 'DOCUMENT_CORRUPT' });
+  const absolutePath = Buffer.from(zipSync({ '/word/document.xml': [payload, { level: 0 }] }));
+  await assert.rejects(XlsxZip.open(absolutePath, {}), { code: 'DOCUMENT_CORRUPT' });
+});
+

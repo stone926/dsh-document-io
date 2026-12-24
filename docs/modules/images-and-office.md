@@ -38,7 +38,7 @@ DOC 和 PPT 的 [OfficeArt 图元文件](../../src/office/office-metafile-blip.t
 
 [WMF 字符集检查](../../src/office/office-wmf-charset.ts)读取小图中逐字绘制的 `META_TEXTOUT`。系统字体记录使用简体中文字符集，文字使用 ANSI 字体，所有字符包与单个字形相符且字距支持逐字绘制时，渲染副本中的相关字体采用图内的简体中文字符集。GDI+ 和 SVG 共用该副本。原始字节、摘要和记录坐标仍取自源图。
 
-[EMF 预览副本](../../src/office/office-metafile.ts) 核对文件长度和末尾记录。至多 16 MiB、尾部恰好 20 字节、调色板为空且 `SizeLast` 为零时，预览副本使用末尾记录的长度补全该字段，随后校验完整记录链。预览计划在 `previewRepair` 保存字段名、偏移和补全值，在原图记录中保存源文件散列。该类预览长边上限为 2048 像素，同时受图像预算限制。
+[EMF 预览副本](../../src/office/office-metafile.ts) 核对文件长度和末尾记录。至多 16 MiB 的 EMF 在以下两种可唯一核验的头/尾缺陷下会构造预览副本并校验完整记录链：尾部恰好 20 字节、调色板为空且 `EMR_EOF.SizeLast` 为零时补全为 20；或全链记录均通过校验且精确止于有效 `EMR_EOF`，且超出头部 `EMR_HEADER.nRecords` 声明槽位的记录全部为 12 字节 `EMR_DELETEOBJECT` 句柄清理记录时，修正 `nRecords` 为实际记录数。预览计划在 `previewRepair` 保存字段名、偏移和补全值，在原图记录中保存源文件散列。该类预览长边上限为 2048 像素，同时受图像预算限制。
 
 [EMF 文字位置](../../src/office/office-emf-label-positions.ts)按保存与恢复的图形状态处理基线、显式参考点或移动后的当前位置以及矩形裁剪。[世界变换](../../src/office/office-metafile-transform.ts)同时用于 SVG 绘制与定位。旋转、镜像、字形索引或裁切范围无法核对的文字由预览图呈现。
 

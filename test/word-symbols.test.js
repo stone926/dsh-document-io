@@ -41,7 +41,7 @@ test('Word preserves Monotype Sorts symbol provenance alongside unresolved bytes
   const symbols = objectsOf(graph, 'symbol');
   const reading = symbols.map(object => graph.representations.find(rep => object.representationIds.includes(rep.id) && rep.admission === 'accepted'));
   assert.deepEqual(reading.map(rep => rep.text), ['✔', '✘', '[unknown symbol]']);
-  assert.equal(reading[0].provenance.mapVersion, 'sas-graph-9.2-monotype-sorts-v1');
+  assert.equal(reading[0].provenance.mapVersion, 'sas-graph-9.2-monotype-sorts-v2');
   assert.equal(reading[2].sourceCoverage, 'partial');
 });
 
@@ -109,5 +109,10 @@ test('Word projection preserves contextual CJK/numeric soft hyphens and source C
   assert.equal(omitWordSoftHyphens('3,3­二甲基丁烷'), '3,3-二甲基丁烷');
   assert.equal(omitWordSoftHyphens('2­3'), '2-3');
   assert.equal(omitWordSoftHyphens('摘⾃ ⾃ 塚'), '摘⾃ ⾃ 塚');
+});
+
+test('Marlett 0x6E and Monotype Sorts 0x6C decode to black circle bullets', () => {
+  assert.equal(decodeSymbol('Marlett', 'F06E')[0], '●');
+  assert.equal(decodeSymbol('Monotype Sorts', '6C')[0], '●');
 });
 

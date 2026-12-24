@@ -307,6 +307,13 @@ test('only a single, completely bound EMBED in a hyperlink result supplies an eq
   }
 });
 
+test('a legacy DOC character run with sprmCIstd pointing to a paragraph style does not fail formatting', async t => {
+  const direct = new Map([[0, docSprm(0x4a30, Buffer.from([2, 0]))]]);
+  const { graph, text } = await read(t, fixture([['Body\r']], { paragraphStyle: 2, direct }));
+  assert.equal(text, '## Body');
+  assert.equal(graph.issues.some(issue => issue.code === 'DOC_FORMATTING_PARTIAL'), false);
+});
+
 test('HFD hyperlink records must agree with the instruction, including the optional URLMoniker suffix', async t => {
   const address = 'https://example.org';
   const field = '\x13 HYPERLINK "' + address + '" \x01\x14caption\x15';
