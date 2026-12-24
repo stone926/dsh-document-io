@@ -116,6 +116,15 @@ function glyphFinding(font: PdfDeclarationFont, code: PdfToUnicodeCode, characte
     return;
   }
   if (hasPua(character.text) || /[\r\n]/u.test(character.text)) return;
+  if (font.subtype === 'Type3' && code.status === 'invalid' && code.byteLength === 1 && !needsGlyphRecovery(character)) {
+    const misplaced = misplacedByteTargets(font.toUnicode)?.(byte);
+    const encodingName = font.glyphDifferences?.get(byte);
+    const encodingText = encodingName ? glyphNameMapping(encodingName)?.text : undefined;
+    if (misplaced && encodingText && misplaced === encodingText && misplaced === character.text
+      && !hasPua(misplaced) && !isInvalidUnicodeTarget(misplaced)) {
+      return;
+    }
+  }
   const unknownEncoding = font.unverifiedEncoding === 'cid-identity-unmapped'
     || font.unverifiedEncoding === 'symbolic-unmapped-truetype'
     || code.status === 'unmapped' && font.unresolvedFallback?.();

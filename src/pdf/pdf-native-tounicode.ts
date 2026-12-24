@@ -96,7 +96,10 @@ function decodeRule(rule: CMapRule, code: number): string | undefined {
   if ('base' in destination && offset) {
     bytes = Uint8Array.from(bytes);
     const last = bytes.length - 1;
-    bytes[last] = bytes[last]! + offset;
+    const sum = ((bytes[last - 1]! << 8) | bytes[last]!) + offset;
+    if (sum > 0xffff) return;
+    bytes[last - 1] = sum >> 8;
+    bytes[last] = sum & 0xff;
   }
   try {
     return utf16.decode(bytes);

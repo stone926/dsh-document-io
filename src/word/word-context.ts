@@ -1,5 +1,5 @@
 import { formatNumber, numberingFormatProvenance } from '../office/office-numbering.js';
-import { hasPua, isPuaCode, symbolMarker, UNKNOWN_SYMBOL } from '../font/symbol-maps.js';
+import { canonicalSymbolFont, hasPua, isPuaCode, symbolMarker, UNKNOWN_SYMBOL } from '../font/symbol-maps.js';
 import { applyThemeColorTint, readDrawingThemeColors, readDrawingThemeFonts } from '../font/font-theme.js';
 import { decodeWordFontSymbol } from './word-fonts.js';
 import type { WordEmbeddedFonts } from './word-fonts.js';
@@ -137,6 +137,10 @@ function characterFontSlot(code: number, style: WordStyle): string | undefined {
     || code >= 0xa000 && code <= 0xa4cf || code >= 0xac00 && code <= 0xd7af || code >= 0xf900 && code <= 0xfaff
     || code >= 0xfe30 && code <= 0xfe6f || code >= 0xff00 && code <= 0xffef) return 'eastAsia';
   if (fonts.hint === 'eastAsia') {
+    if (code >= 0xf020 && code <= 0xf0ff && !canonicalSymbolFont(fonts.eastAsia)) {
+      if (canonicalSymbolFont(fonts.hAnsi)) return 'hAnsi';
+      if (canonicalSymbolFont(fonts.ascii)) return 'ascii';
+    }
     if (code >= 0xe000 && code <= 0xf8ff || code >= 0x2b0 && code <= 0x4ff || code >= 0x2000 && code <= 0x27bf
       || code >= 0x2e80 && code <= 0x2eff || code >= 0xfb00 && code <= 0xfb1c) return 'eastAsia';
     if ([0xa1, 0xa4, 0xa7, 0xa8, 0xaa, 0xad, 0xaf, 0xd7, 0xf7].includes(code) || code >= 0xb0 && code <= 0xb4
@@ -156,8 +160,14 @@ export function resolveCharacterFont(style: WordStyle, code: number, themeFonts?
     const info = isRecord(style.effectiveFont) ? style.effectiveFont : {};
     return info.status === 'resolved' ? { ...info } : { status: 'unknown', reason: 'font-unspecified' };
   }
-  if (style.conditionalTableStyle) return { status: 'unknown', reason: 'conditional-table-style' };
-  return slotFont(style, characterFontSlot(code, style), themeFonts);
+  const slot = characterFontSlot(code, style);
+  if (style.conditionalTableStyle) {
+    const direct = isRecord(style.directFonts) ? style.directFonts as Fonts : undefined;
+    if (!direct || slot === undefined || (!direct[slot] && !direct[`${slot}Theme`])) {
+      return { status: 'unknown', reason: 'conditional-table-style' };
+    }
+  }
+  return slotFont(style, slot, themeFonts);
 }
 
 function slotFont(style: WordStyle, slot: string | undefined, themeFonts?: ReadonlyMap<string, string>): Record<string, unknown> {
@@ -406,12 +416,17 @@ export class WordContext {
     let entry = bases.get(key);
     if (!entry || entry.inherited !== inherited) {
       const { chain, issues } = this.chain(id);
-      const style = merge(styleLayers(base, chain.map(item => this.styleRunProperties(item))), properties(direct));
+      const directProps = properties(direct);
+      const style = merge(styleLayers(base, chain.map(item => this.styleRunProperties(item))), directProps);
       const resolvedThemeColor = resolveWordThemeColor(style, this.themeColors);
       if (resolvedThemeColor) style.color = resolvedThemeColor;
       style.styleChain = [...inherited, ...chain.map(item => attr(item, 'styleId') ?? null)];
-      if (conditional) style.conditionalTableStyle = true;
-      entry = { inherited, style, issues, constant: !nonEmpty(style.fonts) || conditional, resolved: new Map() };
+      const hasDirectFonts = isRecord(directProps.fonts) && nonEmpty(directProps.fonts);
+      if (conditional) {
+        style.conditionalTableStyle = true;
+        if (hasDirectFonts) style.directFonts = directProps.fonts;
+      }
+      entry = { inherited, style, issues, constant: !nonEmpty(style.fonts) || (conditional && !hasDirectFonts), resolved: new Map() };
       bases.set(key, entry);
     }
     if (template) this.templateRuns.set(template, { paragraph: paragraphStyle, base: entry });

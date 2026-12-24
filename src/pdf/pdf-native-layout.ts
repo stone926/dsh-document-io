@@ -71,7 +71,7 @@ export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], cha
   if (!Number.isFinite(page.width) || !Number.isFinite(page.height) || page.width <= 0 || page.height <= 0) return fallback('page-bounds-unavailable');
 
   const lines: SourceLine[] = sourceLines.map((text, index) => ({ text, sourceLine: index + 1, fontSize: 0, contentLayer: 'body' }));
-  const positionedLines = sourceLines.map(text => /\p{Script=Han}/u.test(text) || pageNumber && text === String(pageNumber) ? [] as typeof page.characters : undefined);
+  const positionedLines = sourceLines.map(text => text.trim().length > 0 ? [] as typeof page.characters : undefined);
   let lineIndex = 0, previousCr = false;
   for (const character of characters) {
     for (const scalar of character.text) {
@@ -172,7 +172,7 @@ export function layoutNativePdfPage(page: PdfiumPage, sourceLines: string[], cha
   for (const { sourceLine, bbox, contentLayer, layoutEvidence, figureFrame, incompleteGeometry } of ordered) {
     if (figureFrame && !incompleteGeometry && contentLayer === 'body') figureFrames.set(sourceLine, figureFrame);
     const glyphs = positionedLines[sourceLine - 1];
-    const inlineOrder = glyphs && /\p{Script=Han}/u.test(sourceLines[sourceLine - 1]!) ? chineseInlineOrder(sourceLines[sourceLine - 1]!, glyphs) : undefined;
+    const inlineOrder = glyphs ? chineseInlineOrder(sourceLines[sourceLine - 1]!, glyphs) : undefined;
     locations.set(sourceLine, { bbox: bbox ?? null, contentLayer,
       ...(bbox ? { coordinateOrigin: 'TOPLEFT', unit: 'pdf-point', bboxScope: 'source-native-line' } : {}),
       ...(layoutEvidence ? { layoutEvidence } : {}), ...(inlineOrder && { inlineSourceRangesUtf16: inlineOrder }) });

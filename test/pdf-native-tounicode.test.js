@@ -102,10 +102,10 @@ test('overlapping codespaces and duplicate Unicode rules cannot establish a mapp
     failed(6, '41', 'ambiguous'), failed(7, '40', 'unmapped'), failed(8, '72', 'ambiguous')]);
 });
 
-test('invalid Unicode destinations and malformed ranges retain source code coverage', () => {
+test('invalid Unicode destinations and malformed ranges retain source code coverage while 16-bit UTF-16BE bfrange carry succeeds', () => {
   const font = { subtype: 'Type3', toUnicode: cmap(oneByte, `
 4 beginbfchar <01><D800> <02><DC00> <03><00> <04><> endbfchar
-3 beginbfrange <05><06>[<0041>] <07><08><00FF> <09><0A>[<0042><0063D800>] endbfrange`) };
+3 beginbfrange <05><06>[<0041>] <07><08><FFFF> <09><0A>[<0042><0063D800>] endbfrange`) };
   assert.deepEqual(decode(font, '0102030405060708090A0B'), [
     ...Array.from({ length: 8 }, (_, index) => failed(index, `0${index + 1}`, 'invalid')),
     mapped(8, '09', 'B'), failed(9, '0A', 'invalid'), failed(10, '0B', 'unmapped'),
@@ -114,6 +114,18 @@ test('invalid Unicode destinations and malformed ranges retain source code cover
   assert.deepEqual(decode({ subtype: 'Type0', encoding: cmap(wide),
     toUnicode: cmap(wide, '1 beginbfrange <00000000><FFFFFFFF><0000> endbfrange') }, 'FFFFFFFD'),
   [failed(0, 'FFFFFFFD', 'invalid')]);
+
+  // Multi-byte UTF-16BE carry inside BMP bfrange (e.g. MuPDF/Fitz CJK maps)
+  const carryFont = {
+    subtype: 'Type0',
+    encoding: { name: 'Identity-H' },
+    toUnicode: cmap(['<0000><FFFF>'], '2 beginbfrange <0074><00D1><00B6> <0800><08FF><4F82> endbfrange'),
+  };
+  assert.deepEqual(decode(carryFont, '00BD00BE0897'), [
+    mapped(0, '00BD', 'ÿ'),
+    mapped(2, '00BE', 'Ā'),
+    mapped(4, '0897', '候'),
+  ]);
 });
 
 test('unsupported or inherited CMaps leave Unicode unavailable without guessing Type 0 framing', () => {

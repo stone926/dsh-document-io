@@ -52,6 +52,12 @@ const owner = (kind, id, attributes) => ({ kind, sourceId: id, route: `body/${ki
 for (const [text, style, expected, disposition] of [
   ['AB', { effectiveFont: { status: 'resolved', name: 'Symbol' } }, 'A⊆B', 'represented'],
   ['前后', { fonts: { eastAsia: '楷体', hint: 'eastAsia' } }, '前[unknown symbol]后', 'unresolved'],
+  ['量程0～200A', { fonts: { eastAsia: '宋体', ascii: 'Symbol', hAnsi: 'Symbol', hint: 'eastAsia' } }, '量程0～200µA', 'represented'],
+  ['200A', {
+    fonts: { eastAsia: '宋体', ascii: 'Symbol', hAnsi: 'Symbol', hint: 'eastAsia' },
+    directFonts: { ascii: 'Symbol', hAnsi: 'Symbol' },
+    conditionalTableStyle: true,
+  }, '200µA', 'represented'],
   ...[0xf0043, 0x100043].map(code => [`字😀${String.fromCodePoint(code)}尾`, {}, `字😀[unknown symbol]尾`, 'unresolved']),
 ]) test(`文字 ${text} 的源副本和准入表示分别保留`, () => {
   const obj = owner('text', 't', { text, style }), out = ledger(), copy = { id: 'copy', kind: 'text', admission: 'accepted', text };

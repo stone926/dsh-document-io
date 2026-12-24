@@ -730,6 +730,67 @@ test('chineseInlineOrder never merges non-generated displaced spaces into overla
   assert.match(line.slice(offset), /^ *$/);
 });
 
+test('chineseInlineOrder restores visual X order for cross-font math prose and pure-Latin formula lists', () => {
+  const mk = (text, left, right, obj, size = 12, base = 100, gen = false) => ({
+    text, generated: gen, unicodeMapError: false, textObjectIndex: obj,
+    horizontalBaseline: base, fontSize: size, bbox: gen ? null : [left, 90, right, 102],
+  });
+  const listLine = 'afW , , ';
+  const listChars = [
+    mk('a', 92.1, 97.5, 1), mk('f', 106.6, 114.4, 1), mk('W', 123.5, 133.4, 1),
+    mk(' ', 0, 0, undefined, 12, 100, true),
+    mk(',', 98.7, 100.3, 2), mk(' ', 102.7, 105.7, 2), mk(',', 115.4, 117.0, 2), mk(' ', 119.4, 122.4, 2),
+  ];
+  const listSpans = chineseInlineOrder(listLine, listChars);
+  assert.ok(listSpans);
+  assert.equal(listSpans.map(([s, e]) => listLine.slice(s, e)).join(''), 'a, f, W');
+
+  const mathLine = '记为 ab//';
+  const mathChars = [
+    mk('记', 114.6, 125.5, 1, 12, 102.08), mk('为', 127.1, 137.0, 1, 12, 102.08),
+    mk(' ', 0, 0, undefined, 12, 102.08, true),
+    mk('a', 140.6, 147.0, 2, 13.99, 102.56), mk('b', 156.3, 162.7, 2, 13.99, 102.56),
+    mk('/', 147.7, 151.9, 3, 13.99, 102.56), mk('/', 151.9, 156.1, 3, 13.99, 102.56),
+  ];
+  const mathSpans = chineseInlineOrder(mathLine, mathChars);
+  assert.ok(mathSpans);
+  assert.equal(mathSpans.map(([s, e]) => mathLine.slice(s, e)).join(''), '记为 a//b');
+});
+
+test('Type 3 one-byte font with 2-byte ToUnicode codespace and matching AGL Differences is verified without unknown symbols', async () => {
+  const { bindPdfDeclarations } = await import('../dist/pdf/pdf-native-declaration-bind.js');
+  const toUnicode = {
+    stream: Buffer.from(`begincmap
+1 begincodespacerange <0000> <ffff> endcodespacerange
+1 beginbfrange <30> <31> [<0030> <0031>] endbfrange
+endcmap`, 'latin1'),
+  };
+  const font = {
+    id: '2 0 R', baseFont: 'EIXXFM+DejaVuSans', subtype: 'Type3',
+    toUnicode, toUnicodeId: '3 0 R',
+    glyphDifferences: new Map([[0x30, 'zero'], [0x31, 'one']]),
+  };
+  const chars = [
+    { text: '0', bbox: [1, 2, 8, 9], fontName: 'EIXXFM+DejaVuSans', textObjectIndex: 1, fontSize: 10, generated: false, unicodeMapError: false },
+    { text: '1', bbox: [9, 2, 16, 9], fontName: 'EIXXFM+DejaVuSans', textObjectIndex: 1, fontSize: 10, generated: false, unicodeMapError: false },
+  ];
+  const show = {
+    index: 0, font, fontName: 'F1', streamId: '4 0 R', invocation: 'page', offset: 10, operator: 'Tj',
+    strings: [{ bytes: Uint8Array.of(0x30, 0x31), range: { start: 6, end: 10 } }],
+  };
+  const objects = {
+    source: { pageId: '1 0 R', shows: [show], actualText: [] },
+    usesEmbeddedFont: () => false,
+    embeddedFontSha256: () => undefined,
+    advanceAxis: () => [1, 0],
+    origin: i => [i * 8, 2],
+    shows: [{ path: [1], glyphs: [{ character: chars[0], index: 0 }, { character: chars[1], index: 1 }] }],
+  };
+  const bound = bindPdfDeclarations(objects, chars, '01', 500);
+  assert.equal(chars.every(c => !c.glyphFinding), true);
+  assert.equal(bound.logical?.characters?.every(c => !c.glyphFinding) ?? true, true);
+});
+
 test('PDF inline graphics support leading, interior, and trailing markers while filtering repeated bullets', () => {
   const text = 'abc def';
   const chars = [...text].map((ch, i) => {

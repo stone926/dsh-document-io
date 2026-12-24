@@ -44,7 +44,10 @@ function readRule(next: () => PdfContentToken, range: boolean): CMapRule {
     if (token.value.length === high - low + 1) rule.destination = { array: token.value.map(destinationBytes) };
   } else {
     const base = destinationBytes(token);
-    if (base && base[base.length - 1]! + high - low <= 255) rule.destination = { base };
+    if (base) {
+      const lastCodeUnit = (base[base.length - 2]! << 8) | base[base.length - 1]!;
+      if (lastCodeUnit + (high - low) <= 0xffff) rule.destination = { base };
+    }
   }
   return rule;
 }

@@ -1,12 +1,11 @@
 import type { PdfiumCharacter } from './pdfium-engine.js';
 
 export type InlineSourceRanges = [number, number][];
-const han = /\p{Script=Han}/u;
-const prose = /^[\p{Script=Han}\p{Script=Latin}\p{Nd}\p{Ps}\p{Pe}\p{Pi}\p{Pf}、。，：；！？．,.:;!?·•_\- ]+$/u;
+const prose = /^[\p{Script=Han}\p{Script=Latin}\p{Nd}\p{Ps}\p{Pe}\p{Pi}\p{Pf}、。，：；！？．,.:;!?·•_\-/|\uE000-\uF8FF ]+$/u;
 const fullWidthStop = /^[、。，：；！？．]$/u;
 
 export function chineseInlineOrder(line: string, characters: readonly PdfiumCharacter[]): InlineSourceRanges | undefined {
-  if (characters.length < 3 || characters.length > 4096 || !han.test(line) || !prose.test(line)) return;
+  if (characters.length < 3 || characters.length > 4096 || !prose.test(line)) return;
   const glyphs: { start: number; end: number; left: number; right: number }[] = [];
   const skippedSpaces = new Set<number>();
   const objectEnds = new Map<number, number>();
@@ -24,7 +23,7 @@ export function chineseInlineOrder(line: string, characters: readonly PdfiumChar
       || !Number.isFinite(char.horizontalBaseline) || char.fontSize <= 0 || box[2] <= box[0]) return;
     baseline ??= char.horizontalBaseline;
     if (!size) size = char.fontSize;
-    if (Math.abs(char.horizontalBaseline - baseline) > size * .1 || Math.abs(char.fontSize - size) > size * .12) return;
+    if (Math.abs(char.horizontalBaseline - baseline) > size * .1 || Math.abs(char.fontSize - size) > size * .22) return;
     if ((objectEnds.get(char.textObjectIndex) ?? -Infinity) > box[0]) return;
     objectEnds.set(char.textObjectIndex, box[0]);
     if (previous - box[0] > size * .5) displaced = true;
