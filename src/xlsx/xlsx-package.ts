@@ -442,7 +442,7 @@ export async function readXlsxWorkbook(bytes: Buffer, config: DocumentConfig, se
       archive, part, sheetIndex, relationships, record.objects, config, budget, embeddedDocuments, embeddedFiles, signal,
     );
   }
-  const { images: mediaImages, files: mediaImageFiles } = collectWorkbookMediaImages(archive, records, config, figures);
+  const { images: mediaImages, files: mediaImageFiles } = await collectWorkbookMediaImages(archive, records, config, figures, signal);
   const source = valueOrigin === 'source-file';
   const book = {
     format: 'xlsx', selection: chosen, dateSystem, calculationSettings, definedNames,

@@ -628,3 +628,91 @@ test('drawing targets retain the same worksheet-level figure number on cropped X
     for (const entry of mediaImages) assert.deepEqual(mediaImageFiles.get(entry.file), png(entry.figureId));
   }
 });
+
+test('drawing mc:AlternateContent selects fallback pictures including EMF metafiles, and comment VML ignores empty v:imagedata placeholders', async () => {
+  const packageRels = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  const office = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const xdr = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing';
+  const a = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+  const mc = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
+  const xdr14 = 'http://schemas.microsoft.com/office/excel/2010/spreadsheetDrawing';
+  const ss = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+
+  // Minimal valid EMF (EMR_HEADER 108 bytes + EMR_EOF 20 bytes = 128 bytes)
+  const emf = Buffer.alloc(128);
+  emf.writeUInt32LE(1, 0);          // EMR_HEADER
+  emf.writeUInt32LE(108, 4);        // nSize
+  emf.writeInt32LE(0, 8);           // rclBounds.left
+  emf.writeInt32LE(0, 12);          // rclBounds.top
+  emf.writeInt32LE(64, 16);         // rclBounds.right
+  emf.writeInt32LE(32, 20);         // rclBounds.bottom
+  emf.writeInt32LE(0, 24);          // rclFrame.left
+  emf.writeInt32LE(0, 28);          // rclFrame.top
+  emf.writeInt32LE(1693, 32);       // rclFrame.right (0.01mm)
+  emf.writeInt32LE(847, 36);        // rclFrame.bottom
+  emf.write(' EMF', 40, 'latin1');  // dSignature
+  emf.writeUInt32LE(0x00010000, 44);// nVersion
+  emf.writeUInt32LE(128, 48);       // nBytes
+  emf.writeUInt32LE(2, 52);         // nRecords
+  emf.writeUInt16LE(1, 56);         // nHandles
+  emf.writeUInt32LE(1024, 72);      // szlDevice.cx
+  emf.writeUInt32LE(768, 76);       // szlDevice.cy
+  emf.writeUInt32LE(320, 80);       // szlMillimeters.cx
+  emf.writeUInt32LE(240, 84);       // szlMillimeters.cy
+  emf.writeUInt32LE(14, 108);       // EMR_EOF
+  emf.writeUInt32LE(20, 112);       // nSize
+  emf.writeUInt32LE(20, 124);       // nSizeLast
+
+  const files = unzipSync(workbookMetadataFixture(
+    '<c r="A1" t="inlineStr"><is><t>Signer</t></is></c><c r="B1" t="inlineStr"><is><t/></is></c>',
+    [],
+    {
+      'xl/comments1.xml': ['comments', `<comments xmlns="${ss}"><authors><author>Reviewer</author></authors>`
+        + '<commentList><comment ref="A1" authorId="0"><text><t>Check signature</t></text></comment></commentList></comments>'],
+    },
+  ));
+  files['xl/worksheets/sheet1.xml'] = Buffer.from(Buffer.from(files['xl/worksheets/sheet1.xml']).toString()
+    .replace('</worksheet>', '<mergeCells><mergeCell ref="A1:B1"/></mergeCells><drawing r:id="rDrw"/><legacyDrawing r:id="rVml"/></worksheet>')
+    .replace('<worksheet ', `<worksheet xmlns:r="${office}" `));
+  files['xl/drawings/vmlDrawing1.vml'] = Buffer.from(
+    '<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">'
+    + '<v:shape id="_x0000_s1025" type="#_x0000_t202"><v:imagedata o:title=""/>'
+    + '<x:ClientData ObjectType="Note"><x:Row>0</x:Row><x:Column>0</x:Column></x:ClientData></v:shape></xml>',
+  );
+  files['xl/drawings/drawing1.xml'] = Buffer.from(
+    `<xdr:wsDr xmlns:xdr="${xdr}" xmlns:a="${a}" xmlns:r="${office}"><xdr:twoCellAnchor>`
+    + '<xdr:from><xdr:col>1</xdr:col><xdr:row>1</xdr:row></xdr:from><xdr:to><xdr:col>1</xdr:col><xdr:row>1</xdr:row></xdr:to>'
+    + `<mc:AlternateContent xmlns:mc="${mc}"><mc:Choice xmlns:xdr14="${xdr14}" Requires="xdr14">`
+    + '<xdr:contentPart r:id="rInk1"/></mc:Choice><mc:Fallback>'
+    + '<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="6" name="Ink 1"/><xdr:cNvPicPr/></xdr:nvPicPr>'
+    + '<xdr:blipFill><a:blip r:embed="rEmf1"/></xdr:blipFill><xdr:spPr/></xdr:pic>'
+    + '</mc:Fallback></mc:AlternateContent><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>',
+  );
+  files['xl/drawings/_rels/drawing1.xml.rels'] = Buffer.from(
+    `<Relationships xmlns="${packageRels}">`
+    + `<Relationship Id="rInk1" Type="${office}/customXml" Target="../ink/ink1.xml"/>`
+    + `<Relationship Id="rEmf1" Type="${office}/image" Target="../media/ink1.emf"/></Relationships>`,
+  );
+  files['xl/media/ink1.emf'] = emf;
+  files['xl/ink/ink1.xml'] = Buffer.from('<ink/>');
+  files['xl/worksheets/_rels/sheet1.xml.rels'] = Buffer.from(
+    `<Relationships xmlns="${packageRels}">`
+    + `<Relationship Id="rCmt" Type="${office}/comments" Target="../comments1.xml"/>`
+    + `<Relationship Id="rVml" Type="${office}/vmlDrawing" Target="../drawings/vmlDrawing1.vml"/>`
+    + `<Relationship Id="rDrw" Type="${office}/drawing" Target="../drawings/drawing1.xml"/></Relationships>`,
+  );
+
+  const parsed = await readXlsxWorkbook(Buffer.from(zipSync(files)), DEFAULT_CONFIG);
+  const ws = parsed.book.sheets[0];
+  assert.equal(ws.objects.find(o => o.type === 'legacyDrawing').coverage, 'interpreted-via-comments');
+  assert.equal(ws.objects.find(o => o.type === 'drawing').coverage, 'picture-anchors');
+  assert.equal(ws.objects.find(o => o.type === 'drawing').drawing.pictures.length, 1);
+  assert.equal(ws.objects.find(o => o.type === 'drawing').drawing.pictures[0].range, 'B2');
+  assert.equal(ws.objects.find(o => o.type === 'drawing').drawing.pictures[0].figureRoute, 'sheets/1/figures/1/image.png');
+  assert.equal(parsed.mediaImages.length, 1);
+  assert.equal(parsed.mediaImages[0].mimeType, 'image/png');
+  assert.equal(ws.cells.find(c => c.address === 'B1').mergeWarning, undefined);
+  const projected = projectWorkbook(parsed.book);
+  assert.equal(projected.alerts.find(a => a.code === 'GRID_MERGED_FOLLOWERS'), undefined);
+  assert.doesNotMatch(projected.lines[0], /legacyDrawing|uninterpreted/);
+});

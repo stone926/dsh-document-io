@@ -29,6 +29,14 @@ const DIAGRAMML = new Set([
   'http://schemas.openxmlformats.org/drawingml/2006/diagram',
   'http://purl.oclc.org/ooxml/drawingml/diagram',
 ]);
+const MARKUP_COMPAT = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
+const SUPPORTED_MC_NAMESPACES = new Set([...SHEET_DRAWING, ...DRAWINGML, ...CHARTML, ...DIAGRAMML]);
+const VML_IMAGE_SOURCE_ATTRS = new Set(['id', 'relid', 'src', 'href', 'pict']);
+
+function hasVmlImageSource(tag: XlsxXmlTag): boolean {
+  return Object.values(tag.attributes).some(item =>
+    VML_IMAGE_SOURCE_ATTRS.has(item.local.toLowerCase()) && item.value.trim().length > 0);
+}
 const ANCHORS = new Map<string, WorksheetDrawingText['anchor']>([
   ['absoluteAnchor', 'absolute'], ['oneCellAnchor', 'one-cell'], ['twoCellAnchor', 'two-cell'],
 ]);
@@ -120,6 +128,9 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
   const stack: XlsxXmlTag[] = [], textShapes: WorksheetDrawingText[] = [], pictures: Picture[] = [], charts: GraphicChart[] = [];
   const diagrams: GraphicChart[] = [];
   const groups: { depth: number; hidden: boolean; id?: number }[] = [];
+  const nsStack: Record<string, string>[] = [];
+  const mcFrames: { depth: number; chosen: boolean; activeBranchDepth?: number }[] = [];
+  let rawDepth = 0, skipDepth: number | undefined;
   const used = new Set<string>(), kinds: Record<string, number> = {};
   const ranges: (string | null)[] = [];
   let outsideSelection = 0, hidden = 0;
@@ -142,6 +153,35 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
   };
   await readOfficeXml(archive, part, budget, {
     open(tag) {
+      rawDepth++;
+      const inherited = nsStack.at(-1);
+      const currentNs = Object.keys(tag.ns).length ? { ...inherited, ...tag.ns } : (inherited ?? {});
+      nsStack.push(currentNs);
+      if (skipDepth !== undefined) return;
+      if (tag.uri === MARKUP_COMPAT) {
+        if (tag.local === 'AlternateContent') {
+          mcFrames.push({ depth: rawDepth, chosen: false });
+          return;
+        }
+        const frame = mcFrames.at(-1);
+        if (frame && rawDepth === frame.depth + 1 && (tag.local === 'Choice' || tag.local === 'Fallback')) {
+          if (tag.local === 'Choice') {
+            const requires = (attr(tag, 'Requires') ?? '').trim().split(/\s+/).filter(Boolean);
+            const supported = requires.length > 0 && requires.every(prefix => {
+              const uri = currentNs[prefix];
+              return !!uri && SUPPORTED_MC_NAMESPACES.has(uri);
+            });
+            if (!frame.chosen && supported) {
+              frame.chosen = true;
+              frame.activeBranchDepth = rawDepth;
+            } else skipDepth = rawDepth;
+          } else if (!frame.chosen) {
+            frame.chosen = true;
+            frame.activeBranchDepth = rawDepth;
+          } else skipDepth = rawDepth;
+          return;
+        }
+      }
       const parent = stack.at(-1);
       const depth = stack.push(tag);
       for (const field of Object.values(tag.attributes)) {
@@ -278,6 +318,9 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
       }
     },
     text(value) {
+      if (skipDepth !== undefined) return;
+      const frame = mcFrames.at(-1);
+      if (frame && (rawDepth === frame.depth || rawDepth === frame.activeBranchDepth)) return;
       if (shape?.textDepth === stack.length && value) {
         if (!shape.hasText && value.trim()) shape.hasText = true;
         if (shape.selected) appendText(value);
@@ -285,6 +328,24 @@ async function readDrawing(archive: XlsxZip, part: string, range: Rectangle | un
       else if (coordinate && stack.length === 4) coordinate.text += value;
     },
     close() {
+      const closingRaw = rawDepth--;
+      nsStack.pop();
+      if (skipDepth !== undefined) {
+        if (closingRaw === skipDepth) skipDepth = undefined;
+        return;
+      }
+      const frame = mcFrames.at(-1);
+      if (frame) {
+        if (closingRaw === frame.activeBranchDepth) {
+          frame.activeBranchDepth = undefined;
+          return;
+        }
+        if (closingRaw === frame.depth) {
+          mcFrames.pop();
+          if (!frame.chosen) partial = true;
+          return;
+        }
+      }
       const depth = stack.length;
       if (depth === graphicChart?.depth && graphicChart.record.hidden || depth === picture?.depth && picture.record.hidden
         || depth === shape?.depth && shape.record.hidden || depth === groups.at(-1)?.depth && groups.at(-1)?.hidden) hidden++;
@@ -526,7 +587,7 @@ export async function verifyLegacyCommentDrawings(
             shapeIsNote = false;
             shapeRow = undefined;
             shapeCol = undefined;
-          } else if (inShape && tag.uri === VML && (tag.local === 'imagedata' || tag.local === 'image')) {
+          } else if (inShape && tag.uri === VML && (tag.local === 'image' || tag.local === 'imagedata' && hasVmlImageSource(tag))) {
             valid = false;
           } else if (inShape && parent?.uri === VML && parent.local === 'shape' && tag.uri === EXCEL_VML && tag.local === 'ClientData') {
             if (!shapeIsNote && attr(tag, 'ObjectType') === 'Note') shapeIsNote = true;

@@ -175,7 +175,7 @@ export function readBiffSheet(book: BinaryWorkbook, sheet: BinarySheet, selectio
     if (link) cell.hyperlink = link;
     if (merge) {
       cell.mergeAnchor = merge.anchor;
-      if (cell.address !== merge.anchor && (cell.value !== undefined || cell.kind === 'formula')) {
+      if (cell.address !== merge.anchor && (cell.kind === 'formula' || cell.value !== undefined && cell.value !== '')) {
         cell.mergeWarning = 'Stored follower content retained; not an independent logical merged value';
       }
     }

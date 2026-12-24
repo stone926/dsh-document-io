@@ -215,7 +215,7 @@ export async function readBiffWorkbook(bytes: Buffer, config: DocumentConfig, se
       coverage: { source: binary.stream, ...(binary.file.tailPaddingBytes && { unusedTailBytes: binary.file.tailPaddingBytes }),
         biffVersion: binary.formula.version, codepage: binary.formula.codepage,
         cells: 'selected-stored-records', cacheFreshness: 'unverified', missingCells: 'implicit-blank-unless-annotated' } };
-    const { images: mediaImages, files: mediaImageFiles } = collectWorkbookMediaImages(binary.pictures, sheets, config, binary.figures);
+    const { images: mediaImages, files: mediaImageFiles } = await collectWorkbookMediaImages(binary.pictures, sheets, config, binary.figures);
     const warnings = [...binary.file.warnings, ...workbookWarnings(book)];
     return { book, warnings, maxCellJsonBytes: binary.budget.maxCellJsonBytes,
       embeddedDocuments: [], embeddedFiles: new Map(), mediaImages, mediaImageFiles };

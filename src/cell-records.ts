@@ -157,6 +157,12 @@ export function hasStoredValue(cell: WorkbookCell | undefined): cell is Workbook
     || typeof (cell.hyperlink?.target ?? cell.hyperlink?.location) === 'string');
 }
 
+export function hasMergedFollowerContent(cell: WorkbookCell | undefined): boolean {
+  return hasStoredValue(cell)
+    && !(cell.kind === 'string' && cell.value === '' && cell.richImage === undefined
+      && typeof (cell.hyperlink?.target ?? cell.hyperlink?.location) !== 'string');
+}
+
 export function worksheetCellRecord(
   ref: string,
   cell: WorkbookCell,

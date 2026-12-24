@@ -481,14 +481,14 @@ test('overlapping document table cells keep independent values even when their t
 });
 
 test('workbook merge followers remain audit evidence without becoming anchor text', () => {
-  const raw = book([cell('A1', 'number', '10'), cell('B1', 'number', '1')], { merges: [{ range: 'A1:B1' }] });
+  const raw = book([cell('A1', 'number', '10'), cell('B1', 'number', '1'), cell('C1', 'string', '')], { merges: [{ range: 'A1:C1' }] });
   const reading = projectWorkbook(raw);
-  assert.equal(reading.lines.at(-1), 'A1:B1=10');
+  assert.equal(reading.lines.at(-1), 'A1:C1=10');
   const follower = reading.alerts.find(a => a.code === 'GRID_MERGED_FOLLOWERS');
   assert.deepEqual(follower.params, { followers: 1, exampleRoute: 'meta/sheets/1/cells/B1.json' });
   assert.match(buildIssuesLedger(reading.alerts).lines[1], /example meta\/sheets\/1\/cells\/B1\.json/);
   const csv = exportDelimited(raw);
-  assert.equal(csv.bytes.toString(), '10,\r\n');
+  assert.equal(csv.bytes.toString(), '10,,\r\n');
   assert.equal(csv.metadata.cells[1].value, '1');
 });
 

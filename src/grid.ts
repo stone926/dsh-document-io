@@ -9,7 +9,7 @@ import type { WorkbookCell, WorkbookIR, WorksheetIR, WorksheetObject, TableIR, T
   GridLocation, LineBlock, WorksheetDrawingAnchor, WorksheetReading } from './grid-types.js';
 import { DEFAULT_CONFIG } from './config.js';
 import { DocumentError } from './errors.js';
-import { hasStoredValue, quoteCell, quotedTextRecord, worksheetCellPortable, worksheetCellRecord, worksheetPortableValue } from './cell-records.js';
+import { hasMergedFollowerContent, hasStoredValue, quoteCell, quotedTextRecord, worksheetCellPortable, worksheetCellRecord, worksheetPortableValue } from './cell-records.js';
 import { mergeSweep } from './merge-sweep.js';
 import { columnSlots, renderTableRecords, tableVisibleText, wrappedCells } from './table-records.js';
 import { markdownTableCell, markdownTableRow, markdownTableSeparator, publicTableId, tableCellText, tableContextRows, tableHeaderLayout, tableVisualWarnings, TABLE_MARKDOWN_CONTRACT, TABLE_GRID_CONTRACT } from './table-semantics.js';
@@ -813,7 +813,7 @@ function worksheetRecords(
       const merge = anchors.get(key);
       let cell = projected.records.get(key)?.cell as WorkbookCell | undefined;
       if (!merge && sweep.covers(col)) {
-        if (hasStoredValue(cell)) {
+        if (hasMergedFollowerContent(cell)) {
           followers++;
           followerExample ??= worksheetCellRoute(index, address(row, col), prefix);
         }

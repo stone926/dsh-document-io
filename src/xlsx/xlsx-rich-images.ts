@@ -4,6 +4,9 @@ import { readArtifact } from '../cache.js';
 import { DocumentError, aborted } from '../errors.js';
 import type { WorkbookIR, WorksheetIR } from '../grid-types.js';
 import { inspectOriginalImage } from '../image/original-image.js';
+import { WindowsMetafileRenderer } from '../office/office-metafile.js';
+import { planStaticImage } from '../office/office-static-image.js';
+import { encodeStaticPng, staticImageInput } from '../office/office-static-png.js';
 import type { DocumentConfig } from '../service-types.js';
 import { readXmlTree, XmlBudget } from '../word/word-xml.js';
 import { workbookFailures, type WorkbookBudget } from './xlsx-budget.js';
@@ -41,9 +44,14 @@ const IMAGE_MEDIA_TYPES: Readonly<Record<string, ImageMediaType>> = {
   '.webp': 'image/webp',
   '.gif': 'image/gif',
 };
+const METAFILE_EXTENSIONS = new Set(['.emf', '.wmf']);
 
 function mediaTypeForPart(part: string): ImageMediaType | undefined {
   return IMAGE_MEDIA_TYPES[extname(part).toLowerCase()];
+}
+
+function isMetafilePart(part: string): boolean {
+  return METAFILE_EXTENSIONS.has(extname(part).toLowerCase());
 }
 
 function xmlAttr(node: XmlNode | undefined, local: string): string | undefined {
@@ -189,81 +197,117 @@ export class WorksheetFigures {
   }
 }
 
-export function collectWorkbookMediaImages(
+export async function collectWorkbookMediaImages(
   archive: Pick<XlsxZip, 'size' | 'physicalName' | 'readSync'>,
   sheets: readonly WorksheetIR[],
   config: DocumentConfig,
   figures: readonly WorksheetFigures[],
-): { images: WorkbookMediaImageEntry[]; files: Map<string, Buffer> } {
+  signal?: AbortSignal,
+): Promise<{ images: WorkbookMediaImageEntry[]; files: Map<string, Buffer> }> {
   const images: WorkbookMediaImageEntry[] = [];
   const files = new Map<string, Buffer>();
   const maxSingle = config.maxImageBytes;
   const maxTotal = Math.min(config.maxArtifactBytes, config.maxUncompressedBytes);
   let totalBytes = 0;
+  let metafileRenderer: WindowsMetafileRenderer | undefined;
 
-  for (let sheetIdx = 0; sheetIdx < sheets.length; sheetIdx++) {
-    const sheet = sheets[sheetIdx]!;
-    if (!sheet.expanded) continue;
-    const sheetNumber = sheetIdx + 1;
-    const routeByTarget = new Map<string, string>();
+  try {
+    for (let sheetIdx = 0; sheetIdx < sheets.length; sheetIdx++) {
+      const sheet = sheets[sheetIdx]!;
+      if (!sheet.expanded) continue;
+      const sheetNumber = sheetIdx + 1;
+      const routeByTarget = new Map<string, string>();
 
-    const register = (target: string | undefined, alt?: string): string | undefined => {
-      if (!target) return undefined;
-      const existing = routeByTarget.get(target);
-      if (existing) return existing;
-      const physical = archive.physicalName(target);
-      if (!physical) return undefined;
-      const mediaType = mediaTypeForPart(physical);
-      if (!mediaType && extname(physical)) return undefined;
-      const size = archive.size(physical);
-      if (size === undefined || size <= 0 || size > maxSingle || totalBytes + size > maxTotal) return undefined;
-      let raw: Buffer;
-      try {
-        raw = archive.readSync(physical, maxSingle);
-      } catch {
-        return undefined;
+      const register = async (target: string | undefined, alt?: string): Promise<string | undefined> => {
+        if (!target) return undefined;
+        aborted(signal);
+        const existing = routeByTarget.get(target);
+        if (existing) return existing;
+        const physical = archive.physicalName(target);
+        if (!physical) return undefined;
+        const mediaType = mediaTypeForPart(physical);
+        const metafile = !mediaType && isMetafilePart(physical);
+        if (!mediaType && !metafile && extname(physical)) return undefined;
+        const size = archive.size(physical);
+        if (size === undefined || size <= 0 || size > maxSingle || totalBytes + size > maxTotal) return undefined;
+        let raw: Buffer;
+        try {
+          raw = archive.readSync(physical, maxSingle);
+        } catch {
+          return undefined;
+        }
+        let payload = raw;
+        let width: number;
+        let height: number;
+        let outputMediaType: ImageMediaType;
+        let ext: string;
+        if (metafile) {
+          try {
+            const plan = await planStaticImage(raw, { maxImagePixels: config.maxImagePixels }, { metafileRenderer: true, signal });
+            if (plan.status !== 'ready') return undefined;
+            if (plan.backend === 'windows-gdiplus') metafileRenderer ??= new WindowsMetafileRenderer(signal);
+            const prepared = await staticImageInput(raw, plan, config.maxImagePixels, true, signal, metafileRenderer);
+            const limit = Math.min(maxSingle, maxTotal - totalBytes);
+            payload = prepared.nativePng && prepared.nativePng.length <= limit
+              ? prepared.nativePng
+              : await encodeStaticPng(prepared.open(), plan.width, plan.height, limit, signal);
+            width = plan.width;
+            height = plan.height;
+            outputMediaType = 'image/png';
+            ext = '.png';
+          } catch (error) {
+            if (error instanceof DocumentError && error.code === 'FS_ABORTED') throw error;
+            return undefined;
+          }
+        } else {
+          const inspected = inspectOriginalImage(raw, config, mediaType);
+          if (!inspected) return undefined;
+          width = inspected.width;
+          height = inspected.height;
+          outputMediaType = inspected.mediaType;
+          ext = extname(physical).toLowerCase() || '.' + imageExtension(inspected.mediaType);
+        }
+        const sha256 = createHash('sha256').update(payload).digest('hex');
+        const file = `${WORKBOOK_IMAGES_DIRECTORY}/${sha256}${ext}`;
+        if (!files.has(file)) {
+          if (payload.length > maxSingle || totalBytes + payload.length > maxTotal) return undefined;
+          totalBytes += payload.length;
+          files.set(file, payload);
+        }
+        const figureId = figures[sheetIdx]!.number(target);
+        const route = `sheets/${sheetNumber}/figures/${figureId}/image.png`;
+        routeByTarget.set(target, route);
+        images.push({
+          route,
+          sheetIndex: sheetNumber,
+          figureId,
+          target: physical,
+          file,
+          sha256,
+          bytes: payload.length,
+          width,
+          height,
+          mimeType: outputMediaType,
+          ...(alt ? { alt } : {}),
+        });
+        return route;
+      };
+
+      for (const cell of sheet.cells ?? []) {
+        if (!cell.richImage?.target) continue;
+        const route = await register(cell.richImage.target, cell.richImage.alt);
+        if (route) cell.richImage.route = route;
       }
-      const inspected = inspectOriginalImage(raw, config, mediaType);
-      if (!inspected) return undefined;
-      const sha256 = createHash('sha256').update(raw).digest('hex');
-      const ext = extname(physical).toLowerCase() || '.' + imageExtension(inspected.mediaType);
-      const file = `${WORKBOOK_IMAGES_DIRECTORY}/${sha256}${ext}`;
-      if (!files.has(file)) {
-        if (totalBytes + raw.length > maxTotal) return undefined;
-        totalBytes += raw.length;
-        files.set(file, raw);
+      for (const obj of sheet.objects ?? []) {
+        for (const pic of obj.drawing?.pictures ?? []) {
+          if (!pic.target) continue;
+          const route = await register(pic.target, pic.description ?? pic.name);
+          if (route) pic.figureRoute = route;
+        }
       }
-      const figureId = figures[sheetIdx]!.number(target);
-      const route = `sheets/${sheetNumber}/figures/${figureId}/image.png`;
-      routeByTarget.set(target, route);
-      images.push({
-        route,
-        sheetIndex: sheetNumber,
-        figureId,
-        target: physical,
-        file,
-        sha256,
-        bytes: raw.length,
-        width: inspected.width,
-        height: inspected.height,
-        mimeType: inspected.mediaType,
-        ...(alt ? { alt } : {}),
-      });
-      return route;
-    };
-
-    for (const cell of sheet.cells ?? []) {
-      if (!cell.richImage?.target) continue;
-      const route = register(cell.richImage.target, cell.richImage.alt);
-      if (route) cell.richImage.route = route;
     }
-    for (const obj of sheet.objects ?? []) {
-      for (const pic of obj.drawing?.pictures ?? []) {
-        if (!pic.target) continue;
-        const route = register(pic.target, pic.description ?? pic.name);
-        if (route) pic.figureRoute = route;
-      }
-    }
+  } finally {
+    metafileRenderer?.dispose();
   }
 
   return { images, files };
