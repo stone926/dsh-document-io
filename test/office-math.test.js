@@ -491,3 +491,39 @@ test('OMML scopes upright style to letters, resolves U+2061, normalizes fullwidt
   assert.equal(fullwidth.text, raw`a+b-c=d<e>f，g：h`);
 });
 
+test('OMML handles ctrlPr/m:rPr, lowercase nobar, oMathPara comment ranges, double overline, double-arrow groupChr, and zeroWid negation slash', async () => {
+  const ctrl = '<m:ctrlPr><m:rPr/><w:rPr><w:rFonts w:ascii="Cambria Math"/></w:rPr></m:ctrlPr>';
+  const binom = await convertOmml(wrap(
+    element('f', properties('f', value('type', 'nobar') + ctrl) + slot('num', 'n') + slot('den', '3')),
+  ));
+  assert.deepEqual(binom.diagnostics, []);
+  assert.equal(binom.text, raw`\genfrac{}{}{0pt}{}{n}{3}`);
+
+  const commented = await convertOmml(`<m:oMathPara xmlns:m="${M}" xmlns:w="${W}">`
+    + '<w:commentRangeStart w:id="1"/>' + element('oMath', run('x')) + '<w:commentRangeEnd w:id="1"/></m:oMathPara>');
+  assert.deepEqual(commented.diagnostics, []);
+  assert.equal(commented.text, 'x');
+
+  const doubleOver = await convertOmml(wrap(element('acc', properties('acc', value('chr', '\u033f')) + slot('e', 'A'))));
+  assert.deepEqual(doubleOver.diagnostics, []);
+  assert.equal(doubleOver.text, raw`\overline{\overline{A}}`);
+
+  const groupArrow = await convertOmml(wrap(
+    element('groupChr', properties('groupChr', value('chr', '⇒')) + slot('e', 'x=2y')),
+  ));
+  assert.deepEqual(groupArrow.diagnostics, []);
+  assert.equal(groupArrow.text, raw`\underset{\Rightarrow}{x=2y}`);
+
+  const negated = await convertOmml(wrap(
+    run('AD') + element('phant', properties('phant', value('zeroWid', '1')) + slot('e', '⧸')) + run('⊂'),
+  ));
+  assert.deepEqual(negated.diagnostics, []);
+  assert.equal(negated.text, raw`AD\not \subset`);
+
+  const badPhant = await convertOmml(wrap(
+    element('phant', properties('phant', value('zeroWid', '1')) + slot('e', 'x')) + run('⊂'),
+  ));
+  assert.equal(badPhant.diagnostics.length, 1);
+  assert.equal(badPhant.diagnostics[0].message, 'unsupported phantom dimensions');
+});
+

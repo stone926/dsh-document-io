@@ -25,9 +25,9 @@ const EMPTY_ELEMENTS = new Set(['oMath', 'oMathPara', 'oMathParaPr', 'r', 'rPr',
 const EMPTY_MATH_MARKER = '[equation unavailable: source empty]';
 const normalizedMathSourceIds = new WeakMap<XmlNode, string>();
 
-// A formatting-only math run can carry an explicit nonbreaking
-// space in an otherwise blank paragraph. Missing equation slots and
-// structurally empty objects still go through the diagnostic path.
+// A formatting-only math run can carry an explicit nonbreaking space.
+// Missing equation slots and structurally empty objects still go through
+// the diagnostic path.
 function blankMathSpace(math: XmlNode) {
   const paragraph = math.parent;
   if (!isXml(paragraph, A, 'p') || math.children.length !== 1) return false;
@@ -36,7 +36,7 @@ function blankMathSpace(math: XmlNode) {
   const run = child(equation, M, 'r');
   if (!run || run.children.some(n => !isXml(n, A, 'rPr') && !isXml(n, M, 'rPr') && !isXml(n, M, 't'))) return false;
   const [text, second] = children(run, M, 't');
-  return !!text && !second && !text.children.length && text.text.includes('\u00a0') && /^[ \u00a0]+$/u.test(text.text) && !xmlText(paragraph).trim();
+  return !!text && !second && !text.children.length && text.text.includes('\u00a0') && /^[ \u00a0]+$/u.test(text.text);
 }
 
 function emptyMathSource(math: XmlNode): boolean {

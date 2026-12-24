@@ -30,14 +30,14 @@ export const OMML_SLOTS = childSets({
 
 export const OMML_BOOLEAN_PROPERTIES: ReadonlySet<string> = new Set('nor lit aln alnScr degHide grow subHide supHide opEmu noBreak diff plcHide maxDist objDist hideTop hideBot hideLeft hideRight strikeH strikeV strikeBLTR strikeTLBR show transp zeroAsc zeroDesc zeroWid'.split(' '));
 export const OMML_PROPERTY_VALUES = childSets({
-  sty: 'p b i bi', scr: 'roman script fraktur double-struck sans-serif monospace', type: 'bar skw lin noBar',
+  sty: 'p b i bi', scr: 'roman script fraktur double-struck sans-serif monospace', type: 'bar skw lin noBar nobar',
   pos: 'top bot', vertJc: 'top bot', limLoc: 'subSup undOvr', shp: 'centered match',
 });
 export const OMML_LAYOUT_PROPERTIES: ReadonlySet<string> = new Set('jc argSz alnScr grow shp vertJc limLoc baseJc plcHide rSp rSpRule cGp cGpRule cSp count mcJc maxDist objDist opEmu noBreak diff lit brk aln transp zeroAsc zeroDesc zeroWid'.split(' '));
 export const OMML_WORD_PROPERTIES: ReadonlySet<string> = new Set('rPr rFonts b bCs i iCs color sz szCs lang spacing position kern highlight vertAlign u shd'.split(' '));
 const WORD_FILL_CHILDREN = childSets({ textFill: 'solidFill', solidFill: 'schemeClr srgbClr', schemeClr: '', srgbClr: '' });
 const WORD_SCHEME_COLORS: ReadonlySet<string> = new Set('bg1 tx1 bg2 tx2 accent1 accent2 accent3 accent4 accent5 accent6 hlink folHlink dk1 lt1 dk2 lt2 phClr'.split(' '));
-const COMMENT_RANGE_PARENTS: ReadonlySet<string> = new Set('oMath e num den sub sup deg lim fName'.split(' '));
+const COMMENT_RANGE_PARENTS: ReadonlySet<string> = new Set('oMathPara oMath e num den sub sup deg lim fName'.split(' '));
 const BOOKMARK_RANGE_PARENTS: ReadonlySet<string> = new Set(
   'oMathPara oMath e num den sub sup deg lim fName r m mr eqArr d func rad nary sSub sSup sSubSup sPre bar acc groupChr box borderBox phant limLow limUpp'.split(' '),
 );

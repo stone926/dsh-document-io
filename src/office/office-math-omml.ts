@@ -1,4 +1,4 @@
-import { ACCENTS, DELIMITERS, GROUP_CHARACTERS } from './office-math-marks.js';
+import { ACCENTS, DELIMITERS, GROUP_CHARACTERS, GROUP_STACK_CHARACTERS } from './office-math-marks.js';
 import { ommlGap } from './office-math-gaps.js';
 import { escapeLatexText, isUnsupportedLatexScalar, naryCommand, latexText, MATH_FUNCTIONS, mathFence, normalizeLatex, rootIndex, scriptBase, wrapMathFont } from './office-math-latex.js';
 import type { LatexReadability, MathFontCommand } from './office-math-latex.js';
@@ -65,9 +65,15 @@ export interface OmmlRunContext {
   decodeFont?(font: Record<string, unknown>, code: string): [string | undefined, SymbolEvidence];
 }
 
+export interface WordOmmlEmbeddedMath {
+  latex: string;
+  provenance?: Record<string, unknown>;
+}
+
 interface WordOmmlContext {
   context: WordContext;
   paragraphStyle: WordStyle;
+  resolveEmbeddedMath?(objectNode: XmlNode): WordOmmlEmbeddedMath | undefined;
 }
 
 export interface OmmlConversion {
@@ -370,7 +376,8 @@ class OmmlRenderer {
       if (seen.has(name)) result += this.issue(child, `duplicate property ${key}`);
       seen.add(name);
       const math = OMML_NAMESPACES.has(child.ns);
-      if (math && NESTED_PROPERTIES.has(key) || WORD_NAMESPACES.has(child.ns) && (tag === 'rPr' || tag === 'ctrlPr')
+      if (math && (NESTED_PROPERTIES.has(key) || tag === 'ctrlPr' && key === 'rPr')
+        || WORD_NAMESPACES.has(child.ns) && (tag === 'rPr' || tag === 'ctrlPr')
         || this.runContext?.isRunProperties(child)) {
         result += this.render(child);
       } else if (!math || !allowed.has(key)) {
@@ -416,6 +423,13 @@ class OmmlRenderer {
     if (this.runContext?.isRunProperties(node)) {
       this.layoutNotes.add('DrawingML run properties: typography/placement retained in source XML');
       return this.hostAppearance(node);
+    }
+    if (WORD_NAMESPACES.has(node.ns) && tag === 'object' && this.wordContext?.resolveEmbeddedMath) {
+      const embedded = this.wordContext.resolveEmbeddedMath(node);
+      if (embedded) {
+        this.layoutNotes.add('Nested Word embedded equation object decoded within OMML');
+        return `{${embedded.latex}}`;
+      }
     }
     if (!math) return this.unknown(node);
     const props = OMML_PROPERTIES.get(tag);
@@ -474,7 +488,7 @@ class OmmlRenderer {
       case 'f': {
         const num = this.slot(node, 'num'), den = this.slot(node, 'den');
         switch (property(node, 'type', 'bar')) {
-          case 'noBar': return `\\genfrac{}{}{0pt}{}{${num}}{${den}}`;
+          case 'noBar': case 'nobar': return `\\genfrac{}{}{0pt}{}{${num}}{${den}}`;
           case 'lin': return `{${num}}/{${den}}`;
           case 'skw': return `{}^{${num}}\\! / \\!{}_{${den}}`;
           default: return `\\frac{${num}}{${den}}`;
@@ -505,7 +519,9 @@ class OmmlRenderer {
       case 'mr':
       case 'eqArr': return this.matrix(node);
       case 'acc': {
-        const character = property(node, 'chr', '\u0302'), command = ACCENTS.get(character);
+        const character = property(node, 'chr', '\u0302');
+        if (character === '\u033f') return `\\overline{\\overline{${body()}}}`;
+        const command = ACCENTS.get(character);
         return command ? `\\${command}{${body()}}` : this.issue(node, 'unsupported accent', 'MATH_SOURCE_UNSUPPORTED', { character })
           + `\\overset{${this.literal(node, character, undefined, 'chr')}}{${body()}}`;
       }
@@ -517,8 +533,9 @@ class OmmlRenderer {
         const character = property(node, 'chr', '⏟'), position = property(node, 'pos', 'bot');
         const command = GROUP_CHARACTERS.get(`${character}:${position}`);
         if (command) return `\\${command}{${body()}}`;
-        return this.issue(node, 'unsupported group character', 'MATH_SOURCE_UNSUPPORTED', { character, position })
-          + `\\${position === 'bot' ? 'underset' : 'overset'}{${this.literal(node, character, undefined, 'chr')}}{${body()}}`;
+        const stacked = `\\${position === 'bot' ? 'underset' : 'overset'}{${this.literal(node, character, undefined, 'chr')}}{${body()}}`;
+        if (GROUP_STACK_CHARACTERS.has(character)) return stacked;
+        return this.issue(node, 'unsupported group character', 'MATH_SOURCE_UNSUPPORTED', { character, position }) + stacked;
       }
       case 'box': return `{${body()}}`;
       case 'borderBox': {
@@ -526,7 +543,15 @@ class OmmlRenderer {
         return `${changed ? this.issue(node, 'border box edge/strike properties') : ''}\\boxed{${body()}}`;
       }
       case 'phant': {
-        const value = `${enabled(node, 'show', true) ? '' : '\\phantom'}{${body()}}`;
+        const visible = enabled(node, 'show', true);
+        if (visible && enabled(node, 'zeroWid') && !enabled(node, 'zeroAsc') && !enabled(node, 'zeroDesc')) {
+          const bases = children(node, 'e');
+          const slash = bases.length === 1 ? plainMathArgumentText(bases[0]!, this.runContext) : undefined;
+          const siblings = node.parent?.children;
+          const hasFollowing = !!siblings && node.index + 1 < siblings.length;
+          if (slash && /^[⧸/╱]$/u.test(slash) && hasFollowing) return '\\not ';
+        }
+        const value = `${visible ? '' : '\\phantom'}{${body()}}`;
         return PHANTOM_DIMENSIONS.some(key => enabled(node, key)) ? this.issue(node, 'unsupported phantom dimensions') + value : value;
       }
       default: throw new TypeError(`OMML structure renderer is missing for ${tag}.`);

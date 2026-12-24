@@ -44,7 +44,7 @@ Word 阅读、表格单元格和便携 HTML、Markdown 使用同一行内投影�
 
 [嵌入对象](../../src/word/word-math-jobs.ts)在唯一 OLE 对象和完整正向预览由同一形状绑定时记录可读的绘图名称。图中文字按部件缓存，每次放置再核对图标模式、裁剪和预览的可用性。具名预览的文字以 `labels` 标出，窄行将文字移到对应图片之后。对象记录和诊断保留原始程序名、预览部件、文字图元位置和静态解码状态。
 
-[图元公式](../../src/word/word-metafile-math.ts) 按媒体部件缓存解码结果，按当前图片框决定阅读方式。未裁切的行内矩形、VML 图片框和组合图中的标签分别保留所在位置。带有效 LaTeX 的图片在正文参与公式分隔、断行与搜索，静态图仍能从插图地址读取。单个缺少数据流的公式对象在 `ShapeID` 唯一指向同一 `w:object` 中的预览时，可采用预览中完整的 MTEF，原对象状态进入 `objectSource`。
+[图元公式](../../src/word/word-metafile-math.ts) 按媒体部件缓存解码结果，按当前图片框决定阅读方式。未裁切的行内矩形、VML 图片框和组合图中的标签分别保留所在位置。带有效 LaTeX 的图片在正文参与公式分隔、断行与搜索，静态图仍能从插图地址读取。单个缺少数据流的公式对象在 `ShapeID` 唯一指向同一 `w:object` 中的预览时，可采用预览中完整的 MTEF，原对象状态进入 `objectSource`。嵌套在 OMML `m:oMath` 内的完整嵌入公式对象（含 `Equation.3`、`Equation.DSMT4`、`Equation.KSEE3`、`Equation.AxMath` 及带 `wmf-mtef` 预览的缺流对象）由 [word-graph-builder.ts](../../src/word/word-graph-builder.ts) 解码后直接并入所属 OMML 的 LaTeX 与源文本表示。
 
 [分段线图](../../src/word/word-drawing-bands.ts) 以水平线的纵坐标分行。至少三行、端点范围对齐、行中各段互不重叠且线条样式统一时，记录每行段数和同高度的独立标签。每段长度与全宽的整数等分吻合时附上近似比例。图中有明确四分之一转的多组垂直省略号按水平排列显示，详情保留各图片地址。
 

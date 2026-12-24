@@ -48,7 +48,7 @@ export function readEmbeddedObject(progId: unknown, target: unknown, size: numbe
   sourceLayer?: RecoveryAssessment['sourceLayer']): EmbeddedResult {
   const name = typeof progId === 'string' ? progId.toLowerCase() : '';
   let axmath = name === 'equation.axmath';
-  let equation = axmath || name === 'equation.3' || name === 'equation.dsmt4';
+  let equation = axmath || name === 'equation.3' || name === 'equation.dsmt4' || name === 'equation.ksee3';
   let typeEvidence: EquationFacts | undefined, file: CfbFile | undefined;
   try {
     if (size === undefined) throw new EquationError(equation ? 'MTEF_SOURCE_UNAVAILABLE' : 'EMBEDDED_OBJECT_SOURCE_UNAVAILABLE', 'The embedded object has no local package payload');

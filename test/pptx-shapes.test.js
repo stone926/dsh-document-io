@@ -249,6 +249,7 @@ test('a blank math spacer and a genuinely empty object are distinct', async () =
   const root = await slide(textbox(3, [
     paragraph('Before'),
     '<a:p>' + drawingRun('    ') + drawingMath('<m:r><a:rPr lang="en-US"/><m:t>&#160;</m:t></m:r>') + '</a:p>',
+    '<a:p>' + drawingRun('Prefix') + drawingMath('<m:r><a:rPr lang="en-US"/><m:t>&#160;</m:t></m:r>') + drawingRun('Suffix') + '</a:p>',
     '<a:p>' + drawingMath('') + '</a:p>',
     paragraph('After'),
   ].join('')));
@@ -256,7 +257,7 @@ test('a blank math spacer and a genuinely empty object are distinct', async () =
   await compatibility.normalize(root, SLIDE, 1);
   const [shape] = shapeTree(root);
   assert.deepEqual(shapeParagraphs(shape.element, new DrawingTextStyles(SLIDE)).map(row => row.text),
-    ['Before', '[equation unavailable: source empty]', 'After']);
+    ['Before', 'Prefix Suffix', '[equation unavailable: source empty]', 'After']);
   assert.equal(compatibility.audit.alerts.length, 1);
   assert.equal(compatibility.audit.alerts[0].code, 'MATH_SOURCE_EMPTY');
 });

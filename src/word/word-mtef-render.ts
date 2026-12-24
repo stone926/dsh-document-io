@@ -3,7 +3,7 @@ import { latexText, MATH_FUNCTIONS, mathFence, rootIndex, scriptBase } from '../
 import type { MtefReader, Node } from './word-mtef-reader.js';
 
 const pointSpaceCode = 0xef08;
-const spaces: Record<number, string> = { 0xef02: '\\,', 0xef03: '\\:', 0xef04: '\\mspace{6mu}', 0xef05: '\\quad ', 0xef06: '\\qquad ', [pointSpaceCode]: '', 0xef22: '\\!' };
+const spaces: Record<number, string> = { 0xef02: '\\,', 0xef03: '\\:', 0xef04: '\\mspace{6mu}', 0xef05: '\\quad ', 0xef06: '\\qquad ', 0xef07: '\\!', [pointSpaceCode]: '', 0xef22: '\\!' };
 const v3Spaces: Record<number, string> = {
   0xeb01: '', 0xeb02: '\\,', 0xeb04: '\\:', 0xeb05: '\\quad ', 0xeb08: '\\ ',
 };
@@ -90,6 +90,9 @@ export function renderMtef(nodes: Node[], reader: MtefReader): string {
       } else if (reader.version === 5 && node.face === 24 && code === 0xef01 && node.fontPosition === null && !node.functionStart && !node.embellishments.length) {
         value = '';
         reader.sourceSpacing.push({ start: node.start, end: node.end, typeface: node.face, basis: 'MTEF v5 fnSPACE EF01' });
+      } else if (reader.version === 5 && (node.face === 23 || node.face === 24) && code === 0xef00 && node.fontPosition === null && !node.functionStart && !node.embellishments.length) {
+        value = '';
+        reader.sourceSpacing.push({ start: node.start, end: node.end, typeface: node.face, basis: 'MTEF v5 alignment/zero-width EF00' });
       } else if (reader.version === 5 && code === 0xe98f && node.face === 11
         && (node.fontPosition === null || node.fontPosition === 0x67) && !node.functionStart) {
         value = '\\centerdot{}';
@@ -100,6 +103,7 @@ export function renderMtef(nodes: Node[], reader: MtefReader): string {
         if (/^\\[a-z]+$/i.test(value)) value += '{}';
       }
       else if (code === 0xec07 || code === 0xec08) value = '|';
+      else if (code === 0xec09 || code === 0xec0a) value = '\\Vert{}';
       else if (code !== null && spaces[code] !== undefined) value = spaces[code]!;
       else if (code === null || code >= 0xd800 && code <= 0xf8ff || code < 32) {
         const field = code !== null ? (reader.version === 5 ? 'MTCode 0x' : 'character code 0x') + code.toString(16).toUpperCase().padStart(4, '0')
@@ -116,7 +120,7 @@ export function renderMtef(nodes: Node[], reader: MtefReader): string {
       for (const accent of node.embellishments) {
         const n = accent.tag === 'embellishment' ? accent.value : undefined;
         if (n === 5 || n === 6 || n === 18) value = scriptBase(value) + '^{' + '\\prime'.repeat(n === 5 ? 1 : n === 6 ? 2 : 3) + '}';
-        else if (reader.version === 3 && (n === 14 || n === 15)) value = harpoon('over', n === 14 ? 'right' : 'left', value);
+        else if (n === 14 || n === 15) value = harpoon('over', n === 14 ? 'right' : 'left', value);
         else if (n !== undefined && accents[n]) value = wrap(accents[n]!, value);
         else value += unknown('MTEF embellishment ' + (n ?? 'None'), accent, 'unknown accent');
       }
@@ -196,7 +200,9 @@ export function renderMtef(nodes: Node[], reader: MtefReader): string {
     if ([31,32,33].includes(s)) {
       const dir = (v & 3) === 1 ? 'left' : (v & 3) === 3 ? 'leftright' : 'right';
       const side = v & 4 ? 'under' : 'over';
-      if (s === 31 && v & 8) return harpoon(side, dir, slot(0)) + extra(1);
+      if (s === 31 && v & 8) {
+        return harpoon(side, dir, slot(0)) + extra(children.length === 2 && glyph !== null && [0x20d0, 0x20d1, 0x20ec, 0x20ed].includes(glyph) ? 2 : 1);
+      }
       const macro = s === 31 ? side + dir + 'arrow' : s === 32 ? 'widetilde' : 'widehat';
       return wrap(macro, slot(0)) + extra(children.length === 2 && glyph !== null && [0x20d6,0x20d7,0x20e1,0x302,0x303].includes(glyph) ? 2 : 1);
     }

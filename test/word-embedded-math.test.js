@@ -475,3 +475,83 @@ test('v3 FULL and END with a single alignment byte preserve byte evidence and em
     assert.equal(parseMtef(source).provenance.mathematicalContent, 'partial');
   }
 });
+
+test('MTEF v5 decodes TeX literal flag 0x80, EF00/EF07 spaces, EC09/EC0A double bars, harpoons, and F700 fnSYMBOL positions', () => {
+  // flags 0x80 (MathType 7 literal TeX character) without truncating following records
+  const texLiteral = v5(v5Line(
+    v5Char('x'),
+    bytes(2, 0x80, 129, 0x5c, 0),
+    bytes(2, 0x80, 129, 0x74, 0),
+    v5Char('='),
+    v5Char('1'),
+  ));
+  assert.equal(parseMtef(texLiteral).sourceCoverage, 'accounted');
+  assert.equal(parseMtef(texLiteral).text, 'x\\backslash{}\\mathrm{t}=1');
+
+  // 0xEF00 alignment/zero-width mark (fnEXPAND=23) and 0xEF07 negative thin space (fnSPACE=24)
+  const spaced = parseMtef(v5(v5Line(
+    v5Char('C'),
+    bytes(2, 0, 128 + 23, 0x00, 0xef),
+    bytes(2, 0, 128 + 24, 0x07, 0xef),
+    v5Char('y'),
+  )));
+  assert.equal(spaced.sourceCoverage, 'accounted');
+  assert.equal(spaced.text, 'C\\!y');
+
+  // 0xEC09 / 0xEC0A double vertical bars inside a norm fence template (selector 5)
+  const norm = parseMtef(v5(v5Line(
+    packet(bytes(3, 0, 5, 3, 0), v5Line(v5Char('s')), bytes(2, 0, 150, 0x09, 0xec), bytes(2, 0, 150, 0x0a, 0xec), bytes(0)),
+  )));
+  assert.equal(norm.sourceCoverage, 'accounted');
+  assert.equal(norm.text, '\\Vert s\\Vert');
+
+  // MTEF v5 embellishment 14/15 (harpoons) and template 31 harpoon with trailing combining glyph 0x20D1
+  const embHarpoon = parseMtef(v5(v5Line(
+    bytes(2, 1, 131, 0x61, 0, 6, 0, 14, 0),
+    v5Char('='),
+    bytes(2, 1, 131, 0x62, 0, 6, 0, 15, 0),
+  )));
+  assert.equal(embHarpoon.sourceCoverage, 'accounted');
+  assert.equal(embHarpoon.text, '\\overset{\\rightharpoonup}{a}=\\overset{\\leftharpoonup}{b}');
+
+  const tmplHarpoon = parseMtef(v5(v5Line(
+    packet(bytes(3, 0, 31, 10, 0), v5Line(v5Char('a')), bytes(2, 0, 150, 0xd1, 0x20), bytes(0)),
+  )));
+  assert.equal(tmplHarpoon.sourceCoverage, 'accounted');
+  assert.equal(tmplHarpoon.text, '\\overset{\\rightharpoonup}{a}');
+
+  // MTCode 0xF700 + xfENC_CHAR_8 with Symbol Tiger Expert bound to fnSYMBOL (face=6, encoding=Unknown)
+  const fontDef = packet(bytes(17, 2), Buffer.from('Symbol Tiger Expert\0'));
+  const eqPrefs = bytes(18, 0, 0, 0, 6, 0, 0, 0, 0, 0, 1, 0);
+  const f700 = parseMtef(v5(packet(fontDef, eqPrefs, v5Line(
+    v5Char('X'),
+    bytes(2, 4, 128 + 6, 0x00, 0xf7, 0x3d),
+    v5Char('1'),
+    bytes(2, 4, 128 + 6, 0x00, 0xf7, 0xb4),
+    v5Char('2'),
+  ))));
+  assert.equal(f700.sourceCoverage, 'accounted');
+  assert.equal(f700.text, 'X=1\\times2');
+});
+
+test('Word OMML decodes a nested Equation.KSEE3 OLE object inline with zero diagnostics', async () => {
+  const mtef = packet(bytes(3, 1, 1, 3, 0), v3Line(bytes(3, 14, 0, 0), v3Line(v3Char('1')), v3Line(v3Char('a')), bytes(0)), bytes(0));
+  const hdr = Buffer.alloc(28);
+  hdr.writeUInt16LE(28, 0);
+  hdr.writeUInt32LE(mtef.length, 8);
+  const ole = embeddedStream('Equation Native', Buffer.concat([hdr, mtef]));
+  const nestedXml = '<x:p><m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">'
+    + '<m:r><m:t>a+</m:t></m:r>'
+    + '<x:object><v:shape id="_x0000_i1025"><v:imagedata r:id="img1"/></v:shape>'
+    + '<o:OLEObject Type="Embed" ProgID="Equation.KSEE3" r:id="ole1"><o:LockedField>false</o:LockedField></o:OLEObject></x:object>'
+    + '</m:oMath></x:p>';
+  const graph = await build(nestedXml, {
+    extra: { 'word/embeddings/ole1.bin': ole },
+    rels: [['ole1', R + 'oleObject', 'embeddings/ole1.bin', false]],
+  });
+  const [eq] = objectsOf(graph, 'equation');
+  const reading = graph.representations.find(r => r.ownerId === eq.sourceId && r.role === 'reading');
+  assert.equal(reading.sourceCoverage, 'accounted');
+  assert.equal(reading.text, 'a+{\\frac{1}{a}}');
+  assert.ok(!issueCodes(graph).has('MATH_SOURCE_UNSUPPORTED'));
+});

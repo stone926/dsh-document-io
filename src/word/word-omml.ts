@@ -1,5 +1,5 @@
 import { OmmlSourceError, renderOmml } from '../office/office-math-omml.js';
-import type { OmmlConversion } from '../office/office-math-omml.js';
+import type { OmmlConversion, WordOmmlEmbeddedMath } from '../office/office-math-omml.js';
 import type { WordContext, WordStyle } from './word-context.js';
 import type { BuildObject } from './word-graph-builder.js';
 import { recursiveWordOmmlText } from './word-omml-text.js';
@@ -7,9 +7,9 @@ import { objectIssue, objectRepresentation, reportWordSymbolConflicts, wordSymbo
 import type { Materialized } from './word-symbols.js';
 import type { XmlNode } from './word-xml.js';
 
-function sourceText(root: XmlNode) {
-  const source = recursiveWordOmmlText(root);
-  return { ...source, reading: source.limitations.length ? recursiveWordOmmlText(root, true).text : source.text };
+function sourceText(root: XmlNode, resolveEmbeddedMath?: (node: XmlNode) => WordOmmlEmbeddedMath | undefined) {
+  const source = recursiveWordOmmlText(root, false, resolveEmbeddedMath);
+  return { ...source, reading: source.limitations.length ? recursiveWordOmmlText(root, true, resolveEmbeddedMath).text : source.text };
 }
 
 type OmmlSourceText = ReturnType<typeof sourceText>;
@@ -19,18 +19,19 @@ export type WordOmmlResult =
   | { status: 'fallback'; error: string; source: OmmlSourceText }
   | { status: 'converted'; conversion: OmmlConversion; source: OmmlSourceText };
 
-export function interpretWordOmml(root: XmlNode, context?: WordContext, paragraphStyle: WordStyle = {}): WordOmmlResult {
+export function interpretWordOmml(root: XmlNode, context?: WordContext, paragraphStyle: WordStyle = {},
+  resolveEmbeddedMath?: (node: XmlNode) => WordOmmlEmbeddedMath | undefined): WordOmmlResult {
   let conversion: OmmlConversion;
   try {
-    conversion = renderOmml(root, undefined, context && { context, paragraphStyle });
+    conversion = renderOmml(root, undefined, context && { context, paragraphStyle, ...(resolveEmbeddedMath && { resolveEmbeddedMath }) });
   } catch (error) {
     if (error instanceof OmmlSourceError) return { status: 'blocked', error: error.message.slice(0, 500) };
     if (error instanceof RangeError || error instanceof TypeError) {
-      return { status: 'fallback', error: error.message.slice(0, 500), source: sourceText(root) };
+      return { status: 'fallback', error: error.message.slice(0, 500), source: sourceText(root, resolveEmbeddedMath) };
     }
     throw error;
   }
-  return { status: 'converted', conversion, source: sourceText(root) };
+  return { status: 'converted', conversion, source: sourceText(root, resolveEmbeddedMath) };
 }
 
 export function applyWordOmml({ object, omml }: { object: BuildObject; omml: WordOmmlResult }, extra: Materialized): void {

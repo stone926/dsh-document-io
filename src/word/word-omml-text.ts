@@ -48,7 +48,8 @@ function nestedText(root: XmlNode): string {
   return pieces.join('');
 }
 
-export function recursiveWordOmmlText(root: XmlNode, display = false) {
+export function recursiveWordOmmlText(root: XmlNode, display = false,
+  resolveEmbeddedMath?: (node: XmlNode) => { latex: string } | undefined) {
   const limitations = new Set<string>();
 
   function unexpectedText(node: XmlNode, type: 'XML' | 'property' = 'XML', tail = false): string {
@@ -98,7 +99,7 @@ export function recursiveWordOmmlText(root: XmlNode, display = false) {
         switch (tag) {
           case 'f': {
             const num = slot('num'), den = slot('den');
-            value = property(node, 'type', 'bar') === 'noBar' ? `stack(${num}; ${den})` : `(${num})/(${den})`;
+            value = /^noBar$/iu.test(property(node, 'type', 'bar')) ? `stack(${num}; ${den})` : `(${num})/(${den})`;
             break;
           }
           case 'sSub': case 'sSup': case 'sSubSup': case 'sPre': {
@@ -154,6 +155,10 @@ export function recursiveWordOmmlText(root: XmlNode, display = false) {
     } else if (isWordOmmlMetadata(node)) return '';
     else if (WORD_NAMESPACES.has(node.ns) && WORD_PROPERTIES.has(tag)) return content(node.children);
     else if (isWordRunTextFill(node) && isSupportedWordFill(node)) return '';
+    else if (WORD_NAMESPACES.has(node.ns) && tag === 'object' && resolveEmbeddedMath) {
+      const embedded = resolveEmbeddedMath(node);
+      if (embedded) return embedded.latex;
+    }
 
     const label = isMath ? tag : `{${node.ns}}${tag}`;
     limitations.add(`uninterpreted structure ${label}`);

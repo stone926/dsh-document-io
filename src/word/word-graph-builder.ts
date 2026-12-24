@@ -2,12 +2,16 @@ import { wordGroup } from './word-routes.js';
 import { hash } from 'node:crypto';
 import { DocumentError } from '../errors.js';
 import { isWordOmmlMetadata, OMML_NAMESPACES } from '../office/office-math-omml-properties.js';
+import type { WordOmmlEmbeddedMath } from '../office/office-math-omml.js';
+import { MAX_MATH_WMF_BYTES, wmfPictureFormula } from '../office/office-wmf-reading.js';
 import { canonicalSymbolFont, isPua } from '../font/symbol-maps.js';
 import { Interner } from '../value-interner.js';
 import { staticWordHyperlink } from './word-hyperlink.js';
 import { directWordCellBackground } from './word-cell-shading.js';
 import { integer, WordContext } from './word-context.js';
 import type { WordStyle } from './word-context.js';
+import { EMBEDDED_OBJECT_LIMIT, readEmbeddedObject } from './word-embedded-object.js';
+import { equationHash } from './word-equation-stream.js';
 import { decodeWordFontSymbol, explicitWordSymbolCode } from './word-fonts.js';
 import { isWord, wordChild, wordFailures, WORD_NAMESPACES } from './word-package.js';
 import type { WordPackage } from './word-package.js';
@@ -251,7 +255,7 @@ export class WordGraphBuilder {
   private drainedObjects = 0;
   private idPrefix = '';
 
-  constructor(readonly pkg: Pick<WordPackage, 'partMap' | 'relationships'>, readonly origin: string, private readonly maxObjects: number,
+  constructor(readonly pkg: Pick<WordPackage, 'partMap' | 'relationships'> & Partial<Pick<WordPackage, 'bytesSync'>>, readonly origin: string, private readonly maxObjects: number,
     private readonly drawings: DrawingReader, private readonly retainStoryEvidence = true) {}
 
   drainReadingBatch(active: StoryState | undefined): void {
@@ -881,6 +885,74 @@ export class WordGraphBuilder {
     }
   }
 
+  private resolveOmmlEmbeddedMath(objectNode: XmlNode, cache: WeakMap<XmlNode, WordOmmlEmbeddedMath | null>): WordOmmlEmbeddedMath | undefined {
+    const existing = cache.get(objectNode);
+    if (existing !== undefined) return existing ?? undefined;
+    const result = this.decodeOmmlEmbeddedMath(objectNode);
+    cache.set(objectNode, result ?? null);
+    return result;
+  }
+
+  private decodeOmmlEmbeddedMath(objectNode: XmlNode): WordOmmlEmbeddedMath | undefined {
+    if (typeof this.pkg.bytesSync !== 'function') return undefined;
+    const oleNodes: XmlNode[] = [], imageNodes: XmlNode[] = [];
+    let unexpected = false;
+    eachNode(objectNode, node => {
+      if (node === objectNode) return;
+      if (node.local === 'OLEObject' && DRAWING_NAMESPACES.has(node.ns)) { oleNodes.push(node); return; }
+      if (node.local === 'imagedata' && DRAWING_NAMESPACES.has(node.ns)) { imageNodes.push(node); return; }
+      if (node.parent?.local === 'OLEObject' && DRAWING_NAMESPACES.has(node.parent.ns)
+        && DRAWING_NAMESPACES.has(node.ns) && ['LockedField', 'LinkType', 'FieldCodes'].includes(node.local)) return;
+      if (hasNonspace(node.text) || hasNonspace(node.tail) || isWord(node, 'txbxContent')) unexpected = true;
+    });
+    if (unexpected || oleNodes.length !== 1) return undefined;
+    const ole = oleNodes[0]!;
+    const oleType = attr(ole, 'Type');
+    if (oleType && oleType.toLowerCase() !== 'embed') return undefined;
+    const info = this.targetInfo(ole);
+    if (info.external) return undefined;
+    const progId = attr(ole, 'ProgID') ?? null;
+    const part = typeof info.target === 'string' && this.pkg.partMap.has(info.target) ? info.target : undefined;
+    const size = part === undefined ? undefined : this.pkg.partMap.get(part)?.bytes;
+    let payload: Buffer | undefined, sha256: string | undefined;
+    if (part !== undefined && size !== undefined && size <= EMBEDDED_OBJECT_LIMIT) {
+      try {
+        payload = this.pkg.bytesSync(part);
+        sha256 = equationHash(payload);
+      } catch (error) {
+        if (!(error instanceof DocumentError) || error.code === 'FS_ABORTED') throw error;
+      }
+    }
+    const sourceLayer = this.origin === 'normalized' ? 'normalized' : 'original';
+    const item = readEmbeddedObject(progId, info.target ?? null, sha256 ? size : undefined, payload, sha256, sourceLayer);
+    if (item.isEquation && !item.incomplete && item.formula) {
+      if (part) this.usedParts.add(part);
+      for (const img of imageNodes) {
+        const imgInfo = this.targetInfo(img);
+        if (!imgInfo.external && typeof imgInfo.target === 'string' && this.pkg.partMap.has(imgInfo.target)) this.usedParts.add(imgInfo.target);
+      }
+      return { latex: item.formula, provenance: item.result };
+    }
+    if (item.isEquation && item.result.code === 'MTEF_SOURCE_UNAVAILABLE' && imageNodes.length === 1) {
+      const img = imageNodes[0]!;
+      const imgInfo = this.targetInfo(img);
+      const imgPart = !imgInfo.external && typeof imgInfo.target === 'string' ? imgInfo.target : undefined;
+      const entry = imgPart ? this.pkg.partMap.get(imgPart) : undefined;
+      if (imgPart && entry?.bytes && entry.bytes <= MAX_MATH_WMF_BYTES && (/\.wmf$/iu.test(imgPart) || /\/(?:x-)?wmf$/iu.test(entry.contentType ?? ''))) {
+        try {
+          const math = wmfPictureFormula(this.pkg.bytesSync(imgPart), sourceLayer);
+          if (math?.provenance.backend === 'wmf-mtef') {
+            this.usedParts.add(imgPart);
+            return { latex: math.text, provenance: { ...math.provenance, part: imgPart } };
+          }
+        } catch (error) {
+          if (!(error instanceof DocumentError) || error.code === 'FS_ABORTED') throw error;
+        }
+      }
+    }
+    return undefined;
+  }
+
   walk(element: XmlNode, story: StoryState, parent: BuildObject | null, ctx: WalkContext): void {
     const namespace = element.ns, tag = element.local;
     if (this.unsupportedMustUnderstand(element)) {
@@ -910,7 +982,9 @@ export class WordGraphBuilder {
         });
         const object = this.object(element, 'equation', story, this.fieldParent(story, parent), { display: ctx.displayMath ?? false, sourceText,
           disposition: ctx.excluded ? 'excluded' : 'unresolved', excludedFromDefault: ctx.excluded, style: ctx.style }, true);
-        this.equationJobs.push({ object, omml: interpretWordOmml(element, this.context, ctx.paragraphStyle) });
+        const embeddedCache = new WeakMap<XmlNode, WordOmmlEmbeddedMath | null>();
+        this.equationJobs.push({ object, omml: interpretWordOmml(element, this.context, ctx.paragraphStyle,
+          node => this.resolveOmmlEmbeddedMath(node, embeddedCache)) });
         for (const node of followingContent) this.walk(node, story, parent, ctx);
       } else this.unresolved(element, story, parent, ctx);
       return;

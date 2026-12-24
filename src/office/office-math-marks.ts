@@ -17,3 +17,4 @@ export const GROUP_CHARACTERS = new Map(Object.entries({
   '→:bot': 'underrightarrow', '←:bot': 'underleftarrow', '↔:bot': 'underleftrightarrow',
   '\u20ef:bot': 'underrightarrow', '\u20ee:bot': 'underleftarrow',
 }));
+export const GROUP_STACK_CHARACTERS: ReadonlySet<string> = new Set(['⇒', '⇐', '⇔']);
