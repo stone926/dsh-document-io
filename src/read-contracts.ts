@@ -123,6 +123,7 @@ export function readContracts(base: typeof textContracts, args: typeof arguments
     source,
     sourceChanged,
     versionHistoryHelp,
+    documentDisclosure: common.documentDisclosure,
     totalLines,
     mode: { ...string, enum: ['text', 'outline', 'literal', 'regex'] },
     find: args.properties.find,

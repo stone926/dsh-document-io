@@ -1,7 +1,7 @@
 import type { DocumentConfig } from '../service-types.js';
 import { emfEquationReading } from '../office/office-emf-equation.js';
 import { wmfEquationReading, wmfMathType } from '../office/office-wmf-reading.js';
-import { timingMarker } from './pptx-timing-reading.js';
+import { isInlineTimingSignificant, timingMarker } from './pptx-timing-reading.js';
 import { timingSubjects } from './pptx-timing-subjects.js';
 import { nameGraphFigures } from './pptx-graph-figures.js';
 import { slideConnections } from '../office/shape-reading.js';
@@ -232,7 +232,9 @@ export class BinarySlideReader {
     if (timing) {
       page.timing = timing;
       timingSubjects(timing, page, structure, undefined, this.config.readMaxLineLength);
-      marker(timingMarker(timing, number, this.config.readMaxLineLength), 'timing', { slideDetail: { field: 'timing' } });
+      if (isInlineTimingSignificant(timing)) {
+        marker(timingMarker(timing, number, this.config.readMaxLineLength), 'timing', { slideDetail: { field: 'timing' } });
+      }
     }
     if (notesUnverified) marker('[speaker notes · source mapping unverified]', 'notes');
     for (const entry of speaker?.bodies ?? []) {

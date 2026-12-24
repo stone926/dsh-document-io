@@ -311,7 +311,7 @@ export function windowCandidate(
 ): WindowCandidate {
   const { units: fullUnits, ...summary } = readingSummary(owner, state, route, resource, version, modelAddress);
   const { totalLines } = summary;
-  if (offset > totalLines + 1) fail('OFFSET_OUT_OF_RANGE', `Offset is beyond the ${totalLines}-line selected view.`);
+  if (offset > totalLines + 1) fail('OFFSET_OUT_OF_RANGE', `Line offset ${offset} exceeds the ${totalLines}-line selected view.`);
   const markers = blockLineMarkers(resource.blocks);
   const lines: ReadingLine[] = [];
   let bytes = 0;

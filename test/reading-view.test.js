@@ -91,8 +91,9 @@ async function complete(read, initial) {
     lines.push(...shown);
     args = result.window.next;
     if (args) {
-      assert.ok(!visited.has(args.resume));
-      visited.add(args.resume);
+      const token = args.resume ?? JSON.stringify(args);
+      assert.ok(!visited.has(token));
+      visited.add(token);
       assert.ok(visited.size < 1000);
       assert.deepEqual(args, JSON.parse(renderView(result).match(/Next: (\{.*\})\)$/u)[1]));
     }

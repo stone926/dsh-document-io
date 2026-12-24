@@ -47,7 +47,7 @@
   - 末尾带 `/` 或 `\`（如 `spec.md/`）判定为目录（`delivery: "directory"`）；
   - 无尾斜杠且末尾扩展名属于当前 `format` 合法单文件扩展名集合时判定为单文件（`delivery: "file"`）；若实际产生多个主文件（如多页 `png`、多章电子书 `html`），在写盘前以 `INVALID_ARGS` 拒绝；
   - 其余无尾斜杠路径（无扩展名或非当前格式合法扩展名）推测为目录；
-  - 省略 `output` 时托管在工作区 `.agents/docio/export/` 下：非 PDF 的 `markdown`/`html`（未显式关闭 `assets`）、多主文件、含实际资产或开启 `evidence` 时分配托管目录，其余分配托管单文件。
+  - 省略 `output` 时托管在当前活跃工作目录的 `.agents/docio/export/<stem>-<12位十六进制随机后缀>` 下：非 PDF 的 `markdown`/`html`（未显式关闭 `assets`）、多主文件、含实际资产或开启 `evidence` 时分配托管目录，其余分配托管单文件。
 - **主产物 / 纯媒体资产 / 审计证据三层分离**：
   - **`assets`（`boolean | string`，仅 `text`/`markdown`/`html`/`json`）**：单文件输出时须显式传独立目录路径（不传或 `false` 则不导出，传 `true` 报 `INVALID_ARGS`），主文档自动计算相对路径链接；目录或省略 `output` 时只接受布尔开关（非 PDF 的 `markdown`/`html` 默认 `true`，`text`/`json` 与 PDF 默认 `false`），存放于 `<output>/assets`；资产目录只放纯媒体文件（统一 1-based `image-001.<ext>` 并按 SHA-256 去重；无图时不建空目录）。
   - **`evidence`（`boolean | string`，全格式通用）**：单文件输出时须显式传独立目录路径（不传或 `false` 则不产出，传 `true` 报 `INVALID_ARGS`）；目录或省略 `output` 时只接受布尔开关（默认 `false`），存放于 `<output>/evidence`。`evidence` 目录收纳唯一的 `manifest.json`（含去重后的公开告警，单文件模式 `files[0].relativePath` 为文件名）、`assets.json`（存在资产记录时，含按实际媒体类型记录的 `mediaType`）及格式专属取证 JSON（如 `source-map.json`、`page-index.json`、`raw.json`、`issues.json`、`coverage.json`、`semantics.json`、`ebook-chapters.json`、Word `objects/...` 与 `reading.txt` 等）；Word 开启 `evidence` 时，正文中随包提供的对象证据引用重写为指向 `evidence` 目录的相对路径。
@@ -55,7 +55,7 @@
   - [export-publisher.ts](../../src/host/export-publisher.ts) 校验 `sandboxPolicy`、来源标识、私有资源目录和目标占用状态。单文件模式还检查主文件、外部 `assets` 与外部 `evidence` 的路径重叠。新建转换或 `original` 二进制主文件时，`binaryExportIntents` 为当前调用和目标登记写入意图。
   - [export-paths.ts](../../src/host/export-paths.ts) 为本地发布绑定 DSH 工作区的物理路径。`workspace-write` 模式使用策略指定的根目录。根目录内的目标按相对路径拼接到物理根目录，逐段通过 `lstat` 检查符号链接，再核对宿主解析的目标路径。重叠检查使用绑定后的路径，回执使用宿主提供的显示路径。
   - 全 UTF-8 文本导出直接经 `ctx.fs.writeText` 发布（支持非 `LocalFileSystem` 远程工作区）；含二进制文件时要求 `LocalFileSystem` 并经 `host/binary-publication.ts` 同目录暂存与排他硬链接发布。未提交前失败回滚本次创建的文件与目录，无法清完时在错误 DTO 的 `residualPath` 记录残留路径。
-  - 导出回执遵循 `export.schema.json`（含顶层版本根 `root`、`source` 与带可读 `message` 的 `notes`）。目录回执写一次输出目录绝对路径，主文件和同目录附属文件使用相对路径并标明实际大小。独立目录保留完整路径，证据入口是发布的清单。
+  - 导出回执遵循 `export.schema.json`（含顶层版本根 `root`、`source` 与带可读 `message` 的 `notes`）。渲染文本在导出目标位于当前活跃工作目录内时优先显示工作区相对路径，主文件和同目录附属文件使用相对路径并标明实际大小；独立目录保留完整路径，证据入口是发布的清单。
 
 演示稿的整篇文本导出沿用阅读中的重复图提示，墨迹合图按正文显示的图号导出一次。请求图片资产时，导出器根据重复图行的源块编号恢复各次出现的资源路由，HTML 和 Markdown 在各自幻灯片位置引用图片资产。[演示稿导出](../../src/pptx/pptx-export.ts)
 

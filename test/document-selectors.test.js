@@ -302,7 +302,13 @@ test('program images deliver the complete selection as one bounded overview, wit
   assert.equal(fourOverview.value.panels.length, 4);
   const nativeTooMany = await h.call('read_image', { file_path, pages: '1-4' });
   assert.equal(nativeTooMany.error.info.code, 'DOCUMENT_TOO_LARGE');
-  const overPanelCap = await h.programCall('read_image', { file_path, pages: '1-37' });
+  const nativeOverview = await h.call('read_image', { file_path, pages: '1-4', overview: true });
+  assert.equal(nativeOverview.isError, false, JSON.stringify(nativeOverview.error));
+  assert.equal(nativeOverview.content.filter(block => block.type === 'image').length, 1);
+  assert.equal(nativeOverview.value.panels.length, 4);
+  const cappedPanelHost = await hostHarness(t, { config: { maxOverviewPanels: 3 } });
+  await writeFile(join(cappedPanelHost.directory, file_path), await makePdf(['First', 'Second', 'Third', 'Fourth']));
+  const overPanelCap = await cappedPanelHost.programCall('read_image', { file_path, pages: '1-4' });
   assert.equal(overPanelCap.error.info.code, 'DOCUMENT_TOO_LARGE');
 });
 

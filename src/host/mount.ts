@@ -32,6 +32,7 @@ type WrapperDefinition = ToolDefinition & { [WRAPPER]?: boolean };
 
 interface Binding {
   parameterSetting?: number | boolean;
+  nativeMode: boolean;
   registration: ToolDefinition;
   source: ToolDefinition | undefined;
   dispose(): void;
@@ -102,6 +103,7 @@ export function mountLiveAdapters(ctx: Context, service: WorkspaceServices, conf
   function createDefinition(
     tool: ToolName,
     source: ToolDefinition | undefined,
+    nativeMode: boolean,
   ): ToolDefinition {
     if (tool === 'export') {
       return createExportDefinition(ctx, runtime, protectedTargets, canUseImageTool, disclosure);
@@ -114,9 +116,10 @@ export function mountLiveAdapters(ctx: Context, service: WorkspaceServices, conf
         protectedTargets,
         canUseImageTool,
         disclosure,
+        nativeMode,
       );
     }
-    return createImageDefinition(ctx, source!, runtime, protectedTargets, disclosure);
+    return createImageDefinition(ctx, source!, runtime, protectedTargets, disclosure, nativeMode);
   }
 
   function install(agent: Agent): void {
@@ -124,6 +127,7 @@ export function mountLiveAdapters(ctx: Context, service: WorkspaceServices, conf
     if (retired()) {
       return;
     }
+    const nativeMode = registry.isNativeRoot(agent);
     let record = scopes.get(agent);
     for (const tool of TOOLS) {
       if (retired()) {
@@ -147,7 +151,8 @@ export function mountLiveAdapters(ctx: Context, service: WorkspaceServices, conf
       const inherited = registry.resolve(tool, agent, candidate => candidate === previous?.registration);
       const inheritedBinding = inherited && owned.get(inherited);
       const sameInherited = inheritedBinding
-        && inheritedBinding.source === source;
+        && inheritedBinding.source === source
+        && inheritedBinding.nativeMode === nativeMode;
       if (sameInherited || (isWrapper(inherited) && !inheritedBinding)) {
         remove(record, tool);
         continue;
@@ -155,7 +160,8 @@ export function mountLiveAdapters(ctx: Context, service: WorkspaceServices, conf
       // Keep step-admitted registrations unless the tool's declaration changes.
       const parameterSetting = tool === 'read' ? runtime.caps.readLimit : undefined;
       if (previous && previous.source === source
-        && previous.parameterSetting === parameterSetting) {
+        && previous.parameterSetting === parameterSetting
+        && previous.nativeMode === nativeMode) {
         continue;
       }
       remove(record, tool);
@@ -166,7 +172,7 @@ export function mountLiveAdapters(ctx: Context, service: WorkspaceServices, conf
         record = { scope: createScope(ctx, agent), bindings: new Map() };
         scopes.set(agent, record);
       }
-      const definition = createDefinition(tool, source);
+      const definition = createDefinition(tool, source, nativeMode);
       (definition as WrapperDefinition)[WRAPPER] = true;
       const dispose = record.scope.ctx.tools.register(definition);
       if (retired()) {
@@ -179,7 +185,7 @@ export function mountLiveAdapters(ctx: Context, service: WorkspaceServices, conf
         dirty = true;
         continue;
       }
-      const binding = { registration, source, parameterSetting, dispose };
+      const binding = { registration, source, parameterSetting, nativeMode, dispose };
       record.bindings.set(tool, binding);
       owned.set(registration, binding);
     }

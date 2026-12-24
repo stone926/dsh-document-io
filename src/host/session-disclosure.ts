@@ -22,9 +22,10 @@ interface SessionEventLike {
 
 interface SessionLike {
   header?: { id?: string };
+  seq?: number;
   surface?: { contentGeneration?: number };
   deriveMessages?: () => readonly DerivedMessageLike[];
-  snapshotEvents?: () => readonly SessionEventLike[];
+  snapshotEvents?: (fromSeq?: number, toSeqExclusive?: number) => readonly SessionEventLike[];
 }
 
 interface AgentLike {
@@ -58,7 +59,21 @@ interface SessionFacts {
 interface ProjectionCache {
   generation: number;
   scannedCount: number;
+  scannedEventCount: number;
+  recordsByCallId: Map<string, DisclosureRecord>;
   facts: SessionFacts;
+}
+
+interface InFlightClaim {
+  headers?: Set<string>;
+  explores?: Set<string>;
+  notes?: Set<string>;
+  tableLegend?: boolean;
+  formulaLegend?: boolean;
+  recalcFormulaLegend?: boolean;
+  versionChanges?: Set<string>;
+  versionHelp?: boolean;
+  images?: { mount?: string; displayPath?: string; version?: number; route: string; dpi?: number }[];
 }
 
 export interface PendingDelivery {
@@ -182,19 +197,40 @@ function recordFromMeta(meta: unknown): DisclosureRecord | undefined {
   return record as unknown as DisclosureRecord;
 }
 
-/** Records of the tool results in the session log, keyed by tool call id. */
-function disclosureRecords(session: SessionLike): Map<string, DisclosureRecord> {
-  const records = new Map<string, DisclosureRecord>();
-  if (typeof session.snapshotEvents !== 'function') return records;
-  for (const event of session.snapshotEvents()) {
-    if (!event || event.type !== 'tool/result') continue;
-    const data = event.data;
-    const callId = data?.message?.toolCallId;
-    if (typeof callId !== 'string') continue;
-    const record = recordFromMeta(data?.meta);
-    if (record) records.set(callId, record);
+/** Incrementally index `tool/result` disclosure records in the session log. */
+function syncDisclosureRecords(session: SessionLike, cache: ProjectionCache): void {
+  if (typeof session.snapshotEvents !== 'function') return;
+  if (typeof session.seq === 'number') {
+    if (cache.scannedEventCount > session.seq) {
+      cache.scannedEventCount = 0;
+      cache.recordsByCallId.clear();
+    }
+    if (cache.scannedEventCount === session.seq) return;
+    const events = session.snapshotEvents(cache.scannedEventCount);
+    for (const event of events) {
+      if (!event || event.type !== 'tool/result') continue;
+      const callId = event.data?.message?.toolCallId;
+      if (typeof callId !== 'string') continue;
+      const record = recordFromMeta(event.data?.meta);
+      if (record) cache.recordsByCallId.set(callId, record);
+    }
+    cache.scannedEventCount = session.seq;
+    return;
   }
-  return records;
+  const events = session.snapshotEvents();
+  if (events.length < cache.scannedEventCount) {
+    cache.scannedEventCount = 0;
+    cache.recordsByCallId.clear();
+  }
+  for (let i = cache.scannedEventCount; i < events.length; i += 1) {
+    const event = events[i];
+    if (!event || event.type !== 'tool/result') continue;
+    const callId = event.data?.message?.toolCallId;
+    if (typeof callId !== 'string') continue;
+    const record = recordFromMeta(event.data?.meta);
+    if (record) cache.recordsByCallId.set(callId, record);
+  }
+  cache.scannedEventCount = events.length;
 }
 
 /** Merge one delivered disclosure record into the derived session facts. */
@@ -241,6 +277,78 @@ export class SessionDisclosureTracker {
   private readonly byObject = new WeakMap<object, SessionFacts>();
   private readonly projections = new WeakMap<object, ProjectionCache>();
   private readonly pendingByToken = new Map<ToolExecutionToken, PendingDelivery>();
+  private readonly inFlightById = new Map<string, Map<ToolExecutionToken, InFlightClaim>>();
+  private readonly inFlightByObject = new WeakMap<object, Map<ToolExecutionToken, InFlightClaim>>();
+  private readonly tokenToInFlight = new Map<ToolExecutionToken, Map<ToolExecutionToken, InFlightClaim>>();
+
+  private inFlightBucket(target: unknown, create: boolean): Map<ToolExecutionToken, InFlightClaim> | undefined {
+    const id = sessionIdOf(target);
+    if (id !== undefined) {
+      let bucket = this.inFlightById.get(id);
+      if (!bucket && create) {
+        bucket = new Map();
+        setBounded(this.inFlightById, id, bucket, MAX_TRACKED_SESSIONS);
+      }
+      return bucket;
+    }
+    const obj = extractSession(target) ?? (target && typeof target === 'object' ? target : undefined);
+    if (!obj) return undefined;
+    let bucket = this.inFlightByObject.get(obj);
+    if (!bucket && create) {
+      bucket = new Map();
+      this.inFlightByObject.set(obj, bucket);
+    }
+    return bucket;
+  }
+
+  private getOrCreateClaim(agent: unknown, token: ToolExecutionToken): InFlightClaim | undefined {
+    const bucket = this.inFlightBucket(agent, true);
+    if (!bucket) return undefined;
+    let claim = bucket.get(token);
+    if (!claim) {
+      claim = {};
+      bucket.set(token, claim);
+      this.tokenToInFlight.set(token, bucket);
+    }
+    return claim;
+  }
+
+  private otherInFlight(agent: unknown, exclude?: ToolExecutionToken): InFlightClaim[] {
+    const bucket = this.inFlightBucket(agent, false);
+    if (!bucket || bucket.size === 0) return [];
+    const result: InFlightClaim[] = [];
+    for (const [token, claim] of bucket) {
+      if (token !== exclude) result.push(claim);
+    }
+    return result;
+  }
+
+  claimInFlightImages(
+    agent: unknown,
+    token: ToolExecutionToken | undefined,
+    target: { mount?: string; displayPath?: string; version?: number },
+    routes: readonly string[],
+    dpi?: number,
+  ): void {
+    if (!agent || !token || !routes.length) return;
+    if (!target.mount && !target.displayPath) return;
+    const claim = this.getOrCreateClaim(agent, token);
+    if (!claim) return;
+    claim.images ??= [];
+    for (const route of routes) {
+      claim.images.push({ ...target, route, dpi });
+    }
+  }
+
+  releaseInFlight(token: ToolExecutionToken | undefined): void {
+    if (!token) return;
+    const bucket = this.tokenToInFlight.get(token);
+    if (bucket) {
+      bucket.delete(token);
+      this.tokenToInFlight.delete(token);
+    }
+    this.pendingByToken.delete(token);
+  }
 
   private memoryBucket(target: unknown, create: boolean): SessionFacts | undefined {
     const id = sessionIdOf(target);
@@ -277,15 +385,21 @@ export class SessionDisclosureTracker {
         return this.memoryBucket(agent, create);
       }
       if (!cache || cache.generation !== generation || messages.length < cache.scannedCount) {
-        cache = { generation, scannedCount: 0, facts: emptyFacts() };
+        cache = {
+          generation,
+          scannedCount: 0,
+          scannedEventCount: cache?.scannedEventCount ?? 0,
+          recordsByCallId: cache?.recordsByCallId ?? new Map(),
+          facts: emptyFacts(),
+        };
         this.projections.set(session, cache);
       }
       if (cache.scannedCount < messages.length) {
-        const records = disclosureRecords(session);
+        syncDisclosureRecords(session, cache);
         for (let i = cache.scannedCount; i < messages.length; i += 1) {
           const message = messages[i];
           if (!message || message.role !== 'tool' || message.isError || !message.toolCallId) continue;
-          const record = records.get(message.toolCallId);
+          const record = cache.recordsByCallId.get(message.toolCallId);
           if (!record) continue;
           // An intercepted or rewritten response keeps its meta but loses its
           // content, so the digest decides whether the record still applies.
@@ -310,22 +424,44 @@ export class SessionDisclosureTracker {
       hasFormulaLegend?: boolean;
       forceHeader?: boolean;
       targetDpi?: number;
+      displayPath?: string;
+      token?: ToolExecutionToken;
     },
   ): DocumentDisclosureFlags {
     const facts = this.resolveFacts(agent, false);
+    const siblings = this.otherInFlight(agent, options.token);
     const key = factKey(mount, version, route);
+    const siblingHeader = siblings.some(c => c.headers?.has(key));
+    const siblingExplore = siblings.some(c => c.explores?.has(key));
+    const siblingNotes = siblings.some(c => c.notes?.has(key));
+    const siblingTableLegend = siblings.some(c => c.tableLegend);
+    const siblingFormulaLegend = siblings.some(c => options.recalculated ? c.recalcFormulaLegend : c.formulaLegend);
     const header = options.isDocumentReading
-      ? (options.forceHeader === true || !facts || !facts.headers.has(key))
+      ? (!siblingHeader && (options.forceHeader === true || !facts || !facts.headers.has(key)))
       : false;
     const explore = options.isDocumentReading
-      ? (options.forceHeader === true || !facts || !facts.explores.has(key))
+      ? (!siblingExplore && (options.forceHeader === true || !facts || !facts.explores.has(key)))
       : false;
     const notes = options.isDocumentReading
-      ? (options.forceHeader === true || !facts || !facts.notes.has(key))
+      ? (!siblingNotes && (options.forceHeader === true || !facts || !facts.notes.has(key)))
       : false;
     const formulaLegend = options.hasFormulaLegend
-      ? (options.recalculated ? !(facts?.recalcFormulaLegend ?? false) : !(facts?.formulaLegend ?? false))
+      ? (!siblingFormulaLegend && (options.recalculated ? !(facts?.recalcFormulaLegend ?? false) : !(facts?.formulaLegend ?? false)))
       : true;
+    const tableLegend = !facts?.tableLegend && !siblingTableLegend;
+    if (options.token) {
+      const claim = this.getOrCreateClaim(agent, options.token);
+      if (claim) {
+        if (header) (claim.headers ??= new Set()).add(key);
+        if (explore) (claim.explores ??= new Set()).add(key);
+        if (notes) (claim.notes ??= new Set()).add(key);
+        if (options.hasFormulaLegend && formulaLegend) {
+          if (options.recalculated) claim.recalcFormulaLegend = true;
+          else claim.formulaLegend = true;
+        }
+        if (tableLegend) claim.tableLegend = true;
+      }
+    }
     // Copy the visible intervals before a concurrent call can commit new rows.
     const ranges = new Map<string, LineSpan[]>();
     const prefix = mount + '\0' + (version ?? 0) + '\0';
@@ -337,13 +473,15 @@ export class SessionDisclosureTracker {
     const prior = facts?.lastBody;
     const adjacent = prior?.mount === mount && prior.version === version && prior;
     const notices = facts?.notices.size && !options.forceHeader ? new Set(facts.notices.keys()) : undefined;
-    const { visibleImageUnits, visibleImageRoutes } = this.visibleImagesInFacts(facts, mount, version, options.targetDpi);
+    const { visibleImageUnits, visibleImageRoutes } = this.visibleImagesInFacts(
+      facts, mount, version, options.targetDpi, siblings, options.displayPath,
+    );
     return {
       header,
       explore,
       notes,
       formulaLegend,
-      tableLegend: !facts?.tableLegend,
+      tableLegend,
       coveredLines,
       ...(adjacent && {
         coveredContext(leaf, offset, lines) {
@@ -367,22 +505,37 @@ export class SessionDisclosureTracker {
     mount: string,
     version: number | undefined,
     targetDpi?: number,
+    siblings: readonly InFlightClaim[] = [],
+    displayPath?: string,
   ): { visibleImageUnits: Set<string>; visibleImageRoutes: Set<string> } {
     const visibleImageUnits = new Set<string>();
     const visibleImageRoutes = new Set<string>();
-    if (!facts || facts.seenImages.size === 0) {
-      return { visibleImageUnits, visibleImageRoutes };
-    }
-    const prefix = `${mount}\0${version ?? 1}\0`;
-    for (const [entryKey, record] of facts.seenImages) {
-      if (!entryKey.startsWith(prefix)) continue;
-      if (record.dpi !== undefined && targetDpi !== undefined && record.dpi < targetDpi) continue;
-      const imageRoute = entryKey.slice(prefix.length);
+    const addRoute = (imageRoute: string, dpi?: number) => {
+      if (dpi !== undefined && targetDpi !== undefined && dpi < targetDpi) return;
       visibleImageRoutes.add(imageRoute);
       const unitMatch = UNIT_IMAGE_ROUTE_PATTERN.exec(imageRoute);
       if (unitMatch) {
         const kind = unitMatch[1] === 'slides' ? 'slide' : 'page';
         visibleImageUnits.add(`${kind}:${unitMatch[2]!}`);
+      }
+    };
+    if (facts && facts.seenImages.size > 0) {
+      const prefix = `${mount}\0${version ?? 1}\0`;
+      for (const [entryKey, record] of facts.seenImages) {
+        if (!entryKey.startsWith(prefix)) continue;
+        addRoute(entryKey.slice(prefix.length), record.dpi);
+      }
+    }
+    const targetVersion = version ?? 1;
+    for (const claim of siblings) {
+      for (const img of claim.images ?? []) {
+        const matchMount = img.mount !== undefined && img.mount === mount
+          && (img.version === undefined || img.version === targetVersion);
+        const matchPath = img.displayPath !== undefined && displayPath !== undefined
+          && img.displayPath === displayPath
+          && (img.version === undefined || img.version === targetVersion);
+        if (!matchMount && !matchPath) continue;
+        addRoute(img.route, img.dpi);
       }
     }
     return { visibleImageUnits, visibleImageRoutes };
@@ -404,12 +557,46 @@ export class SessionDisclosureTracker {
     agent: unknown,
     mount: string,
     version: number | undefined,
+    token?: ToolExecutionToken,
   ): 'history-help' | 'change' | undefined {
     if (version === undefined) return undefined;
+    const changeKey = `${mount}\0${version}`;
+    const siblings = this.otherInFlight(agent, token);
+    if (siblings.some(c => c.versionChanges?.has(changeKey))) return undefined;
     const facts = this.resolveFacts(agent, false);
     const seen = facts?.seenVersions.get(mount);
     if (!seen || seen.size === 0 || seen.has(version)) return undefined;
-    return facts!.versionHistoryHelpShown ? 'change' : 'history-help';
+    const helpShown = facts!.versionHistoryHelpShown || siblings.some(c => c.versionHelp);
+    const result = helpShown ? 'change' : 'history-help';
+    if (token) {
+      const claim = this.getOrCreateClaim(agent, token);
+      if (claim) {
+        (claim.versionChanges ??= new Set()).add(changeKey);
+        if (result === 'history-help') claim.versionHelp = true;
+      }
+    }
+    return result;
+  }
+
+  claimRegistryVersionChange(
+    agent: unknown,
+    mount: string,
+    version: number | undefined,
+    token: ToolExecutionToken | undefined,
+    kind: 'history-help' | 'change',
+  ): boolean {
+    if (version === undefined) return true;
+    const changeKey = `${mount}\0${version}`;
+    const siblings = this.otherInFlight(agent, token);
+    if (siblings.some(c => c.versionChanges?.has(changeKey))) return false;
+    if (token) {
+      const claim = this.getOrCreateClaim(agent, token);
+      if (claim) {
+        (claim.versionChanges ??= new Set()).add(changeKey);
+        if (kind === 'history-help') claim.versionHelp = true;
+      }
+    }
+    return true;
   }
 
   registerPending(token: ToolExecutionToken, pending: PendingDelivery): void {
@@ -424,7 +611,7 @@ export class SessionDisclosureTracker {
     immediatePending?: PendingDelivery,
   ): void {
     const pending = token ? this.pendingByToken.get(token) : immediatePending;
-    if (token) this.pendingByToken.delete(token);
+    if (token) this.releaseInFlight(token);
     if (!pending || parent !== undefined || result.isError) return;
     const record = recordFromMeta(result.meta) ?? pending.record;
     if (!record) return;
@@ -456,11 +643,23 @@ export class SessionDisclosureTracker {
 
   resetSession(target: unknown): void {
     const id = sessionIdOf(target);
-    if (id !== undefined) this.byId.delete(id);
+    if (id !== undefined) {
+      this.byId.delete(id);
+      const bucket = this.inFlightById.get(id);
+      if (bucket) {
+        for (const token of bucket.keys()) this.tokenToInFlight.delete(token);
+        this.inFlightById.delete(id);
+      }
+    }
     const obj = extractSession(target);
     if (obj) {
       this.byObject.delete(obj);
       this.projections.delete(obj);
+      const bucket = this.inFlightByObject.get(obj);
+      if (bucket) {
+        for (const token of bucket.keys()) this.tokenToInFlight.delete(token);
+        this.inFlightByObject.delete(obj);
+      }
     }
     if (target && typeof target === 'object') {
       this.byObject.delete(target);
@@ -471,6 +670,8 @@ export class SessionDisclosureTracker {
   clear(): void {
     this.byId.clear();
     this.pendingByToken.clear();
+    this.inFlightById.clear();
+    this.tokenToInFlight.clear();
   }
 
   attach(ctx: Context): void {

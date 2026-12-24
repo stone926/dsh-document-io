@@ -126,8 +126,15 @@ export function planWindow(candidate: WindowCandidate, options: WindowOptions): 
   const adjacent = options.disclosure?.coveredContext?.(route, offset, candidate.context?.lines ?? []);
   const context = takeContext(candidate.context, offset, adjacent);
   const defaultCount = lines.length ? Math.max(1, fitPrefix(prefix, targetBytes)) : 0;
-  const proposed = explicitLimit === undefined ? snapToUnit(candidate, defaultCount)
+  let proposed = explicitLimit === undefined ? snapToUnit(candidate, defaultCount)
     : Math.min(lines.length, explicitLimit);
+  if (explicitLimit === undefined && targetBytes < maxBytes && proposed < lines.length
+    && offset + lines.length - 1 >= totalLines) {
+    const remainingBytes = prefix[lines.length]! - prefix[proposed]!;
+    if (remainingBytes <= Math.floor(targetBytes * 0.4) && prefix[lines.length]! <= maxBytes) {
+      proposed = lines.length;
+    }
+  }
 
   function selection(
     count: number,

@@ -163,7 +163,7 @@ export async function loadVirtualJsonLines(registry: ResourceRegistry, state: Re
   { offset, limit, maxBytes }: JsonLineWindow, signal?: AbortSignal): Promise<string[]> {
   const { total, chunks } = index;
   if (!Number.isSafeInteger(total) || total < 1 || !Array.isArray(chunks) || chunks.at(-1)?.[0] !== total) invalid();
-  if (offset > total + 1) fail('OFFSET_OUT_OF_RANGE', `Offset is beyond the ${total}-line selected view.`);
+  if (offset > total + 1) fail('OFFSET_OUT_OF_RANGE', `Line offset ${offset} exceeds the ${total}-line selected view.`);
   const end = Math.min(total, offset + limit - 1);
   const lines: string[] = [];
   let bytes = 0;

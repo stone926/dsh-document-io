@@ -23,13 +23,32 @@ import { exportArguments, exportSdkSchema } from './schemas.js';
 import {
   assertResourceVersion,
   assertSourceVersion,
-  callingWorkspace,
   deadline,
   DOCUMENT_EXTENSIONS,
   documentFormat,
   isDocioPath,
+  requireWorkingDirectory,
   resolveReadSource,
 } from './source.js';
+
+const exportWorkspaces = new Map<string, string>();
+const MAX_EXPORT_WORKSPACES = 64;
+
+function rememberExportWorkspace(receipt: ExportResult, workspace: string): void {
+  const key = receipt.delivery === 'file' ? receipt.file.path : receipt.directory.path;
+  exportWorkspaces.delete(key);
+  exportWorkspaces.set(key, workspace);
+  while (exportWorkspaces.size > MAX_EXPORT_WORKSPACES) {
+    const oldest = exportWorkspaces.keys().next().value;
+    if (oldest === undefined) break;
+    exportWorkspaces.delete(oldest);
+  }
+}
+
+function lookupExportWorkspace(receipt: ExportResult): string | undefined {
+  const key = receipt.delivery === 'file' ? receipt.file?.path : receipt.directory?.path;
+  return typeof key === 'string' ? exportWorkspaces.get(key) : undefined;
+}
 
 export function createExportDefinition(
   ctx: Context,
@@ -63,7 +82,8 @@ export function createExportDefinition(
       render: (args, output) => {
         const value = output as unknown as ExportResult;
         const target = (args as Partial<ToolArgs>)?.output === undefined ? 'managed' : value.delivery;
-        return [{ type: 'text', text: renderExportText(value, target) }];
+        const workspace = value && typeof value === 'object' ? lookupExportWorkspace(value) : undefined;
+        return [{ type: 'text', text: renderExportText(value, target, workspace) }];
       },
       presentationMeta: (_args, value) => value,
     },
@@ -96,8 +116,8 @@ export function createExportDefinition(
       try {
         validatePath(args.file_path);
         const pages = args.pages === undefined ? undefined : parsePageSelection(args.pages, caps.maxDocumentPages);
-        const workspace = callingWorkspace(exec);
-        const cwd = exec.agent?.session.header.cwd ?? workspace;
+        const workspace = await requireWorkingDirectory(ctx, operation.exec);
+        const cwd = workspace;
         const resolved = await resolveReadSource(ctx, operation.exec, args.file_path, caps, service);
         const { source, target, resource } = resolved;
         const sourceFormat = resource?.format ?? documentFormat(args.file_path);
@@ -174,7 +194,7 @@ export function createExportDefinition(
           ? disclosure?.planDisclosure(exec.agent, prepared.source.mount, prepared.source.version, route ?? 'reading.txt', {
             isDocumentReading: false, targetDpi: caps.renderDpi,
           }).visibleImageUnits : undefined;
-        return await publishExport(ctx, operation.exec, {
+        const receipt = await publishExport(ctx, operation.exec, {
           source,
           workspace,
           prepared,
@@ -182,6 +202,8 @@ export function createExportDefinition(
           imageGuidance: { visibleImageUnits, imageLimit: imageHintLimit(ctx, caps), allowImageGuidance },
           assertFresh: () => assertSourceVersion(source, operation.signal),
         });
+        rememberExportWorkspace(receipt, workspace);
+        return receipt;
       } catch (error) {
         throw toHostError(operation.error(error), { args, tool: 'export', allowImageGuidance });
       } finally {

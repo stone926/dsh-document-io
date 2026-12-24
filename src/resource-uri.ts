@@ -202,12 +202,13 @@ export function isResourceRoute(route: string): boolean {
 }
 
 const UNENCODED_SUB_DELIMITERS = /[!'()*]/g;
+const SAFE_ALIAS_PUNCTUATION = new Set(['!', "'", '(', ')', '*', '+']);
 const percentEncoded = (character: string) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`;
 
 function encodeAlias(alias: string): string {
-  return alias
-    .replace(/[\x00-\x7f\s\p{C}]/gu, character => encodeURIComponent(character))
-    .replace(UNENCODED_SUB_DELIMITERS, percentEncoded);
+  return alias.replace(/[\x00-\x7f\s\p{C}]/gu, character =>
+    SAFE_ALIAS_PUNCTUATION.has(character) ? character : encodeURIComponent(character),
+  );
 }
 
 function mountRootUri(

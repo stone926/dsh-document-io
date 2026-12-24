@@ -75,8 +75,32 @@ function resolveOutputOwner(ctx: Context, exec: ToolExecution): string {
   }
 }
 
-export function callingWorkspace(exec: ToolExecution): string {
-  const workspace = exec.agent?.session.header.cwd;
+export async function resolveWorkingDirectory(
+  ctx: Context,
+  exec: Pick<ToolExecution, 'agent'> & { signal?: AbortSignal },
+): Promise<string | undefined> {
+  const agent = exec.agent;
+  if (!agent) return undefined;
+  const workingDirectory = (ctx.get as ((name: string) => unknown) | undefined)?.('workingDirectory') as
+    | { ensure?(agent: unknown, signal?: AbortSignal): Promise<string | undefined>; get?(session: unknown): string | undefined }
+    | undefined;
+  if (typeof workingDirectory?.ensure === 'function') {
+    const dir = await workingDirectory.ensure(agent, exec.signal);
+    if (typeof dir === 'string' && dir.length > 0) return dir;
+  }
+  if (typeof workingDirectory?.get === 'function' && agent.session) {
+    const dir = workingDirectory.get(agent.session);
+    if (typeof dir === 'string' && dir.length > 0) return dir;
+  }
+  const cwd = agent.session?.header?.cwd;
+  return typeof cwd === 'string' && cwd.length > 0 ? cwd : undefined;
+}
+
+export async function requireWorkingDirectory(
+  ctx: Context,
+  exec: Pick<ToolExecution, 'agent'> & { signal?: AbortSignal },
+): Promise<string> {
+  const workspace = await resolveWorkingDirectory(ctx, exec);
   workspacePaths(workspace as string);
   return workspace!;
 }
@@ -152,9 +176,11 @@ export async function resolveSource(
   resourceNamespace?: string,
 ): Promise<ResolvedSource> {
   validatePath(path);
-  const target = await ctx.fs.resolve(path, { cwd: exec.agent?.session.header.cwd, signal: exec.signal });
+  const cwd = await resolveWorkingDirectory(ctx, exec);
+  const target = await ctx.fs.resolve(path, { cwd, signal: exec.signal });
   const info = await ctx.fs.stat(target, exec.signal);
   if (!info) {
+    ctx.emit('fs/observed', target, { kind: 'absent' }, exec);
     throw new FsError(`cannot read "${escapeLine(target.displayPath)}": not found`, 'FS_NOT_FOUND');
   }
   if (info.type !== 'file') {
@@ -250,7 +276,7 @@ export async function resolveReadSource(
   }
   const resource = await service.resolveResource({
     uri: normalizedUri,
-    workspace: callingWorkspace(exec),
+    workspace: await requireWorkingDirectory(ctx, exec),
     sessionId: sessionNamespace(exec),
     signal: exec.signal,
   });

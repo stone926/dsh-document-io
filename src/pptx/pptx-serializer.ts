@@ -185,6 +185,14 @@ function inlineDiagram(page: PptxPage, items: readonly PptxItem[], suppressed: R
   return { items: rest, merged };
 }
 
+function normalizeComparableSlideText(text: string): string {
+  return text
+    .replace(/^#{1,6}\s+/gmu, '')
+    .replace(/^\s*(?:[-*•·]|\d+[.)、])\s+/gmu, '')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
 export function* slideView(record: PptxPage, items: readonly PptxItem[], suppressed: ReadonlySet<string>, width = 2000): IterableIterator<ViewEntry> {
   const page = record.page_no, ordered = inlineDiagram(record, items, suppressed);
   yield slideEntry(page, 'slide_marker', 'marker', `[Slide ${page}]`);
@@ -194,6 +202,19 @@ export function* slideView(record: PptxPage, items: readonly PptxItem[], suppres
   const visible = ordered.items.filter(item => !item.self_ref || !suppressed.has(item.self_ref));
   const detail = visible.find((item): item is PptxText => 'slideDetail' in item && item.slideDetail?.field === 'relations');
   const labels = detail?.diagramMembers?.length ? diagramParagraphs(record, detail.diagramMembers, visible, suppressed) : undefined;
+  const bodyNorm = normalizeComparableSlideText(
+    visible
+      .filter((item): item is PptxText => 'text' in item && item.content_layer === 'body' && !item.generated && typeof item.text === 'string')
+      .map(item => item.readingText ?? item.text)
+      .join('\n'),
+  );
+  const noteItems = visible.filter((item): item is PptxText => 'text' in item && item.content_layer === 'notes' && !item.generated && typeof item.text === 'string');
+  const notesNorm = noteItems.length
+    ? normalizeComparableSlideText(noteItems.map(item => item.readingText ?? item.text).join('\n'))
+    : '';
+  const collapseIdenticalNotes = Boolean(notesNorm.length >= 20 && bodyNorm.length >= 20 && notesNorm === bodyNorm);
+  const collapsedNoteSet = collapseIdenticalNotes ? new Set<PptxItem>(noteItems) : undefined;
+  let emittedCollapsedNote = false;
   const furniture = new Map<string, PptxItem[]>();
   const furnitureKey = (item: PptxItem) => item.content_layer === 'furniture' && item.furniture?.role
     ? JSON.stringify([item.furniture.role, item.text]) : undefined;
@@ -206,6 +227,28 @@ export function* slideView(record: PptxPage, items: readonly PptxItem[], suppres
   }
   const rows = spatialReading(record, visible, width);
   for (const { item, prefix, joined, separator, layoutText, literal } of codeReading(rows, width, escapeMultiline)) {
+    if (collapsedNoteSet?.has(item)) {
+      if (!emittedCollapsedNote) {
+        emittedCollapsedNote = true;
+        const firstNote = noteItems[0]!;
+        const entry = itemEntry(firstNote);
+        if (entry) {
+          if (pendingDrawings.length) {
+            yield mergeDrawingEntries(pendingDrawings);
+            pendingDrawings.length = 0;
+          }
+          const restNotes = noteItems.slice(1).map(n => itemEntry(n)).filter((e): e is ViewEntry => Boolean(e));
+          if (restNotes.length) {
+            entry.block.mergedBlockIds = restNotes.map(r => r.block.blockId);
+            entry.block.locations = [...entry.block.locations, ...restNotes.flatMap(r => r.block.locations)];
+          }
+          entry.text = '[notes: identical to slide text]';
+          announced = true;
+          yield entry;
+        }
+      }
+      continue;
+    }
     const entry = itemEntry(item);
     if (!entry) continue;
     const key = furnitureKey(item);

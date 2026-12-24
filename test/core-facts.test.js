@@ -255,22 +255,22 @@ test('an undecoded equation object is a degraded slide alert', () => {
   assert.equal(accounting.semanticQuality, 'known-loss');
 });
 
-test('a docio URI percent-encodes sub-delimiters and both spellings resolve to one mount', async t => {
+test('a docio URI keeps safe sub-delimiters readable and both spellings resolve to one mount', async t => {
   const workspace = await mkdtemp(join(tmpdir(), 'docio-core-facts-uri-'));
   t.after(() => rm(workspace, { recursive: true, force: true }));
   const registry = new ResourceRegistry(workspace);
   const mount = 'r_0123456789abcdef01234567';
-  const alias = "plan (v2)! it's *final*.xlsx";
+  const alias = "plan (v2)+! it's *final*.xlsx";
   registry.aliases.set(mount, alias);
   const uri = registry.uri(mount, 'sheets/1/reading.txt');
-  assert.doesNotMatch(uri, /[!'()*\s]/);
-  assert.match(uri, /%28v2%29%21%20it%27s%20%2Afinal%2A\.xlsx\//);
+  assert.doesNotMatch(uri, /\s/);
+  assert.equal(uri, "docio://plan%20(v2)+!%20it's%20*final*.xlsx/sheets/1/reading.txt");
   const parsedUri = parseResourceUri(uri);
   assert.deepEqual({ mount: parsedUri.mount, route: parsedUri.route }, { mount: alias, route: 'sheets/1/reading.txt' });
-  const unencoded = uri.replaceAll('%28', '(').replaceAll('%29', ')').replaceAll('%21', '!')
-    .replaceAll('%27', "'").replaceAll('%2A', '*');
-  assert.notEqual(unencoded, uri);
-  assert.deepEqual(parseResourceUri(unencoded), parsedUri);
+  const encoded = uri.replaceAll('(', '%28').replaceAll(')', '%29').replaceAll('!', '%21')
+    .replaceAll("'", '%27').replaceAll('*', '%2A').replaceAll('+', '%2B');
+  assert.notEqual(encoded, uri);
+  assert.deepEqual(parseResourceUri(encoded), parsedUri);
   registry.aliases.set(mount, '文档 一.pdf');
   assert.equal(registry.uri(mount, 'reading.txt'), 'docio://文档%20一.pdf/reading.txt');
 });
@@ -492,7 +492,7 @@ test('a workbook freezes sheet records and reads detail leaves on demand', async
   const args = { source: memorySource('book (1).xlsx', 'synthetic workbook bytes'), format: 'xlsx' };
   const whole = await assertRepeatedPathReadIsReadOnly(service, registry, { ...args, limit: 400 });
   assert.equal(whole.source.version, 1);
-  assert.equal(whole.resourceUri, 'docio://book%20%281%29.xlsx/versions/1/reading.txt');
+  assert.equal(whole.resourceUri, 'docio://book%20(1).xlsx/versions/1/reading.txt');
 
   const state = await registry.load(whole.source.mount);
   const leaf = state.resources['reading.txt'];

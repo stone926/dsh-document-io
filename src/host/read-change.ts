@@ -1,3 +1,4 @@
+import type { ToolExecutionToken } from '@deepseek-ai/dsh-tools';
 import type { SourceChangeNotice, SourceDto } from '../resource-types.js';
 import type { WorkspaceServices } from '../workspace-services.js';
 import { hasLiveSessionProjection, type SessionDisclosureTracker } from './session-disclosure.js';
@@ -5,6 +6,7 @@ import { hasLiveSessionProjection, type SessionDisclosureTracker } from './sessi
 export interface ReadChangeContext {
   disclosure?: SessionDisclosureTracker;
   agent?: unknown;
+  token?: ToolExecutionToken;
   isExplicitVersion?: boolean;
   readOnly?: boolean;
   deferConsume?: boolean;
@@ -30,8 +32,9 @@ export async function planReadWithChangeNotice<T>(
   const registry = sourceHash && version !== undefined ? service.forWorkspace(workspace).resources.registry : undefined;
   const disclosure = sessionContext?.disclosure;
   const agent = sessionContext?.agent;
+  const claimToken = sessionContext?.readOnly ? undefined : sessionContext?.token;
   const sessionNotice = disclosure && agent && version !== undefined
-    ? disclosure.pendingVersionChange(agent, mount, version)
+    ? disclosure.pendingVersionChange(agent, mount, version, claimToken)
     : undefined;
   const registryNotice = registry && sourceHash
     ? await registry.readChangeNotice(mount, sourceHash, signal, version)
@@ -42,7 +45,9 @@ export async function planReadWithChangeNotice<T>(
     const alreadySeen = Boolean(disclosure && agent && disclosure.hasSeenVersion(agent, mount, version));
     const freshLiveSession = Boolean(disclosure && agent && hasLiveSessionProjection(agent));
     if (!alreadySeen && !freshLiveSession) {
-      notice = registryNotice;
+      const claimed = !disclosure || !agent
+        || disclosure.claimRegistryVersionChange(agent, mount, version, claimToken, registryNotice);
+      if (claimed) notice = registryNotice;
     }
   }
 

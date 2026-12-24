@@ -29,6 +29,7 @@ export interface ToolArgs {
   content?: ContentMode;
   format?: string;
   dpi?: number;
+  overview?: boolean;
   output?: string;
   assets?: boolean | string;
   evidence?: boolean | string;
@@ -54,6 +55,30 @@ export function requireArguments<T extends ToolArgs | TextQuery = ToolArgs>(inpu
   }
   const undeclared = declared && Object.keys(input).find(key => !Object.hasOwn(declared, key));
   if (undeclared !== undefined) {
+    if (undeclared === 'offset' || undeclared === 'start_line' || undeclared === 'end_line') {
+      const startVal = input.offset ?? input.start_line;
+      const start = typeof startVal === 'number' && Number.isSafeInteger(startVal) && startVal > 0 ? startVal : undefined;
+      const endVal = input.end_line;
+      const end = typeof endVal === 'number' && Number.isSafeInteger(endVal) && endVal > 0 ? endVal : undefined;
+      const limitVal = input.limit;
+      const limit = typeof limitVal === 'number' && Number.isSafeInteger(limitVal) && limitVal > 0 ? limitVal : undefined;
+      let suggestion: string;
+      if (start !== undefined && end !== undefined && end >= start) {
+        suggestion = `Use lines="${start}-${end}"`;
+      } else if (start !== undefined && limit !== undefined) {
+        suggestion = `Use lines="${start}-${start + limit - 1}" or lines="${start}-" with limit=${limit}`;
+      } else if (start !== undefined) {
+        suggestion = `Use lines="${start}-"`;
+      } else if (end !== undefined) {
+        suggestion = `Use lines="1-${end}"`;
+      } else {
+        suggestion = 'Use lines="<start>-" (e.g. lines="100-") or lines="<start>-<end>"';
+      }
+      throw new HostDocumentError('INVALID_ARGS', `Unknown ${undeclared} argument. ${suggestion}`);
+    }
+    if (undeclared === 'cells') {
+      throw new HostDocumentError('INVALID_ARGS', '"cells" is only available in programmatic tool calls');
+    }
     if (undeclared === 'page') {
       const page = input.page;
       const value = typeof page === 'number' && Number.isSafeInteger(page) && page > 0 ? page : '1-5';
@@ -130,6 +155,7 @@ export type ImageRequest =
     selection?: Selection;
     references?: WorksheetReference[];
     dpi?: number;
+    overview?: boolean;
   };
 
 const RENDERABLE_UNIT_TEXT_ROUTE = /^((?:(?:layout\/)?pages|slides)\/[1-9]\d*)\/reading\.txt$/;
@@ -199,9 +225,13 @@ function parseReadView(rawArgs: TextQuery, allowImageGuidance = true): 'text' | 
   throw new HostDocumentError('INVALID_ARGS', 'view must be "text" or "outline"');
 }
 
-export function parseReadRequest(input: unknown, caps: AdapterCaps, options?: { allowImageGuidance?: boolean }): ReadRequest {
+export function parseReadRequest(
+  input: unknown,
+  caps: AdapterCaps,
+  options?: { allowImageGuidance?: boolean; declared?: object },
+): ReadRequest {
   const allowImageGuidance = options?.allowImageGuidance !== false;
-  const rawArgs = requireArguments<TextQuery>(input, readArguments.properties);
+  const rawArgs = requireArguments<TextQuery>(input, options?.declared ?? readArguments.properties);
   validatePath(rawArgs.file_path);
   const view = parseReadView(rawArgs, allowImageGuidance);
   const requestedContent = validateContentMode(rawArgs.content);
@@ -281,10 +311,13 @@ export function parseReadRequest(input: unknown, caps: AdapterCaps, options?: { 
 export function parseImageRequest(input: unknown, caps: AdapterCaps, declared?: object): ImageRequest {
   const rawArgs = requireArguments<ToolArgs>(input, declared);
   validatePath(rawArgs.file_path);
+  if (rawArgs.overview !== undefined && typeof rawArgs.overview !== 'boolean') {
+    throw new HostDocumentError('INVALID_ARGS', 'overview must be a boolean');
+  }
   const isResource = looksLikeDocioPath(rawArgs.file_path);
   const format = isResource ? undefined : documentFormat(rawArgs.file_path);
   if (!format && !isResource) {
-    if (rawArgs.dpi !== undefined || rawArgs.range !== undefined) {
+    if (rawArgs.dpi !== undefined || rawArgs.range !== undefined || rawArgs.overview !== undefined) {
       throw new HostDocumentError('INVALID_ARGS', 'ordinary images accept only a page selection for page 1');
     }
     if (rawArgs.pages !== undefined) {
@@ -359,6 +392,7 @@ export function parseImageRequest(input: unknown, caps: AdapterCaps, declared?: 
     parsedResource,
     pagesSelection,
     dpi,
+    ...(args.overview !== undefined ? { overview: args.overview } : {}),
     selection,
     references: selection ? undefined : refs,
   };

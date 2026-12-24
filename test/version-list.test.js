@@ -29,7 +29,7 @@ test('version history paginates committed revisions and links to their frozen do
   const service = await documentService(t);
   const source = memorySource('Report (draft).pdf', pdfDocumentBytes([['Original source text']]));
   const args = { source, format: 'pdf' };
-  const alias = 'docio://Report%20%28draft%29.pdf';
+  const alias = 'docio://Report%20(draft).pdf';
   const resourceUri = `${alias}/versions`;
   const plan = candidate => assertDocioRead(planWindow(candidate, { explicitLimit: 1, targetBytes: 4096, maxBytes: 8192 }));
   await assert.rejects(service.readNavigation({ ...args, resourceUri }), { code: 'DOCUMENT_INVALID_ARGUMENT' });
@@ -48,8 +48,8 @@ test('version history paginates committed revisions and links to their frozen do
   assert.equal(await hasNotice(), true);
   const first = plan(await service.readResource({ ...args, source: metadataOnly, resourceUri, limit: 1 }));
   const reading = renderText(first);
-  assert.match(reading, /^\(Base docio:\/\/Report%20%28draft%29\.pdf · pdf versions\)/u);
-  assert.match(reading, /1: v1 \(historical; initial\) \| .* \| docio:\/\/Report%20%28draft%29\.pdf\/versions\/1/u);
+  assert.match(reading, /^\(Base docio:\/\/Report%20\(draft\)\.pdf · pdf versions\)/u);
+  assert.match(reading, /1: v1 \(historical; initial\) \| .* \| docio:\/\/Report%20\(draft\)\.pdf\/versions\/1/u);
   assert.ok(!reading.includes('Revised source text'));
   assert.ok(!reading.includes(revised.sourceHash));
   assert.deepEqual(first.window.next, { file_path: resourceUri, lines: '2-', limit: 1 });
@@ -58,7 +58,7 @@ test('version history paginates committed revisions and links to their frozen do
     offset: Number.parseInt(first.window.next.lines, 10) }));
   assert.equal(next.lines.length, 1);
   assert.equal(next.lines[0].number, 2);
-  assert.match(next.lines[0].text, /^v2 \(current; bytes-changed\) \| .* \| docio:\/\/Report%20%28draft%29\.pdf\/versions\/2$/u);
+  assert.match(next.lines[0].text, /^v2 \(current; bytes-changed\) \| .* \| docio:\/\/Report%20\(draft\)\.pdf\/versions\/2$/u);
   assert.equal(next.window.next, null);
   assert.equal(await hasNotice(), true);
   const archived = await service.readResource({ ...args, resourceUri: first.lines[0].text.split(' ').at(-1) });

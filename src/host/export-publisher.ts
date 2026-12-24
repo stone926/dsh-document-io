@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { rm, rmdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { HarnessError } from '@deepseek-ai/dsh-llm';
@@ -29,6 +29,7 @@ import { escapeLine } from '../presentation/escape.js';
 import { HostDocumentError, noteResidualExport } from './errors.js';
 import { isPublishedFile, publishLocalBinary, type PublishedFileId } from './binary-publication.js';
 import { assertWithin, bindExportPaths, fsError, type ExportPaths } from './export-paths.js';
+import { resolveWorkingDirectory } from './source.js';
 
 type ExportExecution = Pick<ToolExecution, 'agent'> & { signal?: AbortSignal };
 
@@ -207,7 +208,7 @@ function resolveExportLocations(
       || mainBatch.length > 1
       || (outputPlan.assets.enabled && assetBatch.length > 0)
       || outputPlan.evidence.enabled;
-    const managedBase = join(resolve(workspace), '.agents', 'docio', 'export', `${safeStem(source)}-${randomUUID()}`);
+    const managedBase = join(resolve(workspace), '.agents', 'docio', 'export', `${safeStem(source)}-${randomBytes(6).toString('hex')}`);
     if (useDirectory) {
       delivery = 'directory';
       dirAbsPath = managedBase;
@@ -482,7 +483,7 @@ export async function publishExport(
     throw new HostDocumentError('INVALID_ARGS', 'export requires a workspace and source freshness guard');
   }
   const signal = exec.signal;
-  const cwd = exec.agent?.session.header.cwd ?? workspace;
+  const cwd = (await resolveWorkingDirectory(ctx, exec)) ?? workspace;
   const policy = sandboxPolicyFor(ctx, exec);
 
   const mainBatch = validateFileBatch(prepared.mainFiles ?? [], true);

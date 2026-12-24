@@ -729,6 +729,33 @@ function worksheetRecords(
     }
   }
 
+  const wholeDayDateCols = new Set<number>();
+  {
+    const colDateStats = new Map<number, { count: number; allMidnight: boolean }>();
+    const MIDNIGHT_DATE = /^\d{4}-\d{2}-\d{2}(?:T00:00:00(?:\.0+)?)?$/u;
+    const inspectDate = (col: number, val: { kind?: string; normalizedValue?: string; value?: unknown } | undefined) => {
+      if (!val || val.kind !== 'date') return;
+      const text = val.normalizedValue ?? (typeof val.value === 'string' ? val.value : undefined);
+      if (!text) return;
+      const entry = colDateStats.get(col) ?? { count: 0, allMidnight: true };
+      entry.count++;
+      if (!MIDNIGHT_DATE.test(text)) entry.allMidnight = false;
+      colDateStats.set(col, entry);
+    };
+    for (const record of projected.records.values()) {
+      if (!contains(box, record.row, record.col)) continue;
+      const cell = record.cell as WorkbookCell;
+      if (cell.kind === 'date') inspectDate(record.col, cell);
+      else if (cell.kind === 'formula') {
+        inspectDate(record.col, cell.cached);
+        inspectDate(record.col, cell.recalculated);
+      }
+    }
+    for (const [col, stats] of colDateStats) {
+      if (stats.count >= 2 && stats.allMidnight) wholeDayDateCols.add(col);
+    }
+  }
+
   const sweep = mergeSweep(projected.merges, options.maxMergeChecks);
   const filter = sheet?.autoFilter;
   const filterRow = filter && typeof filter === 'object' && 'range' in filter && typeof filter.range === 'string'
@@ -803,7 +830,7 @@ function worksheetRecords(
           if (cell.kind === 'string') strings++;
         }
         const path = worksheetCellRoute(index, addr, prefix);
-        const record = worksheetCellRecord(ref, cell, maxCell, path);
+        const record = worksheetCellRecord(ref, cell, maxCell, path, wholeDayDateCols.has(col));
         cuts += Number(record.cut);
         token = record.text;
         if (merge && merge.lastRow > row && hasStoredValue(cell)) {

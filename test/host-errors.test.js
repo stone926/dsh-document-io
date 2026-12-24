@@ -505,7 +505,7 @@ test('a missing path with line breaks is reported on one physical line', async (
 test('argument errors use the native wording and keep INVALID_ARGS', async () => {
   const h = harness();
   const cases = [
-    [h.read, { file_path: 'C:/work/a.pdf', offset: 0 }, '"offset" is not a declared argument'],
+    [h.read, { file_path: 'C:/work/a.pdf', offset: 0 }, 'Unknown offset argument. Use lines="<start>-" (e.g. lines="100-") or lines="<start>-<end>"'],
     [h.read, { file_path: 'C:/work/a.pdf', limit: 0 }, 'limit must be a positive integer'],
     [h.read, { file_path: 'C:/work/a.pdf', limit: 41 }, 'limit must be less than or equal to 40'],
     [h.read, { file_path: 'C:/work/a.pdf', page: 1.5 }, 'Unknown page argument. Use pages="1-5"'],

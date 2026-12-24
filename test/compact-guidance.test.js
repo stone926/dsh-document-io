@@ -37,7 +37,7 @@ const sparse = 'PDF_SPARSE_TEXT_OVER_IMAGE', graphic = 'PDF_VISUAL_GRAPHICS_PRES
 const alert = (code, index, params, count) => ({
   code, unit: { kind: 'page', index }, severity: 'warning', message: 'Diagnostic.', params, count,
 });
-const selectors = text => [...text.matchAll(/read_image\(pages="([^"]+)"\)/gu)].map(match => match[1]);
+const selectors = text => [...text.matchAll(/read_image\(pages="([^"]+)"(?:, overview=true)?\)/gu)].map(match => match[1]);
 
 async function pages(alarms, args, disclosure, entries = () => ({})) {
   const access = {

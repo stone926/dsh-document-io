@@ -112,7 +112,7 @@ export function formatHasTime(format: unknown): boolean {
   return /[hs]|am\/pm|a\/p/i.test(tokens);
 }
 
-function typedValue(cell: CellValue, numberFormat?: string): TokenPiece {
+function typedValue(cell: CellValue, numberFormat?: string, stripMidnight = false): TokenPiece {
   const value = rawValue(cell.value);
   if (cell.kind === 'string') return piece(cell.readingValue ?? value, quoteCell);
   if (cell.kind === 'number') return piece(cell.rawNumericText ?? value, numberToken);
@@ -121,19 +121,26 @@ function typedValue(cell: CellValue, numberFormat?: string): TokenPiece {
   if (cell.kind === 'date') {
     const normalized = cell.normalizedValue ?? (cell.rawNumericText === undefined ? value : undefined);
     if (normalized === undefined) return piece(cell.rawNumericText ?? value, fallbackDateToken);
-    const date = !formatHasTime(numberFormat) ? normalized.replace(/T00:00:00(?:\.0+)?$/u, '') : normalized;
+    const date = (!formatHasTime(numberFormat) || stripMidnight)
+      ? normalized.replace(/T00:00:00(?:\.0+)?$/u, '')
+      : normalized;
     return piece(date, dateToken);
   }
   const kind = /^[a-z][a-z0-9_-]*$/u.test(cell.kind ?? '') ? cell.kind : 'unknown';
   return piece(value, raw => `${kind}(${quoteCell(raw)})`);
 }
 
-function cachedValue(cell: CellValue | undefined, numberFormat: string | undefined, recalculated = false): TokenPiece {
+function cachedValue(
+  cell: CellValue | undefined,
+  numberFormat: string | undefined,
+  recalculated = false,
+  stripMidnight = false,
+): TokenPiece {
   switch (cell?.status) {
     case 'missing': return recalculated ? '?' : '';
     case 'empty-result': return '""';
-    case 'error': return typedValue({ ...cell, kind: 'error' }, numberFormat);
-    case 'present': return typedValue(cell, numberFormat);
+    case 'error': return typedValue({ ...cell, kind: 'error' }, numberFormat, stripMidnight);
+    case 'present': return typedValue(cell, numberFormat, stripMidnight);
     default: return '?';
   }
 }
@@ -150,15 +157,21 @@ export function hasStoredValue(cell: WorkbookCell | undefined): cell is Workbook
     || typeof (cell.hyperlink?.target ?? cell.hyperlink?.location) === 'string');
 }
 
-export function worksheetCellRecord(ref: string, cell: WorkbookCell, max: number, path: string) {
+export function worksheetCellRecord(
+  ref: string,
+  cell: WorkbookCell,
+  max: number,
+  path: string,
+  stripMidnight = false,
+) {
   const parts: TokenPart[] = [cell.kind === 'missing' ? ref : `${ref}=`];
   const image = cellPicture(cell);
   if (image) {
     const marker = worksheetImageMarker(image, max - ref.length - 1);
     parts.push(marker);
   } else if (cell.kind === 'formula') {
-    const cached = cachedValue(cell.cached ?? { status: 'missing' }, cell.numberFormat);
-    const current = cell.recalculated ? cachedValue(cell.recalculated, cell.numberFormat, true) : cached;
+    const cached = cachedValue(cell.cached ?? { status: 'missing' }, cell.numberFormat, false, stripMidnight);
+    const current = cell.recalculated ? cachedValue(cell.recalculated, cell.numberFormat, true, stripMidnight) : cached;
     const kind = cell.formulaKind === 'array' && /^[A-Z0-9:$]+$/u.test(cell.formulaRange ?? '')
       ? `[array ${cell.formulaRange}]` : cell.formulaKind === 'data-table' ? '[data-table]' : '';
     parts.push(current, group(`{=…}${kind}`, piece(cell.formula ?? '', formulaValue), kind));
@@ -166,7 +179,7 @@ export function worksheetCellRecord(ref: string, cell: WorkbookCell, max: number
       parts.push(group('[saved …]', '[saved ', cached || 'missing', ']'));
     }
   } else if (cell.kind !== 'missing') {
-    parts.push(cell.kind === 'blank' ? '""' : typedValue(cell, cell.numberFormat));
+    parts.push(cell.kind === 'blank' ? '""' : typedValue(cell, cell.numberFormat, stripMidnight));
   }
   const target = cell.hyperlink?.target ?? cell.hyperlink?.location;
   if (typeof target === 'string') parts.push(group('[link …]', '[link ', piece(target, quoteCell), ']'));

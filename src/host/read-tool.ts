@@ -3,16 +3,22 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { FsVersion } from '@deepseek-ai/dsh-fs';
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools';
-import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
+import { HostUnsupportedError, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import type { JsonValue } from '@deepseek-ai/dsh-util-values';
-import { DEFAULT_CONFIG, type AdapterCaps } from '../config.js';
+import type { AdapterCaps } from '../config.js';
 import type { AdapterRuntime } from './adapter-runtime.js';
 import { assertDocioInvariants, assertDocioRead } from '../contracts.js';
-import { READ_PARAMETER_DESCRIPTIONS, readLimitDescription, READ_TOOL_DESCRIPTION, SYSTEM_PROMPT_GUIDANCE } from '../presentation/guidance.js';
-import { groupLines } from '../view/result.js';
+import {
+  NATIVE_READ_PARAMETER_DESCRIPTIONS,
+  READ_PARAMETER_DESCRIPTIONS,
+  readLimitDescription,
+  readToolDescription,
+  SYSTEM_PROMPT_GUIDANCE,
+} from '../presentation/guidance.js';
+import { groupLines, type ViewResult } from '../view/result.js';
 import { readCardWindow } from '../presentation/read-card.js';
 import { presentationMeta } from '../presentation/meta.js';
-import { disclosureRecord } from '../presentation/disclosure.js';
+import { cachedContentBlocks, disclosureRecord } from '../presentation/disclosure.js';
 import { renderNavigation } from '../presentation/navigation.js';
 import { renderText } from '../presentation/text.js';
 import type { DocumentDisclosureFlags } from '../presentation/window.js';
@@ -23,9 +29,9 @@ import { parseReadRequest, type ReadRequest } from './request.js';
 import { planReadWithChangeNotice } from './read-change.js';
 import { readArguments, readTextSchema } from './schemas.js';
 import type { SessionDisclosureTracker } from './session-disclosure.js';
-import { assertResourceVersion, assertSourceVersion, callingWorkspace, deadline, resolveReadSource } from './source.js';
+import { assertResourceVersion, assertSourceVersion, deadline, requireWorkingDirectory, resolveReadSource } from './source.js';
 import { isRecord } from './values.js';
-import type { TextQuery } from '../view/plan.js';
+import type { TextQuery, ViewPlan } from '../view/plan.js';
 import { describeFind } from '../view/find.js';
 import { withDocumentView } from '../view/reading.js';
 import { deliverWindow, type TextResult } from '../presentation/reading.js';
@@ -35,9 +41,11 @@ import { renderView } from '../presentation/view.js';
 
 interface ReadTool {
   ctx: Context;
+  original: ToolDefinition;
   service: WorkspaceServices;
   protectedTargets: Set<string>;
   caps: AdapterCaps;
+  declaredProperties: Record<string, unknown>;
   canUseImageTool?: (exec: ToolRunContext) => boolean;
   disclosure?: SessionDisclosureTracker;
 }
@@ -46,26 +54,57 @@ function renderValue(value: unknown): ContentBlock[] {
   try {
     const read = assertDocioRead(value);
     if (read.kind === 'docio-image') throw new TypeError('read returned an unexpected image result.');
-    const text = read.kind === 'docio-view' ? renderView(read) : read.kind === 'docio-text' ? renderText(read) : renderNavigation(read);
-    return [{ type: 'text', text }];
+    return cachedContentBlocks(read, item => {
+      const text = item.kind === 'docio-view' ? renderView(item) : item.kind === 'docio-text' ? renderText(item) : renderNavigation(item);
+      return [{ type: 'text', text }];
+    });
   } catch (error) {
     throw toHostError(error);
   }
 }
 
-const PTC_READ_BYTES = 262_144;
-
-function effectiveReadCaps(caps: AdapterCaps, isPtcChild: boolean): AdapterCaps {
-  if (!isPtcChild
-    || caps.readMaxBytes < DEFAULT_CONFIG.readMaxBytes
-    || caps.documentReadBytes < DEFAULT_CONFIG.documentReadBytes) return caps;
-  const maxArtifact = caps.maxArtifactBytes ?? PTC_READ_BYTES;
-  const ptcBytes = Math.min(maxArtifact, PTC_READ_BYTES);
-  return {
-    ...caps,
-    documentReadBytes: Math.max(caps.documentReadBytes, ptcBytes),
-    readMaxBytes: Math.max(caps.readMaxBytes, ptcBytes),
+async function readRemotePlainText(
+  original: ToolDefinition,
+  args: TextQuery,
+  view: ViewPlan,
+  caps: AdapterCaps,
+  exec: ToolRunContext,
+): Promise<ViewResult> {
+  if (view.operation.kind !== 'text' || args.resume !== undefined || view.lines.length !== 1) {
+    throw new HostUnsupportedError('read', exec.host!.id);
+  }
+  const span = view.lines[0]!;
+  const offset = span.start;
+  const maxForSpan = span.end === Infinity ? caps.readLimit : Math.max(1, span.end - span.start + 1);
+  const limit = Math.min(args.limit ?? caps.readLimit, maxForSpan);
+  const native = await original.execute({ file_path: args.file_path, offset, limit }, exec) as {
+    path: string;
+    offset: number;
+    lines: { number: number; text: string }[];
+    totalLines: number;
   };
+  const last = native.lines.at(-1)?.number ?? Math.max(0, offset - 1);
+  const end = last >= native.totalLines || (span.end !== Infinity && last >= span.end);
+  const stop: ViewResult['window']['stop'] = end ? 'end' : native.lines.length >= limit ? 'limit' : 'cap';
+  const next = end
+    ? null
+    : {
+        file_path: args.file_path,
+        lines: span.end === Infinity ? `${last + 1}-` : `${last + 1}-${span.end}`,
+        ...(args.limit !== undefined ? { limit: args.limit } : {}),
+      };
+  const value: ViewResult = {
+    kind: 'docio-view',
+    path: native.path,
+    mode: 'text',
+    notes: [],
+    groups: [{ file_path: native.path, totalLines: native.totalLines, hints: [] }],
+    lines: native.lines.map(line => ({ number: line.number, text: line.text, role: 'body' as const, group: 0 })),
+    totalLines: native.totalLines,
+    window: { stop, next },
+  };
+  assertDocioRead(value);
+  return value;
 }
 
 async function readText(
@@ -75,15 +114,17 @@ async function readText(
   allowImageGuidance: boolean,
 ): Promise<TextResult> {
   const { args, plan: view } = request;
-  const { ctx, service } = tool;
+  const { ctx, service, caps } = tool;
   const isPtcChild = exec.parent !== undefined;
-  const caps = effectiveReadCaps(tool.caps, isPtcChild);
   const recoveryMode = service.config?.recoveryMode ?? caps.recoveryMode;
   const operation = deadline(exec, caps.totalTimeoutMs);
   const window = { signal: operation.signal, caps, limit: args.limit, resume: args.resume,
     defaultReading: args.lines === undefined && args.pages === undefined && args.limit === undefined };
   if (request.kind === 'ordinary-text') {
     try {
+      if (exec.host !== undefined) {
+        return await readRemotePlainText(tool.original, args, view, caps, operation.exec);
+      }
       return await withTextResource(ctx, operation.exec, args.file_path, view, caps, async resources => {
         const value = await deliverWindow({ kind: 'sequence', resources, plan: view }, window);
         assertDocioRead(value);
@@ -94,6 +135,10 @@ async function readText(
     } finally {
       operation.close();
     }
+  }
+  if (exec.host !== undefined) {
+    operation.close();
+    throw new HostUnsupportedError('read', exec.host.id);
   }
   const { format } = request;
   const canRestart = view.operation.kind === 'text' && !args.resume && !request.isResource
@@ -106,6 +151,7 @@ async function readText(
     sourcePath = undefined;
     sourceFormat = format;
     operation.stage('authorize');
+    const workspace = await requireWorkingDirectory(ctx, operation.exec);
     const { source, target, resource } = await resolveReadSource(ctx, operation.exec, args.file_path, caps, service);
     sourcePath = source.path;
     sourceFormat = resource?.format ?? format;
@@ -114,7 +160,7 @@ async function readText(
       source,
       recoveryMode,
       format: sourceFormat ?? '',
-      workspace: callingWorkspace(exec),
+      workspace,
       modelRead: true as const,
       signal: operation.signal,
       resourceUri: request.isResource ? args.file_path : undefined,
@@ -125,6 +171,7 @@ async function readText(
       planReadWithChangeNotice(service, serviceArgs.workspace, binding, operation.signal, notice => {
         usedDisclosure = disclosureFor(binding, notice, tool.disclosure, exec.agent, caps.renderDpi, {
           fullMetadata: isPtcChild,
+          token: isPtcChild ? undefined : exec.token,
         });
         usedDisclosure.imageLimit = imageHintLimit(ctx, caps);
         const format = binding.source.format;
@@ -139,7 +186,8 @@ async function readText(
         assertResourceVersion(args.file_path, result.source);
         await assertSourceVersion(source, operation.signal);
       }, {
-        disclosure: tool.disclosure, agent: exec.agent, isExplicitVersion, readOnly: isPtcChild, deferConsume,
+        disclosure: tool.disclosure, agent: exec.agent, token: isPtcChild ? undefined : exec.token,
+        isExplicitVersion, readOnly: isPtcChild, deferConsume,
         onConsume: fn => { onConsumeChange = fn; },
       }));
     return { source, target, value, usedDisclosure, onConsumeChange };
@@ -147,6 +195,7 @@ async function readText(
   try {
     const { source, target, value, onConsumeChange } = await prepare().catch(error => {
       if (canRestart && !operation.signal.aborted && isRecord(error) && error.code === 'DOCUMENT_SOURCE_CHANGED') {
+        if (!isPtcChild) tool.disclosure?.releaseInFlight(exec.token);
         return prepare();
       }
       throw error;
@@ -160,6 +209,7 @@ async function readText(
     ctx.emit('fs/observed', target, { kind: 'present', version: source.version as FsVersion }, operation.exec);
     return value;
   } catch (error) {
+    if (!isPtcChild) tool.disclosure?.releaseInFlight(exec.token);
     throw toHostError(operation.error(error), { args, sourcePath, format: sourceFormat, tool: 'read', allowImageGuidance });
   } finally {
     operation.close();
@@ -168,21 +218,25 @@ async function readText(
 
 async function executeRead(tool: ReadTool, input: unknown, exec: ToolRunContext) {
   const allowImageGuidance = tool.canUseImageTool ? tool.canUseImageTool(exec) : true;
+  const declared = exec.parent !== undefined ? readArguments.properties : tool.declaredProperties;
   let request: ReadRequest;
   try {
-    request = parseReadRequest(input, tool.caps, { allowImageGuidance });
+    request = parseReadRequest(input, tool.caps, { allowImageGuidance, declared });
   } catch (error) {
     throw toHostError(error, { args: isRecord(input) ? input : {}, tool: 'read', allowImageGuidance });
   }
   return readText(tool, request, exec, allowImageGuidance);
 }
 
-function readParameters(maxLimit: number) {
-  const descriptions: Record<string, string> = { ...READ_PARAMETER_DESCRIPTIONS, limit: readLimitDescription(maxLimit) };
+function readParameters(maxLimit: number, nativeMode: boolean) {
+  const baseDescriptions = nativeMode ? NATIVE_READ_PARAMETER_DESCRIPTIONS : READ_PARAMETER_DESCRIPTIONS;
+  const descriptions: Record<string, string> = { ...baseDescriptions, limit: readLimitDescription(maxLimit) };
+  const entries = Object.entries(readArguments.properties)
+    .filter(([name]) => !(nativeMode && name === 'cells'))
+    .map(([name, schema]) => [name, { ...schema, description: descriptions[name] }]);
   return {
     ...readArguments,
-    properties: Object.fromEntries(Object.entries(readArguments.properties)
-      .map(([name, schema]) => [name, { ...schema, description: descriptions[name] }])),
+    properties: Object.fromEntries(entries),
   };
 }
 
@@ -219,14 +273,15 @@ export function createReadDefinition(
   protectedTargets: Set<string>,
   canUseImageTool?: (exec: ToolRunContext) => boolean,
   disclosure?: SessionDisclosureTracker,
+  nativeMode = false,
 ): ToolDefinition {
-  const tool = { ctx, protectedTargets, canUseImageTool, disclosure };
-  const parameters = readParameters(runtime.caps.readLimit);
+  const parameters = readParameters(runtime.caps.readLimit, nativeMode);
+  const tool = { ctx, original, protectedTargets, canUseImageTool, disclosure, declaredProperties: parameters.properties };
   return {
     ...original,
-    host: undefined,
+    host: original.host ?? 'bound',
     guidance: { ...original.guidance, order: 'TOOL_READ', text: SYSTEM_PROMPT_GUIDANCE },
-    description: READ_TOOL_DESCRIPTION,
+    description: readToolDescription(nativeMode),
     parameters,
     isConcurrencySafe: input => {
       if (validateJsonSchemaValue(parameters as unknown as import('@deepseek-ai/dsh-tools').JsonSchemaNode, input).length > 0) {

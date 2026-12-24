@@ -104,7 +104,8 @@ function lineNeedsResourceRoot(text: string): boolean {
 }
 
 export function shouldOmitHeader(
-  value: Pick<DocioTextValue, 'source' | 'route' | 'part' | 'facts' | 'documentDisclosure' | 'explore' | 'related' | 'omitted' | 'notes' | 'lines' | 'context'>,
+  value: Pick<DocioTextValue, 'source' | 'route' | 'part' | 'facts' | 'documentDisclosure' | 'explore' | 'related' | 'omitted' | 'notes' | 'context'>
+    & { lines: readonly Pick<ReadingLine, 'text'>[] },
   includeDiagnostics = false,
 ): boolean {
   if (value.documentDisclosure !== 'compact') return false;

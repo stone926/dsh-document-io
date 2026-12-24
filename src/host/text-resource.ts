@@ -1,3 +1,4 @@
+import { isAbsolute, relative } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools';
 import { FsError } from '@deepseek-ai/dsh-fs';
@@ -8,6 +9,7 @@ import { escapeLine } from '../line-escape.js';
 import type { FileLeaf, ViewResources } from '../view/resources.js';
 import type { ReadingLine } from '../read-window-types.js';
 import type { ViewPlan } from '../view/plan.js';
+import { resolveWorkingDirectory } from './source.js';
 
 interface StreamState { total: number; counting: boolean }
 
@@ -54,17 +56,17 @@ async function* decodeLines(chunks: AsyncIterable<string> | Iterable<string>, ma
   }
 }
 
+function compactReplayPath(file: string, cwd: string | undefined): string {
+  if (!cwd) return file;
+  const rel = relative(cwd, file).replaceAll('\\', '/');
+  if (!rel || rel === '.' || rel === '..' || rel.startsWith('../') || isAbsolute(rel)) return file;
+  return rel;
+}
+
 export async function withTextResource<T>(ctx: Context, exec: ToolRunContext, path: string, plan: ViewPlan,
   caps: AdapterCaps, work: (resources: ViewResources) => Promise<T>): Promise<T> {
   const { signal } = exec;
-  // The working-directory owner is optional at runtime: read it through the service
-  // registry so a host without that row falls back to the Session's project directory
-  // instead of failing every plain-text read.
-  const workingDirectory = (ctx.get as ((name: string) => unknown) | undefined)?.('workingDirectory') as
-    { ensure(agent: unknown, signal: AbortSignal): Promise<string> } | undefined;
-  const cwd = exec.agent === undefined ? undefined
-    : workingDirectory === undefined ? exec.agent.session.header.cwd
-    : await workingDirectory.ensure(exec.agent, signal);
+  const cwd = await resolveWorkingDirectory(ctx, exec);
   const target = await ctx.fs.resolve(path, { cwd, signal });
   const info = await ctx.fs.stat(target, signal);
   const name = escapeLine(target.displayPath);
@@ -74,6 +76,7 @@ export async function withTextResource<T>(ctx: Context, exec: ToolRunContext, pa
   }
   if (info.type !== 'file') throw new FsError('cannot read "' + name + '": not a regular file', 'FS_NOT_REGULAR_FILE');
   const file = ctx.fs.processPath(target);
+  const replayPath = compactReplayPath(file, cwd);
   const small = info.size !== undefined && info.size <= caps.readMaxBytes;
   const state = { total: 0, counting: false };
   const search = plan.operation.kind === 'literal' || plan.operation.kind === 'regex';
@@ -101,7 +104,7 @@ export async function withTextResource<T>(ctx: Context, exec: ToolRunContext, pa
   };
   try {
     const result = await work({
-      path: file, replayPath: file, identity: target.targetKey,
+      path: file, replayPath, identity: target.targetKey,
       async *open() { yield leaf; },
     });
     signal.throwIfAborted();

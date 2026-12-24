@@ -34,7 +34,13 @@ export function leadingExcerpt(text: string, characters: number): string {
   return segments.slice(0, kept).join('') + truncationNote(offsets[kept]!, total);
 }
 
-export function matchExcerpt(text: string, position: number, length: number, characters: number): string {
+export function matchExcerpt(
+  text: string,
+  position: number,
+  length: number,
+  characters: number,
+  force = false,
+): string {
   if (text.length <= characters) {
     return text;
   }
@@ -59,8 +65,12 @@ export function matchExcerpt(text: string, position: number, length: number, cha
   }
   const from = offsets[first]!;
   const to = offsets[last]!;
-  return `${from ? '…' : ''}${segments.slice(first, last).join('')}${to < total ? '…' : ''}`
+  const excerpt = `${from ? '…' : ''}${segments.slice(first, last).join('')}${to < total ? '…' : ''}`
     + ` (excerpt: chars ${from + 1}-${to} of ${total})`;
+  if (!force && codePointLength(excerpt) >= total) {
+    return text;
+  }
+  return excerpt;
 }
 
 export function fitReadingExcerpt(line: ReadingLine, bytes: number): ReadingLine | undefined {

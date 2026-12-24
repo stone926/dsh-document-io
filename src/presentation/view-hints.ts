@@ -7,7 +7,10 @@ import { renderNotes, sharedPageNotes, type selectNotes } from './notes.js';
 import { renderExplore } from './related.js';
 import type { SeenNotice } from './disclosed.js';
 
-export type GroupHints = ReturnType<typeof selectNotes> & { explore: ExploreResource[] };
+export type GroupHints = ReturnType<typeof selectNotes> & {
+  explore: ExploreResource[];
+  includeDiagnostics?: boolean;
+};
 export type ViewHints = Map<ViewGroup, GroupHints>;
 
 interface Pointer {
@@ -70,7 +73,7 @@ export function renderViewHints(hints: ViewHints, options: ImageGuidance, seen?:
   for (const [group, item] of hints) {
     const explore = renderExplore(item.explore);
     if (explore) group.hints.unshift(explore);
-    group.hints.push(...renderNotes(item.notes, item.omitted, false));
+    group.hints.push(...renderNotes(item.notes, item.omitted, item.includeDiagnostics === true));
   }
   return shared;
 }

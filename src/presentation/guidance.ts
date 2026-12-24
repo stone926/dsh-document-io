@@ -7,10 +7,17 @@ const RANGE_SINGLE = "One Excel sheet or area, e.g. 'Q 1'!A1:F20";
 const SIDECAR = 'Directory path for files, boolean for directories';
 
 export const SYSTEM_PROMPT_GUIDANCE =
-  'Use read for document text and search, read_image for visuals, and export for files. read and read_image are concurrency-safe';
+  'Use read (not cat, sed, head, tail, or ad-hoc scripts) to inspect text files and documents, read_image for visuals, and export for converted files. read and read_image are concurrency-safe';
 
 export const READ_TOOL_DESCRIPTION =
   'Read or search text in PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, EPUB/MOBI/AZW3 and UTF-8 files. Line numbers are local to each resource (groups[line.group] on multi-part views)';
+
+export const NATIVE_READ_TOOL_DESCRIPTION =
+  'Read or search text in PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, EPUB/MOBI/AZW3 and UTF-8 files. Line numbers are local to each resource';
+
+export function readToolDescription(nativeMode = false): string {
+  return nativeMode ? NATIVE_READ_TOOL_DESCRIPTION : READ_TOOL_DESCRIPTION;
+}
 
 export const READ_PARAMETER_DESCRIPTIONS = Object.freeze({
   file_path: 'Path, file URI or docio:// URI (join relative paths to root / Base)',
@@ -26,12 +33,20 @@ export const READ_PARAMETER_DESCRIPTIONS = Object.freeze({
   resume: 'Pass the complete Next object unchanged (window.next in programs, null at end)',
 });
 
+export const NATIVE_READ_PARAMETER_DESCRIPTIONS = Object.freeze({
+  ...READ_PARAMETER_DESCRIPTIONS,
+  file_path: 'Path, file URI or docio:// URI (join relative paths to Base)',
+  resume: 'Pass the complete Next object unchanged',
+});
+
 export function readLimitDescription(documentMaxLimit: number): string {
   return `Total lines (1–${documentMaxLimit}). Defaults to a byte budget`;
 }
 
-export function imageToolDescription(original: string): string {
-  return original + ' Also renders pages, figures and Excel areas. Programs receive one labeled overview for up to 36 panels';
+export function imageToolDescription(original: string, nativeMode = false): string {
+  return nativeMode
+    ? original + ' Also renders pages, figures and Excel areas. Set overview=true to combine multiple pages or areas into one labeled overview image'
+    : original + ' Also renders pages, figures and Excel areas. Multi-page calls can combine panels into one labeled overview image';
 }
 
 export const IMAGE_PARAMETER_DESCRIPTIONS = Object.freeze({
@@ -39,6 +54,7 @@ export const IMAGE_PARAMETER_DESCRIPTIONS = Object.freeze({
   pages: PAGES + '. Includes hidden slides. Excludes range',
   dpi: DPI,
   range: RANGE_MULTI + '. Excludes pages. Large areas may split across images',
+  overview: 'Combine multiple selected pages, slides or sheets into one labeled overview image',
 });
 
 export const EXPORT_TOOL_DESCRIPTION =

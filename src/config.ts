@@ -29,6 +29,7 @@ export interface DocumentConfig {
   maxNestingDepth: number;
   maxEmbeddedDepth: number;
   maxDocumentPages: number;
+  maxOverviewPanels: number;
   pdfFirstPageThreshold: number;
   maxRangeCells: number;
   maxImageBytes: number;
@@ -49,7 +50,7 @@ export type AdapterCaps = DocumentConfig;
 export const DEFAULT_CONFIG: Readonly<DocumentConfig> = Object.freeze({
   recoveryMode: DEFAULT_RECOVERY_MODE,
   renderDpi: 144,
-  documentReadBytes: 16384,
+  documentReadBytes: 0,
   readLimit: 2000,
   readMaxLineLength: 2000,
   readMaxBytes: 51200,
@@ -60,6 +61,7 @@ export const DEFAULT_CONFIG: Readonly<DocumentConfig> = Object.freeze({
   maxNestingDepth: 256,
   maxEmbeddedDepth: 4,
   maxDocumentPages: 2000,
+  maxOverviewPanels: 0,
   pdfFirstPageThreshold: 300,
   maxRangeCells: 2000000,
   maxImageBytes: 32 * MEBIBYTE,
@@ -87,8 +89,8 @@ export const Config = Schema.object({
     .description('Strict uses source readings and supported mappings. Heuristic also recovers characters, layout and connections, searches across text boxes and adds outline excerpts'),
   renderDpi: positiveInt(DEFAULT_CONFIG.renderDpi, MIN_RENDER_DPI, MAX_RENDER_DPI)
     .description(`Default rasterization resolution for PDF pages, slides, and worksheet ranges (DPI, ${MIN_RENDER_DPI}-${MAX_RENDER_DPI})`),
-  documentReadBytes: positiveInt(DEFAULT_CONFIG.documentReadBytes)
-    .description('Target byte budget for a default text read window when no explicit line limit is requested (bytes)'),
+  documentReadBytes: nonnegativeInt(DEFAULT_CONFIG.documentReadBytes)
+    .description('Target byte budget for a default document text read window when no explicit line limit is requested (bytes; 0 follows readMaxBytes)'),
   readLimit: positiveInt(DEFAULT_CONFIG.readLimit)
     .description('Maximum number of lines returned by one read tool call and maximum search context lines on either side of a match'),
   readMaxLineLength: positiveInt(DEFAULT_CONFIG.readMaxLineLength, 2)
@@ -109,6 +111,8 @@ export const Config = Schema.object({
     .description('Maximum nesting depth for recursively extracting embedded Office documents (0 disables nested extraction)'),
   maxDocumentPages: positiveInt(DEFAULT_CONFIG.maxDocumentPages)
     .description('Maximum number of pages or slides processed in one whole-document read or multi-page export'),
+  maxOverviewPanels: nonnegativeInt(DEFAULT_CONFIG.maxOverviewPanels)
+    .description('Maximum number of panels combined into one read_image overview sheet (0 follows maxDocumentPages within attachment image limits)'),
   pdfFirstPageThreshold: nonnegativeInt(DEFAULT_CONFIG.pdfFirstPageThreshold)
     .description('At this PDF page count, default text reads use page-local windows and a page continuation (0 disables)'),
   maxRangeCells: positiveInt(DEFAULT_CONFIG.maxRangeCells)
@@ -137,7 +141,6 @@ export const Config = Schema.object({
 
 const POSITIVE_KEYS = [
   'renderDpi',
-  'documentReadBytes',
   'readLimit',
   'readMaxLineLength',
   'readMaxBytes',
@@ -157,7 +160,9 @@ const POSITIVE_KEYS = [
 ] as const;
 
 const NONNEGATIVE_KEYS = [
+  'documentReadBytes',
   'maxEmbeddedDepth',
+  'maxOverviewPanels',
   'pdfFirstPageThreshold',
   'workerMemoryLimitMb',
   'workerIdleMs',
@@ -215,6 +220,14 @@ export function resolveConfig(input: PartialDocumentConfig = {}): DocumentConfig
 
 export function resolveAdapterCaps(config: PartialDocumentConfig = {}): AdapterCaps {
   return resolveConfig(config);
+}
+
+export function effectiveDocumentReadBytes(caps: Pick<DocumentConfig, 'documentReadBytes' | 'readMaxBytes'>): number {
+  return caps.documentReadBytes > 0 ? Math.min(caps.documentReadBytes, caps.readMaxBytes) : caps.readMaxBytes;
+}
+
+export function effectiveMaxOverviewPanels(caps: Pick<DocumentConfig, 'maxOverviewPanels' | 'maxDocumentPages'>): number {
+  return caps.maxOverviewPanels > 0 ? Math.min(caps.maxOverviewPanels, caps.maxDocumentPages) : caps.maxDocumentPages;
 }
 
 export function positiveConfigValue(value: number | undefined, fallback: number): number {

@@ -66,6 +66,25 @@ function objectKey(id: string, node?: TimingNode) {
   return JSON.stringify([id, node?.diagramPart, node?.paragraphs]);
 }
 
+export function isInlineTimingSignificant(timing: SlideTiming): boolean {
+  for (const n of timing.nodes) {
+    if (n.role === 'interactiveSeq' || n.unresolved) return true;
+    if (n.presetClass && n.presetClass !== 'entr') return true;
+    if (n.conditions?.some(c => c.shape !== undefined)) return true;
+    if (groups.has(n.kind)) continue;
+    if (n.kind === 'animMotion' || n.kind === 'animScale' || n.kind === 'animRot'
+      || n.kind === 'animClr' || n.kind === 'cmd' || n.kind === 'audio'
+      || n.kind === 'video' || n.kind === 'media') {
+      return true;
+    }
+    if (n.kind === 'set' && n.property === 'style.visibility' && n.setTo === 'hidden') return true;
+    if (n.transition === 'out') return true;
+    const meta = n.target ? metadata(timing, n.target) : undefined;
+    if (meta?.unresolved || meta?.ink || meta?.hidden) return true;
+  }
+  return false;
+}
+
 export function timingMarker(timing: SlideTiming, page: number, width = Infinity) {
   const kinds = new Set<string>(), targets = new Set<string>(), strokes = new Set<string>();
   for (const n of timing.nodes) {

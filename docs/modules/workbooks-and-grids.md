@@ -42,7 +42,7 @@
 - 文本与图像选择按工作簿顺序取表，同表内按请求顺序取区。相同选区归并一次，独立矩形合计面积受 `maxRangeCells` 约束。`range` 在每张表内使用原始 A1 坐标，`lines` 在各个工作表或选区的阅读叶内解释。`view/search-projection.ts` 将单元格记录拆为值、公式、批注和链接片段，各片段带单元格位置。带筛选的分组窗口保留整行及首个命中字段，合并跨入提示按原选区显示。
 
 - 工作簿投影直接生成结构化告警。内容范围以外只存格式的空白单元格计为 `GRID_STYLE_BLANKS` 信息。合并范围的非首格若有存值，`GRID_MERGED_FOLLOWERS` 汇总数量并在 `issues.txt` 标示首个可查的单格证据地址。该单格保留原值和合并锚点。
-- **工作簿单元格记录**：整本工作簿与整表读取以 `[Sheet i/N "Name" A1:F20]` 开头，逐行输出稀疏记录（如 `A1:C4="Header"`、`B3=11{=A1*2}`、`D3="文本"[comment "批注"]`）；显式矩形选区从第 1 行直接输出选区数据（空范围输出 `[Empty range ...]`），公式表示说明通过 `WORKBOOK_FORMULA_LEGEND` 告警按会话首次披露，选区附加属性通过 `WORKSHEET_SELECTION_DETAILS` 告警呈现；超长单元格按 `readMaxLineLength` 优先保留公式/缓存/链接证据并附 `[+N chars meta/sheets/1/cells/K17.json]` 追读路径；工作表跨版本序号变更时，经未版本化别名访问会在首部提示原表名与当前表名。
+- **工作簿单元格记录**：整本工作簿与整表读取以 `[Sheet i/N "Name" A1:F20]` 开头，逐行输出稀疏记录（如 `A1:C4="Header"`、`B3=11{=A1*2}`、`D3="文本"[comment "批注"]`）；对全列日期值均为零点整日的列（至少 2 行），单元格日期自动省略 `T00:00:00` 尾缀，含非零时间戳的混合列保留完整时间；显式矩形选区从第 1 行直接输出选区数据（空范围输出 `[Empty range ...]`），公式表示说明通过 `WORKBOOK_FORMULA_LEGEND` 告警按会话首次披露，选区附加属性通过 `WORKSHEET_SELECTION_DETAILS` 告警呈现；超长单元格按 `readMaxLineLength` 优先保留公式/缓存/链接证据并附 `[+N chars meta/sheets/1/cells/K17.json]` 追读路径；工作表跨版本序号变更时，经未版本化别名访问会在首部提示原表名与当前表名。
 - **文档表格（Word / PPTX / Ebook）**：无合并且宽度在预算内的简单多列表输出 Markdown 管道表；含合并跨度、结构疑点（`TABLE_STRUCTURE_UNVERIFIED`）、跨度修复（`TABLE_SPAN_OVERLAP_REPAIRED`）或超宽行时改用 `rNcM` 坐标记录，并在首次出现时附自解释微图例；父文表格预览被截断时在表格标记中附表格资源的剩余行起点 `lines`。表格资源的 `TextResource` 保留源 `TableIR`（Word 为 `table`，PPTX/Ebook 为 `raw`）与行起始映射 `tableRows`，`cells=true` 时由 `structured-cells.ts` 仅对交付行提取 `rNcM` 坐标的类型化单元格记录。
 - **冻结证据与惰性路由**：`xlsx/workbook-evidence.ts` 按内容摘要分别保存工作簿元数据与各工作表记录，单表、范围、单格 JSON、`read(..., { cells: true })` 的类型化行级单元格提取与导出均按需读取，无需重复解析。
 

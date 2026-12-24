@@ -2,6 +2,7 @@ import { validCellLocation } from './cell-matches.js';
 import { validLineMarker } from '../line-marker.js';
 import { parseResourceUri, resourceUri, sourceRootUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import { escapeLine } from '../line-escape.js';
+import { isDocumentReading } from '../presentation/header.js';
 import { groupLines, type ViewResult } from './result.js';
 import { describeFind } from './find.js';
 
@@ -32,16 +33,17 @@ export function assertView(value: ViewResult): ViewResult {
     requireValue(value.root === undefined && groups.length === 1 && !value.sourceChanged && !value.notes.length && !group.part && !group.context
       && !group.facts && !group.omitted && !group.related && !group.explore && !group.hints.length);
   }
-  const checkPath = (uri: string) => {
-    if (!source) return requireValue(path === uri);
+  const checkPath = (uri: string, allowRelativePlain = false) => {
+    if (!source) return requireValue(allowRelativePlain ? (uri.length > 0 && !uri.startsWith('docio://')) : path === uri);
     const parsed = parseResourceUri(uri);
     requireValue((parsed.version === source.version || parsed.route === VERSION_HISTORY_ROUTE) && parsed.mount === source.mount);
   };
   if (window.next) {
-    checkPath(window.next.file_path);
-    const { find, resume } = window.next;
+    checkPath(window.next.file_path, true);
+    const { find, resume, lines } = window.next;
     const next = find !== undefined ? describeFind(find) : undefined;
-    requireValue(resume && (window.next.view === 'outline') === (mode === 'outline')
+    const plainLinesContinuation = !source && mode === 'text' && typeof lines === 'string' && /^[1-9]\d*-(?:[1-9]\d*)?$/u.test(lines);
+    requireValue((resume || plainLinesContinuation) && (window.next.view === 'outline') === (mode === 'outline')
       && next?.mode === filter?.mode && next?.pattern === filter?.pattern
       && next?.field === filter?.field && next?.normalize === filter?.normalize);
   }
@@ -54,8 +56,8 @@ export function assertView(value: ViewResult): ViewResult {
     seen.add(group.file_path);
     requireValue(!group.outside || !group.lines.length);
     if (group.showExtent) {
-      requireValue(mode === 'text' && !group.part && group.facts?.unitTotal && group.lines[0]?.number === 1
-        && group.lines[0].unit?.kind === 'section' && parseResourceUri(group.file_path).route === 'reading.txt');
+      requireValue(source && mode === 'text' && !group.part && group.facts?.unitTotal
+        && isDocumentReading({ source, route: parseResourceUri(group.file_path).route }));
     }
     requireValue(group.hints.every(safeNote));
     if (group.context) {

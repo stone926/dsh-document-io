@@ -1,7 +1,8 @@
 import { cellLabels } from '../view/cell-matches.js';
 import { isUnitBannerMarker } from '../line-marker.js';
+import { parseResourceUri } from '../resource-uri.js';
 import { quote } from './escape.js';
-import { numberedLine, renderMerges } from './text.js';
+import { numberedLine, renderMerges, shouldOmitHeader } from './text.js';
 import { sourceChangeNotes } from './header.js';
 import { nextHint } from './footer.js';
 import { viewAddress } from './view-address.js';
@@ -10,6 +11,36 @@ import { groupLines, type ViewGroup, type ViewResult } from '../view/result.js';
 import { formatIntervals, intervalsOf } from '../view/intervals.js';
 import { selectionCell } from '../selection.js';
 import { describeFind } from '../view/find.js';
+
+export function shouldOmitViewHeader(value: ViewResult, groups: readonly ViewGroup[]): boolean {
+  if (!value.source || value.mode !== 'text' || value.documentDisclosure !== 'compact' || groups.length !== 1) {
+    return false;
+  }
+  const group = groups[0]!;
+  let route: string;
+  try {
+    route = parseResourceUri(group.file_path).route;
+  } catch {
+    return false;
+  }
+  return shouldOmitHeader({
+    source: value.source,
+    route,
+    part: group.part,
+    facts: group.facts ?? { quality: 'not-verified' },
+    documentDisclosure: value.documentDisclosure,
+    explore: group.explore,
+    related: group.related ?? [],
+    omitted: group.omitted ?? { notes: 0, related: 0, diagnostics: 0 },
+    notes: value.notes,
+    lines: [
+      ...group.lines,
+      ...(value.hints ?? []).map(text => ({ text })),
+      ...group.hints.map(text => ({ text })),
+    ],
+    context: group.context,
+  }, false);
+}
 
 // A rectangular label would imply extra matches for gaps, diagonals or
 // reordered cells. Only compress a verified one-to-one run of hit lines.
@@ -111,7 +142,10 @@ export function renderView(value: ViewResult): string {
   const address = source && viewAddress(source, groups, value.notes);
   if (source && address) {
     out.push(...sourceChangeNotes({ ...value, source }));
-    out.push(address.header(title), ...(value.hints ?? []));
+    if (!shouldOmitViewHeader(value, groups)) {
+      out.push(address.header(title));
+    }
+    out.push(...(value.hints ?? []));
   } else if (mode !== 'text') out.push('(' + title + ' view)');
   let count = 0, hits = 0;
   for (let i = 0; i < groups.length; i++) {

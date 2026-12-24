@@ -12,7 +12,7 @@ import { planWindow } from '../dist/presentation/window.js';
 import { warningFamilyCodes } from '../dist/reading-semantics.js';
 import { resourceUri as documentUri } from '../dist/resource-uri.js';
 
-const root = 'docio://fixture%20%281%29.xlsx/versions/1';
+const root = 'docio://fixture%20(1).xlsx/versions/1';
 const options = { targetBytes: 16384, maxBytes: 51200 };
 const readingLines = (items, first = 1) => items.map((item, index) =>
   typeof item === 'string' ? { number: first + index, text: item } : { number: first + index, ...item });
@@ -351,7 +351,7 @@ test('document notes, located duplicates, diagnostics and related resources foll
   assert.equal(second.documentDisclosure, 'compact');
   assert.deepEqual(second.notes.map(note => note.code), ['KNOWN_LOSS', 'TABLE_GEOMETRY_UNVERIFIED']);
   assert.doesNotMatch(renderText(second), /3 slides|\+6 diagnostics|document note at lines="1-"|more notes/u);
-  assert.match(renderText(second), /^\(Base docio:\/\/fixture%20%281%29\.xlsx\/versions\/1\)$/mu);
+  assert.match(renderText(second), /^\(Base docio:\/\/fixture%20\(1\)\.xlsx\/versions\/1\)$/mu);
   assert.deepEqual(second.related.map(item => item.uri), [references[3].uri]);
 });
 
@@ -509,7 +509,7 @@ test('repeated cross-unit notes aggregate within the visible window while preser
   assert.match(rendered, /\(Note: slides 2,4-7: an embedded Office object could not be read as structured content\)/u);
   assert.match(rendered, /\(Note: slides 2-25: slide binding unverified for embedded objects\)/u);
   assert.match(rendered, /\(Note: slides 3,8: 7 table cells contain visual content\)/u);
-  assert.deepEqual(rendered.match(/read_image\(pages="[^"]+"\) \(first batch\)/gu), ['read_image(pages="2-21") (first batch)']);
+  assert.deepEqual(rendered.match(/read_image\(pages="[^"]+", overview=true\) \(first batch\)/gu), ['read_image(pages="2-21", overview=true) (first batch)']);
 
   const singleSlide = assertDocioRead(planWindow(candidate(['only slide 2'], {
     source: pptSource,

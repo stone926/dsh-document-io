@@ -1,3 +1,4 @@
+import { effectiveDocumentReadBytes } from '../config.js';
 import type { SourceChangeNotice } from '../resource-types.js';
 import type { DocioNavigationValue, DocioTextValue } from '../read-window-types.js';
 import type { ReadingView } from '../view/reading.js';
@@ -15,7 +16,7 @@ export async function deliverWindow(view: ReadingView, options: ViewWindowOption
   const cells = view.plan.cells;
   const budget = {
     offset: view.plan.lines[0]!.start, explicitLimit: options.limit,
-    maxLines: caps.readLimit, maxBytes: caps.readMaxBytes, targetBytes: caps.documentReadBytes,
+    maxLines: caps.readLimit, maxBytes: caps.readMaxBytes, targetBytes: effectiveDocumentReadBytes(caps),
     ...(cells ? { cells: true } : {}),
     signal, disclosure,
   };
@@ -35,6 +36,7 @@ export async function deliverWindow(view: ReadingView, options: ViewWindowOption
   }
   const { operation } = view.plan;
   const reading = { ...view.reading, ...notice };
-  return operation.kind === 'literal' ? planSearch(reading, { ...budget, pattern: operation.pattern })
+  return operation.kind === 'literal'
+    ? planSearch(reading, { ...budget, pattern: operation.pattern, maxLineLength: caps.readMaxLineLength })
     : planOutline(reading, budget);
 }

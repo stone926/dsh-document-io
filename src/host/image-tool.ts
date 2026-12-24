@@ -1,25 +1,25 @@
 import { basename } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import type { JsonSchemaNode, ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools';
-import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
+import { HostUnsupportedError, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import type { FsVersion } from '@deepseek-ai/dsh-fs';
 import type { JsonValue } from '@deepseek-ai/dsh-util-values';
 import type {} from '@deepseek-ai/dsh-agent';
 import type { ImageAttachmentRef, SaveImageAttachment } from '@deepseek-ai/dsh-attachment';
 import type {} from '@deepseek-ai/dsh-llm';
-import { DEFAULT_HOST_MAX_READ_IMAGES, MIN_RENDER_DPI, type AdapterCaps } from '../config.js';
+import { DEFAULT_HOST_MAX_READ_IMAGES, effectiveMaxOverviewPanels, MIN_RENDER_DPI, type AdapterCaps } from '../config.js';
 import type { WorkspaceServices } from '../workspace-services.js';
 import type { AdapterRuntime } from './adapter-runtime.js';
 import type { ImageReadItem, ImageReadResult, ResourceRenderBatchResult } from '../resource-types.js';
 import { assertDocioInvariants, assertDocioRead } from '../contracts.js';
 import { presentationMeta } from '../presentation/meta.js';
-import { disclosureRecord } from '../presentation/disclosure.js';
+import { cachedContentBlocks, disclosureRecord } from '../presentation/disclosure.js';
 import { imageExtension } from '../image/image-delivery.js';
 import { imageOverview } from './image-overview.js';
 import { resultNotes } from '../presentation/notes.js';
 import { docioImageContent } from '../presentation/image.js';
 import { IMAGE_PARAMETER_DESCRIPTIONS, imageToolDescription } from '../presentation/guidance.js';
-import { resourceUri } from '../resource-uri.js';
+import { parseResourceUri, resourceUri } from '../resource-uri.js';
 import { HostDocumentError, toHostError } from './errors.js';
 import type { ImageRequest, ToolArgs } from './request.js';
 import { parseImageRequest } from './request.js';
@@ -29,10 +29,10 @@ import type { PendingDelivery, SessionDisclosureTracker } from './session-disclo
 import {
   assertResourceVersion,
   assertSourceVersion,
-  callingWorkspace,
   deadline,
   documentFormat,
   isDocioPath,
+  requireWorkingDirectory,
   resolveReadSource,
   looksLikeDocioPath,
 } from './source.js';
@@ -69,8 +69,6 @@ function requireAttachments(ctx: Context) {
   return attachments;
 }
 
-export const MAX_OVERVIEW_PANELS = 36;
-
 function imageCountLimit(perMessage?: number): number {
   return perMessage ?? DEFAULT_HOST_MAX_READ_IMAGES;
 }
@@ -78,6 +76,10 @@ function imageCountLimit(perMessage?: number): number {
 function overviewPanelDpi(requestedDpi: number | undefined, defaultDpi: number, panelCount: number | undefined): number | undefined {
   if (requestedDpi !== undefined || !panelCount || panelCount <= 4) return requestedDpi;
   return Math.max(MIN_RENDER_DPI, Math.min(defaultDpi, Math.round((defaultDpi * 2) / Math.sqrt(panelCount))));
+}
+
+function renderImageBlocks(value: ImageReadResult) {
+  return cachedContentBlocks(value, docioImageContent);
 }
 
 export function imageHintLimit(ctx: Context, _caps: AdapterCaps) {
@@ -107,23 +109,27 @@ export async function renderDocumentImage(
   request: Extract<ImageRequest, { kind: 'document-image' }>,
   disclosure?: SessionDisclosureTracker,
 ): Promise<ImageReadResult> {
-  const { args, selection, pagesSelection, dpi, references: worksheetReferences } = request;
+  const { args, selection, pagesSelection, dpi, overview: requestedOverview, references: worksheetReferences } = request;
   const isExplicitVersion = request.parsedResource?.version !== undefined;
   const recoveryMode = service.config?.recoveryMode ?? caps.recoveryMode;
   const path = args.file_path;
   const isPtcChild = exec.parent !== undefined;
+  const wantOverview = requestedOverview === true || (requestedOverview === undefined && isPtcChild);
   const format = documentFormat(path);
   const operation = deadline(exec, caps.totalTimeoutMs);
   let sourcePath: string | undefined;
   let sourceFormat = format;
   try {
+    if (exec.host !== undefined) {
+      throw new HostUnsupportedError('read_image', exec.host.id);
+    }
     const attachments = requireAttachments(ctx);
     await assertImageRoute(ctx, operation.exec, path);
     const limits = attachments.imageLimits;
-    const effectiveMaxImages = isPtcChild
-      ? Math.min(MAX_OVERVIEW_PANELS, caps.maxDocumentPages)
+    const effectiveMaxImages = wantOverview
+      ? effectiveMaxOverviewPanels(caps)
       : imageCountLimit(limits.maxImagesPerMessage);
-    const effectiveMaxTotalBytes = isPtcChild
+    const effectiveMaxTotalBytes = wantOverview
       ? Math.max(limits.maxMessageImageBytes ?? 0, caps.maxArtifactBytes)
       : (limits.maxMessageImageBytes ?? caps.maxImageBytes * effectiveMaxImages);
     const effectiveMaxSingleBytes = Math.min(caps.maxImageBytes, limits.maxImageBytes, limits.maxMessageImageBytes ?? limits.maxImageBytes);
@@ -133,15 +139,26 @@ export async function renderDocumentImage(
         `Selected ${pagesSelection.length} pages, exceeding the ${effectiveMaxImages}-image limit per read; select fewer pages.`,
       );
     }
+    const workspace = await requireWorkingDirectory(ctx, operation.exec);
     const { source, target, resource } = await resolveReadSource(ctx, operation.exec, path, caps, service);
     sourcePath = source.path;
     sourceFormat = resource?.format ?? format;
+    if (!isPtcChild && !wantOverview && disclosure && exec.agent && exec.token && Array.isArray(pagesSelection)) {
+      const unitDir = sourceFormat === 'ppt' || sourceFormat === 'pptx' ? 'slides' : 'pages';
+      const routes = pagesSelection.map(page => `${unitDir}/${page}/image.png`);
+      disclosure.claimInFlightImages(
+        exec.agent,
+        exec.token,
+        { mount: resource?.mount, displayPath: source.path, version: request.parsedResource?.version },
+        routes,
+        dpi ?? caps.renderDpi,
+      );
+    }
     operation.stage('render');
-    const workspace = callingWorkspace(exec);
-    const effectiveDpi = isPtcChild && Array.isArray(pagesSelection)
+    const effectiveDpi = wantOverview && Array.isArray(pagesSelection)
       ? overviewPanelDpi(dpi, caps.renderDpi, pagesSelection.length)
       : dpi;
-    const renderLimits = isPtcChild
+    const renderLimits = wantOverview
       ? { ...limits, maxImagesPerMessage: effectiveMaxImages, maxMessageImageBytes: effectiveMaxTotalBytes }
       : limits;
     const renderInput = {
@@ -198,7 +215,22 @@ export async function renderDocumentImage(
     assertResourceVersion(path, batch.source);
     await assertSourceVersion(source, operation.signal);
     let totalBytes = 0;
-    const willOverview = isPtcChild && batch.items.length > 1;
+    const willOverview = wantOverview && batch.items.length > 1;
+    if (!isPtcChild && !willOverview && disclosure && exec.agent && exec.token) {
+      const routes: string[] = [];
+      for (const item of batch.items) {
+        try {
+          routes.push(parseResourceUri(item.resourceUri, { preferImage: true }).route);
+        } catch { /* ignore */ }
+      }
+      disclosure.claimInFlightImages(
+        exec.agent,
+        exec.token,
+        { mount: batch.source.mount, displayPath: batch.source.displayPath, version: batch.source.version },
+        routes,
+        batch.dpi,
+      );
+    }
     for (const rendered of batch.items) {
       const mediaType = rendered.mimeType ?? 'image/png';
       if (!limits.mediaTypes.includes(mediaType)) {
@@ -275,6 +307,7 @@ export async function renderDocumentImage(
       {
         disclosure,
         agent: exec.agent,
+        token: isPtcChild ? undefined : exec.token,
         isExplicitVersion,
         readOnly: isPtcChild,
         deferConsume,
@@ -290,13 +323,14 @@ export async function renderDocumentImage(
       if (exec.token) {
         disclosure.registerPending(exec.token, pending);
       } else {
-        disclosure.commitDelivered(undefined, exec.callId, exec.parent, { content: docioImageContent(result) }, pending);
+        disclosure.commitDelivered(undefined, exec.callId, exec.parent, { content: renderImageBlocks(result) }, pending);
       }
     }
     protectedTargets.add(target.targetKey);
     ctx.emit('fs/observed', target, { kind: 'present', version: source.version as FsVersion }, operation.exec);
     return result;
   } catch (error) {
+    if (!isPtcChild) disclosure?.releaseInFlight(exec.token);
     throw toHostError(operation.error(error), { args, sourcePath, format: sourceFormat, tool: 'read_image' });
   } finally {
     operation.close();
@@ -309,6 +343,7 @@ function imageCallDetail(args: Partial<ToolArgs>): string {
   if (typeof args.range === 'string' && args.range.trim()) parts.push(args.range.trim());
   else if (Array.isArray(args.range) && args.range.length) parts.push(args.range.join(', '));
   if (typeof args.dpi === 'number' && Number.isSafeInteger(args.dpi)) parts.push(`${args.dpi} DPI`);
+  if (args.overview === true) parts.push('overview');
   return parts.length ? ` (${parts.join(', ')})` : '';
 }
 
@@ -318,6 +353,7 @@ export function createImageDefinition(
   runtime: AdapterRuntime,
   protectedTargets: Set<string>,
   disclosure?: SessionDisclosureTracker,
+  nativeMode = false,
 ): ToolDefinition {
   const properties = original.parameters.properties as Record<string, JsonSchemaNode>;
   const parameters = {
@@ -334,12 +370,13 @@ export function createImageDefinition(
         ],
         description: IMAGE_PARAMETER_DESCRIPTIONS.range,
       },
+      overview: { type: 'boolean', description: IMAGE_PARAMETER_DESCRIPTIONS.overview },
     },
   };
   return {
     ...original,
-    host: undefined,
-    description: imageToolDescription(original.description),
+    host: original.host ?? 'bound',
+    description: imageToolDescription(original.description, nativeMode),
     parameters,
     isConcurrencySafe: input => {
       if (validateJsonSchemaValue(parameters as unknown as JsonSchemaNode, input).length > 0) {
@@ -355,7 +392,7 @@ export function createImageDefinition(
       render: (args, value) => {
         if (isRecord(value) && value.kind === 'docio-image') {
           const image = assertDocioRead(value);
-          if (image.kind === 'docio-image') return docioImageContent(image);
+          if (image.kind === 'docio-image') return renderImageBlocks(image);
         }
         return original.output.render(args, value);
       },

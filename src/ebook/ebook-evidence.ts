@@ -303,7 +303,7 @@ export async function materializeEbookEvidence(
     const before = safeLines(header.split('\n'), state.recipe.lineWidth).lines;
     const total = before.length + evidence.lines.total + 1;
     const start = window?.offset ?? 1;
-    if (start > total + 1) fail('OFFSET_OUT_OF_RANGE', `Offset is beyond the ${total}-line selected view.`);
+    if (start > total + 1) fail('OFFSET_OUT_OF_RANGE', `Line offset ${start} exceeds the ${total}-line selected view.`);
     const end = Math.min(total, start - 1 + (window?.limit ?? total));
     const lines = before.slice(start - 1, end);
     const offset = Math.max(1, start - before.length);

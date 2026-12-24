@@ -7,14 +7,33 @@ import { parseResourceUri } from '../resource-uri.js';
 import { FORMULA_LEGEND_NOTE_CODE } from '../formula-legend.js';
 import { deliveredNoticeKeys } from './disclosed.js';
 import { isDocumentReading } from './header.js';
-import { docioImageContent } from './image.js';
+import { docioImageContent, effectiveImageMetrics } from './image.js';
 import { renderNavigation } from './navigation.js';
 import { noteLine } from './note-lines.js';
 import { omittedLine } from './notes.js';
 import { renderExplore } from './related.js';
 import { renderText, shouldOmitHeader } from './text.js';
 import { groupLines } from '../view/result.js';
-import { renderView } from './view.js';
+import { renderView, shouldOmitViewHeader } from './view.js';
+
+const renderedBlocksCache = new WeakMap<object, ContentBlock[]>();
+
+/**
+ * Cache the rendered ContentBlock[] for a structured result object so that
+ * `output.render`, `output.presentationMeta`, and `disclosureRecord` share one
+ * full render per tool invocation.
+ */
+export function cachedContentBlocks<T extends object>(
+  value: T,
+  render: (value: T) => ContentBlock[],
+): ContentBlock[] {
+  let blocks = renderedBlocksCache.get(value);
+  if (!blocks) {
+    blocks = render(value);
+    renderedBlocksCache.set(value, blocks);
+  }
+  return blocks;
+}
 
 /** One legend line that was delivered; the tracker suppresses a repeat. */
 export type DisclosureLegend = 'table' | 'formula' | 'recalcFormula';
@@ -122,10 +141,11 @@ function textRecord(value: DocioTextValue | DocioNavigationValue): DisclosureRec
   const document = isDocumentReading(value);
   const showDocument = document && value.documentDisclosure !== 'compact';
   const hasHeader = value.kind !== 'docio-text' || !shouldOmitHeader(value, showDocument);
+  const blocks = cachedContentBlocks(value, v => [{ type: 'text', text: v.kind === 'docio-text' ? renderText(v) : renderNavigation(v) }]);
   const record: DisclosureRecord = {
     mount: value.source.mount,
     ...(value.source.version !== undefined ? { version: value.source.version } : {}),
-    digest: deliveryDigest([{ type: 'text', text: value.kind === 'docio-text' ? renderText(value) : renderNavigation(value) }]),
+    digest: deliveryDigest(blocks),
   };
   if (value.versionHistoryHelp) record.help = true;
   if (document && hasHeader) {
@@ -150,14 +170,29 @@ function textRecord(value: DocioTextValue | DocioNavigationValue): DisclosureRec
 function viewRecord(value: ViewResult & { source: NonNullable<ViewResult['source']> }): DisclosureRecord {
   const groups = groupLines(value);
   const routes = groups.map(group => parseResourceUri(group.file_path).route);
+  const blocks = cachedContentBlocks(value, v => [{ type: 'text', text: renderView(v) }]);
   const record: DisclosureRecord = {
     mount: value.source.mount,
     ...(value.source.version !== undefined ? { version: value.source.version } : {}),
-    digest: deliveryDigest([{ type: 'text', text: renderView(value) }]),
+    digest: deliveryDigest(blocks),
   };
   if (value.versionHistoryHelp) record.help = true;
-  const notices: { route?: string; keys: string[] }[] = [];
   const single = groups.length === 1;
+  if (single) {
+    const group = groups[0]!;
+    const route = routes[0]!;
+    const docRoot = isDocumentReading({ source: value.source, route, part: group.part });
+    if (docRoot) {
+      if (!shouldOmitViewHeader(value, groups)) {
+        record.headers = [route];
+        if (value.documentDisclosure !== 'compact' && !group.omitted?.notes) {
+          record.notes = [route];
+        }
+      }
+      if (group.explore?.length) record.explores = [route];
+    }
+  }
+  const notices: { route?: string; keys: string[] }[] = [];
   notices.push(...noticeEntries(single ? routes[0] : undefined, value.hints ?? []));
   for (const [index, group] of groups.entries()) notices.push(...noticeEntries(routes[index], group.hints));
   if (notices.length) record.notices = notices;
@@ -179,10 +214,11 @@ function viewRecord(value: ViewResult & { source: NonNullable<ViewResult['source
 }
 
 function imageRecord(value: ImageReadResult): DisclosureRecord {
+  const blocks = cachedContentBlocks(value, docioImageContent);
   const record: DisclosureRecord = {
     mount: value.source.mount,
     ...(value.source.version !== undefined ? { version: value.source.version } : {}),
-    digest: deliveryDigest(docioImageContent(value)),
+    digest: deliveryDigest(blocks),
   };
   if (value.versionHistoryHelp) record.help = true;
   if (!value.panels) {
@@ -190,11 +226,8 @@ function imageRecord(value: ImageReadResult): DisclosureRecord {
     for (const item of value.images) {
       try {
         const route = parseResourceUri(item.resourceUri, { preferImage: true }).route;
-        const original = item.image.originalDimensions;
-        const ratio = original && original.width && original.height
-          ? Math.min(1, item.image.width / original.width, item.image.height / original.height) : 1;
-        const dpi = value.dpi !== undefined ? Math.floor(value.dpi * ratio) : undefined;
-        images.push({ route, ...(dpi !== undefined ? { dpi } : {}) });
+        const { effectiveDpi } = effectiveImageMetrics(item.image, value.dpi);
+        images.push({ route, ...(effectiveDpi !== undefined ? { dpi: effectiveDpi } : {}) });
       } catch { /* Ignore a truncated image location. */ }
     }
     if (images.length) record.images = images;

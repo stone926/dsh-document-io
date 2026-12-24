@@ -256,25 +256,26 @@ test('PTC inner calls do not swallow workspace disk change notices or emit spuri
   assert.equal(ptcInFreshLive.value.sourceChanged, undefined);
 });
 
-test('PTC adaptive window budget delivers multi-hundred-row sheets in one call while Native preserves 16 KiB window', async t => {
+test('default reads follow DSH readMaxBytes (50 KiB) while explicit documentReadBytes paginates both modes', async t => {
   const h = await hostHarness(t);
   await writeFile(join(h.directory, 'wide.xlsx'), makeRichXlsx({ rowCount: 450 }));
 
   const nativeRes = await h.call('read', { file_path: 'wide.xlsx' });
   assert.equal(nativeRes.isError, false);
-  assert.notEqual(nativeRes.value.window.next, null, 'Native call should paginate at 16 KiB');
+  assert.equal(nativeRes.value.window.next, null, 'Default read should follow DSH 50 KiB readMaxBytes without artificial 16 KiB split');
+  assert.ok(nativeRes.value.lines.length >= 450);
 
   const ptcRes = await h.programCall('read', { file_path: 'wide.xlsx' });
   assert.equal(ptcRes.isError, false);
-  assert.equal(ptcRes.value.window.next, null, 'PTC call should deliver all 450 rows in a single 256 KiB batch');
+  assert.equal(ptcRes.value.window.next, null);
   assert.ok(ptcRes.value.lines.length >= 450);
 
-  // An explicitly lowered deployment budget is not raised by PTC mode.
+  // An explicitly configured documentReadBytes budget is respected.
   const cappedHost = await hostHarness(t, { config: { documentReadBytes: 8192 } });
   await writeFile(join(cappedHost.directory, 'wide.xlsx'), makeRichXlsx({ rowCount: 450 }));
   const cappedPtc = await cappedHost.programCall('read', { file_path: 'wide.xlsx' });
   assert.equal(cappedPtc.isError, false);
-  assert.notEqual(cappedPtc.value.window.next, null, 'Explicitly lowered documentReadBytes must be preserved in PTC mode');
+  assert.notEqual(cappedPtc.value.window.next, null, 'Explicitly lowered documentReadBytes must be preserved');
 });
 
 test('cells=true attaches typed StructuredCell records across workbooks, searches, continuations, and Word tables', async t => {

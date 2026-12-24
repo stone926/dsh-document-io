@@ -332,7 +332,7 @@ class EvidenceReader {
       fail('RESOURCE_REPRODUCTION_MISMATCH', 'Stored ebook evidence has an invalid line index.');
     }
     const offset = window?.offset ?? 1;
-    if (offset > index.total + 1) fail('OFFSET_OUT_OF_RANGE', `Offset is beyond the ${index.total}-line selected view.`);
+    if (offset > index.total + 1) fail('OFFSET_OUT_OF_RANGE', `Line offset ${offset} exceeds the ${index.total}-line selected view.`);
     const begin = offset - 1, end = Math.min(index.total, begin + (window?.limit ?? index.total));
     if (begin === end) return [];
     const result: string[] = [];

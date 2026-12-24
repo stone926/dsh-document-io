@@ -467,7 +467,7 @@ export class DocumentResources {
     const makeResult: ReadingProjection<Value> = (state, route, resource) => {
       const total = resource.lineWindow?.total ?? resource.lines.length;
       if (session) session.state = state;
-      if (!session && offset > total + 1) fail('OFFSET_OUT_OF_RANGE', `The first line is beyond the ${total}-line selected view.`);
+      if (!session && offset > total + 1) fail('OFFSET_OUT_OF_RANGE', `Line offset ${offset} exceeds the ${total}-line selected view.`);
       const resolveCells = bound.args.cells
         ? createCellResolver(this.registry, state, route, resource, this.config)
         : undefined;

@@ -37,6 +37,17 @@ export function createToolRegistrationLookup(tools: Context['tools']) {
     own(name: string, scope: ScopeKey) {
       return service.read(() => candidate(layers.peek(scope), name, scope));
     },
+    isNativeRoot(scope: ScopeKey): boolean {
+      try {
+        const selector = tools as unknown as {
+          selectBaseRoot?: (target?: ScopeKey) => { constructor?: { name?: string } };
+        };
+        if (typeof selector.selectBaseRoot !== 'function') return false;
+        return selector.selectBaseRoot(scope)?.constructor?.name === 'NativeToolRegistry';
+      } catch {
+        return false;
+      }
+    },
     resolve(name: string, scope: ScopeKey, exclude: (tool: ToolDefinition) => boolean) {
       return service.read(() => {
         const own = layers.peek(scope);

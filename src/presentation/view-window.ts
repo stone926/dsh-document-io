@@ -1,4 +1,4 @@
-import type { AdapterCaps } from '../config.js';
+import { effectiveDocumentReadBytes, type AdapterCaps } from '../config.js';
 import { DocumentError } from '../errors.js';
 import { parseResourceUri, sourceRootUri, VERSION_HISTORY_ROUTE } from '../resource-uri.js';
 import type { SourceChangeNotice } from '../resource-types.js';
@@ -11,7 +11,7 @@ import { flattenGroups, type ViewGroup, type ViewResult } from '../view/result.j
 import { FORMULA_LEGEND_NOTE_CODE, readingNotes, notesInWindow, selectNotes } from './notes.js';
 import { isUnitBannerMarker } from '../line-marker.js';
 import { renderViewHints, type ViewHints } from './view-hints.js';
-import { hiddenNotice, WORD_LAYOUT_FIELD } from './header.js';
+import { hiddenNotice, isDocumentReading, WORD_LAYOUT_FIELD } from './header.js';
 import { needsWordLayoutNote } from '../word/word-image-routes.js';
 import { compactSeenFigures, selectRelated, relatedInWindow, renderRelated, selectExplore, undisclosedExplore } from './related.js';
 import { fitReadingExcerpt } from './excerpt.js';
@@ -68,14 +68,22 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
   if (!lines.length && plan.lines[0]!.start > draft.total) group.outside = true;
   if (!evidence) return group;
   const { part, units, facts, route, root, references } = evidence;
+  const docRoot = isDocumentReading(evidence);
+  const showDocument = docRoot ? (disclosure ? disclosure.notes : true) : true;
+  const showExplore = docRoot ? (disclosure ? disclosure.explore || !!disclosure.seenNotice : true) : true;
   if (plan.operation.kind === 'text') {
     group.lines = compactSeenFigures(lines, references, disclosure?.visibleImageRoutes, evidence.source);
-    if (!part && route === 'reading.txt' && lines[0]?.number === 1 && lines[0].unit?.kind === 'section'
-      && facts.unitTotal && !disclosure?.coveredLines?.(route, 1, 1)) group.showExtent = true;
+    if (docRoot && showDocument && facts.unitTotal && !disclosure?.coveredLines?.(route, 1, 1)) {
+      group.showExtent = true;
+    } else if (!part && route === 'reading.txt' && lines[0]?.number === 1 && lines[0].unit?.kind === 'section'
+      && facts.unitTotal && !disclosure?.coveredLines?.(route, 1, 1)) {
+      group.showExtent = true;
+    }
   }
   if (part) group.part = part;
   group.facts = facts;
-  const explore = plan.operation.kind === 'text' && lines[0]?.number === 1 && !shown.has(route + ':explore')
+  const explore = plan.operation.kind === 'text' && showExplore
+    && (docRoot || lines[0]?.number === 1) && !shown.has(route + ':explore')
     ? selectExplore(undisclosedExplore(evidence, disclosure?.seenNotice,
       (start, end) => !!disclosure?.coveredLines?.(route, start, end)
         || lines.filter(line => line.role === 'body' && line.number >= start && line.number <= end).length === end - start + 1,
@@ -95,13 +103,17 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
     && !shown.has(sharedKey(alert)) && (!alert.lines?.length || alert.lines.some(selected))
     && (!alert.unit || alert.unit.kind !== visible?.kind || indices.has(alert.unit.index)));
   const pool = readingNotes({ ...evidence, alerts }, disclosure?.seenNotice);
-  if (part?.kind === 'page' && plan.operation.kind === 'text' && first === 1 && lines.length
-    && !disclosure?.coveredLines?.(route, 1, 1)) {
+  if (plan.operation.kind === 'text' && lines.length && !shown.has(route + ':hidden')
+    && ((part?.kind === 'page' && first === 1 && !disclosure?.coveredLines?.(route, 1, 1))
+      || (docRoot && showDocument))) {
     const hidden = hiddenNotice(evidence);
-    if (hidden) group.hints.push(hidden);
+    if (hidden) {
+      group.hints.push(hidden);
+      shown.add(route + ':hidden');
+    }
   }
   const page = part?.kind === 'page' || part?.kind === 'slide';
-  const notes = notesInWindow(pool, { first, last, part, selected, showDocument: true,
+  const notes = notesInWindow(pool, { first, last, part, selected, showDocument,
     showTableLegend: disclosure?.tableLegend,
     showFormulaLegend: disclosure?.formulaLegend !== false && !shown.has(FORMULA_LEGEND_NOTE_CODE),
     visibleImageRoutes: disclosure?.visibleImageRoutes,
@@ -109,14 +121,15 @@ function present(draft: Draft, lines: ViewLine[], plan: ViewPlan, shown: Set<str
     imageLimit: page ? undefined : disclosure?.imageLimit,
     allowImageGuidance: page ? undefined : disclosure?.allowImageGuidance,
     units: visible });
-  const picked = selectNotes(notes, pool.diagnostics, evidence.diagnosticsRoute, undefined, false, explore);
+  const includeDiagnostics = docRoot && showDocument && plan.operation.kind === 'text';
+  const picked = selectNotes(notes, showDocument ? pool.diagnostics : 0, evidence.diagnosticsRoute, undefined, includeDiagnostics, explore);
   for (const note of picked.notes) {
     if (note.code === 'TABLE_COORDINATE_LEGEND' || note.code === FORMULA_LEGEND_NOTE_CODE || note.code === 'SEARCH_SCANNED_SHEETS'
       || note.code === 'SEARCH_UNREAD_SHEET_MATCH') shown.add(sharedKey(note));
   }
   group.omitted = { ...picked.omitted, related: 0 };
   if (explore.length) group.explore = explore;
-  hints.set(group, { ...picked, explore });
+  hints.set(group, { ...picked, explore, includeDiagnostics });
   if (references?.length) {
     const related = selectRelated(root, relatedInWindow(references, first, last, disclosure?.visibleImageRoutes, selected));
     if (related.related.length) group.related = related.related;
@@ -149,7 +162,12 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
   const { caps, signal } = options;
   const resume = continuation(plan, options, resources.replayPath, resources.identity);
   const limit = options.limit ?? caps.readLimit;
-  const target = options.limit === undefined ? Math.min(caps.documentReadBytes, caps.readMaxBytes) : caps.readMaxBytes;
+  const isDocument = Boolean(resources.source);
+  const docTarget = effectiveDocumentReadBytes(caps);
+  const target = options.limit === undefined && isDocument ? docTarget : caps.readMaxBytes;
+  const tailSnapBudget = options.limit === undefined && isDocument && target < caps.readMaxBytes
+    ? Math.floor(target * 0.4)
+    : 0;
   const drafts: Draft[] = [];
   let bytes = 0, count = 0, slots = 0;
   let pending: Position | undefined;
@@ -158,10 +176,31 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
     signal.throwIfAborted();
     const from = leaf.index === resume.start.leaf ? resume.start.line : 1;
     const lines: ViewLine[] = [];
+    let tail: ViewLine[] | undefined;
+    let tailBytes = 0;
+    let tailPending: Position | undefined;
     for await (const projected of project(leaf, plan, from, limit, signal, options.disclosure?.allowImageGuidance)) {
       const row = outputLine(projected, caps, leaf.kind === 'file');
       const size = numberedLineBytes(row);
+      if (tail) {
+        if (count + tail.length >= limit || tailBytes + size > tailSnapBudget || bytes + tailBytes + size > caps.readMaxBytes) {
+          pending = tailPending;
+          stop = 'window';
+          tail = undefined;
+          break;
+        }
+        tailBytes += size;
+        tail.push(row);
+        continue;
+      }
       if (count >= limit || (count && bytes + size > target)) {
+        if (count < limit && tailSnapBudget > 0 && !(leaf.kind === 'document' && leaf.hasNext)
+          && size <= tailSnapBudget && bytes + size <= caps.readMaxBytes) {
+          tail = [row];
+          tailBytes = size;
+          tailPending = { leaf: leaf.index, line: row.number };
+          continue;
+        }
         pending = { leaf: leaf.index, line: row.number };
         stop = count >= limit ? 'limit' : target === caps.readMaxBytes ? 'cap' : 'window';
         break;
@@ -169,6 +208,11 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
       bytes += size;
       count++;
       lines.push(row);
+    }
+    if (tail?.length) {
+      lines.push(...tail);
+      bytes += tailBytes;
+      count += tail.length;
     }
     if (leaf.kind === 'file') await leaf.finish();
     if (lines.length || !pending) {
@@ -240,13 +284,25 @@ export async function planViewWindow(resources: ViewResources, plan: ViewPlan, o
       notes.push(`(Note: Hidden content exists (${hiddenHint}) · content="hidden")`);
     }
     const isHistory = Boolean(source && groups.length === 1 && parseResourceUri(groups[0]!.file_path).route === VERSION_HISTORY_ROUTE);
+    const simplePlainNext = !source && operation.kind === 'text'
+      && plan.lines.length === 1 && plan.lines[0]!.end === Infinity;
+    const nextArgs = next
+      ? (simplePlainNext
+        ? { file_path: resources.replayPath, lines: `${next.line}-`, ...(options.limit !== undefined ? { limit: options.limit } : {}) }
+        : resume.next(next))
+      : null;
+    const isCompactDocRoot = Boolean(
+      source && groups.length === 1 && drafts[0]?.evidence && isDocumentReading(drafts[0].evidence)
+      && options.disclosure && !options.disclosure.header && !options.disclosure.notes,
+    );
     return {
       kind: 'docio-view', path,
       ...(source && { root: sourceRootUri(source, isHistory), source }),
+      ...(isCompactDocRoot && { documentDisclosure: 'compact' as const }),
       ...options.notice,
       mode: operation.kind, ...(resume.find && { find: resume.find }),
       notes: evidence, ...(notes.length && { hints: notes }),
-      ...flattenGroups(groups), window: { stop: next === pending ? stop : 'cap', next: next ? resume.next(next) : null },
+      ...flattenGroups(groups), window: { stop: next === pending ? stop : 'cap', next: nextArgs },
     };
   }
   const attachViewCells = async (value: ViewResult): Promise<ViewResult> => {

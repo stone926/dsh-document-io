@@ -524,7 +524,7 @@ test('real registry exposes workbook selection and propagates canonical identity
   const schema = h.ctx.tools.getAll(h.main).find(tool => tool.name === 'read');
   assert.deepEqual(schema.parameters.properties.range.oneOf.map(option => option.type), ['string', 'array']);
   assert.deepEqual(Object.keys(schema.parameters.properties).sort(),
-    ['cells', 'content', 'context', 'file_path', 'find', 'limit', 'lines', 'pages', 'range', 'recalculate', 'resume', 'view']);
+    ['content', 'context', 'file_path', 'find', 'limit', 'lines', 'pages', 'range', 'recalculate', 'resume', 'view']);
   assert.deepEqual(h.ctx.tools.getAll(h.main).find(tool => tool.name === 'read_image').parameters.properties.range.oneOf.map(option => option.type), ['string', 'array']);
   assert.equal(h.ctx.tools.getAll(h.main).find(tool => tool.name === 'read_image').parameters.properties.sheet, undefined);
   assert.equal(h.ctx.tools.getAll(h.main).find(tool => tool.name === 'export').parameters.properties.sheet, undefined);
@@ -624,9 +624,9 @@ test('the scoped DSH prompt and schema advertise only accepted read selectors', 
   const prompts = sections.filter(part => part.name === 'tool:read');
   assert.equal(prompts.length, 1);
   const prompt = prompts[0].text;
-  assert.match(prompt, /Use read for document text and search/u);
+  assert.match(prompt, /Use read \(not cat, sed, head, tail/u);
   assert.match(prompt, /read_image for visuals/u);
-  assert.match(prompt, /export for files/u);
+  assert.match(prompt, /export for converted files/u);
   assert.doesNotMatch(prompt, /offset|resume|docio|Next|versions/u);
   const definition = tools.find(tool => tool.name === 'read');
   assert.ok(definition);

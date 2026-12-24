@@ -2,7 +2,7 @@ import { mediaMarker, pictureCaption, previewName } from '../office/object-capti
 import { standaloneFormula } from '../office/formula-reading.js';
 import { MATH_GAP_LABEL } from '../office/office-math-gaps.js';
 import { slideInventory } from '../office/object-coverage.js';
-import { timingMarker } from './pptx-timing-reading.js';
+import { isInlineTimingSignificant, timingMarker } from './pptx-timing-reading.js';
 import { diagramSubjects, timingSubjects, type DiagramSubjects } from './pptx-timing-subjects.js';
 import { slideTiming } from './pptx-timing.js';
 import { diagramReading } from '../office/diagram-reading.js';
@@ -988,8 +988,10 @@ export class PptxSlideReader {
       if (timing) record.timing = timing;
       if (timing?.effects) {
         timingSubjects(timing, record, structure, slide.diagramSubjects, this.config.readMaxLineLength);
-        const label = timingMarker(timing, page, this.config.readMaxLineLength);
-        items.push(this.text(slide, 'object_marker', label, null, 'slide:' + page + ':timing', 'body', { generated: true, slideDetail: { field: 'timing' } }));
+        if (isInlineTimingSignificant(timing)) {
+          const label = timingMarker(timing, page, this.config.readMaxLineLength);
+          items.push(this.text(slide, 'object_marker', label, null, 'slide:' + page + ':timing', 'body', { generated: true, slideDetail: { field: 'timing' } }));
+        }
       }
       let represented = false;
       if (graph) {

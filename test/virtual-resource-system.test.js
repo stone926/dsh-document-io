@@ -105,7 +105,7 @@ test('URI normalization handles repeated slashes, mount punctuation and default 
   const unencoded = parseResourceUri('docio://合同 (终版).docx/reading.txt');
   assert.equal(unencoded.mount, '合同 (终版).docx');
   assert.equal(unencoded.route, 'reading.txt');
-  assert.equal(unencoded.canonicalUri, 'docio://合同%20%28终版%29.docx/reading.txt');
+  assert.equal(unencoded.canonicalUri, 'docio://合同%20(终版).docx/reading.txt');
 
   const pageB = parseResourceUri('docio://a.pdf/pages/3');
   assert.equal(pageB.nodeLevel, 'B');

@@ -23,16 +23,19 @@ export function pageRanges(indices: readonly number[]): string {
 function selection(ranges: readonly Interval[], limit: number) {
   const selected: Interval[] = [];
   let length = 0;
+  let count = 0;
   for (const { start, end } of ranges) {
     if (limit <= 0) break;
     const range = { start, end: start + Math.min(limit - 1, end - start) };
     length += formatIntervals([range]).length + Number(selected.length > 0);
     if (length > 160) break;
     selected.push(range);
-    limit -= range.end - start + 1;
+    const span = range.end - start + 1;
+    count += span;
+    limit -= span;
   }
   const truncated = selected.length < ranges.length || selected.at(-1)?.end !== ranges.at(-1)?.end;
-  return { pages: formatIntervals(selected), truncated };
+  return { pages: formatIntervals(selected), count, truncated };
 }
 
 export function imageGuidance(note: ReadingNote, options: ImageGuidance, noTextPages?: readonly number[]): ReadingNote {
@@ -91,5 +94,5 @@ export function imageBatch(notes: readonly ReadingNote[]) {
   const batch = selection(mergeRanges(ranges), limit);
   if (!batch.pages) return;
   const truncated = more || batch.truncated;
-  return { pages: batch.pages, partial: partial || truncated, truncated };
+  return { pages: batch.pages, count: batch.count, partial: partial || truncated, truncated };
 }

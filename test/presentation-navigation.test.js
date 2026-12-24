@@ -122,7 +122,9 @@ test('paging resumes after the last displayed match and skips no later matches',
 test('large search lines have a short source excerpt around the normalized match and obey both budgets', async () => {
   const line = '好'.repeat(200) + 'Ｓtraße' + '新'.repeat(200);
   const reading = leaf([line, line, line]);
-  const first = await search(reading, 'strasse', { targetBytes: 500 });
+  const full = await search(reading, 'strasse', { targetBytes: 5000 });
+  assert.equal(full.lines[0].text, line, 'lines within readMaxLineLength are returned in full without truncation');
+  const first = await search(reading, 'strasse', { targetBytes: 500, maxLineLength: 160 });
   assert.deepEqual(numbers(first), [1]);
   assert.equal(first.window.next.lines, '2-');
   const excerpt = /^…(好*Ｓtraße新*)… \(excerpt: chars (\d+)-(\d+) of 406\)$/u.exec(first.lines[0].text);
@@ -131,7 +133,7 @@ test('large search lines have a short source excerpt around the normalized match
   assert.deepEqual([Number(excerpt[2]), Number(excerpt[3])], [124, 283]);
   assert.equal(Array.from(line).slice(123, 283).join(''), excerpt[1]);
   assert.equal(reading.lines[0], line);
-  const capped = await search(reading, 'strasse', { explicitLimit: 3, maxBytes: 480 });
+  const capped = await search(reading, 'strasse', { explicitLimit: 3, maxBytes: 480, maxLineLength: 160 });
   assert.deepEqual(numbers(capped), [1]);
   assert.equal(capped.window.next.lines, '2-');
   assert.ok(Buffer.byteLength(renderNavigation(capped)) <= 480);
@@ -147,14 +149,14 @@ test('an excerpt marks each cut end and cannot be mistaken for a source ellipsis
     'NEEDLE and then the author wrote… and nothing was cut here', `NEEDLE ${filler('e', 151)}…`,
     `${filler('p', 300)}${filler('x', 200)}${filler('q', 300)}`,
   ]);
-  const found = await search(reading, 'needle');
+  const found = await search(reading, 'needle', { maxLineLength: 160 });
   assert.deepEqual(found.lines.map(({ text }) => text), [
     `NEEDLE ${filler('a', 153)}… (excerpt: chars 1-160 of 407)`,
     `…${filler('b', 76)} NEEDLE ${filler('c', 76)}… (excerpt: chars 225-384 of 608)`,
     `…${filler('d', 153)} NEEDLE (excerpt: chars 248-407 of 407)`,
     reading.lines[3], reading.lines[4],
   ]);
-  const long = await search(reading, filler('x', 200));
+  const long = await search(reading, filler('x', 200), { maxLineLength: 160 });
   assert.equal(long.lines[0].text, `…${filler('x', 160)}… (excerpt: chars 301-460 of 800)`);
 });
 

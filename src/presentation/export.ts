@@ -35,16 +35,20 @@ function summaryStats(value: ExportResult, bytes: number, fileCount?: number): s
   return `(${parts.join(', ')})`;
 }
 
-export function renderExportText(value: ExportResult, target: OutputTargetKind = value.delivery): string {
+export function renderExportText(
+  value: ExportResult,
+  target: OutputTargetKind = value.delivery,
+  workspace?: string,
+): string {
   const label = `${value.recalculated ? 'recalculated ' : ''}${escapeLine(value.format)}`;
   const lines: string[] = [];
   const rootDir = value.delivery === 'directory' ? value.directory.path : undefined;
 
   if (value.delivery === 'file') {
-    lines.push(`Exported ${label} ${summaryStats(value, value.file.bytes)} to ${escapeLine(value.file.path)}`);
+    lines.push(`Exported ${label} ${summaryStats(value, value.file.bytes)} to ${displayPath(value.file.path, workspace)}`);
   } else {
     const { directory } = value;
-    lines.push('Exported ' + label + ' · ' + escapeLine(directory.path));
+    lines.push('Exported ' + label + ' · ' + displayPath(directory.path, workspace));
     const mainRel = directory.mainFilePath ? relativeInside(directory.path, directory.mainFilePath) : undefined;
     if (directory.mainFilePath) {
       const main = directory.files.find(file => file.relativePath === mainRel);
@@ -64,7 +68,7 @@ export function renderExportText(value: ExportResult, target: OutputTargetKind =
 
   const coverage = value.assetCoverage;
   const assetIndex = value.evidence?.files?.some(f => f.relativePath === 'assets.json')
-    ? displayPath(join(value.evidence.directory, 'assets.json'), rootDir) : undefined;
+    ? displayPath(join(value.evidence.directory, 'assets.json'), rootDir ?? workspace) : undefined;
   if (value.assets || coverage) {
     const parts: string[] = [];
     if (coverage) {
@@ -74,14 +78,14 @@ export function renderExportText(value: ExportResult, target: OutputTargetKind =
     if (value.assets) {
       const { directory, bytes, fileCount } = value.assets;
       if (fileCount !== coverage?.available) parts.push(fileCount + (fileCount === 1 ? ' file' : ' files'));
-      parts.push(displayPath(directory, rootDir), formatBytes(bytes));
+      parts.push(displayPath(directory, rootDir ?? workspace), formatBytes(bytes));
     }
     if (coverage?.unavailable && assetIndex) parts.push(assetIndex);
     lines.push('Assets ' + parts.join(' · '));
   }
   if (value.evidence) {
     const count = value.evidence.fileCount;
-    lines.push('Evidence ' + count + (count === 1 ? ' file' : ' files') + ' · ' + displayPath(value.evidence.manifestPath, rootDir));
+    lines.push('Evidence ' + count + (count === 1 ? ' file' : ' files') + ' · ' + displayPath(value.evidence.manifestPath, rootDir ?? workspace));
   }
   const notes = value.notes.filter(note => !(coverage?.unavailable && assetIndex
     && (note.code === 'WORD_PREVIEW_EXPORT_FAILED' || note.code === 'OPTIONAL_ASSET_UNAVAILABLE')));

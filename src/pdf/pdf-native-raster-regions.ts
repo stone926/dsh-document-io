@@ -12,9 +12,9 @@ export function pdfRasterRegionNote(page: number, above: number, adjacent: numbe
   const parts = [];
   if (above) parts.push(`${above} above`);
   if (adjacent) parts.push(`${adjacent} beside`);
-  const route = `pages/${page}`;
-  const note = `[Masked graphics ${parts.join(', ')} text. See ${route}]`;
-  return note.length <= PDF_MIN_LINE_WIDTH ? note : `[Masked graphics near text. See ${route}]`;
+  const action = `read_image(pages="${page}")`;
+  const note = `[Masked graphics ${parts.join(', ')} text. ${action}]`;
+  return note.length <= PDF_MIN_LINE_WIDTH ? note : `[Masked graphics near text. ${action}]`;
 }
 
 function lineInk(characters: PdfiumPage['characters'], layout: PdfLayout) {

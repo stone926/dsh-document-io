@@ -63,8 +63,9 @@ function messages(notes: readonly ReadingNote[], output: NoteOutput) {
   const visual = groups.filter(g => g.action === 'image' && g.where && !output.image && g.sources[0]!.params?.imageHidden !== true);
   const targets = visual.filter(g => g.sources[0]!.params?.imageVisible !== true);
   const batch = output.image ? undefined : imageBatch(targets.flatMap(group => group.sources));
+  const overviewArg = batch && batch.count > 4 ? ', overview=true' : '';
   const action = batch && (targets.length < visual.length ? 'Unseen: ' : '')
-    + 'read_image(pages="' + batch.pages + '")' + (batch.truncated ? ' (first batch)' : '');
+    + 'read_image(pages="' + batch.pages + '"' + overviewArg + ')' + (batch.truncated ? ' (first batch)' : '');
   const messages: string[] = [];
   for (const group of groups) {
     const { where, reasons, sources } = group;

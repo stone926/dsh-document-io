@@ -47,7 +47,7 @@ test('verified soft-mask regions appear in page evidence and link to the image w
   assert.deepEqual(raw.rasterRegions.map(({ placement, sourceLine, bbox }) => [placement, sourceLine ?? null, bbox]), [
     ['above-text', null, [95, 35, 135, 55]], ['next-to-text', 1, [108.5, 142.5, 121.5, 155.5]],
   ]);
-  assert.match(view[1], /1 above, 1 beside text.*pages\/1\]/);
+  assert.match(view[1], /1 above, 1 beside text\. read_image\(pages="1"\)\]/);
   assert.ok(view[1].length <= 64);
   assert.equal(sourceMap.lines[1].reason, 'masked-raster-regions');
   assert.match(raw.text, /left\s*right/);

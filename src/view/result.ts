@@ -27,6 +27,7 @@ export interface ViewResult extends SourceChangeNotice {
   path: string;
   root?: string;
   source?: SourceDto;
+  documentDisclosure?: 'compact';
   mode: Operation['kind'];
   find?: Find;
   hints?: string[];
