@@ -38,6 +38,30 @@ test('a real archive member is read through its inspected entry', () => {
   assert.equal(readEbookZipEntry(archive, entries.find(entry => entry.name === 'mimetype'), 64).toString('ascii'), 'application/epub+zip');
 });
 
+test('EPUB with non-UTF-8 CSS stylesheet degrades gracefully without rejecting chapter text', async t => {
+  const { mkdtemp, rm, writeFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { parseEbook } = await import('../dist/ebook/ebook-parser.js');
+  const { resolveConfig } = await import('../dist/config.js');
+  const dir = await mkdtemp(join(tmpdir(), 'epub-bad-css-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // CSS with GB18030 Chinese comment bytes ("条目", 0xCC 0xF5 is invalid UTF-8)
+  const gbkCss = Buffer.concat([Buffer.from('/* '), Buffer.from([0xcc, 0xf5, 0xc4, 0xbf]), Buffer.from(' */\np { color: #333; }\n')]);
+  const epub = Buffer.from(zipSync({
+    mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+    'META-INF/container.xml': strToU8('<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
+    'OEBPS/content.opf': strToU8('<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Test</dc:title></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="s1" href="style.css" media-type="text/css"/></manifest><spine><itemref idref="c1"/></spine></package>'),
+    'OEBPS/style.css': new Uint8Array(gbkCss),
+    'OEBPS/ch1.xhtml': strToU8('<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" href="style.css"/></head><body><p>正文内容正常可读。</p></body></html>'),
+  }));
+  const filePath = join(dir, 'book.epub');
+  await writeFile(filePath, epub);
+  const parsed = await parseEbook(filePath, 'epub', resolveConfig());
+  assert.match(parsed.view, /正文内容正常可读。/);
+  assert.ok(parsed.warnings.some(w => JSON.stringify(w).includes('EBOOK_EXPORT_STYLESHEET_ENCODING_INVALID')));
+});
+
 test('a member that expands past its declared size is refused as corrupt', () => {
   const content = Buffer.alloc(200000, 0x61);
   for (const declared of [0, 1, 4096, content.length - 1]) {

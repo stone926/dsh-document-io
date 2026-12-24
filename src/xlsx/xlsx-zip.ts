@@ -53,10 +53,11 @@ export function hasZipSignature(bytes: Buffer) {
 }
 
 function zipEnd(bytes: Buffer, failures: ZipFailures = workbookFailures): number {
-  // Some Office writers pad the last partial block after the declared
-  // archive comment. Only a short, all-zero suffix is padding. All offsets
-  // still refer to the untouched source, with the directory ending at EOCD.
-  const paddingLimit = 15;
+  // Some Office writers and block-aligned storage wrappers pad trailing zeros
+  // after the declared archive comment (e.g. 16-byte AES or 512-byte sector
+  // boundaries). Only an all-zero suffix whose central directory still ends
+  // exactly at EOCD is accepted.
+  const paddingLimit = 512;
   let padded: number | undefined;
   for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 65_557 - paddingLimit); at--) {
     if (bytes.readUInt32LE(at) !== END_SIGNATURE) continue;

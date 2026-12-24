@@ -1152,7 +1152,7 @@ async function parseEpub(archive: EbookArchive, builder: Builder, loadPackage?: 
   builder.media = await loadPackage?.(archive, bookMetadata);
   const refs = children(spine, 'itemref');
   const stylesheetPaths = new Set([...items.values()].filter(item => item.attrs['media-type'] === 'text/css').map(item => archivePath(opfPath, item.attrs.href!)));
-  const stylesheetCache = new Map<string, string>();
+  const stylesheetCache = new Map<string, string | undefined>();
   builder.document.navigation = [];
   const ncx = items.get(spine.attrs.toc ?? '') ?? [...items.values()].find(item => item.attrs['media-type'] === 'application/x-dtbncx+xml');
   if (ncx) {
@@ -1196,7 +1196,18 @@ async function parseEpub(archive: EbookArchive, builder: Builder, loadPackage?: 
     stylesheet: reference => {
       if (!reference || /^[a-z][a-z\d+.-]*:|^\/|^\\/i.test(reference)) return undefined;
       const path = archivePath(href, reference); if (!stylesheetPaths.has(path) || !entryMap.has(path)) return undefined;
-      if (!stylesheetCache.has(path)) stylesheetCache.set(path, read(path));
+      if (!stylesheetCache.has(path)) {
+        try {
+          stylesheetCache.set(path, read(path));
+        } catch (error) {
+          if (error instanceof DocumentError && error.code === 'DOCUMENT_CORRUPT' && error.details?.encoding) {
+            stylesheetCache.set(path, undefined);
+            builder.warnings.add(`EBOOK_EXPORT_STYLESHEET_ENCODING_INVALID: Stylesheet ${path} contains invalid text encoding and was skipped.`);
+          } else {
+            throw error;
+          }
+        }
+      }
       return stylesheetCache.get(path);
     },
   });

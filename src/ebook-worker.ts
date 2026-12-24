@@ -108,14 +108,21 @@ async function parse({ source, outputDir, format, config, fingerprint, resourceD
     return epubMediaCatalog(archive, packageAssets);
   });
   const { bytes: sourceBytes, archive } = parsed;
-  const packageStyles = new Map<string, string>(), cssByFile = new Map<string, string>();
+  const packageStyles = new Map<string, string>(), cssByFile = new Map<string, string | undefined>();
   for (const resource of packageAssets.resources ?? []) if (resource.mimeType === 'text/css') {
-    let css = cssByFile.get(resource.path);
-    if (css === undefined) {
+    let css: string | undefined;
+    if (cssByFile.has(resource.path)) {
+      css = cssByFile.get(resource.path);
+    } else {
       const bytes = await readFile(join(outputDir, resource.path));
-      css = new TextDecoder(bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8', { fatal: true }).decode(bytes); cssByFile.set(resource.path, css);
+      try {
+        css = new TextDecoder(bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8', { fatal: true }).decode(bytes);
+      } catch {
+        css = undefined;
+      }
+      cssByFile.set(resource.path, css);
     }
-    packageStyles.set(resource.href, css);
+    if (css !== undefined) packageStyles.set(resource.href, css);
   }
   const css = collectEbookCssReferences(packing.assets, packageStyles, config);
   const fonts = format === 'epub' ? undefined : await extractKindleFontResources(sourceBytes, outputDir, [...new Set(css.map(reference => reference.source).filter(source => /^kindle:embed:/i.test(source)))], config);

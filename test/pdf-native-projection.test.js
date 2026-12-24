@@ -822,6 +822,28 @@ endcmap`, 'latin1'),
   ];
   bindPdfDeclarations(makeObjects(type1Font, Uint8Array.of(0x5A, 0x30), chars3), chars3, 'Z0', 500);
   assert.equal(chars3.every(c => !c.glyphFinding), true);
+
+  // Case 4: Standard homoglyph ToUnicode refinements (/hyphen -> U+2011/U+2212, /space -> U+00A0)
+  // are accepted without tounicode-encoding-disagreement, while true conflicts are still reported.
+  const refineToUni = {
+    stream: Buffer.from(`begincmap
+1 begincodespacerange <00> <ff> endcodespacerange
+3 beginbfchar <2D> <2011> <20> <00A0> <41> <0058> endbfchar
+endcmap`, 'latin1'),
+  };
+  const refineFont = {
+    id: '8 0 R', baseFont: 'T1_0', subtype: 'Type1',
+    toUnicode: refineToUni, toUnicodeId: '9 0 R',
+    forwardEncoding: { differences: new Map([[0x2D, 'hyphen'], [0x20, 'space'], [0x41, 'A']]) },
+  };
+  const chars4 = [
+    { text: '\u2011', bbox: [1, 2, 5, 9], fontName: 'T1_0', textObjectIndex: 1, fontSize: 10, generated: false, unicodeMapError: false },
+    { text: '\u00A0', bbox: [5, 2, 9, 9], fontName: 'T1_0', textObjectIndex: 1, fontSize: 10, generated: false, unicodeMapError: false },
+    { text: 'X', bbox: [9, 2, 16, 9], fontName: 'T1_0', textObjectIndex: 1, fontSize: 10, generated: false, unicodeMapError: false },
+  ];
+  const bound4 = bindPdfDeclarations(makeObjects(refineFont, Uint8Array.of(0x2D, 0x20, 0x41), chars4), chars4, '\u2011\u00A0X', 500);
+  const findings4 = bound4.logical.characters.map(c => c.glyphFinding?.reason);
+  assert.deepEqual(findings4, [undefined, undefined, 'tounicode-encoding-disagreement']);
 });
 
 test('PDF inline graphics support leading, interior, and trailing markers while filtering repeated bullets', () => {

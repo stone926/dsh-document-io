@@ -59,6 +59,12 @@ function encodingWidth(font: FontDeclaration): CodeWidth | undefined {
 
 interface RuleSegment { low: number; high: number; rule?: CMapRule }
 
+function isNullPlaceholderRule(rule: CMapRule): boolean {
+  const dest = rule.destination;
+  if (!dest || !('base' in dest)) return false;
+  return rule.low === rule.high && dest.base.every(byte => byte === 0);
+}
+
 function ruleSegments(rules: CMapRule[]): RuleSegment[] {
   const events = rules.flatMap(rule => [{ position: rule.low, start: true, rule }, { position: rule.high + 1, start: false, rule }]);
   events.sort((left, right) => left.position - right.position);
@@ -67,7 +73,14 @@ function ruleSegments(rules: CMapRule[]): RuleSegment[] {
   let previous = 0;
   for (const { position, start, rule } of events) {
     if (position !== previous && active.size) {
-      segments.push({ low: previous, high: position - 1, rule: active.size === 1 ? active.values().next().value : undefined });
+      let resolved: CMapRule | undefined;
+      if (active.size === 1) {
+        resolved = active.values().next().value;
+      } else {
+        const nonNull = [...active].filter(candidate => !isNullPlaceholderRule(candidate));
+        if (nonNull.length === 1) resolved = nonNull[0];
+      }
+      segments.push({ low: previous, high: position - 1, rule: resolved });
     }
     if (start) active.add(rule);
     else active.delete(rule);

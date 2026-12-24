@@ -17,7 +17,7 @@
 - [数学阅读](../../src/ebook/ebook-mathml.ts)按 MathML 的结构读取 `semantics` 主分支，和 Office 共用 LaTeX 符号、修饰、定界符及缺口表示。分式、根式、上下标、上下限、多重上下标及矩阵用 `$…$` 表达。结构不全时用标注来源的替代文字或在相应位置标出缺项，章节的 `formulas` 保存源片段与读值。
 - [表格判别](../../src/ebook/ebook-layout.ts)按表头、跨度、边框、块内容与完整行形态区分单格正文容器、关系符居中的三列等式和数据表。数据表使用 `projectTable`，嵌套表在父单元格标记 `[table tables/N]`，表格资源保留子表位置与格内内容顺序。Markdown 导出在父格中展开子表。
 - [图文标记](../../src/ebook/ebook-visual.ts)按标题、替代文字、相邻题注与内联 SVG 的可见文本生成 `[figure figures/N · alt "…"]` 和标签。行文中的短字图和装饰符首次提供图像地址，同源同读值的重复符号在原位保留文字，按已核验图像共用资源。`meta/figures/N/record.json` 记录每次出现的来源和可用性。行索引按出现序号记录生成标记在行或单元格中的偏移。[资源核对](../../src/ebook/ebook-figure-marks.ts)将不可用图像标成 `[image unavailable]` 并保留已有说明，同步调整注音与表格偏移。
-- **资产与字体**：`ebook/ebook-images.ts` 与 `image/original-image.ts` 优先直传受支持原始栅格字节，SVG/需转码资产经 Sharp 按需规范化并由 `ebook/ebook-image-cache.ts` 缓存；`ebook/ebook-fonts.ts` 与 `ebook/ebook-kindle-resources.ts` 执行 IDPF/Adobe 及 Kindle FONT 解混淆并由 `font/font-sfnt.ts` 校验；`ebook/ebook-media.ts` 校验并保留本包音视频原字节供离线 HTML 使用。
+- **资产与字体**：`ebook/ebook-images.ts` 与 `image/original-image.ts` 优先直传受支持原始栅格字节，SVG/需转码资产经 Sharp 按需规范化并由 `ebook/ebook-image-cache.ts` 缓存；外部 CSS 样式表含非法文本编码时由 `ebook-parser.ts` 与 `ebook-worker.ts` 跳过该样式表并记录 `EBOOK_EXPORT_STYLESHEET_ENCODING_INVALID`（标记样式字体不确定），不阻断章节正文读取；`ebook/ebook-fonts.ts` 与 `ebook/ebook-kindle-resources.ts` 执行 IDPF/Adobe 及 Kindle FONT 解混淆并由 `font/font-sfnt.ts` 校验；`ebook/ebook-media.ts` 校验并保留本包音视频原字节供离线 HTML 使用。
 
 ## 惰性加载、分块证据与导出
 

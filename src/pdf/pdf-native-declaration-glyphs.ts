@@ -97,6 +97,18 @@ function needsGlyphRecovery(character: { text: string; unicodeMapError?: boolean
 
 const isInvalidUnicodeTarget = (text: string) => /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd\p{Cs}]/u.test(text);
 
+// Standard homoglyph semantic refinements in PDF ToUnicode tables (e.g.
+// /hyphen refined to non-breaking hyphen U+2011, soft hyphen U+00AD, or minus
+// U+2212; /space refined to NBSP U+00A0).
+const TOUNICODE_REFINEMENTS = new Map<string, ReadonlySet<string>>([
+  ['-', new Set(['\u2010', '\u2011', '\u00ad', '\u2212'])],
+  [' ', new Set(['\u00a0'])],
+]);
+
+function isEquivalentToUnicodeRefinement(encodingText: string, declaredText: string): boolean {
+  return TOUNICODE_REFINEMENTS.get(encodingText)?.has(declaredText) === true;
+}
+
 function isVerifiedType3AglGlyph(
   font: PdfDeclarationFont,
   code: PdfToUnicodeCode,
@@ -122,7 +134,7 @@ function glyphFinding(font: PdfDeclarationFont, code: PdfToUnicodeCode, characte
     const encodingName = font.forwardEncoding?.differences.get(byte) ?? font.forwardEncoding?.baseNames?.[byte];
     const trustedName = glyph && cffGlyphAdmission(glyph) ? glyph.glyphName : !font.cff ? encodingName : undefined;
     const encodingText = trustedName && (glyph ? cffGlyphText(trustedName) : glyphNameMapping(trustedName)?.text);
-    if (trustedName && encodingText && encodingText !== code.text) {
+    if (trustedName && encodingText && encodingText !== code.text && !isEquivalentToUnicodeRefinement(encodingText, code.text)) {
       return { reason: 'tounicode-encoding-disagreement', declaredText: code.text, encodingText, glyphName: trustedName };
     }
     if (!encodingText && font.unverifiedEncoding === 'partial-symbolic-tounicode' && glyphName && /[^\x20-\x7e]/u.test(code.text)

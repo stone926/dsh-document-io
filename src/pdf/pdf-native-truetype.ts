@@ -72,7 +72,13 @@ function inspectProgram(bytes: Uint8Array) {
       const start = pos(id), end = pos(id + 1);
       if (start > end || end > glyf.length) return;
       if (text === ' ') {
-        if (start !== end && (end - start < 10 || glyf.readInt16BE(start) !== 0)) return;
+        if (start !== end) {
+          if (end - start < 10) return;
+          const contours = glyf.readInt16BE(start);
+          const emptyBox = glyf.readInt16BE(start + 6) <= glyf.readInt16BE(start + 2)
+            || glyf.readInt16BE(start + 8) <= glyf.readInt16BE(start + 4);
+          if (contours !== 0 && !emptyBox) return;
+        }
       } else {
         if (end - start < 10) return;
         const contours = glyf.readInt16BE(start);

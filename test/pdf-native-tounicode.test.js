@@ -100,6 +100,20 @@ test('overlapping codespaces and duplicate Unicode rules cannot establish a mapp
   assert.deepEqual(decode(font, '303132333435414072'), [mapped(0, '30', 'a'), mapped(1, '31', 'b'),
     failed(2, '32', 'ambiguous'), failed(3, '33', 'ambiguous'), mapped(4, '34', 'e'), mapped(5, '35', 'Z'),
     failed(6, '41', 'ambiguous'), failed(7, '40', 'unmapped'), failed(8, '72', 'ambiguous')]);
+
+  // A later non-null bfchar overrides an earlier <0000> NUL placeholder (e.g. Illustrator/Skia CMaps),
+  // whereas two conflicting non-null targets remain ambiguous.
+  const placeholderOverride = {
+    subtype: 'Type0',
+    encoding: { name: 'Identity-H' },
+    toUnicode: cmap(['<0000><FFFF>'], `
+2 beginbfchar <026C> <0000> <026F> <0033> endbfchar
+2 beginbfchar <026C> <0030> <026F> <0036> endbfchar`),
+  };
+  assert.deepEqual(decode(placeholderOverride, '026C026F'), [
+    mapped(0, '026C', '0'),
+    failed(2, '026F', 'ambiguous'),
+  ]);
 });
 
 test('invalid Unicode destinations and malformed ranges retain source code coverage while 16-bit UTF-16BE bfrange carry succeeds', () => {
