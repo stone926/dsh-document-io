@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { createPdfRuntime, NULL_PTR } from '@embedpdf/engine-runtime';
 import { openPdfiumDocument } from '../dist/pdf/pdfium-engine.js';
-import { PdfiumRuntime } from '../dist/pdf/pdfium-engine-runtime.js';
+import { PdfiumRuntime, pdfiumRuntime } from '../dist/pdf/pdfium-engine-runtime.js';
 import { pdfiumBaseFont, pdfiumFontEvidence } from '../dist/pdf/pdfium-engine-font.js';
 import { decodePdfPua } from '../dist/pdf/pdf-native-pua.js';
 import { pdfDocumentBytes } from './pdf-native-fixture.js';
@@ -119,13 +119,14 @@ test('a Type 3 glyph program named Symbol cannot attest to an embedded encoding'
 
 for (const prefer of ['auto', 'wasm']) {
   test(`font name and embedded bytes use the ${prefer} runtime ABI`, async () => {
-    const module = await createPdfRuntime({ prefer });
-    if (prefer === 'wasm') assert.equal(module.kind, 'wasm');
-    const runtime = new PdfiumRuntime(module, NULL_PTR, {}, {});
+    const isolatedWasm = prefer === 'wasm';
+    const module = isolatedWasm ? await createPdfRuntime({ prefer: 'wasm' }) : undefined;
+    if (module) assert.equal(module.kind, 'wasm');
+    const runtime = isolatedWasm ? new PdfiumRuntime(module, NULL_PTR, {}, {}) : await pdfiumRuntime();
     const { api, mem } = runtime;
     const data = Buffer.from(cffPrograms['Symbol-Regular'], 'base64');
     const bytes = fixture({ embeddedFont: { format: 'cff', data } });
-    api.FPDF_InitLibrary();
+    if (isolatedWasm) api.FPDF_InitLibrary();
     let input = NULL_PTR, document = NULL_PTR, page = NULL_PTR, textPage = NULL_PTR;
     try {
       input = runtime.alloc(bytes.length);
@@ -150,8 +151,10 @@ for (const prefer of ['auto', 'wasm']) {
       if (page) api.FPDF_ClosePage(page);
       if (document) api.FPDF_CloseDocument(document);
       if (input) runtime.free(input);
-      api.FPDF_DestroyLibrary();
-      await module.destroy();
+      if (isolatedWasm) {
+        api.FPDF_DestroyLibrary();
+        await module.destroy();
+      }
     }
   });
 }

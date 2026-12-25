@@ -50,6 +50,7 @@ const ISOLATION_PATTERNS = [
   /\bt\.mock\b|Date\.now\s*=|globalThis\.|\.prototype\.\w+\s*=/,
   /\bnativeOfficeTest\b/,
   /Module\._load|require\.cache|SHARP_UNAVAILABLE|sharpUnavailable|PdfPageCache/,
+  /\b(?:FPDF_DestroyLibrary|createPdfRuntime)\b/,
 ];
 
 const hasGlobChars = value => /[*?[\]{}]/.test(value);
@@ -215,9 +216,9 @@ function runJob(job, forwardedFlags, env) {
     child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
     child.on('error', error => {
-      resolveJob({ job, code: 1, report: null, stdout, stderr: `${stderr}\n${error.message}`.trim() });
+      resolveJob({ job, code: 1, signal: null, report: null, stdout, stderr: `${stderr}\n${error.message}`.trim() });
     });
-    child.on('close', code => {
+    child.on('close', (code, signal) => {
       let report = null;
       const noise = [];
       for (const line of stdout.split(/\r?\n/)) {
@@ -227,7 +228,7 @@ function runJob(job, forwardedFlags, env) {
           noise.push(line);
         }
       }
-      resolveJob({ job, code: code ?? 1, report, stdout: noise.join('\n'), stderr: stderr.trim() });
+      resolveJob({ job, code: code ?? 1, signal: signal ?? null, report, stdout: noise.join('\n'), stderr: stderr.trim() });
     });
   });
 }
@@ -314,7 +315,8 @@ async function runShardedSuite(entries, flags, { concurrency, profile }) {
       else if (failure.error?.message) console.error(`  ${failure.error.message}`);
     }
     for (const crashed of crashedJobs) {
-      console.error(`\n✖ Job ${crashed.job.label} exited with code ${crashed.code}`);
+      const reason = crashed.signal ? `signal ${crashed.signal}` : `code ${crashed.code}`;
+      console.error(`\n✖ Job ${crashed.job.label} exited with ${reason}`);
       if (crashed.stderr) console.error(crashed.stderr);
       if (crashed.stdout) console.error(crashed.stdout);
     }
