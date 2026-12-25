@@ -1,4 +1,5 @@
 import type { DefaultTreeAdapterMap } from 'parse5';
+import { ebookCssImports, type EbookCssImport } from './ebook-css-resources.js';
 
 type Element = DefaultTreeAdapterMap['element'];
 export interface EbookStylesheet { href: string; source: string; unevaluated: string[] }
@@ -7,10 +8,18 @@ export interface EbookStyle { values: Record<string, string>; evidence: StyleEvi
 interface Declaration { property: string; value: string; important: boolean }
 interface Rule { selector: string; parts: string[]; relations: string[]; specificity: number; declarations: Declaration[]; key: string }
 export interface EbookFontFace { family: string; descriptors: ReadonlyMap<string, string>; href: string }
-interface CompiledStylesheet { rules: Rule[]; unevaluated: string[]; faces: Omit<EbookFontFace, 'href'>[]; uncertainFonts: boolean }
+export type StylesheetImportResolver = (baseHref: string, reference: string) => { css: string; resolvedHref: string; uncertainFonts?: boolean } | undefined;
+interface CompiledStylesheet { rules: Rule[]; unevaluated: string[]; faces: Omit<EbookFontFace, 'href'>[]; imports: EbookCssImport[]; uncertainFonts: boolean }
 const inherited = new Set(['color', 'font-size', 'font-family', 'font-style', 'font-weight', 'line-height', 'text-align', 'text-indent', 'visibility', 'writing-mode', '-webkit-writing-mode', 'list-style-type']);
-const properties = new Set([...inherited, 'display', 'opacity', 'height', 'width', 'text-decoration', 'vertical-align', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left']);
+const properties = new Set([...inherited, 'display', 'opacity', 'height', 'width', 'text-decoration', 'vertical-align', 'background-image', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left']);
 const attribute = (node: Element, name: string) => node.attrs.find(item => item.name === name)?.value ?? '';
+
+const HTML_FONT_SIZES: Readonly<Record<string, string>> = {
+  '1': '0.63em', '2': '0.83em', '3': '1em', '4': '1.17em', '5': '1.5em', '6': '2em', '7': '3em',
+  '-2': '0.63em', '-1': '0.83em', '+0': '1em', '+1': '1.17em', '+2': '1.5em', '+3': '2em', '+4': '3em',
+};
+const ALIGNABLE_TAGS = new Set(['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'td', 'th', 'caption', 'blockquote']);
+const UNIFORM_HEADING_WRAPPERS = new Set(['font', 'b', 'strong', 'span', 'a']);
 
 function withoutComments(source: string) {
   let result = '', quote = '';
@@ -50,6 +59,9 @@ function declarations(source: string): Declaration[] {
     } else if (property === 'list-style') {
       const type = value.split(/\s+/).find(part => /^(?:none|disc|circle|square|decimal|lower-alpha|upper-alpha|lower-roman|upper-roman)$/.test(part));
       if (type) result.push({ property: 'list-style-type', value: type, important });
+    } else if (property === 'background') {
+      if (/\burl\s*\(/i.test(value)) result.push({ property: 'background-image', value, important });
+      else if (/\bnone\b/i.test(value)) result.push({ property: 'background-image', value: 'none', important });
     } else if (properties.has(property)) result.push({ property, value, important });
   }
   return result;
@@ -93,8 +105,12 @@ export class EbookStylesheetCache {
 
   get(source: string): CompiledStylesheet {
     const cached = this.compiled.get(source);
-    if (cached) return cached;
-    const sheet: CompiledStylesheet = { rules: [], unevaluated: [], faces: [], uncertainFonts: false };
+    if (cached) {
+      this.compiled.delete(source);
+      this.compiled.set(source, cached);
+      return cached;
+    }
+    const sheet: CompiledStylesheet = { rules: [], unevaluated: [], faces: [], imports: [], uncertainFonts: false };
     const css = withoutComments(source), ranges: { selector: string; body: string; nested: boolean }[] = [];
     let start = 0, body = 0, depth = 0, quote = '', nested = false, head = '';
     for (let i = 0; i < css.length; i++) {
@@ -106,7 +122,10 @@ export class EbookStylesheetCache {
       else if (char === '}' && depth && !--depth) { ranges.push({ selector: head, body: css.slice(body, i), nested }); start = i + 1; }
     }
     if (css.slice(start).trim()) sheet.unevaluated.push(css.slice(start).trim());
-    sheet.uncertainFonts = sheet.unevaluated.some(statement => /@(?:import|layer)\b/i.test(statement));
+    try { sheet.imports = ebookCssImports(source); } catch { sheet.uncertainFonts = true; }
+    const recognizedImports = new Set(sheet.imports.map(item => withoutComments(item.statement).trim()));
+    sheet.uncertainFonts ||= sheet.unevaluated.some(statement =>
+      /@layer\b/i.test(statement) || (/@import\b/i.test(statement) && !recognizedImports.has(statement)));
     for (const range of ranges) {
       if (!range.nested && /^@font-face$/i.test(range.selector)) {
         if (sheet.rules.length + sheet.faces.length >= this.maxRules) this.exceeded();
@@ -135,7 +154,7 @@ export class EbookStylesheetCache {
       }
     }
     if (source.length <= 512 * 1024 && sheet.rules.length + sheet.faces.length <= 4_096) {
-      if (this.compiled.size === 8) this.compiled.delete(this.compiled.keys().next().value!);
+      if (this.compiled.size >= 32) this.compiled.delete(this.compiled.keys().next().value!);
       this.compiled.set(source, sheet);
     }
     return sheet;
@@ -158,28 +177,58 @@ export class EbookStyles {
   private readonly candidates = new Map<string, number[]>();
   private readonly cache = new WeakMap<Element, EbookStyle>();
   private readonly faces = new Map<string, EbookFontFace[]>();
+  private readonly sheetBases = new Map<string, string>();
   private faceCount = 0;
   uncertainFonts = false;
 
   constructor(private readonly maxRules: number, private readonly exceeded: () => never, private readonly sheets: EbookStylesheetCache) {}
 
-  add(href: string, source: string) {
-    const { rules, unevaluated, faces, uncertainFonts } = this.sheets.get(source);
-    if (this.rules.length + this.faceCount + rules.length + faces.length > this.maxRules) this.exceeded();
-    this.faceCount += faces.length;
-    this.uncertainFonts ||= uncertainFonts;
-    for (const face of faces) {
-      const entries = this.faces.get(face.family) ?? [];
-      entries.push({ ...face, href });
-      this.faces.set(face.family, entries);
-    }
-    this.stylesheets.push({ href, source, unevaluated });
-    for (const rule of rules) {
-      const indexes = this.candidates.get(rule.key) ?? [];
-      indexes.push(this.rules.length);
-      this.candidates.set(rule.key, indexes);
-      this.rules.push({ rule, href });
-    }
+  baseHref(originHref: string, fallback: string): string {
+    return this.sheetBases.get(originHref) ?? fallback;
+  }
+
+  add(href: string, source: string, options?: { baseHref?: string; resolveImport?: StylesheetImportResolver; maxImportDepth?: number }) {
+    const topBase = options?.baseHref ?? href;
+    const maxDepth = options?.maxImportDepth ?? 32;
+    const applySheet = (displayHref: string, canonicalBase: string, css: string, isRoot: boolean, activeStack: Set<string>, depth: number) => {
+      const { rules, unevaluated, faces, imports, uncertainFonts } = this.sheets.get(css);
+      const resolvedStatements = new Set<string>();
+      for (const imp of imports) {
+        if (imp.conditional || !options?.resolveImport || depth >= maxDepth) {
+          this.uncertainFonts = true;
+          continue;
+        }
+        const loaded = options.resolveImport(canonicalBase, imp.source);
+        if (!loaded || activeStack.has(loaded.resolvedHref)) {
+          this.uncertainFonts = true;
+          continue;
+        }
+        resolvedStatements.add(withoutComments(imp.statement).trim());
+        if (loaded.uncertainFonts) this.uncertainFonts = true;
+        activeStack.add(loaded.resolvedHref);
+        applySheet(loaded.resolvedHref, loaded.resolvedHref, loaded.css, false, activeStack, depth + 1);
+        activeStack.delete(loaded.resolvedHref);
+      }
+      if (this.rules.length + this.faceCount + rules.length + faces.length > this.maxRules) this.exceeded();
+      this.faceCount += faces.length;
+      this.uncertainFonts ||= uncertainFonts;
+      this.sheetBases.set(displayHref, canonicalBase);
+      for (const face of faces) {
+        const entries = this.faces.get(face.family) ?? [];
+        entries.push({ ...face, href: canonicalBase });
+        this.faces.set(face.family, entries);
+      }
+      if (isRoot) {
+        this.stylesheets.push({ href, source: css, unevaluated: unevaluated.filter(statement => !resolvedStatements.has(statement)) });
+      }
+      for (const rule of rules) {
+        const indexes = this.candidates.get(rule.key) ?? [];
+        indexes.push(this.rules.length);
+        this.candidates.set(rule.key, indexes);
+        this.rules.push({ rule, href: displayHref });
+      }
+    };
+    applySheet(href, topBase, source, true, new Set([topBase]), 0);
   }
 
   fontFaces(node: Element): readonly EbookFontFace[] {
@@ -217,13 +266,24 @@ export class EbookStyles {
     }
     const apply = (items: Declaration[], specificity: number, rule: string, href: string) => {
       for (const item of items) {
-        const rank = (item.important ? 1e15 : 0) + specificity; if (rank < (ranks.get(item.property) ?? -1)) continue;
+        const rank = (item.important ? 1e15 : 0) + specificity; if (rank < (ranks.get(item.property) ?? -Infinity)) continue;
         ranks.set(item.property, rank); own[item.property] = item.value;
         const value = item.value === 'inherit' || item.value === 'unset' && inherited.has(item.property) ? parent?.values[item.property] : /^(?:initial|unset)$/.test(item.value) ? undefined : item.value;
         if (value === undefined) delete values[item.property]; else values[item.property] = value;
         evidence.set(item.property, { property: item.property, value: item.value, selector: rule, href, important: item.important });
       }
     };
+    const hints: Declaration[] = [];
+    if (node.tagName === 'font') {
+      const size = HTML_FONT_SIZES[attribute(node, 'size').trim()];
+      if (size) hints.push({ property: 'font-size', value: size, important: false });
+    } else if (ALIGNABLE_TAGS.has(node.tagName)) {
+      const align = attribute(node, 'align').trim().toLowerCase();
+      if (align === 'left' || align === 'right' || align === 'center' || align === 'justify') {
+        hints.push({ property: 'text-align', value: align, important: false });
+      }
+    }
+    if (hints.length) apply(hints, -1, '[presentational]', '#html-presentational');
     const indexes = new Set<number>();
     for (const key of ['*', node.tagName, `#${attribute(node, 'id')}`, ...attribute(node, 'class').split(/\s+/).filter(Boolean).map(value => `.${value}`)]) for (const index of this.candidates.get(key) ?? []) indexes.add(index);
     for (const index of [...indexes].sort((a, b) => a - b)) { const { rule, href } = this.rules[index]!; if (matches(node, rule)) apply(rule.declarations, rule.specificity, rule.selector, href); }
@@ -233,14 +293,62 @@ export class EbookStyles {
   }
 }
 
-function em(value: string | undefined) { return value && /^-?(?:\d*\.)?\d+(?:em)?$/.test(value) ? Number.parseFloat(value) : undefined; }
-export function styleHeading(style: EbookStyle): number | undefined {
-  const size = em(style.own['font-size']);
-  if (size !== undefined && size >= 1.2 && (style.values['text-align'] === 'center' || /^(?:bold|[6-9]00)$/.test(style.values['font-weight'] ?? ''))) return size >= 1.7 ? 1 : 2;
-  if (style.values['text-align'] === 'center' && (em(style.own['margin-top']) ?? 0) >= 1 && (em(style.own['margin-bottom']) ?? 0) >= 0.5) return 3;
+const CSS_FONT_SIZE_KEYWORDS: Readonly<Record<string, number>> = {
+  large: 1.2, 'x-large': 1.5, 'xx-large': 2, 'xxx-large': 3,
+};
+function spacingEm(value: string | undefined) {
+  return value && /^-?(?:\d*\.)?\d+(?:r?em)?$/i.test(value) ? Number.parseFloat(value) : undefined;
+}
+function fontSizeEm(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim().toLowerCase();
+  if (Object.hasOwn(CSS_FONT_SIZE_KEYWORDS, trimmed)) return CSS_FONT_SIZE_KEYWORDS[trimmed];
+  if (/^-?(?:\d*\.)?\d+%$/.test(trimmed)) return Number.parseFloat(trimmed) / 100;
+  return spacingEm(trimmed);
+}
+export function styleHeading(style: EbookStyle, options?: { allowMarginOnly?: boolean; tocTargeted?: boolean }): number | undefined {
+  const size = fontSizeEm(style.own['font-size']);
+  const bold = /^(?:bold|[6-9]00)$/.test(style.values['font-weight'] ?? '');
+  const centered = style.values['text-align'] === 'center';
+  if (size !== undefined && size >= 1.2 && (centered || bold || options?.tocTargeted)) return size >= 1.7 ? 1 : 2;
+  if (options?.allowMarginOnly !== false && centered && (spacingEm(style.own['margin-top']) ?? 0) >= 1 && (spacingEm(style.own['margin-bottom']) ?? 0) >= 0.5) return 3;
   return undefined;
 }
-export function styleIndented(style: EbookStyle) { return (em(style.own['margin-left']) ?? 0) >= 1 && (em(style.own['margin-right']) ?? 0) >= 1; }
+/**
+ * Detect a heading on a paragraph or leaf block whose entire visible text is wrapped
+ * in a uniform presentational/styled inline chain (e.g. MOBI6 `<p><font size="7"><b>Title</b></font></p>`
+ * or EBPAJ `<p id="toc-001"><span class="font-1em30">Chapter 1</span></p>`).
+ */
+export function uniformInlineHeading(node: Element, styles: EbookStyles, options?: { tocTargeted?: boolean }): number | undefined {
+  const outer = styles.style(node);
+  let current: Element = node;
+  let size: number | undefined;
+  let bold = /^(?:bold|[6-9]00)$/.test(outer.values['font-weight'] ?? '');
+  const centered = outer.values['text-align'] === 'center';
+  for (let depth = 0; depth < 8; depth++) {
+    const meaningful = current.childNodes.filter(child => {
+      if ('value' in child) return child.nodeName === '#text' && Boolean(child.value.trim());
+      if (!('tagName' in child)) return false;
+      if (child.tagName === 'a' && !child.childNodes.length) return false;
+      return true;
+    });
+    if (meaningful.length !== 1) break;
+    const only = meaningful[0]!;
+    if (!('tagName' in only) || !UNIFORM_HEADING_WRAPPERS.has(only.tagName)) break;
+    current = only;
+    const style = styles.style(current);
+    const localSize = fontSizeEm(style.own['font-size']);
+    if (localSize !== undefined) size = localSize;
+    if (current.tagName === 'b' || current.tagName === 'strong' || /^(?:bold|[6-9]00)$/.test(style.own['font-weight'] ?? '')) {
+      bold = true;
+    } else if (/^(?:normal|[1-5]00)$/.test(style.own['font-weight'] ?? '')) {
+      bold = false;
+    }
+  }
+  if (size !== undefined && size >= 1.2 && (centered || bold || options?.tocTargeted)) return size >= 1.7 ? 1 : 2;
+  return undefined;
+}
+export function styleIndented(style: EbookStyle) { return (spacingEm(style.own['margin-left']) ?? 0) >= 1 && (spacingEm(style.own['margin-right']) ?? 0) >= 1; }
 export function inlineScript(tag: string, style: EbookStyle): 'sub' | 'super' | undefined {
   const alignment = style.values['vertical-align'];
   if (alignment === 'sub' || alignment === 'super') return alignment;

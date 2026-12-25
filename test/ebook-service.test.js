@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { zipSync, strToU8 } from 'fflate';
+import sharp from 'sharp';
 import { fontWithCmap } from './word-embedded-font-fixture.js';
 import { DocumentService } from '../dist/document-service.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
@@ -11,13 +12,13 @@ import { documentFormat } from '../dist/host/source.js';
 import { NodeDocumentJobs } from '../dist/node-document-jobs.js';
 import { sharedWorkers } from './helpers/worker-pool.js';
 
-function book({ missing = false } = {}) {
+function book({ missing = false, missingAll = false } = {}) {
   return Buffer.from(zipSync({
     mimetype: [strToU8('application/epub+zip'), { level: 0 }],
     'META-INF/container.xml': strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
     'OPS/package.opf': strToU8('<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>阅读回归书</dc:title><dc:creator>Test author</dc:creator><dc:language>zh</dc:language></metadata><manifest><item id="two" href="two.xhtml" media-type="application/xhtml+xml"/><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>'),
-    'OPS/two.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第二章</h1><p>最后一个段落，尾部完整。</p></body></html>'),
-    ...(!missing ? { 'OPS/one.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><body><h1 id="chapter-one">第一章</h1><p>中文与 emoji 😀，literal &amp; &lt;tag&gt;。</p><p>H<sub>2</sub>O and E=mc<sup>2</sup></p><table><tr><th>列 A</th><th>列 B</th></tr><tr><td>甲</td><td>乙</td></tr></table><img src="missing.png" alt="图像替代文本"/><script>DO_NOT_EXECUTE_OR_INCLUDE</script></body></html>') } : {}),
+    ...(!missingAll ? { 'OPS/two.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第二章</h1><p>最后一个段落，尾部完整。</p></body></html>') } : {}),
+    ...(!missing && !missingAll ? { 'OPS/one.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><body><h1 id="chapter-one">第一章</h1><p>中文与 emoji 😀，literal &amp; &lt;tag&gt;。</p><p>H<sub>2</sub>O and E=mc<sup>2</sup></p><table><tr><th>列 A</th><th>列 B</th></tr><tr><td>甲</td><td>乙</td></tr></table><img src="missing.png" alt="图像替代文本"/><script>DO_NOT_EXECUTE_OR_INCLUDE</script></body></html>') } : {}),
   }));
 }
 
@@ -90,9 +91,15 @@ test('ebook extension detection and shared selectors reject unsupported fixed pa
   await assert.rejects(service.readResource({ ...args, selection: { sheet: 'Sheet1' } }), { code: 'INVALID_ARGS' });
 });
 
-test('incomplete EPUB fails without publishing a partial reading', async t => {
+test('EPUB with all spine resources missing fails while partially missing spine degrades with explicit loss warning', async t => {
   const { service, args } = await setup(t);
-  await assert.rejects(service.readResource({ ...args, source: source(book({ missing: true })) }), { code: 'DOCUMENT_CORRUPT' });
+  await assert.rejects(service.readResource({ ...args, source: source(book({ missingAll: true })) }), { code: 'DOCUMENT_CORRUPT' });
+  const partial = await service.readResource({ ...args, source: source(book({ missing: true }), 'partial.epub') });
+  assert.equal(partial.facts.quality, 'known-loss');
+  assert.ok(partial.lines.some(line => line.text.includes('第二章')));
+  assert.ok(partial.alerts.some(alert => alert.code === 'EBOOK_SPINE_RESOURCE_MISSING'));
+  const ledger = await service.readResource({ ...args, source: source(book({ missing: true }), 'partial.epub'), resourceUri: partial.resourceUri.replace(/reading\.txt$/, 'issues.txt') });
+  assert.match(ledger.lines.map(line => line.text).join('\n'), /EBOOK_SPINE_RESOURCE_MISSING/);
 });
 
 test('EPUB content is identified behind an Office extension', async t => {
@@ -171,4 +178,39 @@ test('ambiguous EPUB characters preserve every location in the source map and de
   const ledger = await read('issues.txt');
   assert.equal(ledger.match(/SYMBOL_PUA_UNMAPPED/g).length, 1);
   assert.equal(ledger.match(/Possible readings · /g).length, 1);
+});
+
+test('visual-only CSS background sections and ruby gaiji images deliver real figure pixels without duplicate stylesheet assets', async t => {
+  const { service, args } = await setup(t);
+  const bgPng = await sharp({ create: { width: 4, height: 3, channels: 4, background: '#114488' } }).png().toBuffer();
+  const gaijiPng = await sharp({ create: { width: 2, height: 2, channels: 4, background: '#884411' } }).png().toBuffer();
+  args.source = source(Buffer.from(zipSync({
+    mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+    'META-INF/container.xml': strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
+    'OPS/book.opf': strToU8('<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Visual</dc:title></metadata><manifest>'
+      + '<item id="s1" href="Text/part.xhtml" media-type="application/xhtml+xml"/>'
+      + '<item id="s2" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>'
+      + '<item id="css" href="Styles/part.css" media-type="text/css"/>'
+      + '<item id="bg" href="Images/divider.png" media-type="image/png"/>'
+      + '<item id="g" href="Images/gaiji.png" media-type="image/png"/>'
+      + '</manifest><spine><itemref idref="s1"/><itemref idref="s2"/></spine></package>'),
+    'OPS/Styles/part.css': strToU8('body.divider { background-image: url(../Images/divider.png); }'),
+    'OPS/Text/part.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title></title><link rel="stylesheet" href="../Styles/part.css"/></head><body class="divider"></body></html>'),
+    'OPS/Text/ch1.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>一</title></head><body><p><ruby>去<rt>チー</rt><img src="../Images/gaiji.png" alt=""/><rt>ナー</rt>啊<rt>ア</rt></ruby></p></body></html>'),
+    'OPS/Images/divider.png': bgPng,
+    'OPS/Images/gaiji.png': gaijiPng,
+  })), 'visual.epub');
+  const root = await service.readResource({ ...args, limit: 200 });
+  assert.deepEqual(root.lines.map(line => line.text), [
+    '[figure figures/1]',
+    '去(チー)[figure figures/2](ナー)啊(ア)',
+  ]);
+  assert.ok(!root.alerts.some(alert => alert.code === 'EBOOK_EMPTY_SECTION'));
+  assert.equal(root.references.filter(ref => ref.kind === 'image').length, 2);
+  for (const [index, dims] of [[1, [4, 3]], [2, [2, 2]]]) {
+    const imgUri = root.resourceUri.replace(/reading\.txt$/, `figures/${index}/image.png`);
+    const rendered = await service.renderResource({ ...args, resourceUri: imgUri });
+    assert.equal(rendered.width, dims[0]);
+    assert.equal(rendered.height, dims[1]);
+  }
 });

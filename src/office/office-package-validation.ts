@@ -1,5 +1,6 @@
 import { crc32 } from 'node:zlib';
 import { zipMemberChunks } from '../zip-inflate.js';
+import { findZipEndOfCentralDirectory } from '../zip-eocd.js';
 import { DEFAULT_CONFIG } from '../config.js';
 import type { OfficeConversionExportFormat, OpenDocumentFormat } from '../document-formats.js';
 import { DocumentError, aborted, abortError } from '../errors.js';
@@ -33,10 +34,8 @@ async function validateZipContainer(
     if (!(bytes instanceof Uint8Array)) throw invalid();
     const data = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     aborted(signal);
-    let eocd = -1;
-    for (let pos = data.length - 22; pos >= Math.max(0, data.length - 65557); pos--) {
-      if (data.readUInt32LE(pos) === 0x06054b50 && pos + 22 + data.readUInt16LE(pos + 20) === data.length) { eocd = pos; break; }
-    }
+    const end = findZipEndOfCentralDirectory(data);
+    const eocd = end.ok ? end.offset : -1;
     if (eocd < 0 || data.readUInt16LE(eocd + 4) !== 0 || data.readUInt16LE(eocd + 6) !== 0) throw invalid();
     const count = data.readUInt16LE(eocd + 10);
     const centralSize = data.readUInt32LE(eocd + 12);

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { DEFAULT_CONFIG, positiveConfigValue } from '../config.js';
 import { DocumentError } from '../errors.js';
+import { validateFontContainer } from '../font/font-sfnt.js';
 import type { DocumentConfig } from '../service-types.js';
 
 export interface KindleFontResource {
@@ -50,21 +51,9 @@ export function kindleResourceRecord(bytes: Buffer, reference: string, maxBytes:
 }
 
 function fontType(bytes: Buffer): { extension: string; mimeType: string } {
-  if (bytes.length < 12) corrupt('Truncated Kindle font data.');
-  const magic = bytes.toString('ascii', 0, 4);
-  if (magic === 'wOFF' || magic === 'wOF2') {
-    const header = magic === 'wOFF' ? 44 : 48;
-    if (bytes.length < header || bytes.readUInt32BE(8) !== bytes.length || !bytes.readUInt16BE(12)) corrupt('Invalid Kindle WOFF font header.');
-    return { extension: magic === 'wOFF' ? 'woff' : 'woff2', mimeType: magic === 'wOFF' ? 'font/woff' : 'font/woff2' };
-  }
-  if (bytes.readUInt32BE(0) !== 0x00010000 && !['OTTO', 'true'].includes(magic)) corrupt('Unrecognized Kindle font data.');
-  const tables = bytes.readUInt16BE(4), directoryEnd = 12 + tables * 16;
-  if (!tables || directoryEnd > bytes.length) corrupt('Invalid Kindle font table directory.');
-  for (let i = 0; i < tables; i++) {
-    const at = 12 + i * 16, offset = bytes.readUInt32BE(at + 8), length = bytes.readUInt32BE(at + 12);
-    if (offset < directoryEnd || offset + length > bytes.length) corrupt('Kindle font table exceeds decoded data.');
-  }
-  return { extension: magic === 'OTTO' ? 'otf' : 'ttf', mimeType: magic === 'OTTO' ? 'font/otf' : 'font/ttf' };
+  const container = validateFontContainer(bytes);
+  if (!container || container.kind === 'ttc') corrupt('Invalid or unrecognized Kindle font data.');
+  return { extension: container.extension, mimeType: container.mimeType };
 }
 
 export function decodeKindleFont(record: Buffer, maxBytes: number): { bytes: Buffer; extension: string; mimeType: string } {

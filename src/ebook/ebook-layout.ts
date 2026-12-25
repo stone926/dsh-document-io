@@ -39,8 +39,10 @@ export function ebookLayout(table: Element, hidden: (n: Element) => unknown):
   }
   if (cells.length === 1 && cells[0]!.length === 1) {
     const cell = cells[0]![0]!;
-    const block = cell.childNodes.some(c => 'tagName' in c && /^(?:div|p|section|aside|table|figure|blockquote|pre|ol|ul)$/u.test(c.tagName));
-    if (presentation || block && (attr(table, 'border') === '0' || has(table, /^(?:cellpadding|cellspacing)$/u))) {
+    const blockChildren = cell.childNodes.filter(c => 'tagName' in c && /^(?:div|p|section|aside|table|figure|blockquote|pre|ol|ul|h[1-6])$/u.test(c.tagName));
+    const hasNestedTable = blockChildren.some(c => 'tagName' in c && c.tagName === 'table');
+    const explicitLayout = presentation || (blockChildren.length > 0 && (attr(table, 'border') === '0' || has(table, /^(?:cellpadding|cellspacing)$/u)));
+    if (explicitLayout || (!hasNestedTable && blockChildren.length >= 2)) {
       return { kind: 'container', cell } as const;
     }
   }

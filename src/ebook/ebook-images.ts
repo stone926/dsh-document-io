@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { join, posix } from 'node:path';
+import { join } from 'node:path';
 import { parse, serializeOuter, type DefaultTreeAdapterMap } from 'parse5';
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment';
 import { imageExtension } from '../image/image-delivery.js';
@@ -8,6 +8,7 @@ import { inspectOriginalImage, sniffOriginalImageMediaType } from '../image/orig
 import { pngAnimation } from '../image/png-animation.js';
 import { EbookArchive } from './ebook-archive.js';
 import { inspectKindleResourceRecords } from './ebook-kindle-resources.js';
+import { resolveEpubArchivePath } from './ebook-paths.js';
 import type { EbookImageSourceRange } from './ebook-image-source.js';
 import { DEFAULT_CONFIG, positiveConfigValue } from '../config.js';
 import { DocumentError, memoryFailure } from '../errors.js';
@@ -96,14 +97,12 @@ export function assertSafeEbookSvg(bytes: Uint8Array, controlledDataImages: Read
 }
 
 function epubPath(base: string, source: string): string {
-  source = source.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
-  if (/^[a-z][a-z\d+.-]*:|^[\/\\]/i.test(source) || source.includes('\\')) error('EBOOK_IMAGE_EXTERNAL_REFERENCE', 'Image reference is external or absolute.');
-  let decoded: string;
-  try { decoded = decodeURIComponent(source.split('#')[0]!.split('?')[0]!); } catch { error('EBOOK_IMAGE_INVALID_REFERENCE', 'Image reference has invalid URI encoding.'); }
-  if (!decoded || /[\0\\]/.test(decoded) || decoded.startsWith('/') || /^[a-z][a-z\d+.-]*:/i.test(decoded)) error('EBOOK_IMAGE_INVALID_REFERENCE', 'Image reference is invalid.');
-  const path = posix.normalize(posix.join(posix.dirname(base), decoded));
-  if (path === '..' || path.startsWith('../')) error('EBOOK_IMAGE_INVALID_REFERENCE', 'Image reference escapes the archive.');
-  return path;
+  const resolved = resolveEpubArchivePath(base, source, { trim: true });
+  if (resolved.ok) return resolved.path;
+  if (resolved.reason === 'external') error('EBOOK_IMAGE_EXTERNAL_REFERENCE', 'Image reference is external or absolute.');
+  if (resolved.reason === 'invalid-encoding') error('EBOOK_IMAGE_INVALID_REFERENCE', 'Image reference has invalid URI encoding.');
+  if (resolved.reason === 'escape') error('EBOOK_IMAGE_INVALID_REFERENCE', 'Image reference escapes the archive.');
+  error('EBOOK_IMAGE_INVALID_REFERENCE', 'Image reference is invalid.');
 }
 function dataImage(source: string, maxBytes: number): Buffer | undefined {
   if (!/^data:/i.test(source)) return undefined;

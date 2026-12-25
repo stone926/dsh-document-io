@@ -1,4 +1,3 @@
-import { posix } from 'node:path';
 import type { DocumentConfig } from './service-types.js';
 import type { WorkerResult } from './worker-types.js';
 import type { LineBlock } from './grid-types.js';
@@ -6,6 +5,7 @@ import { DocumentError } from './errors.js';
 import { isEbook, isWorkbook, isPresentation } from './document-formats.js';
 import { unpackEbook, EBOOK_SOURCES } from './ebook/ebook-packing.js';
 import type { EbookDocument } from './ebook/ebook-parser.js';
+import { tryResolveEpubArchivePath } from './ebook/ebook-paths.js';
 import { keepDecodedStructure } from './decoded-structure.js';
 import { EBOOK_READING_LINE_LIMIT } from './ebook/ebook-reading.js';
 import { isLineMarker, validLineMarker } from './line-marker.js';
@@ -52,18 +52,12 @@ function validateEbookDocument(document: Record<string, unknown>, metadata: Work
     if (typeof from !== 'string' || typeof reference !== 'string') return;
     let links = targets.get(from); if (!links) targets.set(from, links = new Set()); links.add(reference);
   };
-  const targetPath = (from: string, reference: string) => {
-    if (/^[a-z][a-z\d+.-]*:|^\/|^\\/i.test(reference) || reference.includes('\\')) return;
-    try {
-      const path = reference.split('#')[0]!.split('?')[0]!; if (!path) return from;
-      const decoded = decodeURIComponent(path); if (!decoded || decoded.includes('\0') || decoded.includes('\\') || decoded.startsWith('/')) return;
-      const href = posix.normalize(posix.join(posix.dirname(from), decoded)); return href === '..' || href.startsWith('../') ? undefined : href;
-    } catch { return; }
-  };
+  const targetPath = (from: string, reference: string) => tryResolveEpubArchivePath(from, reference, { allowEmptyPath: true });
   if (format === 'epub' && Array.isArray(document.navigation)) {
     for (const entry of document.navigation) if (isProtocolObject(entry)) target(entry.sourceHref, entry.href);
   }
-  let spineOrdinal = 0, linked = false;
+  const hasMissingSpine = (metadata.warnings ?? []).some(warning => warning.startsWith('EBOOK_SPINE_RESOURCE_MISSING:'));
+  let spineOrdinal = 0, loadedSpine = 0, linked = false;
   for (const section of document.sections) {
     requireProtocol(isProtocolObject(section));
     if (format === 'epub' && section.supplemental === true) {
@@ -71,11 +65,16 @@ function validateEbookDocument(document: Record<string, unknown>, metadata: Work
       requireProtocol(section.spineOrdinal === undefined && isProtocolObject(section.linkedFrom) && typeof section.linkedFrom.href === 'string' && typeof section.linkedFrom.reference === 'string' &&
         targets.get(section.linkedFrom.href)?.has(section.linkedFrom.reference) && targetPath(section.linkedFrom.href, section.linkedFrom.reference) === section.href);
     } else if (format === 'epub') {
-      requireProtocol(!linked && section.supplemental === undefined && section.linkedFrom === undefined && section.spineOrdinal === ++spineOrdinal);
+      const ordinal = section.spineOrdinal;
+      requireProtocol(!linked && section.supplemental === undefined && section.linkedFrom === undefined
+        && typeof ordinal === 'number' && Number.isSafeInteger(ordinal) && ordinal > spineOrdinal
+        && (ordinal === spineOrdinal + 1 || hasMissingSpine));
+      spineOrdinal = ordinal;
+      loadedSpine++;
     } else requireProtocol(section.supplemental === undefined && section.linkedFrom === undefined && section.spineOrdinal === undefined);
     if (format === 'epub' && Array.isArray(section.links)) for (const link of section.links) if (isProtocolObject(link) && (!isProtocolObject(link.position) || link.position.kind !== 'omitted')) target(section.href, link.href);
   }
-  if (format === 'epub') requireProtocol(spineOrdinal > 0);
+  if (format === 'epub') requireProtocol(loadedSpine > 0);
   requireProtocol(Object.values(artifacts).reduce((total, bytes) => total + bytes.length, 0) <= config.maxArtifactBytes);
 }
 

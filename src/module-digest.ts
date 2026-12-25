@@ -20,7 +20,7 @@ const officeGrid = [
 const officeContainers = [
   ...officeGrid,
   'cfb/cfb-*', 'office/{legacy-*,ooxml-*,embedded-office-artifacts,embedded-document-payload}',
-  'pptx/legacy-*', 'xlsx/legacy-*', 'office/{binary-art,binary-hyperlink,chart-*,diagram-reading,shape-*,formula-*,latex-picture,object-caption,object-coverage}', 'mermaid-projection', 'zip-inflate', 'xml-feed', 'opc-paths',
+  'pptx/legacy-*', 'xlsx/legacy-*', 'office/{binary-art,binary-hyperlink,chart-*,diagram-reading,shape-*,formula-*,latex-picture,object-caption,object-coverage}', 'mermaid-projection', 'zip-inflate', 'zip-eocd', 'xml-feed', 'opc-paths',
 ];
 const wordAndOffice = [
   ...officeContainers, ...images, 'recovery-policy', 'view/{outline,search-projection}', 'resource-issues', 'word-worker', 'office-worker', 'word/word-*', 'doc/doc-*',
@@ -44,8 +44,8 @@ const modules = {
     ...officeContainers, ...imageContainers, 'office/office-{image-crop,reading-order,math-latex*,math-gaps}', 'recovery-policy', 'xlsx-worker', 'xlsx/{xlsx-*,biff-*}', 'pptx/pptx-{ole-native,xml}', 'font/{font-pua-policy,font-theme,font-cmap,symbol-maps}',
   ],
   ebook: [
-    ...images, ...readingRoutes, 'office/{object-caption,formula-weight,formula-wrapping,office-math-*}', 'image/attachment-image-encoder', 'resource-projection-utils', 'document-formats', 'value-interner', 'recovery-policy',
-    'ebook/ebook-{packing,parser,reading,layout,visual,figure-marks,mathml,format,mobi,kf8-text,archive,styles,images,package,xml,fonts,media}',
+    ...images, ...readingRoutes, 'zip-eocd', 'office/{object-caption,formula-weight,formula-wrapping,office-math-*}', 'image/attachment-image-encoder', 'resource-projection-utils', 'document-formats', 'value-interner', 'recovery-policy',
+    'ebook/ebook-{packing,parser,epub,paths,reading,layout,visual,figure-marks,mathml,format,mobi,kf8-text,archive,styles,images,package,xml,fonts,media}',
     'ebook/ebook-{kindle-resources,css-resources,warning-policy,text-encoding,character-recovery}',
     'font/font-{sfnt,cmap,pua,pua-policy,pua-diagnostics,glyph-names,post}', 'font/symbol-maps',
   ],

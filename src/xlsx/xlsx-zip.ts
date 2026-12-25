@@ -8,6 +8,7 @@ import type { DocumentConfig } from '../service-types.js';
 import { workbookFailures } from './xlsx-budget.js';
 import type { XmlFailures } from '../xml-types.js';
 import { zipMemberChunks } from '../zip-inflate.js';
+import { findZipEndOfCentralDirectory } from '../zip-eocd.js';
 
 const LOCAL_SIGNATURE = 0x04034b50;
 const CENTRAL_SIGNATURE = 0x02014b50;
@@ -53,22 +54,9 @@ export function hasZipSignature(bytes: Buffer) {
 }
 
 function zipEnd(bytes: Buffer, failures: ZipFailures = workbookFailures): number {
-  // Some Office writers and block-aligned storage wrappers pad trailing zeros
-  // after the declared archive comment (e.g. 16-byte AES or 512-byte sector
-  // boundaries). Only an all-zero suffix whose central directory still ends
-  // exactly at EOCD is accepted.
-  const paddingLimit = 512;
-  let padded: number | undefined;
-  for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 65_557 - paddingLimit); at--) {
-    if (bytes.readUInt32LE(at) !== END_SIGNATURE) continue;
-    const end = at + 22 + bytes.readUInt16LE(at + 20);
-    if (end === bytes.length) return at;
-    if (end > bytes.length || bytes.length - end > paddingLimit || bytes.subarray(end).some(n => n !== 0)) continue;
-    if (at !== bytes.readUInt32LE(at + 16) + bytes.readUInt32LE(at + 12)) continue;
-    if (padded !== undefined) return failures.corrupt('Office ZIP has ambiguous padded end records.');
-    padded = at;
-  }
-  if (padded !== undefined) return padded;
+  const result = findZipEndOfCentralDirectory(bytes, { maxTrailingZeroBytes: 512 });
+  if (result.ok) return result.offset;
+  if (result.reason === 'ambiguous') return failures.corrupt('Office ZIP has ambiguous padded end records.');
   return failures.corrupt('Office ZIP is missing its end record.');
 }
 

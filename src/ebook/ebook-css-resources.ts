@@ -1,11 +1,19 @@
-import { posix } from 'node:path';
 import { positiveConfigValue } from '../config.js';
 import type { EbookSection } from './ebook-parser.js';
+import { tryResolveEpubArchivePath } from './ebook-paths.js';
 import { DocumentError } from '../errors.js';
 import type { DocumentConfig } from '../service-types.js';
 
 export interface EbookCssReference { source: string; href: string; section: number }
-interface CssTarget { source: string; kind: 'resource' | 'import'; urlSyntax: boolean }
+export interface EbookCssImport { source: string; conditional: boolean; statement: string }
+interface CssTarget {
+  source: string;
+  kind: 'resource' | 'import';
+  urlSyntax: boolean;
+  conditional?: boolean;
+  statement?: string;
+  validPlacement?: boolean;
+}
 const MAX_SHEET_BYTES = 16 << 20, MAX_TOTAL_BYTES = 64 << 20, MAX_REFERENCES = Number.MAX_SAFE_INTEGER, MAX_IMPORT_DEPTH = 32;
 type CssBudgetConfig = Partial<Pick<DocumentConfig, 'maxUncompressedBytes' | 'maxArtifactBytes' | 'maxNestingDepth'>> & {
   maxXmlBytes?: number;
@@ -113,30 +121,74 @@ function importEnd(css: string, start: number) {
   }
   return at;
 }
+function stripCssComments(value: string): string {
+  let out = '', at = 0;
+  while (at < value.length) {
+    if (value.startsWith('/*', at)) {
+      const end = value.indexOf('*/', at + 2);
+      at = end < 0 ? value.length : end + 2;
+      continue;
+    }
+    out += value[at++];
+  }
+  return out;
+}
 function targets(css: string, maxSheetBytes = MAX_SHEET_BYTES, maxReferences = MAX_REFERENCES): CssTarget[] {
   if (Buffer.byteLength(css) > maxSheetBytes) budget('Electronic book CSS exceeds its per-stylesheet byte budget.');
-  const result: CssTarget[] = []; let at = 0;
+  const result: CssTarget[] = []; let at = 0, depth = 0, seenRule = false;
   const push = (target: CssTarget) => { if (result.length >= maxReferences) budget('Electronic book CSS URL count exceeds its budget.'); result.push(target); };
   while (at < css.length) {
     if (css.startsWith('/*', at)) { at = trivia(css, at); continue; }
-    if (css[at] === '"' || css[at] === "'") { at = quoted(css, at, false).end; continue; }
+    if (asciiWhitespace(css[at])) { at++; continue; }
+    if (css[at] === '"' || css[at] === "'") {
+      if (!depth) seenRule = true;
+      at = quoted(css, at, false).end; continue;
+    }
+    if (css[at] === '{') { depth++; seenRule = true; at++; continue; }
+    if (css[at] === '}') { if (depth > 0) depth--; at++; continue; }
     if (css[at] === '@') {
       const rule = name(css, at + 1);
-      if (rule?.value.toLowerCase() === 'import') {
-        const start = trivia(css, rule.end); let end = start;
+      const ruleName = rule?.value.toLowerCase();
+      if (ruleName === 'import') {
+        const start = trivia(css, rule!.end); let end = start;
+        let source: string | undefined, urlSyntax = false;
         if (css[start] === '"' || css[start] === "'") {
           const string = quoted(css, start); end = string.end;
-          if (string.valid) push({ source: string.value, kind: 'import', urlSyntax: false });
+          if (string.valid) source = string.value;
         } else {
           const functionName = name(css, start);
           if (functionName?.value.toLowerCase() === 'url' && css[functionName.end] === '(') {
             const value = url(css, functionName.end); end = value.end;
-            if (value.valid) push({ source: value.source, kind: 'import', urlSyntax: true });
+            if (value.valid) { source = value.source; urlSyntax = true; }
           }
         }
-        at = importEnd(css, end); continue;
+        const endAt = importEnd(css, end);
+        if (source !== undefined) {
+          const rawTail = css.slice(end, endAt > end && css[endAt - 1] === ';' ? endAt - 1 : endAt);
+          const cleanCondition = trimAscii(stripCssComments(rawTail));
+          const conditional = Boolean(cleanCondition && cleanCondition.toLowerCase() !== 'all');
+          push({
+            source, kind: 'import', urlSyntax, conditional,
+            statement: trimAscii(css.slice(at, endAt)),
+            validPlacement: !depth && !seenRule,
+          });
+        }
+        at = endAt; continue;
+      }
+      if (!depth) {
+        if (ruleName === 'charset') { at = importEnd(css, rule!.end); continue; }
+        if (ruleName === 'layer') {
+          let probe = rule!.end;
+          while (probe < css.length && css[probe] !== ';' && css[probe] !== '{') {
+            if (css.startsWith('/*', probe)) probe = trivia(css, probe);
+            else probe++;
+          }
+          if (css[probe] === ';') { at = probe + 1; continue; }
+        }
+        seenRule = true;
       }
     }
+    if (!depth && css[at] !== ';') seenRule = true;
     const token = name(css, at);
     if (token) {
       if (token.value.toLowerCase() === 'url' && css[token.end] === '(') {
@@ -155,14 +207,18 @@ export function ebookCssUrls(css: string, config?: CssBudgetConfig): string[] {
   return targets(css, maxSheetBytes, maxReferences).filter(value => value.urlSyntax).map(value => value.source);
 }
 
+export function ebookCssImports(css: string, config?: CssBudgetConfig): EbookCssImport[] {
+  const maxSheetBytes = positiveConfigValue(config?.maxXmlBytes ?? config?.maxUncompressedBytes, MAX_SHEET_BYTES);
+  const maxReferences = positiveConfigValue(config?.maxXmlNodes, MAX_REFERENCES);
+  return targets(css, maxSheetBytes, maxReferences)
+    .filter(value => value.kind === 'import' && value.validPlacement)
+    .map(value => ({ source: value.source, conditional: Boolean(value.conditional), statement: value.statement ?? '' }));
+}
+
 function packagePath(base: string, reference: string): string | undefined {
   const source = trimAscii(reference);
-  if (!source || source.startsWith('#') || /[\\\u0000-\u001f\u007f]/u.test(source) || /^[a-z][a-z\d+.-]*:|^\//i.test(source) || /^kindle:/i.test(base)) return undefined;
-  let decoded: string;
-  try { decoded = decodeURIComponent(source.split('#')[0]!.split('?')[0]!); } catch { return undefined; }
-  if (!decoded || /[\\\u0000-\u001f\u007f]/u.test(decoded) || /^[a-z][a-z\d+.-]*:|^\//i.test(decoded)) return undefined;
-  const path = posix.normalize(posix.join(posix.dirname(base), decoded));
-  return path === '..' || path.startsWith('../') ? undefined : path;
+  if (!source || source.startsWith('#') || /^kindle:/i.test(base)) return undefined;
+  return tryResolveEpubArchivePath(base, source, { rejectControls: true });
 }
 function opaque(source: string) { return /^(?:kindle:|data:)/i.test(source) && !/[\\\u0000-\u001f\u007f]/u.test(source); }
 

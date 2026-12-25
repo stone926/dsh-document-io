@@ -365,3 +365,139 @@ test('nested tables keep independent grids, exact cell content parts, source ord
 test('nested table cells and spans share the document-wide cell budget', async t => {
   await assert.rejects(reading(t, '<table><tr><td>Parent<table><tr><td colspan="4">Child</td></tr></table></td></tr></table>', {}, { maxRangeCells: 4 }), { code: 'DOCUMENT_TOO_LARGE' });
 });
+
+test('blockquotes and styled headings avoid orphan prefixes, double spaces, and preserve multi-paragraph quotes', async t => {
+  const html = '<style>.hd{font-size:1.5em;text-align:center}</style>'
+    + '<blockquote>\n  <p>First quoted paragraph.</p>\n  <p>Second quoted paragraph.</p>\n  <blockquote>\n    <p>Nested quote.</p>\n  </blockquote>\n</blockquote>'
+    + '<blockquote>\n  Direct text with leading whitespace.\n</blockquote>'
+    + '<blockquote>   </blockquote>'
+    + '<p class="hd">\n  Styled heading\n</p>'
+    + '<p class="hd">   </p>';
+  const parsed = await reading(t, html);
+  assert.deepEqual(parsed.view.trimEnd().split('\n'), [
+    '> First quoted paragraph.',
+    '> Second quoted paragraph.',
+    '> > Nested quote.',
+    '> Direct text with leading whitespace.',
+    '## Styled heading',
+  ]);
+});
+
+test('gaiji images inside ruby preserve figure markers, ruby groups, and unavailability rewrites', async t => {
+  const { qualifyEbookFigures } = await import('../dist/ebook/ebook-figure-marks.js');
+  const parsed = await reading(t, '<p><ruby>去<rt>チー</rt><img src="gaiji.png" alt=""/><rt>ナー</rt>啊<rt>ア</rt></ruby></p>');
+  assert.equal(parsed.view, '去(チー)[figure figures/1](ナー)啊(ア)\n');
+  assert.equal(parsed.document.pictures.length, 1);
+  assert.equal(parsed.document.pictures[0].source, 'gaiji.png');
+  assert.equal(parsed.document.pictures[0].blockId, parsed.document.texts[0].blockId);
+  assert.deepEqual(parsed.document.sections[0].ruby[0].groups, [
+    { base: '去', readings: ['チー'] },
+    { base: '', readings: ['ナー'] },
+    { base: '啊', readings: ['ア'] },
+  ]);
+  const [occurrence, line, start] = parsed.index.picturePositions[0];
+  assert.equal(occurrence, 1);
+  assert.equal(line, 1);
+  assert.equal(parsed.view.slice(start, start + '[figure figures/1]'.length), '[figure figures/1]');
+  const lines = [parsed.view.trimEnd()];
+  const rubyLines = { 1: parsed.index.rubyLines[1].map(span => ({ ...span })) };
+  qualifyEbookFigures(parsed.document, lines, { picturePositions: parsed.index.picturePositions, rubyLines }, new Map());
+  assert.equal(lines[0], '去(チー)[image unavailable](ナー)啊(ア)');
+  assert.deepEqual(rubyLines[1].map(span => lines[0].slice(span.start, span.end)), ['去(チー)', '(ナー)', '啊(ア)']);
+});
+
+test('visual-only CSS background sections emit figures while decorative backgrounds on text sections remain stylesheet assets', async t => {
+  const opf = '<package><manifest>'
+    + '<item id="s1" href="Text/part.xhtml" media-type="application/xhtml+xml"/>'
+    + '<item id="s2" href="Text/body.xhtml" media-type="application/xhtml+xml"/>'
+    + '<item id="css" href="Styles/part.css" media-type="text/css"/>'
+    + '</manifest><spine><itemref idref="s1"/><itemref idref="s2"/></spine></package>';
+  const parsed = await reading(t, '', {
+    'OPS/book.opf': opf,
+    'OPS/Styles/part.css': 'body.part { background: #fff url("../Images/part1.jpg") no-repeat center; }',
+    'OPS/Text/part.xhtml': '<html><head><title></title><link rel="stylesheet" href="../Styles/part.css"/></head><body class="part"></body></html>',
+    'OPS/Text/body.xhtml': '<html><head><title>Body</title><link rel="stylesheet" href="../Styles/part.css"/></head><body class="part"><p>Chapter text.</p></body></html>',
+  });
+  assert.deepEqual(parsed.view.trimEnd().split('\n'), ['[figure figures/1]', 'Chapter text.']);
+  assert.equal(parsed.document.pictures.length, 1);
+  assert.equal(parsed.document.pictures[0].source, '../Images/part1.jpg');
+  assert.equal(parsed.document.pictures[0].href, 'OPS/Styles/part.css');
+  assert.equal(parsed.document.pictures[0].cssBackground, true);
+  assert.ok(!parsed.warnings.some(w => w.startsWith('EBOOK_EMPTY_SECTION:')));
+});
+
+test('empty HTML title falls back to section order and allows TOC title upgrade', async t => {
+  const opf = '<package><manifest><item id="c1" href="chapter.xhtml" media-type="application/xhtml+xml"/><item id="toc" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest><spine toc="toc"><itemref idref="c1"/></spine></package>';
+  const ncx = '<ncx><navMap><navPoint><navLabel><text>目录标题</text></navLabel><content src="chapter.xhtml"/></navPoint></navMap></ncx>';
+  const parsed = await reading(t, '', {
+    'OPS/book.opf': opf,
+    'OPS/toc.ncx': ncx,
+    'OPS/chapter.xhtml': '<html><head><title>   </title></head><body><p>正文</p></body></html>',
+  });
+  assert.equal(parsed.document.sections[0].title, '目录标题');
+});
+
+test('HTML font size presentational hints recover legacy MOBI headings without promoting minor banners', async t => {
+  const html = '<p><font size="7"><b>第一章 开始</b></font></p>'
+    + '<p><font size="5"><b>第一节</b></font></p>'
+    + '<p align="center"><font size="4"><b>普通居中说明</b></font></p>'
+    + '<p>正文段落。</p>';
+  const parsed = await reading(t, html);
+  assert.deepEqual(parsed.view.trimEnd().split('\n'), [
+    '# 第一章 开始',
+    '## 第一节',
+    '普通居中说明',
+    '正文段落。',
+  ]);
+});
+
+test('borderless single-cell multi-block td layout containers flatten while bordered or th single-cell tables remain tables', async t => {
+  const html = '<table><tr><td><p>第一项</p><p>第二项</p></td></tr></table>'
+    + '<table border="1"><tr><td><p>有边框一</p><p>有边框二</p></td></tr></table>'
+    + '<table><tr><th><p>表头一</p><p>表头二</p></th></tr></table>';
+  const parsed = await reading(t, html);
+  assert.equal(parsed.document.tables.length, 2);
+  assert.match(parsed.view, /^第一项\n第二项\n/);
+});
+
+test('CSS @import cascades in source order, terminates cycles, ignores conditional imports, and resolves headings across %/rem/div/TOC', async t => {
+  const opf = '<package><manifest>'
+    + '<item id="s1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>'
+    + '<item id="s2" href="Text/bg.xhtml" media-type="application/xhtml+xml"/>'
+    + '<item id="toc" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
+    + '<item id="c0" href="Styles/book.css" media-type="text/css"/>'
+    + '<item id="c1" href="Styles/base/tokens.css" media-type="text/css"/>'
+    + '<item id="c2" href="Styles/print.css" media-type="text/css"/>'
+    + '<item id="c3" href="Styles/cycle.css" media-type="text/css"/>'
+    + '</manifest><spine toc="toc"><itemref idref="s1"/><itemref idref="s2"/></spine></package>';
+  const ncx = '<ncx><navMap><navPoint><navLabel><text>第一話</text></navLabel><content src="Text/ch1.xhtml#toc-1"/></navPoint></navMap></ncx>';
+  const parsed = await reading(t, '', {
+    'OPS/book.opf': opf,
+    'OPS/toc.ncx': ncx,
+    'OPS/Styles/book.css': '@charset "UTF-8";\n@import url(base/tokens.css);\n@import "print.css" print;\n@import "cycle.css";\n.override { font-weight: normal; }\n',
+    'OPS/Styles/base/tokens.css': '.sz130 { font-size: 130%; } .divhead { font-size: 1.5rem; font-weight: bold; } .override { font-size: 150%; font-weight: bold; } body.art { background-image: url(../../Images/art.jpg); }',
+    'OPS/Styles/print.css': '.print-only { font-size: 200%; font-weight: bold; }',
+    'OPS/Styles/cycle.css': '@import "book.css"; .cyc { font-size: x-large; text-align: center; }',
+    'OPS/Text/ch1.xhtml': '<html><head><link rel="stylesheet" href="../Styles/book.css"/></head><body>'
+      + '<div class="divhead">卷首</div>'
+      + '<p id="toc-1"><span class="sz130">第一話 開始</span></p>'
+      + '<p class="cyc">居中副標</p>'
+      + '<p class="override">被外層覆蓋為普通正文</p>'
+      + '<p class="print-only">列印樣式不套用</p>'
+      + '</body></html>',
+    'OPS/Text/bg.xhtml': '<html><head><link rel="stylesheet" href="../Styles/book.css"/></head><body class="art"></body></html>',
+  });
+  assert.deepEqual(parsed.view.trimEnd().split('\n'), [
+    '## 卷首',
+    '## 第一話 開始',
+    '## 居中副標',
+    '被外層覆蓋為普通正文',
+    '列印樣式不套用',
+    '[figure figures/1]',
+  ]);
+  assert.equal(parsed.document.pictures.length, 1);
+  assert.equal(parsed.document.pictures[0].href, 'OPS/Styles/base/tokens.css');
+  assert.equal(parsed.document.pictures[0].source, '../../Images/art.jpg');
+  assert.ok(parsed.document.sections[0].stylesheets[0].unevaluated.some(item => item.includes('print.css')));
+  assert.ok(!parsed.document.sections[0].stylesheets[0].unevaluated.some(item => item.includes('tokens.css')));
+});

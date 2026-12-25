@@ -2,7 +2,10 @@ import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { parse, parseFragment, serialize, type DefaultTreeAdapterMap } from 'parse5';
 import { bindEbookCharacterRecords, projectCharacterSlice } from './ebook-character-recovery.js';
-import { xhtmlForHtml, resolveEbookTarget, type EbookDocument, type EbookNavigationEntry, type EbookSection } from './ebook-parser.js';
+import { resolveEbookTarget, type EbookDocument, type EbookNavigationEntry, type EbookSection } from './ebook-parser.js';
+import { tryResolveEpubArchivePath } from './ebook-paths.js';
+import { decodeEbookCss } from './ebook-text-encoding.js';
+import { xhtmlForHtml } from './ebook-xml.js';
 import type { EbookImageAsset, EbookImageManifest } from './ebook-images.js';
 import { ebookImageType, normalizeEbookImage } from './ebook-images.js';
 import { DEFAULT_CONFIG, positiveConfigValue } from '../config.js';
@@ -44,30 +47,8 @@ function set(node: Element, name: string, value: string) { const found = node.at
 function remove(node: Node) { if ('parentNode' in node && node.parentNode && 'childNodes' in node.parentNode) node.parentNode.childNodes = node.parentNode.childNodes.filter(child => child !== node); }
 function limit(message: string): never { throw new DocumentError('DOCUMENT_TOO_LARGE', message, { backend: 'node-ebook-export' }); }
 const csp = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src 'self'; media-src 'self'; script-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
-function htmlSource(source: string) {
-  const voids = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
-  let output = '', at = 0;
-  while (at < source.length) {
-    const start = source.indexOf('<', at); if (start < 0) { output += source.slice(at); break; }
-    output += source.slice(at, start); let end = start + 1, quote = '';
-    if (source.startsWith('<!--', start)) { const close = source.indexOf('-->', start + 4); end = close < 0 ? source.length : close + 3; }
-    else if (source.startsWith('<![CDATA[', start)) {
-      const close = source.indexOf(']]>', start + 9); end = close < 0 ? source.length : close + 3;
-      output += escape(source.slice(start + 9, close < 0 ? source.length : close)); at = end; continue;
-    } else for (; end < source.length; end++) { const char = source[end]!; if (quote) { if (char === quote) quote = ''; } else if (char === '"' || char === "'") quote = char; else if (char === '>') { end++; break; } }
-    const token = source.slice(start, end), empty = /^<([\w:.-]+)([\s\S]*?)\/\s*>$/.exec(token);
-    output += empty && !voids.has(empty[1]!.toLowerCase()) ? `<${empty[1]}${empty[2]}></${empty[1]}>` : token; at = end;
-  }
-  return output;
-}
 function sourcePath(base: string, source: string): string | undefined {
-  source = source.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
-  if (/^[a-z][\da-z+.-]*:|^[\/\\]/i.test(source) || source.includes('\\')) return;
-  let decoded: string;
-  try { decoded = decodeURIComponent(source.split(/[?#]/)[0]!); } catch { return; }
-  if (/^[a-z][\da-z+.-]*:|^[\/\\]/i.test(decoded) || /[\0\\]/.test(decoded)) return;
-  const value = decoded ? posix.normalize(posix.join(posix.dirname(base.split('#')[0]!), decoded)) : base.split('#')[0]!;
-  return value === '..' || value.startsWith('../') ? undefined : value;
+  return tryResolveEpubArchivePath(base, source, { trim: true, allowEmptyPath: true });
 }
 function resourceKey(base: string, source: string): string | undefined {
   source = source.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
@@ -78,7 +59,7 @@ const storedResourceKey = (source: string) => /^kindle:(?:embed|flow):/i.test(so
 function cssUnescape(value: string) { return value.replace(/\\([\da-f]{1,6})\s?|\\([^\r\n\f])/gi, (_all, hex: string | undefined, char: string | undefined) => hex ? String.fromCodePoint(Math.min(Number.parseInt(hex, 16) || 0xfffd, 0x10ffff)) : char ?? ''); }
 function sectionHtml(section: EbookSection) {
   if (section.characterRecovery?.length) return section.xhtml ? xhtmlForHtml(section.sourceHtml!, 100_000) : section.sourceHtml!;
-  return section.sourcePositions ? section.sourceHtml! : htmlSource(section.sourceHtml!);
+  return section.sourcePositions ? section.sourceHtml! : xhtmlForHtml(section.sourceHtml!, Number.MAX_SAFE_INTEGER, false);
 }
 
 export async function buildEbookHtmlExport(raw: EbookDocument, manifest: EbookImageManifest | undefined, artifacts: Record<string, Buffer>, config: ExportConfig, options: { signal?: AbortSignal; renderImage?: (bytes: Buffer, dependencies: Record<string, Buffer>) => Promise<Buffer> } = {}): Promise<EbookHtmlExport> {
@@ -219,8 +200,11 @@ export async function buildEbookHtmlExport(raw: EbookDocument, manifest: EbookIm
   const cssArtifact = (section: EbookSection, href: string): string | undefined => {
     const bytes = artifact(packageResources.get(href)?.path ?? href); if (!bytes) return;
     if (bytes.length > maxXml) limit('Electronic book export stylesheet exceeds its byte budget.');
-    try { return new TextDecoder(bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8', { fatal: true }).decode(bytes); }
-    catch { issue(section, href, 'EBOOK_EXPORT_STYLESHEET_ENCODING_INVALID', `Retained CSS resource has invalid text encoding: ${href}.`); return; }
+    const decoded = decodeEbookCss(bytes);
+    if (decoded.encodingInvalid) {
+      issue(section, href, 'EBOOK_EXPORT_STYLESHEET_ENCODING_INVALID', `Retained CSS resource has invalid text encoding: ${href}.`);
+    }
+    return decoded.text;
   };
   const packageStyles = new Map<string, string>();
   for (const resource of manifest?.resources ?? []) if (resource.mimeType === 'text/css' && raw.sections[0]) {

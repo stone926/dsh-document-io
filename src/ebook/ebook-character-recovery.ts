@@ -128,7 +128,7 @@ function activeFont(faces: readonly EbookFontFace[], traits: { weight: string; s
       target = url;
     } else {
       if (/[#?]/u.test(url)) return;
-      try { target = path(href.startsWith(chapter + '#') ? chapter : path(chapter, href), url); }
+      try { target = path(href.startsWith(chapter + '#') ? chapter : href, url); }
       catch { return; }
     }
     candidates.push({ href: target, exact: cssWeight(traits.weight) === weight && traits.style === style });

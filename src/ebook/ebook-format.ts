@@ -4,6 +4,7 @@ import { crc32 } from 'node:zlib';
 import { DocumentError } from '../errors.js';
 import iconv from 'iconv-lite';
 import type { EbookFormat } from '../document-formats.js';
+import { findZipEndOfCentralDirectory } from '../zip-eocd.js';
 function fail(message: string): never { throw new DocumentError('DOCUMENT_CORRUPT', message, { backend: 'node-ebook' }); }
 function budget(message: string): never { throw new DocumentError('DOCUMENT_TOO_LARGE', message, { backend: 'node-ebook' }); }
 export interface ZipEntry { name: string; aliases?: string[]; size: number; crc: number; dataOffset: number; compressedSize: number; method: 0 | 8 }
@@ -51,15 +52,17 @@ function zipNames(raw: Buffer, flags: number, extra: Buffer) {
   }
   return { name, aliases: [...aliases] };
 }
+function findEbookZipEnd(bytes: Buffer): number {
+  const result = findZipEndOfCentralDirectory(bytes, { maxTrailingZeroBytes: 512 });
+  return result.ok ? result.offset : -1;
+}
+
 export function inspectEbookZip(bytes: Buffer, config: Pick<DocumentConfig, "maxArchiveEntries" | "maxUncompressedBytes">): ZipEntry[] {
   const lim = {
     entries: positiveConfigValue(config.maxArchiveEntries, DEFAULT_CONFIG.maxArchiveEntries),
     expanded: positiveConfigValue(config.maxUncompressedBytes, DEFAULT_CONFIG.maxUncompressedBytes),
   };
-  let end = -1;
-  for (let offset = bytes.length - 22; offset >= Math.max(0, bytes.length - 65_557); offset--) {
-    if (bytes.readUInt32LE(offset) === 0x06054b50 && offset + 22 + bytes.readUInt16LE(offset + 20) === bytes.length) { end = offset; break; }
-  }
+  const end = findEbookZipEnd(bytes);
   if (end < 0) fail('EPUB ZIP end record is missing or truncated.');
   const count = bytes.readUInt16LE(end + 10), size = bytes.readUInt32LE(end + 12), start = bytes.readUInt32LE(end + 16);
   if (bytes.readUInt16LE(end + 4) || bytes.readUInt16LE(end + 6) || bytes.readUInt16LE(end + 8) !== count || count === 0xffff || start === 0xffffffff || size === 0xffffffff) fail('Multipart and ZIP64 EPUB archives are unsupported.');
@@ -75,10 +78,11 @@ export function inspectEbookZip(bytes: Buffer, config: Pick<DocumentConfig, "max
     if (flags & 1) throw new DocumentError('DOCUMENT_ENCRYPTED', 'Encrypted EPUB ZIP entries are unsupported.');
     if (method !== 0 && method !== 8 || expanded === 0xffffffff || compressed === 0xffffffff) fail('Unsupported EPUB ZIP compression.');
     const rawName = bytes.subarray(offset + 46, offset + 46 + nameLength);
-    const { name, aliases } = zipNames(rawName, flags, bytes.subarray(offset + 46 + nameLength, offset + 46 + nameLength + extraLength));
-    if (names.has(name)) fail('Unsafe or duplicate EPUB ZIP entry name.');
     const localLength = bytes.readUInt16LE(fileOffset + 26), localExtra = bytes.readUInt16LE(fileOffset + 28);
     if (!bytes.subarray(fileOffset + 30, fileOffset + 30 + localLength).equals(rawName) || fileOffset + 30 + localLength + localExtra + compressed > start || bytes.readUInt16LE(fileOffset + 8) !== method || bytes.readUInt16LE(fileOffset + 6) !== flags) fail('Inconsistent EPUB ZIP local entry.');
+    if (expanded === 0 && rawName.length === 1 && rawName[0] === 0x2f) { offset = next; continue; }
+    const { name, aliases } = zipNames(rawName, flags, bytes.subarray(offset + 46 + nameLength, offset + 46 + nameLength + extraLength));
+    if (names.has(name)) fail('Unsafe or duplicate EPUB ZIP entry name.');
     names.add(name); total += expanded;
     if (total > lim.expanded) budget('EPUB expanded archive exceeds its byte budget.');
     entries.push({ name, aliases, size: expanded, crc: bytes.readUInt32LE(offset + 16), dataOffset: fileOffset + 30 + localLength + localExtra, compressedSize: compressed, method }); offset = next;
@@ -100,8 +104,8 @@ export function detectEbookFormat(bytes: Buffer, config: DocumentConfig): EbookF
     return bytes.readUInt32BE(first + 36) >= 8 ? 'azw3' : 'mobi';
   }
   if (bytes.length >= 4 && bytes.readUInt32LE(0) === 0x04034b50) {
-    for (let end = bytes.length - 22; end >= Math.max(0, bytes.length - 65_557); end--) {
-      if (bytes.readUInt32LE(end) !== 0x06054b50 || end + 22 + bytes.readUInt16LE(end + 20) !== bytes.length) continue;
+    const end = findEbookZipEnd(bytes);
+    if (end >= 0) {
       const count = bytes.readUInt16LE(end + 10), start = bytes.readUInt32LE(end + 16);
       if (count === 0xffff || start === 0xffffffff || start > end) return undefined;
       let offset = start;

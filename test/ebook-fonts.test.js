@@ -160,3 +160,32 @@ test('EPUB reports the member and byte offset for malformed UTF-16 and preserves
     code: 'DOCUMENT_CORRUPT', details: { backend: 'node-ebook', source: 'chapter.xhtml', encoding: 'utf-16le', byteOffset: prefix.length },
   });
 });
+
+test('EPUB resolves @font-face PUA mappings through unconditionally @imported stylesheets while staying uncertain on conditional imports', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'epub-import-font-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const font = fontWithCmap([[0xe100, 1], [0x03b1, 1]]);
+  const path = join(directory, 'book.epub');
+  const writeBook = mainCss => writeFile(path, zipSync({
+    mimetype: Buffer.from('application/epub+zip'),
+    'META-INF/container.xml': Buffer.from('<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>'),
+    'book.opf': Buffer.from('<package><manifest>'
+      + '<item id="a" href="text/a.xhtml" media-type="application/xhtml+xml"/>'
+      + '<item id="f" href="fonts/book.ttf" media-type="font/ttf"/>'
+      + '<item id="s0" href="css/main.css" media-type="text/css"/>'
+      + '<item id="s1" href="css/sub/faces.css" media-type="text/css"/>'
+      + '<item id="s2" href="css/print.css" media-type="text/css"/>'
+      + '</manifest><spine><itemref idref="a"/></spine></package>'),
+    'text/a.xhtml': Buffer.from('<html><head><link rel="stylesheet" href="../css/main.css"/></head><body><p class="sym">\ue100</p></body></html>'),
+    'css/main.css': Buffer.from(mainCss),
+    'css/sub/faces.css': Buffer.from('@font-face{font-family:"SubFont";src:url(../../fonts/book.ttf)}.sym{font-family:"SubFont"}'),
+    'css/print.css': Buffer.from('.sym{font-family:serif}'),
+    'fonts/book.ttf': font,
+  }));
+  await writeBook('@import url("sub/faces.css");');
+  const resolved = await parseEbook(path, 'epub', config, directory);
+  assert.equal(resolved.view.trim(), 'α');
+  await writeBook('@import url("sub/faces.css");\n@import url("print.css") print;');
+  const conditional = await parseEbook(path, 'epub', config, directory);
+  assert.equal(conditional.view.trim(), '[unknown symbol]');
+});

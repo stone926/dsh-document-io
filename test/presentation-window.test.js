@@ -476,7 +476,7 @@ test('all literal read alert producers and worker warning families have note pol
     if (/^pptx-/u.test(entry.name)) {
       for (const [, code] of body.matchAll(/['"`]((?:MATH|SYMBOL|TABLE|READING_ORDER)_[A-Z_]+)(?=[:'"`])/gu)) codes.add(code);
     }
-    if (/^ebook-(parser|worker|styles)/u.test(entry.name)) {
+    if (/^ebook-(parser|epub|worker|styles)/u.test(entry.name)) {
       for (const [warning] of body.matchAll(/\bEBOOK_[A-Z_]+(?=:)/gu)) {
         codes.add(warning);
       }

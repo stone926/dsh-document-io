@@ -333,6 +333,7 @@ const POLICY: Readonly<Record<string, Policy>> = {
   EBOOK_CONTROL_CHARACTERS_REMOVED: reader('located', () =>
     'invisible or direction-changing source controls were removed'),
   EBOOK_NO_READABLE_CONTENT: reader('document', () => 'The selected book content produced no readable text'),
+  EBOOK_SPINE_RESOURCE_MISSING: reader('document', () => 'Some spine chapters are missing from the EPUB archive and were skipped; see issues.txt'),
   EBOOK_IMAGE_UNAVAILABLE: reader('located', () => 'Some embedded images are unavailable; see issues.txt'),
   EBOOK_MEDIA_STATIC_PLACEHOLDER: diagnostics,
   EBOOK_MULTIPLE_RENDITIONS: reader('document', () =>
