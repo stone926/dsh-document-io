@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { glob, mkdir, writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
@@ -184,11 +184,23 @@ function packShards(entries, shardCount) {
   }));
 }
 
+let cachedSupportsTestIsolationNone;
+function supportsTestIsolationNone() {
+  if (cachedSupportsTestIsolationNone === undefined) {
+    const probe = spawnSync(process.execPath, ['--test-isolation=none', '-e', ''], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    cachedSupportsTestIsolationNone = probe.status === 0;
+  }
+  return cachedSupportsTestIsolationNone;
+}
+
 function runJob(job, forwardedFlags, env) {
   return new Promise(resolveJob => {
     const args = [
       ...forwardedFlags,
-      ...(job.kind === 'shard' ? ['--test-isolation=none'] : []),
+      ...(job.kind === 'shard' && supportsTestIsolationNone() ? ['--test-isolation=none'] : []),
       `--test-reporter=${reporterUrl}`,
       ...job.files,
     ];

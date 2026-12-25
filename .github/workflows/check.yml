@@ -60,11 +60,16 @@ jobs:
             assert.equal(process.arch, EXPECTED_ARCH);
           '
       - run: npm ci --ignore-scripts
+      - name: Install CJK fallback font on Linux runners
+        if: startsWith(matrix.target.runner, 'ubuntu')
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei
       - name: Typecheck plugin source and public declarations
         run: npm run typecheck
       - name: Verify isolated production and development builds
         run: npm run test:build
       - name: Test standalone emitted runtime
+        env:
+          DSH_DOCUMENT_TEST_TEMP_ROOT: ${{ runner.temp }}/docio
         run: npm run test:unit
       - name: Validate packed plugin and declarations
         run: npm run test:package

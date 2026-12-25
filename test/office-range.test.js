@@ -158,7 +158,7 @@ test('R refuses changed input, bad raster metadata, wrong sheet/range, and multi
   await assert.rejects(changed.renderer.render(changed.snapshot, { sheet: '预算 表', range: 'A1:D6' }), { code: 'DOCUMENT_SOURCE_CHANGED' });
 });
 
-const real = process.env.DSH_DOCUMENT_RANGE_REAL === '1';
+const real = process.env.DSH_DOCUMENT_RANGE_REAL !== '0';
 async function realProvider(t, root) {
   const { default: OfficeKit } = await import('@deepseek-ai/dsh-office-kit');
   const ctx = new Context();

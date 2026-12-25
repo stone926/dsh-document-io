@@ -123,14 +123,34 @@ test('worker produces verified artifact roles, detects fingerprint drift and hon
   await assert.rejects(readEbook(source, join(directory, 'timeout'), 'epub', { ...DEFAULTS, totalTimeoutMs: 1 }), { code: 'DOCUMENT_TIMEOUT' });
 });
 
-test('available external Alice corpus reads actual EPUB, MOBI6 and KF8 without publishing fixtures', async t => {
-  const samples = process.env.DSH_DOCUMENT_EBOOK_SAMPLES ?? fileURLToPath(new URL('../.local/ebook-validation/samples/', import.meta.url));
-  try { await access(join(samples, 'alice-gutenberg.epub')); } catch { t.skip('Optional external electronic book corpus is absent.'); return; }
-  for (const [name, format] of [['alice-gutenberg.epub', 'epub'], ['alice-mobi6.mobi', 'mobi'], ['alice-kf8.azw3', 'azw3']]) {
-    const directory = await mkdtemp(join(tmpdir(), 'ebook-alice-test-')); t.after(() => rm(directory, { recursive: true, force: true }));
-    const parsed = await parseEbook(join(samples, name), format, DEFAULTS, join(directory, 'resources'));
+test('multi-chapter EPUB and MOBI6 corpus (plus optional external Alice samples) preserves all sections and reading order', async t => {
+  const romans = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+  const epubEntries = {
+    mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+    'META-INF/container.xml': strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
+    'OPS/book.opf': strToU8(`<package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Multi-chapter Book</dc:title></metadata><manifest><item id="toc" href="toc.ncx" media-type="application/x-dtbncx+xml"/>${romans.map((_, i) => `<item id="c${i + 1}" href="c${i + 1}.xhtml" media-type="application/xhtml+xml"/>`).join('')}</manifest><spine toc="toc">${romans.map((_, i) => `<itemref idref="c${i + 1}"/>`).join('')}</spine></package>`),
+    'OPS/toc.ncx': strToU8(`<ncx><navMap>${romans.map((r, i) => `<navPoint id="n${i + 1}"><navLabel><text>CHAPTER ${r}</text></navLabel><content src="c${i + 1}.xhtml"/></navPoint>`).join('')}</navMap></ncx>`),
+  };
+  for (const [i, r] of romans.entries()) {
+    const ending = i === romans.length - 1 ? '<p>It was a wonderful dream.</p>' : `<p>Narrative body for chapter ${i + 1}.</p>`;
+    epubEntries[`OPS/c${i + 1}.xhtml`] = strToU8(`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>CHAPTER ${r}</title></head><body><h1>CHAPTER ${r}</h1>${ending}</body></html>`);
+  }
+  const mobiHtml = `<html><body>${romans.map((r, i) => `<h1>CHAPTER ${r}</h1>${i === romans.length - 1 ? '<p>It was a wonderful dream.</p>' : `<p>Narrative body for chapter ${i + 1}.</p>`}`).join('<mbp:pagebreak/>')}</body></html>`;
+  for (const [bytes, format] of [[Buffer.from(zipSync(epubEntries)), 'epub'], [mobiFixture({ html: mobiHtml }), 'mobi']]) {
+    const { parsed } = await parseFixture(t, bytes, format);
     assert.match(parsed.view, /CHAPTER I/); assert.match(parsed.view, /CHAPTER XII/);
-    assert.match(parsed.view, /wonderful dream/); assert.ok(parsed.document.sections.length >= 10);
+    assert.match(parsed.view, /wonderful dream/); assert.equal(parsed.document.sections.length, 12);
+  }
+  const samples = process.env.DSH_DOCUMENT_EBOOK_SAMPLES ?? fileURLToPath(new URL('../.local/ebook-validation/samples/', import.meta.url));
+  let hasExternalAlice = false;
+  try { await access(join(samples, 'alice-gutenberg.epub')); hasExternalAlice = true; } catch {}
+  if (hasExternalAlice) {
+    for (const [name, format] of [['alice-gutenberg.epub', 'epub'], ['alice-mobi6.mobi', 'mobi'], ['alice-kf8.azw3', 'azw3']]) {
+      const directory = await mkdtemp(join(tmpdir(), 'ebook-alice-test-')); t.after(() => rm(directory, { recursive: true, force: true }));
+      const parsed = await parseEbook(join(samples, name), format, DEFAULTS, join(directory, 'resources'));
+      assert.match(parsed.view, /CHAPTER I/); assert.match(parsed.view, /CHAPTER XII/);
+      assert.match(parsed.view, /wonderful dream/); assert.ok(parsed.document.sections.length >= 10);
+    }
   }
 });
 

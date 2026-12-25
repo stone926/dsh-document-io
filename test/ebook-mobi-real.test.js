@@ -163,25 +163,26 @@ test('MOBI6 still rejects declared lengths that discard or invent tail bytes', (
   for (const declaredLength of [1, 999]) assert.throws(() => decodeMobiText(mobiFixture({ declaredLength }), limits), { code: 'DOCUMENT_CORRUPT' });
 });
 
-test('optional private Kindle corpus preserves chapter count and reading probes', async t => {
-  const manifest = process.env.DOCIO_KINDLE_CORPUS;
-  if (!manifest) { t.skip('Set DOCIO_KINDLE_CORPUS to a private corpus manifest.'); return; }
-  const { files } = JSON.parse(await readFile(manifest, 'utf8'));
-  assert.ok(Array.isArray(files) && files.length > 0);
-  const directory = await mkdtemp(join(tmpdir(), 'docio-private-kindle-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  for (const [i, file] of files.entries()) {
-    const parsed = await parseEbook(file.source, file.format, DEFAULTS, join(directory, String(i)));
-    assert.equal(parsed.document.sections.length, file.sections);
-    assert.ok(file.probes.length >= 3);
-    for (const probe of file.probes) {
-      const section = parsed.document.sections[probe.section]; assert.ok(section);
-      const blocks = new Set(section.blocks);
-      const text = parsed.document.texts.filter(block => blocks.has(block.blockId)).map(block => block.text).join('\n');
-      assert.ok(text.includes(probe.includes), `Missing reading probe at section ${probe.section}`);
+if (process.env.DOCIO_KINDLE_CORPUS) {
+  test('optional private Kindle corpus preserves chapter count and reading probes', async t => {
+    const manifest = process.env.DOCIO_KINDLE_CORPUS;
+    const { files } = JSON.parse(await readFile(manifest, 'utf8'));
+    assert.ok(Array.isArray(files) && files.length > 0);
+    const directory = await mkdtemp(join(tmpdir(), 'docio-private-kindle-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    for (const [i, file] of files.entries()) {
+      const parsed = await parseEbook(file.source, file.format, DEFAULTS, join(directory, String(i)));
+      assert.equal(parsed.document.sections.length, file.sections);
+      assert.ok(file.probes.length >= 3);
+      for (const probe of file.probes) {
+        const section = parsed.document.sections[probe.section]; assert.ok(section);
+        const blocks = new Set(section.blocks);
+        const text = parsed.document.texts.filter(block => blocks.has(block.blockId)).map(block => block.text).join('\n');
+        assert.ok(text.includes(probe.includes), `Missing reading probe at section ${probe.section}`);
+      }
     }
-  }
-});
+  });
+}
 
 test('a MOBI page-break trailer made of unaddressed empty anchors keeps its ordinal without a loss warning', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'docio-mobi-trailer-'));

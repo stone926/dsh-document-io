@@ -9,7 +9,7 @@ import { OfficeKit } from '@deepseek-ai/dsh-office-kit';
 import { DocumentService } from '../dist/document-service.js';
 import { nativeOfficeTest } from './native-office-scratch.js';
 
-const enabled = process.env.DSH_DOCUMENT_OFFICE_REAL === '1';
+const enabled = process.env.DSH_DOCUMENT_OFFICE_REAL !== '0';
 const fixtures = fileURLToPath(new URL('./fixtures/office/', import.meta.url));
 const cases = [['simple.doc', 'doc', 'docx', '4876e828e62d490fa188c7c4e47013e2e0dfdf02f5903dfd374bc0d2b2049ca1'],
   ['SimpleWithFormula.xls', 'xls', 'xlsx', '73a99975b9ad250669bd49ffe2223ed50df8324775acfbc612740d38827913c9'],

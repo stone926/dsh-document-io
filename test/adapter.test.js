@@ -27,6 +27,7 @@ import { documentFormat, resolveSource } from '../dist/host/source.js';
 import { normalizeSelection } from '../dist/selection.js';
 import { WorkspaceServices } from '../dist/workspace-services.js';
 import { epubFixture, mobiFixture } from './ebook-fixtures.js';
+import { generateFixtures } from '../scripts/generate-fixtures.mjs';
 import { nativeOfficeTest } from './native-office-scratch.js';
 import { removeTemporaryWorkspace, workspaceTemporary } from './workspace-temporary.js';
 import { sharedWorkers } from './helpers/worker-pool.js';
@@ -1320,7 +1321,13 @@ test('ancestor tool unload/rebind removes revoked closures in root and descendan
   }
 });
 
-const realBackendEnabled = Boolean(process.env.DSH_DOCUMENT_TEST_FIXTURES);
+const realBackendEnabled = process.env.DSH_DOCUMENT_OFFICE_REAL !== '0';
+async function resolveNativeFixtures(root) {
+  if (process.env.DSH_DOCUMENT_TEST_FIXTURES) return process.env.DSH_DOCUMENT_TEST_FIXTURES;
+  const generated = join(root, 'fixtures');
+  await generateFixtures(generated);
+  return generated;
+}
 test('optional range selector has a distinct native result and rejects mixed or legacy sheet selectors before backend work', async t => {
   let renders = 0;
   let lastSelection;
@@ -1384,17 +1391,18 @@ function realOfficeHarness(t, service) {
 }
 
 nativeOfficeTest('real Host XLSX images and PNG bundles work', {
-  skip: !process.env.DSH_DOCUMENT_TEST_FIXTURES && 'Set DSH_DOCUMENT_TEST_FIXTURES for native image integration', timeout: 240000,
+  skip: !realBackendEnabled && 'Set DSH_DOCUMENT_OFFICE_REAL!=0 for native image integration', timeout: 240000,
 }, async (t, root) => {
   const { default: sharp } = await import('sharp');
-  const testRange = process.env.DSH_DOCUMENT_RANGE_REAL === '1';
+  const testRange = process.env.DSH_DOCUMENT_RANGE_REAL !== '0';
+  const fixtures = await resolveNativeFixtures(root);
   let provider;
   const service = new WorkspaceServices({}, { getOfficeProvider: () => provider });
   const h = await realOfficeHarness(t, service);
   const { default: OfficeKit } = await import('@deepseek-ai/dsh-office-kit');
   provider = new OfficeKit(h.ctx, OfficeKit.Config({ outputDirectory: join(root, 'office-outputs'), maxConcurrentConversions: 1 }));
   const book = 'native-visual.xlsx';
-  await writeFile(join(h.directory, book), await readFile(join(process.env.DSH_DOCUMENT_TEST_FIXTURES, 'sample.xlsx')));
+  await writeFile(join(h.directory, book), await readFile(join(fixtures, 'sample.xlsx')));
   const cases = [{ label: 'print', read: { pages: '1' }, export: { pages: '1' }, kind: 'page' }];
   if (testRange) {
     const selection = { range: "'预算 Sheet'!A1:E5" };
@@ -1421,12 +1429,12 @@ nativeOfficeTest('real Host XLSX images and PNG bundles work', {
   }
 });
 
-nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> scoped tools -> durable images -> Session -> model adapter', { skip: !realBackendEnabled && 'Set DSH_DOCUMENT_TEST_FIXTURES for real-backend integration', timeout: 900000 }, async (t, root) => {
-  const fixtures = process.env.DSH_DOCUMENT_TEST_FIXTURES;
+nativeOfficeTest('real generated and licensed Office fixtures -> H provider -> scoped tools -> durable images -> Session -> model adapter', { skip: !realBackendEnabled && 'Set DSH_DOCUMENT_OFFICE_REAL!=0 for real-backend integration', timeout: 900000 }, async (t, root) => {
+  const fixtures = await resolveNativeFixtures(root);
   const manifest = JSON.parse(await readFile(join(fixtures, 'fixture-manifest.json'), 'utf8'));
   assert.equal(manifest.generatedBy, 'dsh-document-io synthetic fixtures v2', 'Native integration checks use repository synthetic and pinned licensed fixtures');
   let provider;
-  const testRange = process.env.DSH_DOCUMENT_RANGE_REAL === '1';
+  const testRange = process.env.DSH_DOCUMENT_RANGE_REAL !== '0';
   const service = new WorkspaceServices({}, { getOfficeProvider: () => provider });
   t.after(() => service.close());
   const h = await realOfficeHarness(t, service);

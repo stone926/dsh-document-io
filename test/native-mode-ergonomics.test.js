@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test, { suite } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
@@ -133,6 +133,22 @@ test('S-02: 43 KB source code file reads in 1 round without XML path envelope, w
   const badOffset = await h.call('read', { file_path: 'bundle.ts', offset: 100, limit: 50 });
   assert.equal(badOffset.isError, true);
   assert.match(badOffset.error.message, /Use lines="100-149" or lines="100-" with limit=50/);
+
+  // Symlinked / aliased working directories (e.g. macOS /var -> /private/var or Windows 8.3 paths) keep relative replay paths
+  const realDir = join(h.directory, 'real-sub');
+  const aliasDir = join(h.directory, 'alias-sub');
+  await mkdir(realDir, { recursive: true });
+  await writeFile(join(realDir, 'bundle.ts'), content);
+  await symlink(realDir, aliasDir, process.platform === 'win32' ? 'junction' : 'dir');
+  const previousCwd = h.agent.session.header.cwd;
+  h.agent.session.header.cwd = aliasDir;
+  try {
+    const aliased = await h.call('read', { file_path: 'bundle.ts', limit: 20 });
+    assert.equal(aliased.isError, false, JSON.stringify(aliased.error));
+    assert.deepEqual(aliased.value.window.next, { file_path: 'bundle.ts', lines: '21-', limit: 20 });
+  } finally {
+    h.agent.session.header.cwd = previousCwd;
+  }
 });
 
 test('S-03: docio-view and docio-text share disclosure state across continuations and view switches', async t => {

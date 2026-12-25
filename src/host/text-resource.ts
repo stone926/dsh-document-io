@@ -56,11 +56,16 @@ async function* decodeLines(chunks: AsyncIterable<string> | Iterable<string>, ma
   }
 }
 
-function compactReplayPath(file: string, cwd: string | undefined): string {
-  if (!cwd) return file;
-  const rel = relative(cwd, file).replaceAll('\\', '/');
-  if (!rel || rel === '.' || rel === '..' || rel.startsWith('../') || isAbsolute(rel)) return file;
+function relativeIfInside(base: string, file: string): string | undefined {
+  const rel = relative(base, file).replaceAll('\\', '/');
+  if (!rel || rel === '.' || rel === '..' || rel.startsWith('../') || isAbsolute(rel)) return undefined;
   return rel;
+}
+
+function compactReplayPath(file: string, cwd: string | undefined, canonicalCwd?: string): string {
+  return (canonicalCwd ? relativeIfInside(canonicalCwd, file) : undefined)
+    ?? (cwd ? relativeIfInside(cwd, file) : undefined)
+    ?? file;
 }
 
 export async function withTextResource<T>(ctx: Context, exec: ToolRunContext, path: string, plan: ViewPlan,
@@ -76,7 +81,15 @@ export async function withTextResource<T>(ctx: Context, exec: ToolRunContext, pa
   }
   if (info.type !== 'file') throw new FsError('cannot read "' + name + '": not a regular file', 'FS_NOT_REGULAR_FILE');
   const file = ctx.fs.processPath(target);
-  const replayPath = compactReplayPath(file, cwd);
+  let canonicalCwd: string | undefined;
+  if (cwd) {
+    try {
+      canonicalCwd = ctx.fs.processPath(await ctx.fs.resolve('.', { cwd, signal }));
+    } catch {
+      canonicalCwd = undefined;
+    }
+  }
+  const replayPath = compactReplayPath(file, cwd, canonicalCwd);
   const small = info.size !== undefined && info.size <= caps.readMaxBytes;
   const state = { total: 0, counting: false };
   const search = plan.operation.kind === 'literal' || plan.operation.kind === 'regex';
